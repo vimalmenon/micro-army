@@ -17,7 +17,7 @@ Microservices army — backend services running on the homelab k3s cluster.
 | **orpheus** | YouTube service — video metadata & content management | FastAPI |
 | **arachne** | Tunnel sync — reconciles k3s ingresses with Cloudflare Tunnel | Python |
 | **arch** | Landing page — static marketing site | Static HTML |
-| **azure-quiz** | AZ-104 quiz app — Azure certification practice | React |
+| **azure-quiz** | AZ-104 quiz app — Azure certification practice | React (retired) |
 
 ## Structure
 
