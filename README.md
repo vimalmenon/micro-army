@@ -10,7 +10,7 @@ Microservices army — backend services running on the homelab k3s cluster.
 | **pythia** | Lead oracle — AI-powered lead collection, scoring & enrichment | FastAPI + DeepSeek + DynamoDB |
 | **angelos** | Contact form — public message intake | FastAPI + Clio |
 | **iris** | Email delivery — transactional messages | FastAPI + SMTP |
-| **helios** | Admin dashboard — messages & leads overview | React + Vite |
+| ~~helios~~ | Admin dashboard — **moved to vimalmenon/web/apps/admin** | React + Vite |
 | **hestia** | Admin backend API — proxies Clio & Pythia for admin dashboard | FastAPI + httpx |
 | **atlas** | S3 storage service — file uploads & retrieval | FastAPI + boto3 |
 | **athena** | Wiki service — knowledge base with Markdown support | FastAPI |
