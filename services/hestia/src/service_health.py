@@ -10,7 +10,14 @@ from typing import cast
 
 import httpx
 
+from cluster_nodes import _build_headers, _fetch_json
+
 logger = getLogger(__name__)
+
+# In-cluster k8s API for reading deployment image tags (the deployed version).
+DEPLOYMENTS_API = (
+    "https://kubernetes.default.svc/apis/apps/v1/namespaces/microservices/deployments"
+)
 
 # ─── Target definitions ──────────────────────────────
 
@@ -59,6 +66,7 @@ class ServiceStatus:
     url: str = ""
     response_status: int | None = None
     checked_at: str = ""
+    version: str = ""  # deployed image tag (commit SHA)
 
 
 # ─── Checker ──────────────────────────────────────────
@@ -103,6 +111,30 @@ async def _check_one(
         )
 
 
+def get_deployment_images() -> dict[str, str]:
+    """Map deployment name -> image tag (commit SHA) via the in-cluster k8s API.
+
+    Returns an empty dict when the k8s API is unreachable (e.g. not in-cluster),
+    so callers fall back to an empty version string.
+    """
+    headers = _build_headers()
+    if not headers:
+        return {}
+    data = _fetch_json(DEPLOYMENTS_API, headers)
+    if not data:
+        return {}
+    images: dict[str, str] = {}
+    for d in data.get("items", []):
+        name = d.get("metadata", {}).get("name", "")
+        containers = (
+            d.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+        )
+        if containers:
+            image = containers[0].get("image", "")
+            images[name] = image.rsplit(":", 1)[-1] if ":" in image else ""
+    return images
+
+
 async def check_all_services() -> list[ServiceStatus]:
     """Check all services concurrently and return results."""
     limits = httpx.Limits(max_connections=20, max_keepalive_connections=5)
@@ -124,5 +156,12 @@ async def check_all_services() -> list[ServiceStatus]:
             )
         else:
             statuses.append(cast(ServiceStatus, result_exc))
+
+    # Attach the deployed image tag (version) to each service.
+    loop = asyncio.get_running_loop()
+    images = await loop.run_in_executor(None, get_deployment_images)
+    for s in statuses:
+        deploy_name = "pythia-api" if s.name == "pythia" else s.name
+        s.version = images.get(deploy_name, "")
 
     return statuses
