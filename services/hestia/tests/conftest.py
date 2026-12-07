@@ -130,3 +130,48 @@ SAMPLE_MESSAGE = {
     "created_at": "2026-06-12T10:00:00Z",
     "updated_at": "2026-06-12T10:00:00Z",
 }
+
+
+@pytest.fixture
+def _cognito_configured(monkeypatch):
+    """Configure Cognito so require_admin actually enforces auth."""
+    from config import settings
+
+    monkeypatch.setattr(settings, "cognito_user_pool_id", "us-east-1_TESTPOOL")
+    monkeypatch.setattr(settings, "cognito_app_client_id", "test-client-id")
+    monkeypatch.setattr(settings, "cognito_region", "us-east-1")
+    monkeypatch.setattr(settings, "cognito_admin_group_name", "Admin")
+
+
+@pytest.fixture
+def admin_headers(_cognito_configured, monkeypatch):
+    """Authorization header whose token verifies as an Admin group member."""
+    from auth.cognito import CognitoClaims, verifier
+
+    async def _verify(token: str) -> CognitoClaims:
+        return CognitoClaims(
+            sub="google_admin",
+            email="vimal.webs@gmail.com",
+            cognito_groups=["Admin"],
+            token_use="access",
+        )
+
+    monkeypatch.setattr(verifier, "verify", _verify)
+    return {"Authorization": "Bearer test-admin-token"}
+
+
+@pytest.fixture
+def non_admin_headers(_cognito_configured, monkeypatch):
+    """Authorization header whose token verifies as a NON-admin user."""
+    from auth.cognito import CognitoClaims, verifier
+
+    async def _verify(token: str) -> CognitoClaims:
+        return CognitoClaims(
+            sub="google_user",
+            email="someone@gmail.com",
+            cognito_groups=[],
+            token_use="access",
+        )
+
+    monkeypatch.setattr(verifier, "verify", _verify)
+    return {"Authorization": "Bearer test-user-token"}

@@ -22,15 +22,24 @@ class TestHealth:
 
 
 class TestAuth:
-    def test_missing_api_key_returns_401(self, client):
+    def test_no_token_returns_401(self, client, _cognito_configured):
         resp = client.get("/messages")
         assert resp.status_code == 401
-        assert resp.json()["detail"] == "Invalid or missing API key"
+        assert resp.json()["detail"] == "Not authenticated"
 
-    def test_invalid_api_key_returns_401(self, client):
-        resp = client.get("/messages", headers={"X-API-Key": "wrong-key"})
-        assert resp.status_code == 401
-        assert resp.json()["detail"] == "Invalid or missing API key"
+    def test_non_admin_returns_403(self, client, non_admin_headers):
+        resp = client.get("/messages", headers=non_admin_headers)
+        assert resp.status_code == 403
+
+    def test_admin_allowed(self, client, admin_headers):
+        with patch("src.main.httpx.AsyncClient") as mock_http:
+            mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.json.return_value = {"items": [], "count": 0}
+            mock_http.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
+
+            resp = client.get("/messages", headers=admin_headers)
+            assert resp.status_code == 200
 
 
 class TestMessages:
