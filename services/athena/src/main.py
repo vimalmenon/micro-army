@@ -16,9 +16,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import Response
 
+from auth.dependencies import require_user
+from auth.openapi import get_swagger_ui_init_oauth, inject_security_scheme
 from config import settings
 from models import (
     ArticleListResponse,
@@ -53,7 +56,26 @@ app = FastAPI(
     description="Tag-based wiki knowledge store — DynamoDB-backed, S3 file attachments",
     version="1.0.0",
     lifespan=lifespan,
+    swagger_ui_init_oauth=get_swagger_ui_init_oauth(),
 )
+
+
+def custom_openapi() -> dict[str, Any]:
+    """Inject the Cognito OAuth2 scheme so Swagger UI shows an Authorize button."""
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+    schema = inject_security_scheme(schema)
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = custom_openapi
 
 # ─── Prometheus metrics ─────────────────────────
 app.add_middleware(MetricsMiddleware)
@@ -252,7 +274,7 @@ async def search_articles(query: str):
 # ─── Create article ──────────────────────────────
 
 
-@app.post("/wiki", response_model=ArticleResponse, status_code=201, tags=["wiki"])
+@app.post("/wiki", response_model=ArticleResponse, status_code=201, tags=["wiki"], dependencies=[Depends(require_user)])
 async def create_article(body: CreateArticleRequest, author: str = Query("elara", description="Article author")):
     """Create a new wiki article."""
     now = _now()
@@ -280,7 +302,7 @@ async def create_article(body: CreateArticleRequest, author: str = Query("elara"
 # ─── Update article ──────────────────────────────
 
 
-@app.put("/wiki/{article_id}", response_model=ArticleResponse, tags=["wiki"])
+@app.put("/wiki/{article_id}", response_model=ArticleResponse, tags=["wiki"], dependencies=[Depends(require_user)])
 async def update_article(article_id: str, body: UpdateArticleRequest):
     """Update an existing wiki article. Only provided fields are changed."""
     existing = await _fetch_item(APP_PARTITION, article_id)
@@ -304,7 +326,7 @@ async def update_article(article_id: str, body: UpdateArticleRequest):
 # ─── Delete article ──────────────────────────────
 
 
-@app.delete("/wiki/{article_id}", response_model=DeleteResponse, tags=["wiki"])
+@app.delete("/wiki/{article_id}", response_model=DeleteResponse, tags=["wiki"], dependencies=[Depends(require_user)])
 async def delete_article(article_id: str):
     """Delete a wiki article and its file attachments."""
     # Fetch the article first to clean up files
@@ -331,7 +353,7 @@ async def delete_article(article_id: str):
 # ─── Attach file ─────────────────────────────────
 
 
-@app.post("/wiki/{article_id}/files", response_model=FileAttachResponse, status_code=201, tags=["files"])
+@app.post("/wiki/{article_id}/files", response_model=FileAttachResponse, status_code=201, tags=["files"], dependencies=[Depends(require_user)])
 async def attach_file(article_id: str, body: FileAttachRequest):
     """Upload a file attachment to an existing wiki article."""
     # Verify article exists
