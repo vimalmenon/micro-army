@@ -36,12 +36,11 @@ class Settings:
             "CLIO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
         )
     )
-    # --- YouTube script writer ---
-    google_search_api_key: str = field(default_factory=lambda: os.getenv("GOOGLE_SEARCH_API_KEY", ""))
-    google_search_cx: str = field(default_factory=lambda: os.getenv("GOOGLE_SEARCH_CX", ""))
-    google_search_base_url: str = field(
+    # --- YouTube script writer (web research) ---
+    deepseek_api_key: str = field(default_factory=lambda: os.getenv("DEEPSEEK_API_KEY", ""))
+    deepseek_search_base_url: str = field(
         default_factory=lambda: os.getenv(
-            "GOOGLE_SEARCH_BASE_URL", "https://www.googleapis.com/customsearch/v1"
+            "DEEPSEEK_SEARCH_BASE_URL", "https://api.deepseek.com/v1/tools/search"
         )
     )
     # --- Prometheus (metrics) + anomaly detection ---
