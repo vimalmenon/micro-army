@@ -326,7 +326,7 @@ def _register_content_routes(app, flow, pipeline, suggest_topics_fn):
     )
     async def _create(body: IdeaRequest):
         item = await store_create_item(
-            flow, body.topic, body.angle, audience=body.audience, tone=body.tone, length=body.length
+            flow, body.topic, body.angle, audience=body.audience, tone=body.tone
         )
         return ContentItem(**item)
 

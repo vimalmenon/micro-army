@@ -62,6 +62,14 @@ class TestAdvance:
             result = asyncio.run(advance(_item("outline", outline=[{"title": "S"}])))
         assert result["phase"] == "draft"
 
+    def test_outline_uses_default_length_when_unset(self):
+        with (
+            patch("script_pipeline.generate_script_text", new=AsyncMock(return_value="draft")) as gen,
+            patch("script_pipeline.update_item", new=AsyncMock(side_effect=_updater("draft", draft="draft"))),
+        ):
+            asyncio.run(advance(_item("outline", outline=[{"title": "S"}], length="")))
+        assert gen.call_args.kwargs["length"] == "8-10 minutes"
+
     def test_done_raises(self):
         with pytest.raises(UpstreamError):
             asyncio.run(advance(_item("done")))

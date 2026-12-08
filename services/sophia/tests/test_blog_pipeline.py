@@ -56,6 +56,14 @@ class TestAdvance:
         assert result["phase"] == "draft"
         assert result["draft"] == "draft"
 
+    def test_outline_uses_default_length_when_unset(self):
+        with (
+            patch("blog_pipeline.generate_blog_post", new=AsyncMock(return_value="draft")) as gen,
+            patch("blog_pipeline.update_item", new=AsyncMock(side_effect=_updater("draft", draft="draft"))),
+        ):
+            asyncio.run(advance(_item("outline", outline=[{"title": "S"}], length="")))
+        assert gen.call_args.kwargs["length"] == "800-1200 words"
+
     def test_revise_runs_metadata(self):
         with (
             patch("blog_pipeline.generate_blog_metadata", new=AsyncMock(return_value={"title": "T"})),
