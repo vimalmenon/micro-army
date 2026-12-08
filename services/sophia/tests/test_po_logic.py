@@ -8,6 +8,7 @@ from po import (
     _active_stories,
     _parse_improvements,
     create_story,
+    create_story_from_input,
     decide,
     decide_next,
     detect_drift,
@@ -102,6 +103,34 @@ class TestCreateStory:
             result = asyncio.run(create_story("New feature", "desc", 2, "COM-146"))
 
         assert result["identifier"] == "COM-157"
+
+
+class TestCreateStoryFromInput:
+    def test_generates_and_creates(self):
+        with (
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value='{"title":"Dark mode","description":"Add a toggle","priority":2}'),
+            ),
+            patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-161", "url": "u"})) as create_mock,
+        ):
+            result = asyncio.run(create_story_from_input("add dark mode to admin"))
+
+        assert result["identifier"] == "COM-161"
+        assert result["title"] == "Dark mode"
+        assert result["priority"] == 2
+        create_mock.assert_called_once_with("Dark mode", "Add a toggle", 2)
+
+    def test_malformed_json_falls_back_to_input(self):
+        with (
+            patch("po.generate_text", new=AsyncMock(return_value="not json")),
+            patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-162"})) as create_mock,
+        ):
+            result = asyncio.run(create_story_from_input("build a thing"))
+
+        assert result["title"] == "build a thing"
+        assert result["priority"] == 3
+        create_mock.assert_called_once_with("build a thing", "", 3)
 
 
 class TestDecide:
