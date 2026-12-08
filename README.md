@@ -7,7 +7,8 @@ Microservices army — backend services running on the homelab k3s cluster.
 | Service | Description | Stack |
 |---|---|---|
 | **clio** | DynamoDB gateway — single source of truth for all data | FastAPI + boto3 |
-| **pythia** | Lead oracle — AI-powered lead collection, scoring & enrichment | FastAPI + DeepSeek + DynamoDB |
+| **pythia** | Lead oracle — AI-powered lead collection, scoring & enrichment + `POST /generate` | FastAPI + DeepSeek + DynamoDB |
+| **sophia** | RAG Q&A assistant — answers questions from the wiki via the LLM | FastAPI + httpx |
 | **angelos** | Contact form — public message intake | FastAPI + Clio |
 | **iris** | Email delivery — transactional messages | FastAPI + SMTP |
 | **hermes** | Telegram messaging — notifications & alerts to the team chat | FastAPI + Telegram Bot API |
@@ -24,10 +25,11 @@ Microservices army — backend services running on the homelab k3s cluster.
 
 Full application architecture — what each service is, what it's connected to, and how it works — lives in [`docs/architecture.md`](docs/architecture.md).
 
-- 11 microservices + 3 web apps, all on the **Olympus** k3s cluster
+- 12 microservices + 3 web apps, all on the **Olympus** k3s cluster
 - Single source of truth: **Clio** (DynamoDB) and **Atlas** (S3)
 - API gateway: **Hestia** → proxies Clio/Pythia, enforces admin auth
-- External: AWS DynamoDB / S3 / Cognito, Telegram, Cloudflare, OpenRouter→DeepSeek, SMTP
+- RAG Q&A: **Sophia** → retrieves from Athena, generates via Pythia
+- External: AWS DynamoDB / S3 / Cognito, Telegram, Cloudflare, DeepSeek, SMTP
 
 ## Structure
 

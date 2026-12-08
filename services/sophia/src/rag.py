@@ -24,7 +24,7 @@ _STOPWORDS = {
     "tell", "explain", "describe", "please", "know",
     "connect", "connects", "connected", "connecting", "connection",
     "work", "works", "working", "use", "uses", "using", "used",
-    "service", "services", "app", "apps", "application", "applications",
+    "service", "services", "all", "any", "every", "list", "lists", "listing",
 }
 
 

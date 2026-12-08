@@ -15,6 +15,9 @@ class TestKeywords:
     def test_empty_for_all_stopwords(self):
         assert _keywords("what is it?") == []
 
+    def test_apps_running_question(self):
+        assert _keywords("What all apps are running?") == ["apps", "running"]
+
 
 class TestAsk:
     def test_ask_returns_answer_and_sources(self, client):
