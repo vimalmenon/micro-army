@@ -29,6 +29,13 @@ class Settings:
     cognito_app_client_id: str = field(default_factory=lambda: os.getenv("COGNITO_APP_CLIENT_ID", ""))
     cognito_region: str = field(default_factory=lambda: os.getenv("COGNITO_REGION", "us-east-1"))
     cognito_admin_group_name: str = field(default_factory=lambda: os.getenv("COGNITO_ADMIN_GROUP_NAME", "Admin"))
+    # --- Product Owner (AI-PO) ---
+    linear_api_key: str = field(default_factory=lambda: os.getenv("LINEAR_API_KEY", ""))
+    clio_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "CLIO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
+        )
+    )
 
 
 settings = Settings()

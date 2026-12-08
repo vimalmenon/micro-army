@@ -22,3 +22,29 @@ class Source(BaseModel):
 class AskResponse(BaseModel):
     answer: str
     sources: list[Source]
+
+
+class BacklogItem(BaseModel):
+    identifier: str
+    title: str
+    state: str | None = None
+    priority: int | None = None
+    parent: str | None = None
+    url: str | None = None
+
+
+class BacklogResponse(BaseModel):
+    items: list[BacklogItem]
+
+
+class WikiWriteRequest(BaseModel):
+    id: str
+    title: str
+    content: str
+    tags: list[str] = []
+
+
+class WikiWriteResponse(BaseModel):
+    id: str
+    title: str
+    updated: bool = True
