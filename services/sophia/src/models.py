@@ -62,8 +62,14 @@ class SuggestNextResponse(BaseModel):
     backlog: list[NextSuggestion]
 
 
+class ImprovementItem(BaseModel):
+    title: str
+    description: str = ""
+    priority: int | None = None
+
+
 class SuggestImprovementsResponse(BaseModel):
-    improvements: str
+    improvements: list[ImprovementItem]
 
 
 class DriftResponse(BaseModel):

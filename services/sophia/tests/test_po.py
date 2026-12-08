@@ -110,12 +110,12 @@ class TestPoSuggestImprovements:
     def test_returns_improvements(self, client):
         with patch(
             "src.main.suggest_improvements",
-            new=AsyncMock(return_value={"improvements": "1. Add X"}),
+            new=AsyncMock(return_value={"improvements": [{"title": "Add X", "description": "", "priority": 3}]}),
         ):
             resp = client.post("/po/suggest-improvements")
 
         assert resp.status_code == 200
-        assert resp.json()["improvements"] == "1. Add X"
+        assert resp.json()["improvements"] == [{"title": "Add X", "description": "", "priority": 3}]
 
     def test_upstream_error_502(self, client):
         with patch(

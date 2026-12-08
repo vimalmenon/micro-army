@@ -3,7 +3,15 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from po import _active_stories, create_story, detect_drift, digest, suggest_improvements, suggest_next
+from po import (
+    _active_stories,
+    _parse_improvements,
+    create_story,
+    detect_drift,
+    digest,
+    suggest_improvements,
+    suggest_next,
+)
 
 
 class TestActiveStories:
@@ -60,11 +68,14 @@ class TestSuggestImprovements:
         ]
         with (
             patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
-            patch("po.generate_text", new=AsyncMock(return_value="1. Add X\n2. Fix Y")),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value='[{"title":"Add X","description":"desc","priority":3}]'),
+            ),
         ):
             result = asyncio.run(suggest_improvements())
 
-        assert result["improvements"] == "1. Add X\n2. Fix Y"
+        assert result["improvements"] == [{"title": "Add X", "description": "desc", "priority": 3}]
 
 
 class TestDetectDrift:
@@ -92,11 +103,27 @@ class TestDigest:
     def test_aggregates(self):
         with (
             patch("po.suggest_next", new=AsyncMock(return_value={"recommendation": "next", "backlog": []})),
-            patch("po.suggest_improvements", new=AsyncMock(return_value={"improvements": "impr"})),
+            patch(
+                "po.suggest_improvements",
+                new=AsyncMock(return_value={"improvements": [{"title": "Add X", "description": "", "priority": 3}]}),
+            ),
             patch("po.detect_drift", new=AsyncMock(return_value={"findings": "drift"})),
         ):
             result = asyncio.run(digest())
 
         assert result["next"] == "next"
-        assert result["improvements"] == "impr"
+        assert result["improvements"] == "1. **Add X** (Medium) — "
         assert result["drift"] == "drift"
+
+
+class TestParseImprovements:
+    def test_parses_json_array(self):
+        text = '[{"title":"A","description":"d","priority":3}]'
+        assert _parse_improvements(text) == [{"title": "A", "description": "d", "priority": 3}]
+
+    def test_strips_code_fence(self):
+        text = '```json\n[{"title":"A"}]\n```'
+        assert _parse_improvements(text) == [{"title": "A"}]
+
+    def test_invalid_returns_empty(self):
+        assert _parse_improvements("not json") == []
