@@ -81,3 +81,46 @@ class TestPoAuth:
         ):
             resp = client.get("/po/backlog", headers={"Authorization": "Bearer t"})
         assert resp.status_code == 200
+
+
+class TestPoSuggestNext:
+    def test_returns_suggestion(self, client):
+        result = {
+            "recommendation": "Pick COM-149 next",
+            "backlog": [
+                {"identifier": "COM-149", "title": "S1.1", "priority": 2, "epic": "COM-146"}
+            ],
+        }
+        with patch("src.main.suggest_next", new=AsyncMock(return_value=result)):
+            resp = client.post("/po/suggest-next")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["recommendation"] == "Pick COM-149 next"
+        assert body["backlog"][0]["identifier"] == "COM-149"
+
+    def test_upstream_error_502(self, client):
+        with patch("src.main.suggest_next", new=AsyncMock(side_effect=UpstreamError("boom"))):
+            resp = client.post("/po/suggest-next")
+
+        assert resp.status_code == 502
+
+
+class TestPoSuggestImprovements:
+    def test_returns_improvements(self, client):
+        with patch(
+            "src.main.suggest_improvements",
+            new=AsyncMock(return_value={"improvements": "1. Add X"}),
+        ):
+            resp = client.post("/po/suggest-improvements")
+
+        assert resp.status_code == 200
+        assert resp.json()["improvements"] == "1. Add X"
+
+    def test_upstream_error_502(self, client):
+        with patch(
+            "src.main.suggest_improvements", new=AsyncMock(side_effect=UpstreamError("boom"))
+        ):
+            resp = client.post("/po/suggest-improvements")
+
+        assert resp.status_code == 502

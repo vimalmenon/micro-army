@@ -48,3 +48,19 @@ class WikiWriteResponse(BaseModel):
     id: str
     title: str
     updated: bool = True
+
+
+class NextSuggestion(BaseModel):
+    identifier: str
+    title: str
+    priority: int | None = None
+    epic: str | None = None
+
+
+class SuggestNextResponse(BaseModel):
+    recommendation: str
+    backlog: list[NextSuggestion]
+
+
+class SuggestImprovementsResponse(BaseModel):
+    improvements: str

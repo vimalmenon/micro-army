@@ -22,9 +22,13 @@ from models import (
     BacklogItem,
     BacklogResponse,
     HealthResponse,
+    NextSuggestion,
+    SuggestImprovementsResponse,
+    SuggestNextResponse,
     WikiWriteRequest,
     WikiWriteResponse,
 )
+from po import suggest_improvements, suggest_next
 from rag import answer
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
@@ -126,3 +130,38 @@ async def po_wiki(body: WikiWriteRequest):
         logger.error("upstream error writing wiki: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return WikiWriteResponse(id=body.id, title=body.title)
+
+
+@app.post(
+    "/po/suggest-next",
+    response_model=SuggestNextResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_suggest_next():
+    """Suggest the next story to pick up, with LLM reasoning."""
+    try:
+        result = await suggest_next()
+    except UpstreamError as exc:
+        logger.error("upstream error suggesting next: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return SuggestNextResponse(
+        recommendation=result["recommendation"],
+        backlog=[NextSuggestion(**item) for item in result["backlog"]],
+    )
+
+
+@app.post(
+    "/po/suggest-improvements",
+    response_model=SuggestImprovementsResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_suggest_improvements():
+    """Propose improvements (propose-only — nothing is auto-created)."""
+    try:
+        result = await suggest_improvements()
+    except UpstreamError as exc:
+        logger.error("upstream error suggesting improvements: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return SuggestImprovementsResponse(**result)
