@@ -55,3 +55,27 @@ class TestRunScan:
         ):
             result = asyncio.run(run_scan())
         assert result == []
+
+    def test_fail_soft_when_loki_down(self):
+        with (
+            patch("anomaly_scan.CHECK_DEFS", [CHECK]),
+            patch("anomaly_scan.query_range", new=AsyncMock(return_value=_history([1.0, 1.1, 0.9, 1.0]))),
+            patch("anomaly_scan.query", new=AsyncMock(return_value=_current(50.0))),
+            patch("anomaly_scan.query_logs", new=AsyncMock(side_effect=Exception("connection refused"))),
+            patch("anomaly_scan.explain", new=AsyncMock(return_value="spike cause")),
+        ):
+            result = asyncio.run(run_scan())
+        assert len(result) == 1
+        assert result[0].cause == "spike cause"
+
+    def test_fail_soft_when_llm_down(self):
+        with (
+            patch("anomaly_scan.CHECK_DEFS", [CHECK]),
+            patch("anomaly_scan.query_range", new=AsyncMock(return_value=_history([1.0, 1.1, 0.9, 1.0]))),
+            patch("anomaly_scan.query", new=AsyncMock(return_value=_current(50.0))),
+            patch("anomaly_scan.query_logs", new=AsyncMock(return_value=[])),
+            patch("anomaly_scan.explain", new=AsyncMock(side_effect=Exception("llm down"))),
+        ):
+            result = asyncio.run(run_scan())
+        assert len(result) == 1
+        assert "unavailable" in result[0].cause
