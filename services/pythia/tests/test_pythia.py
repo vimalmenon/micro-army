@@ -105,11 +105,16 @@ class TestScorer:
 
     @pytest.fixture(autouse=True)
     def mock_llm_settings(self):
-        """Patch LLM key so scoring logic proceeds past the config check."""
-        with patch("src.scorer.settings") as mock_settings:
-            mock_settings.llm_api_key = "sk-test-key"
-            mock_settings.llm_base_url = "https://fake-llm.test/v1"
-            mock_settings.llm_model = "test-model"
+        """Patch LLM key so scoring logic proceeds past the config check.
+
+        The HTTP call now lives in llm.generate, which reads the top-level
+        llm.settings binding, so patch both bindings with the same test values.
+        """
+        with patch("src.scorer.settings") as mock_settings, patch("llm.settings") as mock_llm_settings:
+            for m in (mock_settings, mock_llm_settings):
+                m.llm_api_key = "sk-test-key"
+                m.llm_base_url = "https://fake-llm.test/v1"
+                m.llm_model = "test-model"
             yield
 
     @pytest.fixture

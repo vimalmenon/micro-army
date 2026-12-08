@@ -7,9 +7,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
-import httpx
-
 from config import settings
+from llm import generate
 from models import RawItem, ScoredLead, StateTransition
 
 logger = logging.getLogger(__name__)
@@ -61,31 +60,13 @@ async def score_item(item: RawItem) -> Optional[ScoredLead]:
     )
 
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.post(
-                f"{settings.llm_base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {settings.llm_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": settings.llm_model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.1,
-                },
-            )
-            if resp.status_code != 200:
-                logger.warning("LLM API returned %s: %s", resp.status_code, resp.text[:200])
-                return None
+        content = await generate(prompt)
 
-            result = resp.json()
-            content = result["choices"][0]["message"]["content"].strip()
+        # Parse JSON from response (handle markdown code fences)
+        if content.startswith("```"):
+            content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
 
-            # Parse JSON from response (handle markdown code fences)
-            if content.startswith("```"):
-                content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-
-            data = json.loads(content)
+        data = json.loads(content)
     except Exception as e:
         logger.warning("Failed to score item %s: %s", item.url[:80], e)
         return None

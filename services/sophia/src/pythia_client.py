@@ -1,0 +1,36 @@
+"""Pythia (LLM) client — generate a grounded answer from RAG context."""
+
+import logging
+
+import httpx
+
+from athena_client import UpstreamError
+from config import settings
+
+logger = logging.getLogger(__name__)
+
+SYSTEM_PROMPT = (
+    "You are Sophia, a knowledgeable assistant. Answer using only the context "
+    "provided. If the context does not contain the answer, say so."
+)
+
+
+async def generate(question: str, context: str) -> str:
+    """Generate an answer grounded in the provided context.
+
+    Returns the generated text (str).
+    """
+    prompt = (
+        "Answer using only the context below. Cite the article titles you used.\n\n"
+        f"Question: {question}\n\nContext:\n{context}"
+    )
+    url = f"{settings.pythia_svc_url.rstrip('/')}/generate"
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.post(url, json={"prompt": prompt, "system": SYSTEM_PROMPT})
+
+    if resp.status_code != 200:
+        logger.error("pythia generate returned %s: %s", resp.status_code, resp.text[:300])
+        raise UpstreamError(f"pythia generate returned {resp.status_code}")
+
+    data = resp.json()
+    return data.get("text", "")

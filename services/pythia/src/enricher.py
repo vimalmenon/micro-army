@@ -14,6 +14,7 @@ from typing import Optional
 import httpx
 
 from config import settings
+from llm import generate
 from models import ScoredLead
 
 logger = logging.getLogger(__name__)
@@ -140,29 +141,10 @@ async def _extract_from_results(
     )
 
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.post(
-                f"{settings.llm_base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {settings.llm_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": settings.llm_model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.1,
-                },
-            )
-            if resp.status_code != 200:
-                logger.warning("LLM enrichment returned %s: %s", resp.status_code, resp.text[:200])
-                return {}
-
-            result = resp.json()
-            content = result["choices"][0]["message"]["content"].strip()
-            if content.startswith("```"):
-                content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-
-            return json.loads(content)
+        content = await generate(prompt)
+        if content.startswith("```"):
+            content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+        return json.loads(content)
     except Exception as e:
         logger.warning("Enrichment extraction failed for %s: %s", company, e)
         return {}

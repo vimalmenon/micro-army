@@ -4,11 +4,12 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import settings
-from models import HealthResponse, LeadStateUpdate
+from llm import generate
+from models import GenerateRequest, GenerateResponse, HealthResponse, LeadStateUpdate
 from runner import run_pipeline
 from store import get_lead, list_leads, update_lead_state
 
@@ -52,6 +53,17 @@ async def run():
     """Manually trigger the lead pipeline."""
     stats = await run_pipeline()
     return stats
+
+
+@app.post("/generate", response_model=GenerateResponse)
+async def generate_text(body: GenerateRequest):
+    """Generic LLM completion endpoint backed by the shared llm.generate helper."""
+    try:
+        text = await generate(body.prompt, system=body.system)
+    except Exception as e:
+        logger.warning("LLM generate failed: %s", e)
+        raise HTTPException(status_code=502, detail=f"LLM generation failed: {e}")
+    return GenerateResponse(text=text)
 
 
 @app.get("/leads")

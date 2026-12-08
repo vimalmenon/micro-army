@@ -97,6 +97,17 @@ class LeadStateUpdate(BaseModel):
     state: str
 
 
+class GenerateRequest(BaseModel):
+    """Request body for the generic LLM generate endpoint."""
+    prompt: str
+    system: Optional[str] = None
+
+
+class GenerateResponse(BaseModel):
+    """Response body for the generic LLM generate endpoint."""
+    text: str
+
+
 class DigestMessage(BaseModel):
     """Formatted Telegram digest."""
     text: str
