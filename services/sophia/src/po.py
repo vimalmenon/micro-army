@@ -4,6 +4,7 @@ Suggests the next story to pick up and proposes improvements, by feeding the
 Linear backlog (and wiki) to the LLM. Propose-only — nothing is auto-created.
 """
 
+import json
 import logging
 
 from athena_client import search_articles
@@ -79,10 +80,12 @@ async def suggest_improvements() -> dict:
         "microservices + homelab). Here is the current backlog:\n\n"
         f"{_backlog_text(active[:20])}\n\n"
         "Propose 3-5 concrete improvements: new features, fixes, or documentation gaps. "
-        "Be specific and actionable (one line each). Propose only — do not implement."
+        "Respond with ONLY a JSON array of objects, each with \"title\" (short), "
+        "\"description\" (1-2 sentences), and \"priority\" (2=High, 3=Medium, 4=Low). Example:\n"
+        '[{"title":"Add data freshness indicators","description":"Show per-widget timestamps so stale metrics are distinguishable from outages.","priority":3}]'
     )
-    improvements = await generate_text(prompt)
-    return {"improvements": improvements}
+    text = await generate_text(prompt)
+    return {"improvements": _parse_improvements(text)}
 
 
 def _articles_text(articles: list[dict]) -> str:
@@ -90,6 +93,31 @@ def _articles_text(articles: list[dict]) -> str:
     for a in articles:
         lines.append(f"# {a.get('id')} — {a.get('title')}\n{a.get('content', '')}")
     return "\n\n".join(lines)
+
+
+def _parse_improvements(text: str) -> list[dict]:
+    """Parse the LLM's JSON array of improvements, falling back to [] on failure."""
+    text = (text or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+    try:
+        data = json.loads(text)
+        if isinstance(data, list):
+            return [d for d in data if isinstance(d, dict)]
+    except json.JSONDecodeError:
+        pass
+    return []
+
+
+def _format_improvements(items: list[dict]) -> str:
+    lines = []
+    for i, item in enumerate(items, 1):
+        pri_val = item.get("priority")
+        pri = _PRIORITY_LABELS.get(pri_val if isinstance(pri_val, int) else -1, "?")
+        lines.append(f"{i}. **{item.get('title')}** ({pri}) — {item.get('description', '')}")
+    return "\n".join(lines) if lines else "(no improvements proposed)"
 
 
 async def detect_drift() -> dict:
@@ -126,6 +154,6 @@ async def digest() -> dict:
     drift_r = await detect_drift()
     return {
         "next": next_r["recommendation"],
-        "improvements": improv_r["improvements"],
+        "improvements": _format_improvements(improv_r["improvements"]),
         "drift": drift_r["findings"],
     }
