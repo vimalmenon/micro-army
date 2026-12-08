@@ -29,13 +29,22 @@ from models import (
     DriftResponse,
     HealthResponse,
     NextSuggestion,
+    RegenerateRequest,
+    ScriptJob,
+    ScriptJobListResponse,
+    ScriptJobRequest,
     SuggestImprovementsResponse,
     SuggestNextResponse,
+    TopicSuggestRequest,
+    TopicSuggestResponse,
     WikiWriteRequest,
     WikiWriteResponse,
 )
+from jobs import create_job, get_job, list_jobs, update_job
 from po import create_story, decide, detect_drift, digest, suggest_improvements, suggest_next
 from rag import answer
+from runner import start_job
+from script_writer import suggest_topics
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
 
@@ -235,3 +244,81 @@ async def po_digest():
         logger.error("upstream error building digest: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return DigestResponse(**result)
+
+
+# ─── YouTube Script Writer ──────────────────────
+
+
+@app.post(
+    "/script/jobs",
+    response_model=ScriptJob,
+    tags=["youtube"],
+    dependencies=[Depends(require_admin)],
+)
+async def script_submit(body: ScriptJobRequest):
+    """Submit a script job (research -> outline -> script -> metadata)."""
+    job = await create_job(
+        body.topic,
+        body.focus_points,
+        audience=body.audience,
+        length=body.length,
+        tone=body.tone,
+    )
+    start_job(job["id"])
+    return ScriptJob(**job)
+
+
+@app.get(
+    "/script/jobs",
+    response_model=ScriptJobListResponse,
+    tags=["youtube"],
+    dependencies=[Depends(require_admin)],
+)
+async def script_list():
+    """List all script jobs."""
+    return ScriptJobListResponse(jobs=[ScriptJob(**j) for j in await list_jobs()])
+
+
+@app.get(
+    "/script/jobs/{job_id}",
+    response_model=ScriptJob,
+    tags=["youtube"],
+    dependencies=[Depends(require_admin)],
+)
+async def script_get(job_id: str):
+    """Get one script job by id."""
+    job = await get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    return ScriptJob(**job)
+
+
+@app.post(
+    "/script/jobs/{job_id}/regenerate",
+    response_model=ScriptJob,
+    tags=["youtube"],
+    dependencies=[Depends(require_admin)],
+)
+async def script_regenerate(job_id: str, body: RegenerateRequest):
+    """Re-run a job with new focus points (reuses the research)."""
+    job = await get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    await update_job(job_id, focus_points=body.focus_points, status="queued")
+    start_job(job_id)
+    return ScriptJob(**job)
+
+
+@app.post(
+    "/script/topics",
+    response_model=TopicSuggestResponse,
+    tags=["youtube"],
+    dependencies=[Depends(require_admin)],
+)
+async def script_topics(body: TopicSuggestRequest):
+    """Suggest 5 topics for a channel niche."""
+    try:
+        return TopicSuggestResponse(topics=await suggest_topics(body.niche))
+    except UpstreamError as exc:
+        logger.error("topic suggestion failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))

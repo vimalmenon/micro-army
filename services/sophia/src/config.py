@@ -36,6 +36,14 @@ class Settings:
             "CLIO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
         )
     )
+    # --- YouTube script writer ---
+    google_search_api_key: str = field(default_factory=lambda: os.getenv("GOOGLE_SEARCH_API_KEY", ""))
+    google_search_cx: str = field(default_factory=lambda: os.getenv("GOOGLE_SEARCH_CX", ""))
+    google_search_base_url: str = field(
+        default_factory=lambda: os.getenv(
+            "GOOGLE_SEARCH_BASE_URL", "https://www.googleapis.com/customsearch/v1"
+        )
+    )
 
 
 settings = Settings()

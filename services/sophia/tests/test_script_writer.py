@@ -1,0 +1,82 @@
+"""Tests for script_writer generation functions."""
+
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from athena_client import UpstreamError
+from script_writer import (
+    _focus_line,
+    _research_context,
+    generate_metadata,
+    generate_outline,
+    generate_script_text,
+    suggest_topics,
+)
+
+SOURCES = [
+    {"title": "A", "url": "https://a", "content": "content a"},
+    {"title": "B", "url": "https://b", "content": "content b"},
+]
+
+
+class TestHelpers:
+    def test_research_context_numbers(self):
+        ctx = _research_context(SOURCES)
+        assert "[1] A (https://a)" in ctx
+        assert "[2] B (https://b)" in ctx
+
+    def test_focus_line_lists_points(self):
+        assert "cost" in _focus_line(["cost", "security"])
+
+    def test_focus_line_balanced(self):
+        assert "balanced" in _focus_line([])
+
+
+class TestGenerateOutline:
+    def test_parses_array(self):
+        with patch("script_writer.generate_text", new=AsyncMock(return_value='[{"title": "S"}]')):
+            result = asyncio.run(generate_outline("t", ["f"], SOURCES))
+        assert result == [{"title": "S"}]
+
+    def test_malformed_raises(self):
+        with patch("script_writer.generate_text", new=AsyncMock(return_value="not json")):
+            with pytest.raises(UpstreamError):
+                asyncio.run(generate_outline("t", [], SOURCES))
+
+
+class TestGenerateScriptText:
+    def test_returns_text(self):
+        with patch("script_writer.generate_text", new=AsyncMock(return_value="the script")):
+            result = asyncio.run(generate_script_text("t", ["f"], [{"title": "S"}], SOURCES))
+        assert result == "the script"
+
+
+class TestGenerateMetadata:
+    def test_parses_object(self):
+        with patch(
+            "script_writer.generate_text", new=AsyncMock(return_value='{"titles": ["a", "b"]}')
+        ):
+            result = asyncio.run(generate_metadata("t", [{"title": "S"}], SOURCES))
+        assert result["titles"] == ["a", "b"]
+
+    def test_malformed_raises(self):
+        with patch("script_writer.generate_text", new=AsyncMock(return_value="not json")):
+            with pytest.raises(UpstreamError):
+                asyncio.run(generate_metadata("t", [], SOURCES))
+
+
+class TestSuggestTopics:
+    def test_parses_array(self):
+        with patch(
+            "script_writer.generate_text",
+            new=AsyncMock(return_value='["a", "b", "c", "d", "e"]'),
+        ):
+            result = asyncio.run(suggest_topics("niche"))
+        assert result == ["a", "b", "c", "d", "e"]
+
+    def test_malformed_raises(self):
+        with patch("script_writer.generate_text", new=AsyncMock(return_value="not json")):
+            with pytest.raises(UpstreamError):
+                asyncio.run(suggest_topics("niche"))
