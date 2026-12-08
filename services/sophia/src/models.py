@@ -259,3 +259,50 @@ class BlogJobPatchRequest(BaseModel):
 
 class BlogRegenerateRequest(BaseModel):
     scope: str = ""
+
+
+class ContentItem(BaseModel):
+    id: str
+    kind: str  # "blog" | "script"
+    phase: str
+    topic: str
+    angle: str = ""
+    audience: str = "general"
+    tone: str = "professional"
+    length: str = ""
+    brief: dict | None = None
+    outline: list[OutlineSection] = []
+    draft: str | None = None
+    metadata: dict | None = None
+    sources: list[ScriptSource] = []
+    error: str | None = None
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class IdeaRequest(BaseModel):
+    topic: str
+    angle: str = ""
+    audience: str = "general"
+    tone: str = "professional"
+    length: str = ""
+
+
+class ContentItemListResponse(BaseModel):
+    items: list[ContentItem]
+
+
+class BackRequest(BaseModel):
+    phase: str
+
+
+class ContentPatchRequest(BaseModel):
+    topic: str | None = None
+    angle: str | None = None
+    audience: str | None = None
+    tone: str | None = None
+    length: str | None = None
+    brief: dict | None = None
+    outline: list[OutlineSection] | None = None
+    draft: str | None = None
+    metadata: dict | None = None

@@ -35,9 +35,44 @@ def _parse_json(raw: str):
     return json.loads(text)
 
 
-async def generate_blog_outline(topic: str, scope: str, sources: list[dict]) -> list[dict]:
+def _brief_text(brief: dict | None) -> str:
+    if not brief:
+        return "No research brief — generate from the topic and research directly."
+    parts = []
+    if brief.get("angle"):
+        parts.append(f"Refined angle: {brief['angle']}")
+    if brief.get("key_facts"):
+        parts.append(f"Key facts:\n{brief['key_facts']}")
+    if brief.get("unique"):
+        parts.append(f"What makes it distinctive: {brief['unique']}")
+    return "\n".join(parts)
+
+
+async def research_brief(topic: str, angle: str, sources: list[dict]) -> dict:
     prompt = (
-        f"Topic: {topic}\n{_scope_line(scope)}\n\nResearch:\n{_research_context(sources)}\n\n"
+        f"Topic: {topic}\nAngle: {angle or '(none given)'}\n\n"
+        "Research:\n" + _research_context(sources) + "\n\n"
+        "Produce a research brief as a JSON object with these keys:\n"
+        '- "key_facts": 3-6 bullet facts from the research (string, newline-separated)\n'
+        '- "angle": the refined angle/positioning (string)\n'
+        '- "unique": what makes this piece distinctive (1-2 sentences, string)\n'
+        "Return ONLY the JSON object."
+    )
+    raw = await generate_text(prompt, SYSTEM)
+    try:
+        brief = _parse_json(raw)
+    except (ValueError, AttributeError):
+        logger.error("research brief parse failed: %r", raw[:200])
+        raise UpstreamError("research brief parse failed")
+    return brief if isinstance(brief, dict) else {}
+
+
+async def generate_blog_outline(
+    topic: str, scope: str, sources: list[dict], brief: dict | None = None
+) -> list[dict]:
+    prompt = (
+        f"Topic: {topic}\n{_scope_line(scope)}\n\nBrief:\n{_brief_text(brief)}\n\n"
+        "Research:\n" + _research_context(sources) + "\n\n"
         "Produce a JSON array of 4-6 outline sections. Each object: "
         '{"title": str, "summary": str, "focus_points": [str], "weight": int 0-10}. '
         "Return ONLY the JSON array."
@@ -59,10 +94,12 @@ async def generate_blog_post(
     audience: str = "general",
     length: str = "800-1200 words",
     tone: str = "professional",
+    brief: dict | None = None,
 ) -> str:
     prompt = (
         f"Topic: {topic}\nAudience: {audience}\nTarget length: {length}\nTone: {tone}\n"
-        f"{_scope_line(scope)}\n\nOutline:\n{json.dumps(outline, indent=2)}\n\n"
+        f"{_scope_line(scope)}\n\nBrief:\n{_brief_text(brief)}\n\n"
+        "Outline:\n" + json.dumps(outline, indent=2) + "\n\n"
         "Research:\n" + _research_context(sources) + "\n\n"
         "Write the complete blog post in Markdown: an engaging intro -> body (one '## ' "
         "section per outline section, weighted by its weight) -> a short conclusion. "
