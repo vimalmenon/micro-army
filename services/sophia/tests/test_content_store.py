@@ -30,6 +30,17 @@ class TestCreateItem:
         assert sent["app"] == APP_PARTITION
         assert sent["id"] == item["id"]
 
+    def test_idea_validates_as_content_item(self):
+        from models import ContentItem
+
+        mock_post = AsyncMock(return_value=_Resp(200))
+        with patch("content_store.httpx.AsyncClient") as cls:
+            cls.return_value.__aenter__.return_value.post = mock_post
+            item = asyncio.run(create_item("script", "Topic", ""))
+        model = ContentItem(**item)
+        assert model.outline == []
+        assert model.sources == []
+
 
 class TestGetItem:
     def test_found(self):
