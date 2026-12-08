@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 class HealthResponse(BaseModel):
@@ -278,6 +278,13 @@ class ContentItem(BaseModel):
     error: str | None = None
     created_at: str = ""
     updated_at: str = ""
+
+    @field_validator("outline", "sources", mode="before")
+    @classmethod
+    def _none_to_empty_list(cls, v):
+        # A stale/None list field (e.g. an older stored row) must not 500 the
+        # whole list endpoint — coerce None to an empty list.
+        return [] if v is None else v
 
 
 class IdeaRequest(BaseModel):

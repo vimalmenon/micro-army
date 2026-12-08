@@ -42,6 +42,18 @@ class TestCreateItem:
         assert model.sources == []
 
 
+class TestContentItemModel:
+    def test_none_list_fields_coerce_to_empty(self):
+        from models import ContentItem
+
+        item = ContentItem(
+            id="x", kind="script", phase="idea", topic="t",
+            outline=None, sources=None,
+        )
+        assert item.outline == []
+        assert item.sources == []
+
+
 class TestGetItem:
     def test_found(self):
         mock_get = AsyncMock(return_value=_Resp(200, {"item": {"id": "abc", "phase": "idea"}}))
