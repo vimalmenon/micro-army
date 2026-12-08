@@ -1,7 +1,7 @@
 # Complete Automate — Application Architecture
 
 > The Complete Automate ecosystem runs on **Olympus**, a 3-node Raspberry Pi k3s
-> cluster. Eleven microservices (each named after a Greek mythological figure) plus
+> cluster. Twelve microservices (each named after a Greek mythological figure) plus
 > three web apps. Every microservice lives in the `microservices` namespace and talks
 > over Kubernetes DNS: `<name>.microservices.svc.cluster.local:8000`.
 
@@ -25,8 +25,7 @@
               └─────────┬─────────┘              └─────────┬─────────┘
                         │                                  │
       ┌─────────┬───────┼────────┬─────────┐               ▼
-      │         │       │        │         │       OpenRouter → DeepSeek
-      │         │       │        │         │          (external LLM)
+      │         │       │        │         │       DeepSeek (external LLM)
       ▼         ▼       ▼        ▼         ▼
   Athena    Angelos  Iris   Orpheus   (all read/write Clio)
   (wiki)    (contact) (email) (YouTube)
@@ -40,6 +39,7 @@
     Atlas   ──► AWS S3          Clio  ──► AWS DynamoDB
     Hermes  ──► Telegram Bot API  Arachne ──► Cloudflare API (+ k8s ingresses)
     Iris    ──► SMTP            Admin (Helios) ──► Hestia + Cognito
+    Sophia  ──► Athena (wiki) + Pythia (LLM)   ← RAG Q&A
 ```
 
 ## Services
@@ -61,16 +61,23 @@
 ### Athena — Ἀθηνᾶ (Goddess of Wisdom) · Wiki / knowledge base
 - **What:** Hosts documentation, guides, and knowledge articles — the wisdom of the ecosystem.
 - **Connects to:** Clio (article storage, `app="wiki"`), Atlas (file attachments).
-- **Connected by:** the wiki frontend, and (planned) **Sophia** for RAG retrieval.
+- **Connected by:** the wiki frontend, and **Sophia** for RAG retrieval.
 - **How it works:** CRUD + `search` over Markdown articles; read routes are public, write routes require a Cognito `require_user` token.
 - **Stack:** Python · FastAPI · Markdown
 
 ### Pythia — Πυθία (Oracle of Delphi) · AI / LLM
-- **What:** AI-powered insights — lead collection, scoring & enrichment, and (planned) a generic `POST /generate` endpoint.
-- **Connects to:** Clio (storage), OpenRouter → DeepSeek (`deepseek/deepseek-chat`) for the LLM.
-- **Connected by:** Angelos (enrich contact messages), Hestia (admin LLM features).
-- **How it works:** Calls the LLM's `chat/completions` internally from `scorer.py`/`enricher.py`; the LLM call is being factored into a shared `llm.py` so it can be exposed as `/generate`.
-- **Stack:** Python · FastAPI · DeepSeek (OpenRouter) · DynamoDB
+- **What:** AI-powered insights — lead collection, scoring & enrichment, plus a generic `POST /generate` endpoint.
+- **Connects to:** Clio (storage), DeepSeek (`deepseek-chat` via `api.deepseek.com/v1`) for the LLM.
+- **Connected by:** Angelos (enrich contact messages), Hestia (admin LLM features), Sophia (RAG answer generation).
+- **How it works:** Calls the LLM's `chat/completions` through a shared `llm.py`; exposes `POST /generate` so other services can generate answers.
+- **Stack:** Python · FastAPI · DeepSeek · DynamoDB
+
+### Sophia — Σοφία (Goddess of Wisdom) · RAG Q&A assistant
+- **What:** Answers natural-language questions about the architecture — "what is X", "what's it connected to", "how does it work".
+- **Connects to:** Athena (wiki, retrieval), Pythia (LLM, generation).
+- **Connected by:** the admin dashboard (via the `/ask-api/` proxy).
+- **How it works:** Tokenizes the question into keywords, searches Athena, builds a context, and asks Pythia to generate a grounded, cited answer.
+- **Stack:** Python · FastAPI · httpx
 
 ### Angelos — Ἄγγελος (Messenger Deity) · Contact form API
 - **What:** Processes incoming messages from the marketing-site contact form — validates, stores, routes.
@@ -136,5 +143,5 @@
 - **AWS Cognito** — user pool `krishivmenon`, Google IdP, per-app clients & scopes.
 - **Telegram Bot API** — via Hermes (notifications).
 - **Cloudflare API** — via Arachne (tunnel config).
-- **OpenRouter → DeepSeek** — via Pythia (LLM).
+- **DeepSeek** — via Pythia (LLM).
 - **SMTP** — via Iris (email).
