@@ -20,9 +20,15 @@ CHECK_DEFS = [
 
 
 def is_anomalous(current: float, mean: float, stddev: float, z_threshold: float = 2.5) -> bool:
-    """Return True when `current` deviates from the baseline by >= z_threshold stddevs."""
-    if stddev <= 0 or current <= 0 or mean <= 0:
+    """Return True when `current` deviates from the baseline by >= z_threshold stddevs.
+
+    A flat baseline (stddev 0) still flags a positive value above the flat mean —
+    e.g. a pod's first restart against a zero-restart baseline is a spike.
+    """
+    if current <= 0:
         return False
+    if stddev <= 0:
+        return current > mean
     return abs(current - mean) / stddev >= z_threshold
 
 
