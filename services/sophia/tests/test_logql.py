@@ -2,7 +2,7 @@
 
 from logql import build_logql
 
-ERROR_FILTER = r'|~ "(?i)error|failed|crash|panic|exception|traceback|\b5\d\d\b"'
+ERROR_FILTER = r'|~ "(?i)error|failed|crash|panic|exception|traceback"'
 
 
 class TestBuildLogql:

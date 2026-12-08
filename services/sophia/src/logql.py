@@ -29,7 +29,7 @@ _ERROR_TOKENS = (
 )
 
 # Line filter matching any error-ish message (regex).
-_ERROR_FILTER = r'|~ "(?i)error|failed|crash|panic|exception|traceback|\b5\d\d\b"'
+_ERROR_FILTER = r'|~ "(?i)error|failed|crash|panic|exception|traceback"'
 
 # k8s app labels that differ from the service's common name.
 _APP_LABELS = {"pythia": "pythia-api"}
