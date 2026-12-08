@@ -23,6 +23,8 @@ from models import (
     BacklogResponse,
     CreateStoryRequest,
     CreateStoryResponse,
+    DecisionRequest,
+    DecisionResponse,
     DigestResponse,
     DriftResponse,
     HealthResponse,
@@ -32,7 +34,7 @@ from models import (
     WikiWriteRequest,
     WikiWriteResponse,
 )
-from po import create_story, detect_drift, digest, suggest_improvements, suggest_next
+from po import create_story, decide, detect_drift, digest, suggest_improvements, suggest_next
 from rag import answer
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
@@ -201,6 +203,22 @@ async def po_create_story(body: CreateStoryRequest):
         logger.error("upstream error creating story: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return CreateStoryResponse(**result)
+
+
+@app.post(
+    "/po/decision",
+    response_model=DecisionResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_decision(body: DecisionRequest):
+    """Apply a product-owner decision (approved/denied/postponed) and log it to the wiki."""
+    try:
+        result = await decide(body.title, body.description, body.priority, body.decision)
+    except UpstreamError as exc:
+        logger.error("upstream error recording decision: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return DecisionResponse(**result)
 
 
 @app.post(

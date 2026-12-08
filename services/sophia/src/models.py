@@ -88,6 +88,19 @@ class CreateStoryResponse(BaseModel):
     url: str | None = None
 
 
+class DecisionRequest(BaseModel):
+    title: str
+    description: str = ""
+    priority: int | None = None
+    decision: str  # approved | denied | postponed
+
+
+class DecisionResponse(BaseModel):
+    decision: str
+    title: str
+    identifier: str | None = None
+
+
 class DigestResponse(BaseModel):
     next: str
     improvements: str

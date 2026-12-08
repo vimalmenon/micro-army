@@ -3,12 +3,15 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+from athena_client import UpstreamError
 from po import (
     _active_stories,
     _parse_improvements,
     create_story,
+    decide,
     detect_drift,
     digest,
+    record_decision,
     suggest_improvements,
     suggest_next,
 )
@@ -97,6 +100,63 @@ class TestCreateStory:
             result = asyncio.run(create_story("New feature", "desc", 2, "COM-146"))
 
         assert result["identifier"] == "COM-157"
+
+
+class TestDecide:
+    def test_approve_creates_story_and_records(self):
+        with (
+            patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-160"})),
+            patch("po.record_decision", new=AsyncMock()),
+        ):
+            result = asyncio.run(decide("Title", "desc", 2, "approved"))
+
+        assert result["decision"] == "approved"
+        assert result["identifier"] == "COM-160"
+
+    def test_deny_does_not_create_story(self):
+        with (
+            patch("po.create_issue", new=AsyncMock()) as create_mock,
+            patch("po.record_decision", new=AsyncMock()),
+        ):
+            result = asyncio.run(decide("Title", "desc", None, "denied"))
+
+        create_mock.assert_not_called()
+        assert result["identifier"] is None
+        assert result["decision"] == "denied"
+
+    def test_postponed_does_not_create_story(self):
+        with (
+            patch("po.create_issue", new=AsyncMock()) as create_mock,
+            patch("po.record_decision", new=AsyncMock()),
+        ):
+            result = asyncio.run(decide("Title", decision="postponed"))
+
+        create_mock.assert_not_called()
+        assert result["decision"] == "postponed"
+
+
+class TestRecordDecision:
+    def test_appends_to_existing_article(self):
+        with (
+            patch("po.get_article", new=AsyncMock(return_value={"content": "# Product Owner Decisions\n\n- old"})),
+            patch("po.put_wiki_article", new=AsyncMock()) as put_mock,
+        ):
+            asyncio.run(record_decision("New idea", "approved", "desc"))
+
+        assert put_mock.called
+        saved_id, saved_content = put_mock.call_args[0][0], put_mock.call_args[0][2]
+        assert saved_id == "product-decisions"
+        assert "New idea" in saved_content
+        assert "- old" in saved_content
+
+    def test_creates_article_when_missing(self):
+        with (
+            patch("po.get_article", new=AsyncMock(side_effect=UpstreamError("404"))),
+            patch("po.put_wiki_article", new=AsyncMock()) as put_mock,
+        ):
+            asyncio.run(record_decision("New idea", "denied"))
+
+        assert put_mock.called
 
 
 class TestDigest:
