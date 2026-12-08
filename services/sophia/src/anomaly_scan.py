@@ -80,11 +80,11 @@ async def _build_anomaly(
     logql = _service_logql(service)
     try:
         log_lines = await query_logs(logql, 20)
-    except UpstreamError:
+    except Exception:  # noqa: BLE001 — logs are optional enrichment; fail-soft
         log_lines = []
     try:
         cause = await explain(service, check["name"], value_str, baseline_str, log_lines)
-    except UpstreamError:
+    except Exception:  # noqa: BLE001 — cause is optional enrichment; fail-soft
         cause = "Could not generate a probable cause (LLM unavailable)."
     return Anomaly(
         service=service,
