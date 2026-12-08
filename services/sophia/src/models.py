@@ -215,3 +215,47 @@ class ReviseRequest(BaseModel):
 
 class EnhanceRequest(BaseModel):
     instruction: str = ""
+
+
+class BlogJobRequest(BaseModel):
+    topic: str
+    scope: str = ""
+    audience: str = "general"
+    length: str = "800-1200 words"
+    tone: str = "professional"
+
+
+class BlogMetadata(BaseModel):
+    title: str = ""
+    titles: list[str] = []
+    description: str = ""
+    tags: list[str] = []
+    slug: str = ""
+
+
+class BlogJob(BaseModel):
+    id: str
+    topic: str
+    scope: str = ""
+    status: str
+    progress: int = 0
+    outline: list[OutlineSection] = []
+    post: str | None = None
+    metadata: BlogMetadata | None = None
+    sources: list[ScriptSource] = []
+    error: str | None = None
+
+
+class BlogJobListResponse(BaseModel):
+    jobs: list[BlogJob]
+
+
+class BlogJobPatchRequest(BaseModel):
+    post: str | None = None
+    title: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+
+
+class BlogRegenerateRequest(BaseModel):
+    scope: str = ""
