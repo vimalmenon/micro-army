@@ -1,0 +1,107 @@
+"""YouTube script writer — research-grounded outline, script, and metadata generation."""
+
+import json
+import logging
+
+from athena_client import UpstreamError
+from pythia_client import generate_text
+
+logger = logging.getLogger(__name__)
+
+SYSTEM = (
+    "You are a professional YouTube scriptwriter. Never invent facts not in the "
+    "research — write [needs research] instead of guessing. Cite sources inline as [n]."
+)
+
+
+def _research_context(sources: list[dict]) -> str:
+    return "\n\n".join(
+        f"[{i}] {s['title']} ({s['url']})\n    {s['content']}"
+        for i, s in enumerate(sources, 1)
+    )
+
+
+def _focus_line(focus_points: list[str]) -> str:
+    if not focus_points:
+        return "No specific focus points — balanced coverage."
+    return (
+        "Emphasise these focus points, giving them more depth and screen time: "
+        + ", ".join(focus_points)
+    )
+
+
+def _parse_json(raw: str):
+    """Parse an LLM JSON reply, tolerating code fences + a leading 'json' word."""
+    text = raw.strip().strip("`")
+    if text.lower().startswith("json"):
+        text = text[4:].strip()
+    return json.loads(text)
+
+
+async def generate_outline(topic: str, focus_points: list[str], sources: list[dict]) -> list[dict]:
+    prompt = (
+        f"Topic: {topic}\n{_focus_line(focus_points)}\n\nResearch:\n{_research_context(sources)}\n\n"
+        "Produce a JSON array of 4-6 outline sections. Each object: "
+        '{"title": str, "summary": str, "focus_points": [str], "weight": int 0-10}. '
+        "Return ONLY the JSON array."
+    )
+    raw = await generate_text(prompt, SYSTEM)
+    try:
+        outline = _parse_json(raw)
+    except (ValueError, AttributeError):
+        logger.error("outline parse failed: %r", raw[:200])
+        raise UpstreamError("outline parse failed")
+    return outline if isinstance(outline, list) else []
+
+
+async def generate_script_text(
+    topic: str,
+    focus_points: list[str],
+    outline: list[dict],
+    sources: list[dict],
+    audience: str = "general",
+    length: str = "8-10 minutes",
+    tone: str = "professional",
+) -> str:
+    prompt = (
+        f"Topic: {topic}\nAudience: {audience}\nTarget length: {length}\nTone: {tone}\n"
+        f"{_focus_line(focus_points)}\n\nOutline:\n{json.dumps(outline, indent=2)}\n\n"
+        "Research:\n" + _research_context(sources) + "\n\n"
+        "Write the complete word-for-word narration: hook (15-30s) -> intro -> body "
+        "(one pass per outline section, weighted by the section weight) -> outro -> CTA. "
+        "Cite sources inline with [n]."
+    )
+    return await generate_text(prompt, SYSTEM)
+
+
+async def generate_metadata(topic: str, outline: list[dict], sources: list[dict]) -> dict:
+    prompt = (
+        f"Topic: {topic}\n\nOutline:\n{json.dumps(outline, indent=2)}\n\n"
+        "Produce a JSON object with these keys:\n"
+        '- "titles": array of 3 catchy titles\n'
+        '- "description": a YouTube description including the chapter list and source URLs\n'
+        '- "tags": array of 8-12 SEO tags\n'
+        '- "chapters": array of {"time": "MM:SS", "title": str} derived from the outline\n'
+        "Return ONLY the JSON object."
+    )
+    raw = await generate_text(prompt, SYSTEM)
+    try:
+        meta = _parse_json(raw)
+    except (ValueError, AttributeError):
+        logger.error("metadata parse failed: %r", raw[:200])
+        raise UpstreamError("metadata parse failed")
+    return meta if isinstance(meta, dict) else {}
+
+
+async def suggest_topics(niche: str) -> list[str]:
+    prompt = (
+        f"Suggest 5 compelling YouTube video topics for a channel about: {niche}. "
+        "Return ONLY a JSON array of 5 strings."
+    )
+    raw = await generate_text(prompt, SYSTEM)
+    try:
+        topics = _parse_json(raw)
+    except (ValueError, AttributeError):
+        logger.error("topic parse failed: %r", raw[:200])
+        raise UpstreamError("topic parse failed")
+    return topics if isinstance(topics, list) else []

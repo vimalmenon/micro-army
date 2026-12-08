@@ -105,3 +105,66 @@ class DigestResponse(BaseModel):
     next: str
     improvements: str
     drift: str
+
+
+class ScriptJobRequest(BaseModel):
+    topic: str
+    focus_points: list[str] = []
+    audience: str = "general"
+    length: str = "8-10 minutes"
+    tone: str = "professional"
+
+
+class OutlineSection(BaseModel):
+    title: str
+    summary: str = ""
+    focus_points: list[str] = []
+    weight: int = 5
+
+
+class ScriptSource(BaseModel):
+    title: str
+    url: str
+    content: str = ""
+
+
+class Chapter(BaseModel):
+    time: str
+    title: str
+
+
+class ScriptMetadata(BaseModel):
+    title: str = ""
+    titles: list[str] = []
+    description: str = ""
+    tags: list[str] = []
+    chapters: list[Chapter] = []
+
+
+class ScriptJob(BaseModel):
+    id: str
+    topic: str
+    focus_points: list[str] = []
+    status: str
+    progress: int = 0
+    outline: list[OutlineSection] = []
+    script: str | None = None
+    metadata: ScriptMetadata | None = None
+    sources: list[ScriptSource] = []
+    error: str | None = None
+
+
+class ScriptJobListResponse(BaseModel):
+    jobs: list[ScriptJob]
+
+
+class RegenerateRequest(BaseModel):
+    focus_points: list[str] = []
+
+
+class TopicSuggestRequest(BaseModel):
+    niche: str = "homelab cloud AI"
+
+
+class TopicSuggestResponse(BaseModel):
+    topics: list[str]
