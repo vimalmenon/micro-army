@@ -58,7 +58,7 @@ class Settings:
     )
     baseline_lookback: str = field(default_factory=lambda: os.getenv("BASELINE_LOOKBACK", "24h"))
     baseline_step: str = field(default_factory=lambda: os.getenv("BASELINE_STEP", "5m"))
-    z_threshold: float = field(default_factory=lambda: float(os.getenv("Z_THRESHOLD", "2.5")))
+    z_threshold: float = field(default_factory=lambda: float(os.getenv("Z_THRESHOLD", "3.5")))
 
 
 settings = Settings()
