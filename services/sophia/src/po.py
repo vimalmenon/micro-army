@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import put_wiki_article
-from linear_client import create_issue, get_backlog, update_state
+from linear_client import create_issue, get_backlog, get_issue, update_issue, update_state
 from pythia_client import generate_text
 
 logger = logging.getLogger(__name__)
@@ -194,6 +194,41 @@ async def decide_next(identifier: str, title: str, decision: str = "approved") -
             logger.warning("failed to move %s to Todo: %s", identifier, exc)
     await record_decision(label, decision, "next-story suggestion")
     return {"decision": decision, "title": label, "identifier": identifier}
+
+
+async def enhance_story(identifier: str, instruction: str) -> dict:
+    """Enhance a backlog story's title/description per an instruction, via the LLM."""
+    story = await get_issue(identifier)
+    if not story.get("title"):
+        raise UpstreamError(f"story {identifier} not found")
+
+    prompt = (
+        "You are a product owner improving a backlog story.\n\n"
+        f"Story: {story['identifier']} — {story['title']}\n"
+        f"Current description: {story.get('description') or '(none)'}\n\n"
+        f"Enhancement instruction: {instruction}\n\n"
+        "Rewrite the story so it is clearer and more actionable, following the "
+        "instruction. Return ONLY a JSON object: {\"title\": str, \"description\": str}."
+    )
+    raw = await generate_text(prompt)
+
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+    try:
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            data = {}
+    except json.JSONDecodeError:
+        data = {}
+
+    new_title = data.get("title") or story["title"]
+    new_description = data.get("description") or story.get("description") or ""
+
+    await update_issue(identifier, new_title, new_description)
+    return {"identifier": identifier, "title": new_title, "description": new_description}
 
 
 async def digest() -> dict:

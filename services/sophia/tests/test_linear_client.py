@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from athena_client import UpstreamError
-from linear_client import create_issue, get_backlog, update_state
+from linear_client import create_issue, get_backlog, get_issue, update_issue, update_state
 
 
 class TestGetBacklog:
@@ -151,3 +151,39 @@ class TestUpdateState:
             mock_client.return_value.__aenter__.return_value.post = AsyncMock(return_value=states_resp)
             with pytest.raises(UpstreamError):
                 asyncio.run(update_state("COM-127", "Nope"))
+
+
+class TestGetIssue:
+    def test_returns_issue(self, monkeypatch):
+        monkeypatch.setattr("linear_client.settings.linear_api_key", "test-key")
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "data": {
+                "issue": {
+                    "identifier": "COM-127",
+                    "title": "T",
+                    "description": "D",
+                    "state": {"name": "Todo"},
+                }
+            }
+        }
+        with patch("linear_client.httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
+            result = asyncio.run(get_issue("COM-127"))
+        assert result["identifier"] == "COM-127"
+        assert result["description"] == "D"
+
+
+class TestUpdateIssue:
+    def test_updates(self, monkeypatch):
+        monkeypatch.setattr("linear_client.settings.linear_api_key", "test-key")
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "data": {"issueUpdate": {"issue": {"identifier": "COM-127", "title": "New"}}}
+        }
+        with patch("linear_client.httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
+            result = asyncio.run(update_issue("COM-127", "New", "New desc"))
+        assert result["identifier"] == "COM-127"

@@ -28,6 +28,8 @@ from models import (
     DigestResponse,
     DriftResponse,
     EnhanceRequest,
+    EnhanceStoryRequest,
+    EnhanceStoryResponse,
     HealthResponse,
     JobPatchRequest,
     NextDecisionRequest,
@@ -45,7 +47,7 @@ from models import (
     WikiWriteResponse,
 )
 from jobs import create_job, delete_job, get_job, list_jobs, update_job
-from po import create_story, decide, decide_next, detect_drift, digest, suggest_improvements, suggest_next
+from po import create_story, decide, decide_next, detect_drift, digest, enhance_story, suggest_improvements, suggest_next
 from rag import answer
 from runner import start_job
 from script_writer import generate_enhancement, generate_revision, suggest_topics
@@ -248,6 +250,22 @@ async def po_next_decision(body: NextDecisionRequest):
         logger.error("upstream error recording next-story decision: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return DecisionResponse(**result)
+
+
+@app.post(
+    "/po/story/enhance",
+    response_model=EnhanceStoryResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_enhance_story(body: EnhanceStoryRequest):
+    """Enhance a backlog story's title/description via the LLM."""
+    try:
+        result = await enhance_story(body.identifier, body.instruction)
+    except UpstreamError as exc:
+        logger.error("story enhancement failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return EnhanceStoryResponse(**result)
 
 
 @app.post(

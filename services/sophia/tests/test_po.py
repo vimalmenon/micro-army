@@ -189,6 +189,17 @@ class TestPoNextDecision:
         assert resp.json()["identifier"] == "COM-127"
 
 
+class TestPoEnhanceStory:
+    def test_enhance(self, client):
+        result = {"identifier": "COM-127", "title": "T", "description": "D"}
+        with patch("src.main.enhance_story", new=AsyncMock(return_value=result)):
+            resp = client.post(
+                "/po/story/enhance", json={"identifier": "COM-127", "instruction": "add detail"}
+            )
+        assert resp.status_code == 200
+        assert resp.json()["identifier"] == "COM-127"
+
+
 class TestPoDigest:
     def test_digest(self, client):
         result = {"next": "n", "improvements": "i", "drift": "d"}
