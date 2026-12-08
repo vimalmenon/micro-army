@@ -31,6 +31,7 @@ class BacklogItem(BaseModel):
     priority: int | None = None
     parent: str | None = None
     url: str | None = None
+    description: str | None = None
 
 
 class BacklogResponse(BaseModel):
@@ -105,6 +106,17 @@ class NextDecisionRequest(BaseModel):
     identifier: str
     title: str
     decision: str  # approved | denied
+
+
+class EnhanceStoryRequest(BaseModel):
+    identifier: str
+    instruction: str
+
+
+class EnhanceStoryResponse(BaseModel):
+    identifier: str
+    title: str
+    description: str
 
 
 class DigestResponse(BaseModel):

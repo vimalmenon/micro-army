@@ -12,6 +12,7 @@ from po import (
     decide_next,
     detect_drift,
     digest,
+    enhance_story,
     record_decision,
     suggest_improvements,
     suggest_next,
@@ -179,6 +180,37 @@ class TestDecideNext:
             result = asyncio.run(decide_next("COM-127", "Title", "denied"))
         up.assert_not_called()
         assert result["decision"] == "denied"
+
+
+class TestEnhanceStory:
+    def test_enhances(self):
+        with (
+            patch(
+                "po.get_issue",
+                new=AsyncMock(return_value={"identifier": "COM-127", "title": "T", "description": "D"}),
+            ),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value='{"title": "Better T", "description": "Better D"}'),
+            ),
+            patch("po.update_issue", new=AsyncMock(return_value={"identifier": "COM-127"})) as upd,
+        ):
+            result = asyncio.run(enhance_story("COM-127", "add detail"))
+        upd.assert_called_once_with("COM-127", "Better T", "Better D")
+        assert result["title"] == "Better T"
+
+    def test_malformed_json_keeps_original(self):
+        with (
+            patch(
+                "po.get_issue",
+                new=AsyncMock(return_value={"identifier": "COM-127", "title": "T", "description": "D"}),
+            ),
+            patch("po.generate_text", new=AsyncMock(return_value="not json")),
+            patch("po.update_issue", new=AsyncMock(return_value={})) as upd,
+        ):
+            result = asyncio.run(enhance_story("COM-127", "add detail"))
+        upd.assert_called_once_with("COM-127", "T", "D")
+        assert result["title"] == "T"
 
 
 class TestDigest:
