@@ -285,7 +285,6 @@ class IdeaRequest(BaseModel):
     angle: str = ""
     audience: str = "general"
     tone: str = "professional"
-    length: str = ""
 
 
 class ContentItemListResponse(BaseModel):

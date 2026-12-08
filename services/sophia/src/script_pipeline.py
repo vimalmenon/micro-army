@@ -37,7 +37,7 @@ async def advance(item: dict) -> dict:
             item.get("outline", []),
             item.get("sources", []),
             audience=item.get("audience", "general"),
-            length=item.get("length", "8-10 minutes"),
+            length=item.get("length") or "8-10 minutes",
             tone=item.get("tone", "professional"),
             brief=item.get("brief"),
         )
@@ -66,7 +66,7 @@ async def revise(item: dict, scope: str, keep_sections: list[str]) -> dict:
         keep_sections,
         item.get("sources", []),
         audience=item.get("audience", "general"),
-        length=item.get("length", "8-10 minutes"),
+        length=item.get("length") or "8-10 minutes",
         tone=item.get("tone", "professional"),
     )
     return await update_item(item["id"], draft=revised, phase="revise")
@@ -82,7 +82,7 @@ async def enhance(item: dict, instruction: str) -> dict:
         instruction,
         item.get("sources", []),
         audience=item.get("audience", "general"),
-        length=item.get("length", "8-10 minutes"),
+        length=item.get("length") or "8-10 minutes",
         tone=item.get("tone", "professional"),
     )
     return await update_item(item["id"], draft=enhanced, phase="revise")
