@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from athena_client import UpstreamError
-from linear_client import create_issue, get_backlog
+from linear_client import create_issue, get_backlog, update_state
 
 
 class TestGetBacklog:
@@ -115,3 +115,39 @@ class TestCreateIssue:
         monkeypatch.setattr("linear_client.settings.linear_api_key", "")
         with pytest.raises(UpstreamError):
             asyncio.run(create_issue("New"))
+
+
+class TestUpdateState:
+    def test_updates_state(self, monkeypatch):
+        monkeypatch.setattr("linear_client.settings.linear_api_key", "test-key")
+        states_resp = MagicMock()
+        states_resp.status_code = 200
+        states_resp.json.return_value = {
+            "data": {"workflowStates": {"nodes": [{"id": "sid", "name": "In Progress"}]}}
+        }
+        upd_resp = MagicMock()
+        upd_resp.status_code = 200
+        upd_resp.json.return_value = {
+            "data": {"issueUpdate": {"issue": {"identifier": "COM-127", "state": {"name": "In Progress"}}}}
+        }
+
+        with patch("linear_client.httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+                side_effect=[states_resp, upd_resp]
+            )
+            result = asyncio.run(update_state("COM-127", "In Progress"))
+
+        assert result == {"identifier": "COM-127", "state": "In Progress"}
+
+    def test_missing_state_raises(self, monkeypatch):
+        monkeypatch.setattr("linear_client.settings.linear_api_key", "test-key")
+        states_resp = MagicMock()
+        states_resp.status_code = 200
+        states_resp.json.return_value = {
+            "data": {"workflowStates": {"nodes": [{"id": "sid", "name": "Todo"}]}}
+        }
+
+        with patch("linear_client.httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.post = AsyncMock(return_value=states_resp)
+            with pytest.raises(UpstreamError):
+                asyncio.run(update_state("COM-127", "Nope"))

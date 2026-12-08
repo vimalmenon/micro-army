@@ -2,7 +2,7 @@
 
 import asyncio
 
-from jobs import create_job, get_job, list_jobs, update_job
+from jobs import create_job, delete_job, get_job, list_jobs, update_job
 
 
 class TestJobs:
@@ -27,3 +27,9 @@ class TestJobs:
 
     def test_get_missing_returns_none(self):
         assert asyncio.run(get_job("nope")) is None
+
+    def test_delete_job(self):
+        job = asyncio.run(create_job("topic", []))
+        assert asyncio.run(delete_job(job["id"])) is True
+        assert asyncio.run(get_job(job["id"])) is None
+        assert asyncio.run(delete_job("nope")) is False

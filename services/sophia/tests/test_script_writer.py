@@ -9,8 +9,10 @@ from athena_client import UpstreamError
 from script_writer import (
     _focus_line,
     _research_context,
+    generate_enhancement,
     generate_metadata,
     generate_outline,
+    generate_revision,
     generate_script_text,
     suggest_topics,
 )
@@ -65,6 +67,28 @@ class TestGenerateMetadata:
         with patch("script_writer.generate_text", new=AsyncMock(return_value="not json")):
             with pytest.raises(UpstreamError):
                 asyncio.run(generate_metadata("t", [], SOURCES))
+
+
+class TestGenerateRevision:
+    def test_returns_text_and_includes_keep(self):
+        with patch("script_writer.generate_text", new=AsyncMock(return_value="revised")) as m:
+            result = asyncio.run(
+                generate_revision("t", "old", [{"title": "S"}], "narrow", [], ["S"], SOURCES)
+            )
+        assert result == "revised"
+        assert "S" in m.call_args[0][0]
+
+    def test_no_keep_marks_none(self):
+        with patch("script_writer.generate_text", new=AsyncMock(return_value="revised")) as m:
+            asyncio.run(generate_revision("t", "old", [], "", [], [], SOURCES))
+        assert "none" in m.call_args[0][0]
+
+
+class TestGenerateEnhancement:
+    def test_returns_text(self):
+        with patch("script_writer.generate_text", new=AsyncMock(return_value="better")):
+            result = asyncio.run(generate_enhancement("t", "old", [], "", SOURCES))
+        assert result == "better"
 
 
 class TestSuggestTopics:

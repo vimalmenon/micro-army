@@ -29,7 +29,7 @@ async def run_job(job_id: str) -> None:
         )
         await update_job(job_id, script=script, status="finalizing")
         metadata = await generate_metadata(job["topic"], outline, sources)
-        await update_job(job_id, metadata=metadata, status="done")
+        await update_job(job_id, metadata=metadata, status="ready")
     except UpstreamError as exc:
         await update_job(job_id, status="failed", error=str(exc))
 

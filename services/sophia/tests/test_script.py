@@ -54,3 +54,42 @@ class TestScriptEndpoints:
         with patch("src.main.suggest_topics", new=AsyncMock(side_effect=UpstreamError("boom"))):
             resp = client.post("/script/topics", json={"niche": "x"})
         assert resp.status_code == 502
+
+    def test_delete(self, client):
+        with patch("src.main.delete_job", new=AsyncMock(return_value=True)):
+            resp = client.delete("/script/jobs/abc")
+        assert resp.status_code == 204
+
+    def test_patch(self, client):
+        with (
+            patch("src.main.get_job", new=AsyncMock(return_value=JOB)),
+            patch("src.main.update_job", new=AsyncMock()),
+        ):
+            resp = client.patch("/script/jobs/abc", json={"script": "new"})
+        assert resp.status_code == 200
+
+    def test_revise(self, client):
+        with (
+            patch("src.main.get_job", new=AsyncMock(return_value={**JOB, "script": "old"})),
+            patch("src.main.generate_revision", new=AsyncMock(return_value="revised")),
+            patch("src.main.update_job", new=AsyncMock()),
+        ):
+            resp = client.post("/script/jobs/abc/revise", json={"scope": "narrow"})
+        assert resp.status_code == 200
+
+    def test_enhance(self, client):
+        with (
+            patch("src.main.get_job", new=AsyncMock(return_value={**JOB, "script": "old"})),
+            patch("src.main.generate_enhancement", new=AsyncMock(return_value="better")),
+            patch("src.main.update_job", new=AsyncMock()),
+        ):
+            resp = client.post("/script/jobs/abc/enhance", json={"instruction": "punchier"})
+        assert resp.status_code == 200
+
+    def test_mark_done(self, client):
+        with (
+            patch("src.main.get_job", new=AsyncMock(return_value=JOB)),
+            patch("src.main.update_job", new=AsyncMock()),
+        ):
+            resp = client.post("/script/jobs/abc/done")
+        assert resp.status_code == 200

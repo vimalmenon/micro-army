@@ -115,3 +115,50 @@ async def create_issue(
 
     node = (data.get("data") or {}).get("issueCreate", {}).get("issue", {})
     return {"identifier": node.get("identifier"), "url": node.get("url")}
+
+
+async def update_state(identifier: str, state_name: str) -> dict:
+    """Move a COM issue to the named workflow state (e.g. 'In Progress').
+
+    Returns {identifier, state}. Raises UpstreamError if the state is missing.
+    """
+    if not settings.linear_api_key:
+        raise UpstreamError("LINEAR_API_KEY not set")
+
+    headers = {"Authorization": settings.linear_api_key, "Content-Type": "application/json"}
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        states_resp = await client.post(
+            "https://api.linear.app/graphql",
+            json={
+                "query": '{ workflowStates(filter: { team: { key: { eq: "COM" } } }) '
+                "{ nodes { id name } } }"
+            },
+            headers=headers,
+        )
+        if states_resp.status_code != 200:
+            raise UpstreamError(f"linear returned {states_resp.status_code}")
+        nodes = (
+            ((states_resp.json().get("data") or {}).get("workflowStates") or {}).get("nodes") or []
+        )
+        state_id = next((n["id"] for n in nodes if n.get("name") == state_name), None)
+        if not state_id:
+            raise UpstreamError(f"state '{state_name}' not found")
+
+        mutation = (
+            "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) "
+            "{ success issue { identifier state { name } } } }"
+        )
+        resp = await client.post(
+            "https://api.linear.app/graphql",
+            json={"query": mutation, "variables": {"id": identifier, "input": {"stateId": state_id}}},
+            headers=headers,
+        )
+
+    if resp.status_code != 200:
+        raise UpstreamError(f"linear returned {resp.status_code}")
+    data = resp.json()
+    if data.get("errors"):
+        raise UpstreamError("linear graphql returned errors")
+
+    node = (data.get("data") or {}).get("issueUpdate", {}).get("issue", {})
+    return {"identifier": node.get("identifier"), "state": (node.get("state") or {}).get("name")}

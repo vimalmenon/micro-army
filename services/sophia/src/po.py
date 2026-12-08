@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import put_wiki_article
-from linear_client import create_issue, get_backlog
+from linear_client import create_issue, get_backlog, update_state
 from pythia_client import generate_text
 
 logger = logging.getLogger(__name__)
@@ -181,6 +181,19 @@ async def decide(
         identifier = created.get("identifier")
     await record_decision(title, decision, description)
     return {"decision": decision, "title": title, "identifier": identifier}
+
+
+async def decide_next(identifier: str, title: str, decision: str = "approved") -> dict:
+    """Apply a next-story decision: 'approved' moves it to In Progress; all are logged."""
+    decision = (decision or "denied").lower()
+    label = f"{identifier} — {title}"
+    if decision == "approved":
+        try:
+            await update_state(identifier, "In Progress")
+        except UpstreamError as exc:
+            logger.warning("failed to move %s to In Progress: %s", identifier, exc)
+    await record_decision(label, decision, "next-story suggestion")
+    return {"decision": decision, "title": label, "identifier": identifier}
 
 
 async def digest() -> dict:

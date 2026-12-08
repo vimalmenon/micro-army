@@ -177,6 +177,18 @@ class TestPoDecision:
         assert resp.status_code == 502
 
 
+class TestPoNextDecision:
+    def test_decision(self, client):
+        result = {"decision": "approved", "title": "COM-127 — X", "identifier": "COM-127"}
+        with patch("src.main.decide_next", new=AsyncMock(return_value=result)):
+            resp = client.post(
+                "/po/next-story/decision",
+                json={"identifier": "COM-127", "title": "X", "decision": "approved"},
+            )
+        assert resp.status_code == 200
+        assert resp.json()["identifier"] == "COM-127"
+
+
 class TestPoDigest:
     def test_digest(self, client):
         result = {"next": "n", "improvements": "i", "drift": "d"}
