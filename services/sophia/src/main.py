@@ -8,10 +8,12 @@ via Pythia (the LLM service), citing the sources used.
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 
 from athena_client import UpstreamError
-from models import AskRequest, AskResponse, HealthResponse
+from auth.dependencies import require_admin
+from log_rag import answer_logs
+from models import AskLogsRequest, AskRequest, AskResponse, HealthResponse
 from rag import answer
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
@@ -57,5 +59,24 @@ async def ask(body: AskRequest):
         result = await answer(body.question)
     except UpstreamError as exc:
         logger.error("upstream error while answering: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return AskResponse(**result)
+
+
+# ─── Ask Logs ───────────────────────────────────
+
+
+@app.post(
+    "/ask-logs",
+    response_model=AskResponse,
+    tags=["ask"],
+    dependencies=[Depends(require_admin)],
+)
+async def ask_logs(body: AskLogsRequest):
+    """Answer a question grounded in cluster logs queried from Loki."""
+    try:
+        result = await answer_logs(body.question)
+    except UpstreamError as exc:
+        logger.error("upstream error while answering logs: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return AskResponse(**result)
