@@ -1,4 +1,4 @@
-"""Google Custom Search JSON API client — web research for the script writer."""
+"""DeepSeek Search API client — web research for the script writer."""
 
 import logging
 
@@ -11,26 +11,28 @@ logger = logging.getLogger(__name__)
 
 
 async def search(query: str, max_results: int = 5) -> list[dict]:
-    """Return [{title, url, content}] from Google Custom Search JSON API.
+    """Return [{title, url, content}] from the DeepSeek Search API.
 
-    Returns [] (with a warning) when the API key / search-engine id are not
-    configured, so the pipeline can still run (unvalidated) before creds exist.
+    Returns [] (with a warning) when the DeepSeek API key is not configured, so
+    the pipeline can still run (unvalidated) before creds exist.
     """
-    if not settings.google_search_api_key or not settings.google_search_cx:
+    if not settings.deepseek_api_key:
         logger.warning(
-            "Google Search not configured (GOOGLE_SEARCH_API_KEY/CX empty); returning no sources"
+            "DeepSeek Search not configured (DEEPSEEK_API_KEY empty); returning no sources"
         )
         return []
 
-    url = settings.google_search_base_url.rstrip("/")
-    params = {
-        "key": settings.google_search_api_key,
-        "cx": settings.google_search_cx,
-        "q": query,
-        "num": min(max_results, 10),
+    url = settings.deepseek_search_base_url.rstrip("/")
+    payload = {
+        "query": query,
+        "count": min(max_results, 50),
+    }
+    headers = {
+        "Authorization": f"Bearer {settings.deepseek_api_key}",
+        "Content-Type": "application/json",
     }
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.get(url, params=params)
+        resp = await client.post(url, headers=headers, json=payload)
 
     if resp.status_code != 200:
         logger.error("search returned %s: %s", resp.status_code, resp.text[:300])
@@ -38,6 +40,6 @@ async def search(query: str, max_results: int = 5) -> list[dict]:
 
     data = resp.json()
     return [
-        {"title": r.get("title", ""), "url": r.get("link", ""), "content": r.get("snippet", "")}
-        for r in data.get("items", [])
+        {"title": r.get("title", ""), "url": r.get("url", ""), "content": r.get("summary", "")}
+        for r in data.get("results", [])
     ]

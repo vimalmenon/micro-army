@@ -10,11 +10,10 @@ from search_client import search
 
 
 def _configured():
-    """Patch the Google creds in so the httpx path is exercised."""
+    """Patch the DeepSeek key in so the httpx path is exercised."""
     return patch.multiple(
         "search_client.settings",
-        google_search_api_key="test-key",
-        google_search_cx="test-cx",
+        deepseek_api_key="test-key",
     )
 
 
@@ -24,16 +23,16 @@ def _patch_http(status: int, payload: dict):
     mock_resp.json.return_value = payload
     patcher = patch("search_client.httpx.AsyncClient")
     mock_client = patcher.start()
-    mock_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=mock_resp)
+    mock_client.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
     return patcher
 
 
 class TestSearch:
-    def test_maps_items(self):
+    def test_maps_results(self):
         payload = {
-            "items": [
-                {"title": "T1", "link": "https://a", "snippet": "s1"},
-                {"title": "T2", "link": "https://b", "snippet": "s2"},
+            "results": [
+                {"title": "T1", "url": "https://a", "summary": "s1"},
+                {"title": "T2", "url": "https://b", "summary": "s2"},
             ]
         }
         with _configured():
@@ -57,5 +56,5 @@ class TestSearch:
                 patcher.stop()
 
     def test_empty_when_unconfigured(self):
-        with patch("search_client.settings.google_search_api_key", ""):
+        with patch("search_client.settings.deepseek_api_key", ""):
             assert asyncio.run(search("topic")) == []
