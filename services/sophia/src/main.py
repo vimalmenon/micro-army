@@ -12,8 +12,19 @@ from fastapi import Depends, FastAPI, HTTPException
 
 from athena_client import UpstreamError
 from auth.dependencies import require_admin
+from clio_client import put_wiki_article
+from linear_client import get_backlog
 from log_rag import answer_logs
-from models import AskLogsRequest, AskRequest, AskResponse, HealthResponse
+from models import (
+    AskLogsRequest,
+    AskRequest,
+    AskResponse,
+    BacklogItem,
+    BacklogResponse,
+    HealthResponse,
+    WikiWriteRequest,
+    WikiWriteResponse,
+)
 from rag import answer
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
@@ -80,3 +91,38 @@ async def ask_logs(body: AskLogsRequest):
         logger.error("upstream error while answering logs: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return AskResponse(**result)
+
+
+# ─── Product Owner (AI-PO) ──────────────────────
+
+
+@app.get(
+    "/po/backlog",
+    response_model=BacklogResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_backlog():
+    """Return the Linear COM backlog (stories + epics)."""
+    try:
+        items = await get_backlog()
+    except UpstreamError as exc:
+        logger.error("upstream error reading backlog: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return BacklogResponse(items=[BacklogItem(**item) for item in items])
+
+
+@app.post(
+    "/po/wiki",
+    response_model=WikiWriteResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_wiki(body: WikiWriteRequest):
+    """Upsert a wiki article (e.g. product/roadmap)."""
+    try:
+        await put_wiki_article(body.id, body.title, body.content, body.tags)
+    except UpstreamError as exc:
+        logger.error("upstream error writing wiki: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return WikiWriteResponse(id=body.id, title=body.title)

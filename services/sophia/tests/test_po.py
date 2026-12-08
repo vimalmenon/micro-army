@@ -1,0 +1,83 @@
+"""Tests for the AI Product Owner endpoints (/po/backlog, /po/wiki)."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import auth.dependencies
+from athena_client import UpstreamError
+
+
+class TestPoBacklog:
+    def test_returns_backlog(self, client):
+        items = [
+            {
+                "identifier": "COM-127",
+                "title": "S1.1 — Linear backlog reader",
+                "state": "Backlog",
+                "priority": 2,
+                "parent": "COM-122",
+                "url": "u",
+            }
+        ]
+        with patch("src.main.get_backlog", new=AsyncMock(return_value=items)):
+            resp = client.get("/po/backlog")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["items"][0]["identifier"] == "COM-127"
+        assert body["items"][0]["parent"] == "COM-122"
+
+    def test_upstream_error_returns_502(self, client):
+        with patch("src.main.get_backlog", new=AsyncMock(side_effect=UpstreamError("boom"))):
+            resp = client.get("/po/backlog")
+
+        assert resp.status_code == 502
+
+
+class TestPoWiki:
+    def test_writes_wiki_article(self, client):
+        with patch("src.main.put_wiki_article", new=AsyncMock(return_value={})):
+            resp = client.post(
+                "/po/wiki",
+                json={"id": "product/roadmap", "title": "Roadmap", "content": "x"},
+            )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["id"] == "product/roadmap"
+        assert body["updated"] is True
+
+    def test_upstream_error_returns_502(self, client):
+        with patch(
+            "src.main.put_wiki_article", new=AsyncMock(side_effect=UpstreamError("boom"))
+        ):
+            resp = client.post(
+                "/po/wiki", json={"id": "x", "title": "y", "content": "z"}
+            )
+
+        assert resp.status_code == 502
+
+
+class TestPoAuth:
+    def _configure(self, monkeypatch):
+        monkeypatch.setattr(auth.dependencies.settings, "cognito_user_pool_id", "pool-123")
+        monkeypatch.setattr(auth.dependencies.settings, "cognito_app_client_id", "client-123")
+
+    def test_backlog_missing_token_401(self, client, monkeypatch):
+        self._configure(monkeypatch)
+        assert client.get("/po/backlog").status_code == 401
+
+    def test_wiki_missing_token_401(self, client, monkeypatch):
+        self._configure(monkeypatch)
+        resp = client.post("/po/wiki", json={"id": "x", "title": "y", "content": "z"})
+        assert resp.status_code == 401
+
+    def test_backlog_admin_token_allowed(self, client, monkeypatch):
+        self._configure(monkeypatch)
+        claims = SimpleNamespace(cognito_groups=["Admin"])
+        with (
+            patch("auth.dependencies.verifier.verify", new=AsyncMock(return_value=claims)),
+            patch("src.main.get_backlog", new=AsyncMock(return_value=[])),
+        ):
+            resp = client.get("/po/backlog", headers={"Authorization": "Bearer t"})
+        assert resp.status_code == 200
