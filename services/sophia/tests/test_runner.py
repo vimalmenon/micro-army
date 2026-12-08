@@ -9,7 +9,7 @@ from runner import run_job
 
 
 class TestRunJob:
-    def test_transitions_to_done(self):
+    def test_transitions_to_ready(self):
         job = asyncio.run(create_job("topic", ["focus"], audience="g", length="l", tone="t"))
         with (
             patch(
@@ -23,7 +23,7 @@ class TestRunJob:
             asyncio.run(run_job(job["id"]))
 
         final = asyncio.run(get_job(job["id"]))
-        assert final["status"] == "done"
+        assert final["status"] == "ready"
         assert final["script"] == "script"
         assert final["metadata"] == {"titles": ["x"]}
         search_mock.assert_called_once()

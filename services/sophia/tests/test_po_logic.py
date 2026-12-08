@@ -9,6 +9,7 @@ from po import (
     _parse_improvements,
     create_story,
     decide,
+    decide_next,
     detect_drift,
     digest,
     record_decision,
@@ -157,6 +158,26 @@ class TestRecordDecision:
             asyncio.run(record_decision("New idea", "denied"))
 
         assert put_mock.called
+
+
+class TestDecideNext:
+    def test_approved_moves_state_and_records(self):
+        with (
+            patch("po.update_state", new=AsyncMock(return_value={"identifier": "COM-127", "state": "In Progress"})),
+            patch("po.record_decision", new=AsyncMock()),
+        ):
+            result = asyncio.run(decide_next("COM-127", "Title", "approved"))
+        assert result["decision"] == "approved"
+        assert result["identifier"] == "COM-127"
+
+    def test_denied_does_not_move_state(self):
+        with (
+            patch("po.update_state", new=AsyncMock()) as up,
+            patch("po.record_decision", new=AsyncMock()),
+        ):
+            result = asyncio.run(decide_next("COM-127", "Title", "denied"))
+        up.assert_not_called()
+        assert result["decision"] == "denied"
 
 
 class TestDigest:

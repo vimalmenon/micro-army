@@ -69,7 +69,65 @@ async def generate_script_text(
         "Research:\n" + _research_context(sources) + "\n\n"
         "Write the complete word-for-word narration: hook (15-30s) -> intro -> body "
         "(one pass per outline section, weighted by the section weight) -> outro -> CTA. "
+        "Prefix each body section with a '## ' header matching its outline title. "
         "Cite sources inline with [n]."
+    )
+    return await generate_text(prompt, SYSTEM)
+
+
+def _revise_directive(scope: str, focus_points: list[str]) -> str:
+    if scope:
+        return f"Change the scope to: {scope}"
+    if focus_points:
+        return _focus_line(focus_points)
+    return "Refine the narration."
+
+
+async def generate_revision(
+    topic: str,
+    existing_script: str,
+    outline: list[dict],
+    scope: str,
+    focus_points: list[str],
+    keep_sections: list[str],
+    sources: list[dict],
+    audience: str = "general",
+    length: str = "8-10 minutes",
+    tone: str = "professional",
+) -> str:
+    keep = ", ".join(keep_sections) if keep_sections else "none"
+    prompt = (
+        f"Topic: {topic}\nAudience: {audience}\nTarget length: {length}\nTone: {tone}\n"
+        f"{_revise_directive(scope, focus_points)}\n\n"
+        f"Existing script:\n{existing_script}\n\n"
+        f"Outline:\n{json.dumps(outline, indent=2)}\n\n"
+        "Research:\n" + _research_context(sources) + "\n\n"
+        f"Preserve VERBATIM these sections (keep their text unchanged): {keep}\n"
+        "Revise the narration to match the new scope/focus. Keep the preserved "
+        "sections unchanged; rewrite only the others. Return the complete revised "
+        "narration, keeping the '## ' section headers."
+    )
+    return await generate_text(prompt, SYSTEM)
+
+
+async def generate_enhancement(
+    topic: str,
+    existing_script: str,
+    outline: list[dict],
+    instruction: str,
+    sources: list[dict],
+    audience: str = "general",
+    length: str = "8-10 minutes",
+    tone: str = "professional",
+) -> str:
+    directive = instruction or "improve engagement, clarity, and flow"
+    prompt = (
+        f"Topic: {topic}\nAudience: {audience}\nTarget length: {length}\nTone: {tone}\n\n"
+        f"Existing script:\n{existing_script}\n\n"
+        f"Outline:\n{json.dumps(outline, indent=2)}\n\n"
+        "Research:\n" + _research_context(sources) + "\n\n"
+        f"Enhance the narration: {directive}. Keep the same scope, structure, and "
+        "'## ' section headers. Return the complete enhanced narration."
     )
     return await generate_text(prompt, SYSTEM)
 

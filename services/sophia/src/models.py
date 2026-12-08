@@ -101,6 +101,12 @@ class DecisionResponse(BaseModel):
     identifier: str | None = None
 
 
+class NextDecisionRequest(BaseModel):
+    identifier: str
+    title: str
+    decision: str  # approved | denied
+
+
 class DigestResponse(BaseModel):
     next: str
     improvements: str
@@ -168,3 +174,20 @@ class TopicSuggestRequest(BaseModel):
 
 class TopicSuggestResponse(BaseModel):
     topics: list[str]
+
+
+class JobPatchRequest(BaseModel):
+    script: str | None = None
+    title: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+
+
+class ReviseRequest(BaseModel):
+    scope: str = ""
+    focus_points: list[str] = []
+    keep_sections: list[str] = []
+
+
+class EnhanceRequest(BaseModel):
+    instruction: str = ""

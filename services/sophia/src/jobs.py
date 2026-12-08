@@ -12,6 +12,7 @@ STATUS_PROGRESS = {
     "outlining": 40,
     "writing": 60,
     "finalizing": 80,
+    "ready": 100,
     "done": 100,
     "failed": 100,
 }
@@ -50,3 +51,8 @@ async def update_job(job_id: str, **fields) -> None:
             _jobs[job_id].update(fields)
             if "status" in fields:
                 _jobs[job_id]["progress"] = STATUS_PROGRESS.get(fields["status"], 0)
+
+
+async def delete_job(job_id: str) -> bool:
+    async with _lock:
+        return _jobs.pop(job_id, None) is not None

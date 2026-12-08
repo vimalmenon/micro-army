@@ -27,9 +27,13 @@ from models import (
     DecisionResponse,
     DigestResponse,
     DriftResponse,
+    EnhanceRequest,
     HealthResponse,
+    JobPatchRequest,
+    NextDecisionRequest,
     NextSuggestion,
     RegenerateRequest,
+    ReviseRequest,
     ScriptJob,
     ScriptJobListResponse,
     ScriptJobRequest,
@@ -40,11 +44,11 @@ from models import (
     WikiWriteRequest,
     WikiWriteResponse,
 )
-from jobs import create_job, get_job, list_jobs, update_job
-from po import create_story, decide, detect_drift, digest, suggest_improvements, suggest_next
+from jobs import create_job, delete_job, get_job, list_jobs, update_job
+from po import create_story, decide, decide_next, detect_drift, digest, suggest_improvements, suggest_next
 from rag import answer
 from runner import start_job
-from script_writer import suggest_topics
+from script_writer import generate_enhancement, generate_revision, suggest_topics
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
 
@@ -231,6 +235,22 @@ async def po_decision(body: DecisionRequest):
 
 
 @app.post(
+    "/po/next-story/decision",
+    response_model=DecisionResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_next_decision(body: NextDecisionRequest):
+    """Apply/discard a next-story suggestion; approved moves it to In Progress."""
+    try:
+        result = await decide_next(body.identifier, body.title, body.decision)
+    except UpstreamError as exc:
+        logger.error("upstream error recording next-story decision: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return DecisionResponse(**result)
+
+
+@app.post(
     "/po/digest",
     response_model=DigestResponse,
     tags=["product-owner"],
@@ -306,6 +326,130 @@ async def script_regenerate(job_id: str, body: RegenerateRequest):
         raise HTTPException(status_code=404, detail="job not found")
     await update_job(job_id, focus_points=body.focus_points, status="queued")
     start_job(job_id)
+    return ScriptJob(**job)
+
+
+@app.delete(
+    "/script/jobs/{job_id}",
+    status_code=204,
+    tags=["youtube"],
+    dependencies=[Depends(require_admin)],
+)
+async def script_delete(job_id: str):
+    """Dump/discard a script job."""
+    if not await delete_job(job_id):
+        raise HTTPException(status_code=404, detail="job not found")
+
+
+@app.patch(
+    "/script/jobs/{job_id}",
+    response_model=ScriptJob,
+    tags=["youtube"],
+    dependencies=[Depends(require_admin)],
+)
+async def script_patch(job_id: str, body: JobPatchRequest):
+    """Edit a generated script/metadata in place."""
+    job = await get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    updates: dict = {}
+    if body.script is not None:
+        updates["script"] = body.script
+    meta = dict(job.get("metadata") or {})
+    changed = False
+    if body.title is not None:
+        meta["title"] = body.title
+        meta["titles"] = [body.title]
+        changed = True
+    if body.description is not None:
+        meta["description"] = body.description
+        changed = True
+    if body.tags is not None:
+        meta["tags"] = body.tags
+        changed = True
+    if changed:
+        updates["metadata"] = meta
+    if updates:
+        await update_job(job_id, **updates)
+    return ScriptJob(**job)
+
+
+@app.post(
+    "/script/jobs/{job_id}/revise",
+    response_model=ScriptJob,
+    tags=["youtube"],
+    dependencies=[Depends(require_admin)],
+)
+async def script_revise(job_id: str, body: ReviseRequest):
+    """Revise scope, preserving kept sections."""
+    job = await get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if not job.get("script"):
+        raise HTTPException(status_code=400, detail="job has no script to revise")
+    try:
+        revised = await generate_revision(
+            job["topic"],
+            job["script"],
+            job.get("outline", []),
+            body.scope,
+            body.focus_points,
+            body.keep_sections,
+            job.get("sources", []),
+            audience=job.get("audience", "general"),
+            length=job.get("length", "8-10 minutes"),
+            tone=job.get("tone", "professional"),
+        )
+    except UpstreamError as exc:
+        logger.error("script revision failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    await update_job(job_id, script=revised)
+    return ScriptJob(**job)
+
+
+@app.post(
+    "/script/jobs/{job_id}/enhance",
+    response_model=ScriptJob,
+    tags=["youtube"],
+    dependencies=[Depends(require_admin)],
+)
+async def script_enhance(job_id: str, body: EnhanceRequest):
+    """Enhance/polish the generated script."""
+    job = await get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if not job.get("script"):
+        raise HTTPException(status_code=400, detail="job has no script to enhance")
+    try:
+        enhanced = await generate_enhancement(
+            job["topic"],
+            job["script"],
+            job.get("outline", []),
+            body.instruction,
+            job.get("sources", []),
+            audience=job.get("audience", "general"),
+            length=job.get("length", "8-10 minutes"),
+            tone=job.get("tone", "professional"),
+        )
+    except UpstreamError as exc:
+        logger.error("script enhancement failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    await update_job(job_id, script=enhanced)
+    return ScriptJob(**job)
+
+
+@app.post(
+    "/script/jobs/{job_id}/done",
+    response_model=ScriptJob,
+    tags=["youtube"],
+    dependencies=[Depends(require_admin)],
+)
+async def script_mark_done(job_id: str):
+    """Mark a script done (user-finalized)."""
+    job = await get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    await update_job(job_id, status="done")
     return ScriptJob(**job)
 
 
