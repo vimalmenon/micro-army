@@ -1,0 +1,67 @@
+"""Tests for the AI Product Owner suggestion logic (po.py)."""
+
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+from po import _active_stories, suggest_improvements, suggest_next
+
+
+class TestActiveStories:
+    def test_filters_epics_and_done(self):
+        items = [
+            {"identifier": "COM-146", "title": "Epic", "parent": None, "state": "Backlog", "priority": None},
+            {"identifier": "COM-149", "title": "S1.1", "parent": "COM-146", "state": "Backlog", "priority": 2},
+            {"identifier": "COM-150", "title": "S1.2", "parent": "COM-146", "state": "Done", "priority": 2},
+            {"identifier": "COM-152", "title": "S2.1", "parent": "COM-147", "state": "Backlog", "priority": 2},
+        ]
+        ids = [a["identifier"] for a in _active_stories(items)]
+        assert "COM-146" not in ids  # epic (no parent) filtered out
+        assert "COM-150" not in ids  # done filtered out
+        assert ids == ["COM-149", "COM-152"]
+
+    def test_sorts_by_priority(self):
+        items = [
+            {"identifier": "COM-155", "parent": "COM-148", "state": "Backlog", "priority": 3},
+            {"identifier": "COM-154", "parent": "COM-148", "state": "Backlog", "priority": 2},
+            {"identifier": "COM-156", "parent": "COM-148", "state": "Backlog", "priority": 3},
+        ]
+        ids = [a["identifier"] for a in _active_stories(items)]
+        assert ids == ["COM-154", "COM-155", "COM-156"]
+
+
+class TestSuggestNext:
+    def test_returns_recommendation_and_backlog(self):
+        backlog = [
+            {"identifier": "COM-149", "title": "S1.1", "parent": "COM-146", "state": "Backlog", "priority": 2},
+            {"identifier": "COM-152", "title": "S2.1", "parent": "COM-147", "state": "Backlog", "priority": 2},
+        ]
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.generate_text", new=AsyncMock(return_value="Pick COM-149 next because...")),
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert result["recommendation"] == "Pick COM-149 next because..."
+        assert result["backlog"][0]["identifier"] == "COM-149"
+        assert result["backlog"][0]["epic"] == "COM-146"
+
+    def test_empty_backlog_returns_graceful(self):
+        with patch("po.get_backlog", new=AsyncMock(return_value=[])):
+            result = asyncio.run(suggest_next())
+
+        assert "No unstarted" in result["recommendation"]
+        assert result["backlog"] == []
+
+
+class TestSuggestImprovements:
+    def test_returns_improvements(self):
+        backlog = [
+            {"identifier": "COM-149", "title": "S1.1", "parent": "COM-146", "state": "Backlog", "priority": 2},
+        ]
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.generate_text", new=AsyncMock(return_value="1. Add X\n2. Fix Y")),
+        ):
+            result = asyncio.run(suggest_improvements())
+
+        assert result["improvements"] == "1. Add X\n2. Fix Y"

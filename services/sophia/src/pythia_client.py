@@ -34,3 +34,20 @@ async def generate(question: str, context: str) -> str:
 
     data = resp.json()
     return data.get("text", "")
+
+
+async def generate_text(prompt: str, system: str = "") -> str:
+    """Generate text from a raw prompt (no RAG framing)."""
+    payload: dict = {"prompt": prompt}
+    if system:
+        payload["system"] = system
+    url = f"{settings.pythia_svc_url.rstrip('/')}/generate"
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.post(url, json=payload)
+
+    if resp.status_code != 200:
+        logger.error("pythia generate returned %s: %s", resp.status_code, resp.text[:300])
+        raise UpstreamError(f"pythia generate returned {resp.status_code}")
+
+    data = resp.json()
+    return data.get("text", "")
