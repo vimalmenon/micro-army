@@ -6,7 +6,8 @@ Linear backlog (and wiki) to the LLM. Propose-only — nothing is auto-created.
 
 import logging
 
-from linear_client import get_backlog
+from athena_client import search_articles
+from linear_client import create_issue, get_backlog
 from pythia_client import generate_text
 
 logger = logging.getLogger(__name__)
@@ -82,3 +83,49 @@ async def suggest_improvements() -> dict:
     )
     improvements = await generate_text(prompt)
     return {"improvements": improvements}
+
+
+def _articles_text(articles: list[dict]) -> str:
+    lines = []
+    for a in articles:
+        lines.append(f"# {a.get('id')} — {a.get('title')}\n{a.get('content', '')}")
+    return "\n\n".join(lines)
+
+
+async def detect_drift() -> dict:
+    """Detect wiki drift against the backlog. Propose-only — returns findings."""
+    articles = await search_articles("complete automate", 5)
+    backlog = await get_backlog()
+    active = _active_stories(backlog)
+
+    prompt = (
+        "You are a documentation reviewer for the Complete Automate platform. "
+        "Here are the wiki articles:\n\n"
+        f"{_articles_text(articles)}\n\n"
+        "And here is the current backlog:\n\n"
+        f"{_backlog_text(active[:15])}\n\n"
+        "Flag any drift: wiki facts that look stale, services missing from the wiki, "
+        "or connections that no longer match the backlog. List each finding as "
+        "'ARTICLE — issue -> suggested fix'. If nothing looks stale, say so."
+    )
+    findings = await generate_text(prompt)
+    return {"findings": findings}
+
+
+async def create_story(
+    title: str, description: str = "", priority: int | None = None, parent_id: str | None = None
+) -> dict:
+    """Create a Linear story from an approved suggestion."""
+    return await create_issue(title, description, priority, parent_id)
+
+
+async def digest() -> dict:
+    """Aggregate next + improvements + drift into one digest."""
+    next_r = await suggest_next()
+    improv_r = await suggest_improvements()
+    drift_r = await detect_drift()
+    return {
+        "next": next_r["recommendation"],
+        "improvements": improv_r["improvements"],
+        "drift": drift_r["findings"],
+    }

@@ -64,3 +64,25 @@ class SuggestNextResponse(BaseModel):
 
 class SuggestImprovementsResponse(BaseModel):
     improvements: str
+
+
+class DriftResponse(BaseModel):
+    findings: str
+
+
+class CreateStoryRequest(BaseModel):
+    title: str
+    description: str = ""
+    priority: int | None = None
+    parent: str | None = None
+
+
+class CreateStoryResponse(BaseModel):
+    identifier: str
+    url: str | None = None
+
+
+class DigestResponse(BaseModel):
+    next: str
+    improvements: str
+    drift: str
