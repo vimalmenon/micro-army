@@ -10,6 +10,10 @@ class AskRequest(BaseModel):
     question: str
 
 
+class AskLogsRequest(BaseModel):
+    question: str
+
+
 class Source(BaseModel):
     id: str
     title: str

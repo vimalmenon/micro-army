@@ -16,6 +16,19 @@ class Settings:
     )
     max_articles: int = field(default_factory=lambda: int(os.getenv("MAX_ARTICLES", "3")))
     service_port: int = field(default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000")))
+    # --- Loki (log aggregation) ---
+    loki_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "LOKI_SVC_URL", "http://loki.loki.svc.cluster.local:3100"
+        )
+    )
+    log_lookback: str = field(default_factory=lambda: os.getenv("LOG_LOOKBACK", "1h"))
+    log_limit: int = field(default_factory=lambda: int(os.getenv("LOG_LIMIT", "50")))
+    # --- Cognito Auth (admin group gate) ---
+    cognito_user_pool_id: str = field(default_factory=lambda: os.getenv("COGNITO_USER_POOL_ID", ""))
+    cognito_app_client_id: str = field(default_factory=lambda: os.getenv("COGNITO_APP_CLIENT_ID", ""))
+    cognito_region: str = field(default_factory=lambda: os.getenv("COGNITO_REGION", "us-east-1"))
+    cognito_admin_group_name: str = field(default_factory=lambda: os.getenv("COGNITO_ADMIN_GROUP_NAME", "Admin"))
 
 
 settings = Settings()
