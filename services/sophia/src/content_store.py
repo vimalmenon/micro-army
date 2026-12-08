@@ -47,7 +47,7 @@ async def create_item(kind: str, topic: str, angle: str, **settings_fields) -> d
         "tone": settings_fields.get("tone", "professional"),
         "length": settings_fields.get("length", ""),
         "brief": None,
-        "outline": None,
+        "outline": [],
         "draft": None,
         "metadata": None,
         "sources": [],
