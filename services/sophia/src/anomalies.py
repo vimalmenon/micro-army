@@ -19,16 +19,23 @@ CHECK_DEFS = [
 ]
 
 
+# A flat baseline (stddev 0) flags a spike only if the value is >= this much
+# above the flat mean, so tiny CPU jitter doesn't fire (a real spike — e.g. a
+# first restart, or a memory climb — clears 50% easily).
+_MIN_RELATIVE_INCREASE = 1.5
+
+
 def is_anomalous(current: float, mean: float, stddev: float, z_threshold: float = 2.5) -> bool:
     """Return True when `current` deviates from the baseline by >= z_threshold stddevs.
 
-    A flat baseline (stddev 0) still flags a positive value above the flat mean —
-    e.g. a pod's first restart against a zero-restart baseline is a spike.
+    A flat baseline (stddev 0) flags a value >= 50% above the flat mean — e.g. a
+    pod's first restart against a zero-restart baseline is a spike, while 1%
+    CPU jitter on a flat baseline is ignored.
     """
     if current <= 0:
         return False
     if stddev <= 0:
-        return current > mean
+        return current > mean * _MIN_RELATIVE_INCREASE
     return abs(current - mean) / stddev >= z_threshold
 
 
