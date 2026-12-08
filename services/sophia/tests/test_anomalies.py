@@ -24,6 +24,16 @@ def test_is_anomalous_flat_baseline_no_deviation():
     assert is_anomalous(0.0, 0.0, 0.0) is False
 
 
+def test_is_anomalous_flat_baseline_small_increase_ignored():
+    # tiny jitter (0.7%) on a flat baseline -> not flagged
+    assert is_anomalous(4.49e-06, 4.46e-06, 0.0) is False
+
+
+def test_is_anomalous_flat_baseline_large_increase_flagged():
+    # 100% increase on a flat baseline -> flagged
+    assert is_anomalous(1.0, 0.5, 0.0) is True
+
+
 def test_is_anomalous_zero_current():
     assert is_anomalous(0.0, 1.0, 1.0) is False
 
