@@ -241,7 +241,7 @@ async def po_decision(body: DecisionRequest):
     dependencies=[Depends(require_admin)],
 )
 async def po_next_decision(body: NextDecisionRequest):
-    """Apply/discard a next-story suggestion; approved moves it to In Progress."""
+    """Apply/discard a next-story suggestion; approved moves it to Todo."""
     try:
         result = await decide_next(body.identifier, body.title, body.decision)
     except UpstreamError as exc:

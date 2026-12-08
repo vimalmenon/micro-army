@@ -184,14 +184,14 @@ async def decide(
 
 
 async def decide_next(identifier: str, title: str, decision: str = "approved") -> dict:
-    """Apply a next-story decision: 'approved' moves it to In Progress; all are logged."""
+    """Apply a next-story decision: 'approved' moves it to Todo (ready to take over); all are logged."""
     decision = (decision or "denied").lower()
     label = f"{identifier} — {title}"
     if decision == "approved":
         try:
-            await update_state(identifier, "In Progress")
+            await update_state(identifier, "Todo")
         except UpstreamError as exc:
-            logger.warning("failed to move %s to In Progress: %s", identifier, exc)
+            logger.warning("failed to move %s to Todo: %s", identifier, exc)
     await record_decision(label, decision, "next-story suggestion")
     return {"decision": decision, "title": label, "identifier": identifier}
 
