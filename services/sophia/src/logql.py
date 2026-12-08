@@ -29,7 +29,10 @@ _ERROR_TOKENS = (
 )
 
 # Line filter matching any error-ish message (regex).
-_ERROR_FILTER = r'|~ "error|fail|crash|panic|exception|5\d\d"'
+_ERROR_FILTER = r'|~ "(?i)error|failed|crash|panic|exception|traceback|\b5\d\d\b"'
+
+# k8s app labels that differ from the service's common name.
+_APP_LABELS = {"pythia": "pythia-api"}
 
 
 def build_logql(question: str) -> str:
@@ -48,7 +51,8 @@ def build_logql(question: str) -> str:
             break
 
     if app:
-        selector = f'{{namespace="microservices", app="{app}"}}'
+        label = _APP_LABELS.get(app, app)
+        selector = f'{{namespace="microservices", app="{label}"}}'
     else:
         selector = '{namespace="microservices"}'
 

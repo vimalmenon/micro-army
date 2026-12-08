@@ -2,7 +2,7 @@
 
 from logql import build_logql
 
-ERROR_FILTER = '|~ "error|fail|crash|panic|exception|5\\d\\d"'
+ERROR_FILTER = r'|~ "(?i)error|failed|crash|panic|exception|traceback|\b5\d\d\b"'
 
 
 class TestBuildLogql:
@@ -10,7 +10,7 @@ class TestBuildLogql:
         assert build_logql("why is athena slow?") == '{namespace="microservices", app="athena"}'
 
     def test_service_detection_is_case_insensitive(self):
-        assert build_logql("PYTHIA is down") == '{namespace="microservices", app="pythia"}'
+        assert build_logql("PYTHIA is down") == '{namespace="microservices", app="pythia-api"}'
 
     def test_no_service_defaults_to_namespace(self):
         assert build_logql("what is happening?") == '{namespace="microservices"}'
@@ -28,4 +28,4 @@ class TestBuildLogql:
         assert ql == f'{{namespace="microservices", app="hermes"}} {ERROR_FILTER}'
 
     def test_no_error_filter_for_plain_question(self):
-        assert build_logql("tell me about pythia") == '{namespace="microservices", app="pythia"}'
+        assert build_logql("tell me about pythia") == '{namespace="microservices", app="pythia-api"}'
