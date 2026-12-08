@@ -15,6 +15,15 @@ def test_is_anomalous_no_baseline():
     assert is_anomalous(5.0, 5.0, 0.0) is False
 
 
+def test_is_anomalous_flat_baseline_spike():
+    # zero-restart baseline + a restart -> flagged
+    assert is_anomalous(3.0, 0.0, 0.0) is True
+
+
+def test_is_anomalous_flat_baseline_no_deviation():
+    assert is_anomalous(0.0, 0.0, 0.0) is False
+
+
 def test_is_anomalous_zero_current():
     assert is_anomalous(0.0, 1.0, 1.0) is False
 
