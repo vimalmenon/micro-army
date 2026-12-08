@@ -161,6 +161,22 @@ class TestPoCreateStory:
         assert resp.status_code == 502
 
 
+class TestPoDecision:
+    def test_decision(self, client):
+        result = {"decision": "denied", "title": "X", "identifier": None}
+        with patch("src.main.decide", new=AsyncMock(return_value=result)):
+            resp = client.post("/po/decision", json={"title": "X", "decision": "denied"})
+
+        assert resp.status_code == 200
+        assert resp.json()["decision"] == "denied"
+
+    def test_502(self, client):
+        with patch("src.main.decide", new=AsyncMock(side_effect=UpstreamError("boom"))):
+            resp = client.post("/po/decision", json={"title": "X", "decision": "approved"})
+
+        assert resp.status_code == 502
+
+
 class TestPoDigest:
     def test_digest(self, client):
         result = {"next": "n", "improvements": "i", "drift": "d"}

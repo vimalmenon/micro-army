@@ -6,8 +6,10 @@ Linear backlog (and wiki) to the LLM. Propose-only — nothing is auto-created.
 
 import json
 import logging
+from datetime import datetime, timezone
 
-from athena_client import search_articles
+from athena_client import UpstreamError, get_article, search_articles
+from clio_client import put_wiki_article
 from linear_client import create_issue, get_backlog
 from pythia_client import generate_text
 
@@ -145,6 +147,40 @@ async def create_story(
 ) -> dict:
     """Create a Linear story from an approved suggestion."""
     return await create_issue(title, description, priority, parent_id)
+
+
+async def record_decision(title: str, decision: str, description: str = "") -> None:
+    """Append a product-owner decision to the wiki decisions log."""
+    article_id = "product-decisions"
+    try:
+        existing = await get_article(article_id)
+        content = existing.get("content") or ""
+    except UpstreamError:
+        content = ""
+
+    now = datetime.now(timezone.utc).isoformat()
+    line = f"- [{now}] **{decision.upper()}** — {title}"
+    if description:
+        line += f": {description}"
+    new_content = (content.rstrip() + "\n" + line) if content else f"# Product Owner Decisions\n\n{line}"
+
+    await put_wiki_article(article_id, "Product Owner Decisions", new_content, ["product-owner", "decisions"])
+
+
+async def decide(
+    title: str,
+    description: str = "",
+    priority: int | None = None,
+    decision: str = "approved",
+) -> dict:
+    """Apply a decision: 'approved' also creates a Linear story; all are logged to the wiki."""
+    decision = (decision or "postponed").lower()
+    identifier = None
+    if decision == "approved":
+        created = await create_issue(title, description, priority)
+        identifier = created.get("identifier")
+    await record_decision(title, decision, description)
+    return {"decision": decision, "title": title, "identifier": identifier}
 
 
 async def digest() -> dict:
