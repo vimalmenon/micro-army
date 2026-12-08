@@ -44,6 +44,21 @@ class Settings:
             "GOOGLE_SEARCH_BASE_URL", "https://www.googleapis.com/customsearch/v1"
         )
     )
+    # --- Prometheus (metrics) + anomaly detection ---
+    prometheus_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "PROMETHEUS_SVC_URL",
+            "http://prometheus-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090",
+        )
+    )
+    grafana_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "GRAFANA_SVC_URL", "http://prometheus-grafana.monitoring.svc.cluster.local"
+        )
+    )
+    baseline_lookback: str = field(default_factory=lambda: os.getenv("BASELINE_LOOKBACK", "24h"))
+    baseline_step: str = field(default_factory=lambda: os.getenv("BASELINE_STEP", "5m"))
+    z_threshold: float = field(default_factory=lambda: float(os.getenv("Z_THRESHOLD", "2.5")))
 
 
 settings = Settings()

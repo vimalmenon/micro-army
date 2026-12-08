@@ -16,6 +16,7 @@ from clio_client import put_wiki_article
 from linear_client import get_backlog
 from log_rag import answer_logs
 from models import (
+    AnomalyFeedResponse,
     AskLogsRequest,
     AskRequest,
     AskResponse,
@@ -50,6 +51,7 @@ from models import (
 )
 import blog_pipeline
 import script_pipeline
+from anomaly_scan import run_scan
 from blog_writer import suggest_blog_topics
 from content_store import (
     create_item as store_create_item,
@@ -467,3 +469,17 @@ def _register_content_routes(app, flow, pipeline, suggest_topics_fn):
 
 _register_content_routes(app, "blog", blog_pipeline, suggest_blog_topics)
 _register_content_routes(app, "script", script_pipeline, suggest_topics)
+
+
+# ─── Anomaly detection ──────────────────────────
+
+
+@app.get(
+    "/anomalies",
+    response_model=AnomalyFeedResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def anomalies():
+    """Flag cluster anomalies with a probable cause, deep-linked to logs/metrics."""
+    return AnomalyFeedResponse(anomalies=await run_scan())

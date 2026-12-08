@@ -305,3 +305,19 @@ class ContentPatchRequest(BaseModel):
     outline: list[OutlineSection] | None = None
     draft: str | None = None
     metadata: dict | None = None
+
+
+class Anomaly(BaseModel):
+    service: str
+    metric: str
+    value: str
+    baseline: str
+    severity: str  # info | warning | critical
+    cause: str
+    grafana_url: str | None = None
+    loki_url: str | None = None
+    observed_at: str
+
+
+class AnomalyFeedResponse(BaseModel):
+    anomalies: list[Anomaly]
