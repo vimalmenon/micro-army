@@ -149,6 +149,47 @@ async def create_story(
     return await create_issue(title, description, priority, parent_id)
 
 
+def _parse_json_object(text: str) -> dict:
+    """Parse an LLM JSON-object response, returning {} on any failure."""
+    text = (text or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+async def create_story_from_input(input_text: str) -> dict:
+    """Turn a free-form stakeholder input into a new Linear story, via the LLM."""
+    prompt = (
+        "You are a product owner for the Complete Automate platform (admin dashboard + "
+        "microservices + homelab). A stakeholder gave this input:\n\n"
+        f'"""{input_text}"""\n\n'
+        "Turn it into a well-formed backlog story. Return ONLY a JSON object with "
+        '"title" (short and imperative), "description" (2-4 sentences; include acceptance '
+        'criteria if useful), and "priority" (1=Urgent, 2=High, 3=Medium, 4=Low).'
+    )
+    raw = await generate_text(prompt)
+    data = _parse_json_object(raw)
+
+    title = (data.get("title") or input_text or "Untitled").strip()[:200]
+    description = (data.get("description") or "").strip()
+    priority = data.get("priority") if isinstance(data.get("priority"), int) else 3
+
+    created = await create_issue(title, description, priority)
+    return {
+        "identifier": created.get("identifier"),
+        "url": created.get("url"),
+        "title": title,
+        "description": description,
+        "priority": priority,
+    }
+
+
 async def record_decision(title: str, decision: str, description: str = "") -> None:
     """Append a product-owner decision to the wiki decisions log."""
     article_id = "product-decisions"
@@ -211,18 +252,7 @@ async def enhance_story(identifier: str, instruction: str) -> dict:
         "instruction. Return ONLY a JSON object: {\"title\": str, \"description\": str}."
     )
     raw = await generate_text(prompt)
-
-    text = (raw or "").strip()
-    if text.startswith("```"):
-        text = text.strip("`").strip()
-        if text.lower().startswith("json"):
-            text = text[4:].strip()
-    try:
-        data = json.loads(text)
-        if not isinstance(data, dict):
-            data = {}
-    except json.JSONDecodeError:
-        data = {}
+    data = _parse_json_object(raw)
 
     new_title = data.get("title") or story["title"]
     new_description = data.get("description") or story.get("description") or ""

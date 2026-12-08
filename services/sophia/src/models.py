@@ -89,6 +89,18 @@ class CreateStoryResponse(BaseModel):
     url: str | None = None
 
 
+class CreateStoryFromInputRequest(BaseModel):
+    input: str
+
+
+class CreateStoryFromInputResponse(BaseModel):
+    identifier: str
+    url: str | None = None
+    title: str
+    description: str = ""
+    priority: int | None = None
+
+
 class DecisionRequest(BaseModel):
     title: str
     description: str = ""

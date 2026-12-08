@@ -23,6 +23,8 @@ from models import (
     BacklogResponse,
     CreateStoryRequest,
     CreateStoryResponse,
+    CreateStoryFromInputRequest,
+    CreateStoryFromInputResponse,
     DecisionRequest,
     DecisionResponse,
     DigestResponse,
@@ -47,7 +49,7 @@ from models import (
     WikiWriteResponse,
 )
 from jobs import create_job, delete_job, get_job, list_jobs, update_job
-from po import create_story, decide, decide_next, detect_drift, digest, enhance_story, suggest_improvements, suggest_next
+from po import create_story, create_story_from_input, decide, decide_next, detect_drift, digest, enhance_story, suggest_improvements, suggest_next
 from rag import answer
 from runner import start_job
 from script_writer import generate_enhancement, generate_revision, suggest_topics
@@ -218,6 +220,22 @@ async def po_create_story(body: CreateStoryRequest):
         logger.error("upstream error creating story: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return CreateStoryResponse(**result)
+
+
+@app.post(
+    "/po/create-from-input",
+    response_model=CreateStoryFromInputResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_create_story_from_input(body: CreateStoryFromInputRequest):
+    """Create a new Linear story from free-form stakeholder input."""
+    try:
+        result = await create_story_from_input(body.input)
+    except UpstreamError as exc:
+        logger.error("upstream error creating story from input: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return CreateStoryFromInputResponse(**result)
 
 
 @app.post(
