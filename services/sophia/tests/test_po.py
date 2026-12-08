@@ -124,3 +124,54 @@ class TestPoSuggestImprovements:
             resp = client.post("/po/suggest-improvements")
 
         assert resp.status_code == 502
+
+
+class TestPoWikiDrift:
+    def test_returns_findings(self, client):
+        with patch("src.main.detect_drift", new=AsyncMock(return_value={"findings": "x"})):
+            resp = client.post("/po/wiki/drift")
+
+        assert resp.status_code == 200
+        assert resp.json()["findings"] == "x"
+
+    def test_502(self, client):
+        with patch("src.main.detect_drift", new=AsyncMock(side_effect=UpstreamError("boom"))):
+            resp = client.post("/po/wiki/drift")
+
+        assert resp.status_code == 502
+
+
+class TestPoCreateStory:
+    def test_creates(self, client):
+        with patch(
+            "src.main.create_story",
+            new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
+        ):
+            resp = client.post(
+                "/po/create-story", json={"title": "New", "description": "d", "priority": 2}
+            )
+
+        assert resp.status_code == 200
+        assert resp.json()["identifier"] == "COM-157"
+
+    def test_502(self, client):
+        with patch("src.main.create_story", new=AsyncMock(side_effect=UpstreamError("boom"))):
+            resp = client.post("/po/create-story", json={"title": "New"})
+
+        assert resp.status_code == 502
+
+
+class TestPoDigest:
+    def test_digest(self, client):
+        result = {"next": "n", "improvements": "i", "drift": "d"}
+        with patch("src.main.digest", new=AsyncMock(return_value=result)):
+            resp = client.post("/po/digest")
+
+        assert resp.status_code == 200
+        assert resp.json() == result
+
+    def test_502(self, client):
+        with patch("src.main.digest", new=AsyncMock(side_effect=UpstreamError("boom"))):
+            resp = client.post("/po/digest")
+
+        assert resp.status_code == 502

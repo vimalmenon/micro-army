@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from athena_client import UpstreamError
-from linear_client import get_backlog
+from linear_client import create_issue, get_backlog
 
 
 class TestGetBacklog:
@@ -88,3 +88,30 @@ class TestGetBacklog:
             )
             with pytest.raises(UpstreamError):
                 asyncio.run(get_backlog())
+
+
+class TestCreateIssue:
+    def test_creates_issue(self, monkeypatch):
+        monkeypatch.setattr("linear_client.settings.linear_api_key", "test-key")
+        team_resp = MagicMock()
+        team_resp.status_code = 200
+        team_resp.json.return_value = {"data": {"teams": {"nodes": [{"id": "team-1"}]}}}
+        create_resp = MagicMock()
+        create_resp.status_code = 200
+        create_resp.json.return_value = {
+            "data": {"issueCreate": {"issue": {"identifier": "COM-157", "url": "u"}}}
+        }
+
+        with patch("linear_client.httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+                side_effect=[team_resp, create_resp]
+            )
+            result = asyncio.run(create_issue("New feature", "desc", 2, "COM-146"))
+
+        assert result["identifier"] == "COM-157"
+        assert result["url"] == "u"
+
+    def test_missing_key_raises(self, monkeypatch):
+        monkeypatch.setattr("linear_client.settings.linear_api_key", "")
+        with pytest.raises(UpstreamError):
+            asyncio.run(create_issue("New"))

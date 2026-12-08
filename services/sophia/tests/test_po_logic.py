@@ -3,7 +3,7 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from po import _active_stories, suggest_improvements, suggest_next
+from po import _active_stories, create_story, detect_drift, digest, suggest_improvements, suggest_next
 
 
 class TestActiveStories:
@@ -65,3 +65,38 @@ class TestSuggestImprovements:
             result = asyncio.run(suggest_improvements())
 
         assert result["improvements"] == "1. Add X\n2. Fix Y"
+
+
+class TestDetectDrift:
+    def test_returns_findings(self):
+        articles = [{"id": "complete-automate", "title": "Overview", "content": "..."}]
+        with (
+            patch("po.search_articles", new=AsyncMock(return_value=articles)),
+            patch("po.get_backlog", new=AsyncMock(return_value=[])),
+            patch("po.generate_text", new=AsyncMock(return_value="1. overview — stale -> fix")),
+        ):
+            result = asyncio.run(detect_drift())
+
+        assert result["findings"] == "1. overview — stale -> fix"
+
+
+class TestCreateStory:
+    def test_creates_issue(self):
+        with patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"})):
+            result = asyncio.run(create_story("New feature", "desc", 2, "COM-146"))
+
+        assert result["identifier"] == "COM-157"
+
+
+class TestDigest:
+    def test_aggregates(self):
+        with (
+            patch("po.suggest_next", new=AsyncMock(return_value={"recommendation": "next", "backlog": []})),
+            patch("po.suggest_improvements", new=AsyncMock(return_value={"improvements": "impr"})),
+            patch("po.detect_drift", new=AsyncMock(return_value={"findings": "drift"})),
+        ):
+            result = asyncio.run(digest())
+
+        assert result["next"] == "next"
+        assert result["improvements"] == "impr"
+        assert result["drift"] == "drift"

@@ -21,6 +21,10 @@ from models import (
     AskResponse,
     BacklogItem,
     BacklogResponse,
+    CreateStoryRequest,
+    CreateStoryResponse,
+    DigestResponse,
+    DriftResponse,
     HealthResponse,
     NextSuggestion,
     SuggestImprovementsResponse,
@@ -28,7 +32,7 @@ from models import (
     WikiWriteRequest,
     WikiWriteResponse,
 )
-from po import suggest_improvements, suggest_next
+from po import create_story, detect_drift, digest, suggest_improvements, suggest_next
 from rag import answer
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
@@ -165,3 +169,51 @@ async def po_suggest_improvements():
         logger.error("upstream error suggesting improvements: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return SuggestImprovementsResponse(**result)
+
+
+@app.post(
+    "/po/wiki/drift",
+    response_model=DriftResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_wiki_drift():
+    """Detect wiki drift (propose-only — returns findings)."""
+    try:
+        result = await detect_drift()
+    except UpstreamError as exc:
+        logger.error("upstream error detecting drift: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return DriftResponse(**result)
+
+
+@app.post(
+    "/po/create-story",
+    response_model=CreateStoryResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_create_story(body: CreateStoryRequest):
+    """Create a Linear story from an approved suggestion."""
+    try:
+        result = await create_story(body.title, body.description, body.priority, body.parent)
+    except UpstreamError as exc:
+        logger.error("upstream error creating story: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return CreateStoryResponse(**result)
+
+
+@app.post(
+    "/po/digest",
+    response_model=DigestResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_digest():
+    """Aggregate next + improvements + drift into one digest."""
+    try:
+        result = await digest()
+    except UpstreamError as exc:
+        logger.error("upstream error building digest: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return DigestResponse(**result)
