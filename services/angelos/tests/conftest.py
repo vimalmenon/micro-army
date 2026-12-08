@@ -43,3 +43,13 @@ def mock_dynamo_svc() -> Generator[tuple[AsyncMock, AsyncMock, AsyncMock, AsyncM
 def client() -> Generator[TestClient, None, None]:
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter() -> Generator[None, None, None]:
+    """Clear the in-memory rate-limiter state between tests."""
+    from main import _attempts
+
+    _attempts.clear()
+    yield
+    _attempts.clear()
