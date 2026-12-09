@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+from shared.correlation import correlation_headers
 from fastapi import FastAPI, HTTPException
 
 from config import settings
@@ -98,7 +99,7 @@ def _s3_url(path: str) -> str:
 async def _call_dynamo(method: str, path: str, json_body: dict | None = None) -> Any:
     url = _dynamo_url(path)
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.request(method, url, json=json_body)
+        resp = await client.request(method, url, json=json_body, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error("dynamo-svc %s %s → %s: %s", method, path, resp.status_code, resp.text[:300])
@@ -117,7 +118,7 @@ async def _call_dynamo(method: str, path: str, json_body: dict | None = None) ->
 async def _call_s3(method: str, path: str, **params) -> httpx.Response | None:
     url = _s3_url(path)
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.request(method, url, params=params)
+        resp = await client.request(method, url, params=params, headers=correlation_headers())
 
     if resp.status_code == 404:
         return None
@@ -182,7 +183,7 @@ async def _download_s3_to_temp(s3_key: str) -> str:
         params = {"name": name}
         url = _s3_url("bytes")
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(url, params=params)
+            resp = await client.get(url, params=params, headers=correlation_headers())
         if resp.status_code == 404:
             raise HTTPException(status_code=404, detail=f"S3 key '{s3_key}' not found")
         if resp.status_code != 200:
@@ -196,7 +197,7 @@ async def _download_s3_to_temp(s3_key: str) -> str:
     params = {"name": name, "key": key}
     url = _s3_url("bytes")
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.get(url, params=params)
+        resp = await client.get(url, params=params, headers=correlation_headers())
 
     if resp.status_code == 404:
         raise HTTPException(status_code=404, detail=f"S3 key '{s3_key}' not found")

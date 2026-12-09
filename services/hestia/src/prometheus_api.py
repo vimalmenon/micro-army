@@ -4,6 +4,7 @@ import logging
 import time
 
 import httpx
+from shared.correlation import correlation_headers
 
 from athena_client import UpstreamError
 from config import settings
@@ -28,7 +29,7 @@ async def query(promql: str) -> list[dict]:
     """Run an instant PromQL query; return data.result ([{metric, value}])."""
     url = f"{settings.prometheus_svc_url.rstrip('/')}/api/v1/query"
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.get(url, params={"query": promql})
+        resp = await client.get(url, params={"query": promql}, headers=correlation_headers())
     if resp.status_code != 200:
         logger.error("prometheus query returned %s: %s", resp.status_code, resp.text[:300])
         raise UpstreamError(f"prometheus query returned {resp.status_code}")
@@ -45,7 +46,7 @@ async def query_range(promql: str, lookback: str = "24h", step: str = "5m") -> l
     url = f"{settings.prometheus_svc_url.rstrip('/')}/api/v1/query_range"
     params = {"query": promql, "start": str(start), "end": str(end), "step": step}
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(url, params=params)
+        resp = await client.get(url, params=params, headers=correlation_headers())
     if resp.status_code != 200:
         logger.error("prometheus query_range returned %s: %s", resp.status_code, resp.text[:300])
         raise UpstreamError(f"prometheus query_range returned {resp.status_code}")

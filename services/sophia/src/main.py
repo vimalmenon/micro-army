@@ -10,7 +10,7 @@ from fastapi.responses import Response
 
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from shared.correlation import CorrelationIdMiddleware
+from shared.correlation import CorrelationIdMiddleware, correlation_headers
 
 setup_logging("sophia")
 logger = logging.getLogger(__name__)
@@ -74,7 +74,10 @@ async def forward(path: str, request: Request, client: httpx.AsyncClient = Depen
         async with client.stream(
             request.method,
             url,
-            headers=_forward_headers(httpx.Headers(request.headers.raw)),
+            headers={
+                **_forward_headers(httpx.Headers(request.headers.raw)),
+                **correlation_headers(),
+            },
             content=await request.body(),
         ) as upstream:
             body = b"".join([chunk async for chunk in upstream.aiter_raw()])

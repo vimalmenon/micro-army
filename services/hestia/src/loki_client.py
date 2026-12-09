@@ -3,6 +3,7 @@
 import logging
 
 import httpx
+from shared.correlation import correlation_headers
 
 from athena_client import UpstreamError
 from config import settings
@@ -19,7 +20,7 @@ async def query_logs(logql: str, limit: int) -> list[str]:
     url = f"{settings.loki_svc_url.rstrip('/')}/loki/api/v1/query"
     params = {"query": logql, "limit": str(limit)}
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.get(url, params=params)
+        resp = await client.get(url, params=params, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error("loki query returned %s: %s", resp.status_code, resp.text[:300])

@@ -4,6 +4,7 @@ import logging
 from urllib.parse import quote
 
 import httpx
+from shared.correlation import correlation_headers
 
 from config import settings
 
@@ -21,7 +22,7 @@ async def search_articles(query: str, limit: int) -> list[dict]:
     """
     url = f"{settings.athena_svc_url.rstrip('/')}/wiki/search/{quote(query, safe='')}"
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.get(url)
+        resp = await client.get(url, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error("athena search returned %s: %s", resp.status_code, resp.text[:300])
@@ -35,7 +36,7 @@ async def get_article(article_id: str) -> dict:
     """Fetch a single wiki article by id."""
     url = f"{settings.athena_svc_url.rstrip('/')}/wiki/{quote(article_id, safe='')}"
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.get(url)
+        resp = await client.get(url, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error("athena get article returned %s: %s", resp.status_code, resp.text[:300])
