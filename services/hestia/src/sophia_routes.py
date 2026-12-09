@@ -43,6 +43,7 @@ from sophia_models import (
     ReviseRequest,
     SuggestImprovementsResponse,
     SuggestNextResponse,
+    SuggestStoryResponse,
     TopicSuggestRequest,
     TopicSuggestResponse,
     ThreadListResponse,
@@ -76,6 +77,7 @@ from po import (
     set_priority,
     suggest_improvements,
     suggest_next,
+    suggest_story,
 )
 from rag import answer
 from script_writer import suggest_topics
@@ -216,6 +218,22 @@ async def po_suggest_improvements():
         logger.error("upstream error suggesting improvements: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return SuggestImprovementsResponse(**result)
+
+
+@router.post(
+    "/po/suggest-story",
+    response_model=SuggestStoryResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_suggest_story():
+    """Propose a new roadmap story (propose-only — nothing is auto-created)."""
+    try:
+        result = await suggest_story()
+    except UpstreamError as exc:
+        logger.error("upstream error suggesting story: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return SuggestStoryResponse(**result)
 
 
 @router.post(

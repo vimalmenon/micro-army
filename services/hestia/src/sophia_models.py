@@ -95,6 +95,12 @@ class SuggestImprovementsResponse(BaseModel):
     improvements: list[ImprovementItem]
 
 
+class SuggestStoryResponse(BaseModel):
+    title: str
+    description: str = ""
+    priority: int | None = None
+
+
 class DriftResponse(BaseModel):
     findings: str
 
