@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timezone
 
 import httpx
+from shared.correlation import correlation_headers
 
 from athena_client import UpstreamError
 from config import settings
@@ -33,7 +34,7 @@ async def put_wiki_article(
     }
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(url, json=item)
+        resp = await client.post(url, json=item, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error("clio put article returned %s: %s", resp.status_code, resp.text[:300])

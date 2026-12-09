@@ -3,6 +3,7 @@
 import logging
 
 import httpx
+from shared.correlation import correlation_headers
 
 from athena_client import UpstreamError
 from config import settings
@@ -26,7 +27,7 @@ async def generate(question: str, context: str) -> str:
     )
     url = f"{settings.pythia_svc_url.rstrip('/')}/generate"
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(url, json={"prompt": prompt, "system": SYSTEM_PROMPT})
+        resp = await client.post(url, json={"prompt": prompt, "system": SYSTEM_PROMPT}, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error("pythia generate returned %s: %s", resp.status_code, resp.text[:300])
@@ -43,7 +44,7 @@ async def generate_text(prompt: str, system: str = "") -> str:
         payload["system"] = system
     url = f"{settings.pythia_svc_url.rstrip('/')}/generate"
     async with httpx.AsyncClient(timeout=60.0) as client:
-        resp = await client.post(url, json=payload)
+        resp = await client.post(url, json=payload, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error("pythia generate returned %s: %s", resp.status_code, resp.text[:300])

@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import httpx
+from shared.correlation import correlation_headers
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -138,7 +139,7 @@ async def submit_message(body: CreateMessageRequest, request: Request):
     dynamo_svc_url = settings.dynamo_svc_url.rstrip("/")
 
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(f"{dynamo_svc_url}/vimal/item", json=item)
+        resp = await client.post(f"{dynamo_svc_url}/vimal/item", json=item, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error(
@@ -164,7 +165,7 @@ async def subscribe(req: dict):
     """Sign up for email updates — proxies to Iris."""
     iris_url = settings.iris_svc_url.rstrip("/")
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(f"{iris_url}/subscribe", json=req)
+        resp = await client.post(f"{iris_url}/subscribe", json=req, headers=correlation_headers())
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
 
 
@@ -173,5 +174,5 @@ async def unsubscribe(req: dict):
     """Unsubscribe from email updates — proxies to Iris."""
     iris_url = settings.iris_svc_url.rstrip("/")
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(f"{iris_url}/unsubscribe", json=req)
+        resp = await client.post(f"{iris_url}/unsubscribe", json=req, headers=correlation_headers())
     return JSONResponse(content=resp.json(), status_code=resp.status_code)

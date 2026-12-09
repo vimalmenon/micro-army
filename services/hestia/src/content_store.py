@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
+from shared.correlation import correlation_headers
 
 from athena_client import UpstreamError
 from config import settings
@@ -26,7 +27,7 @@ def _now() -> str:
 async def _put(item: dict) -> dict:
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(url, json=item)
+        resp = await client.post(url, json=item, headers=correlation_headers())
     if resp.status_code != 200:
         logger.error("clio put content returned %s: %s", resp.status_code, resp.text[:300])
         raise UpstreamError(f"clio put content returned {resp.status_code}")
@@ -62,7 +63,7 @@ async def create_item(kind: str, topic: str, angle: str, **settings_fields) -> d
 async def get_item(item_id: str) -> dict | None:
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{APP_PARTITION}"
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.get(url, params={"id": item_id})
+        resp = await client.get(url, params={"id": item_id}, headers=correlation_headers())
     if resp.status_code == 404:
         return None
     if resp.status_code != 200:
@@ -82,6 +83,7 @@ async def list_items(kind: str | None = None, phase: str | None = None) -> list[
                 "expression_attr_names": {"#app": "app"},
                 "limit": 200,
             },
+            headers=correlation_headers(),
         )
     if resp.status_code != 200:
         logger.error("clio scan content returned %s: %s", resp.status_code, resp.text[:300])
@@ -108,7 +110,7 @@ async def update_item(item_id: str, **fields) -> dict:
 async def delete_item(item_id: str) -> bool:
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{APP_PARTITION}"
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.delete(url, params={"id": item_id})
+        resp = await client.delete(url, params={"id": item_id}, headers=correlation_headers())
     if resp.status_code == 404:
         return False
     if resp.status_code != 200:

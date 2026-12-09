@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+from shared.correlation import correlation_headers
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import Response
@@ -99,7 +100,7 @@ async def _call_dynamo(method: str, path: str, json_body: dict | None = None) ->
     """Call dynamo-svc and return parsed JSON response. Raises on non-200."""
     url = _dynamo_url(path)
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.request(method, url, json=json_body)
+        resp = await client.request(method, url, json=json_body, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error("dynamo-svc %s %s → %s: %s", method, path, resp.status_code, resp.text[:300])
@@ -119,7 +120,7 @@ async def _call_s3(method: str, path: str, **params) -> httpx.Response | None:
     """Call s3-svc. Returns None for 404s (not found), raises for errors."""
     url = f"{settings.s3_svc_url.rstrip('/')}{path}"
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.request(method, url, params=params)
+        resp = await client.request(method, url, params=params, headers=correlation_headers())
 
     if resp.status_code == 404:
         return None
@@ -374,7 +375,7 @@ async def attach_file(article_id: str, body: FileAttachRequest):
     # Call s3-svc upload
     url = f"{settings.s3_svc_url.rstrip('/')}/upload"
     async with httpx.AsyncClient(timeout=60.0) as client:
-        resp = await client.post(url, json={"name": safe_name, "data": data_b64, "key": s3_key})
+        resp = await client.post(url, json={"name": safe_name, "data": data_b64, "key": s3_key}, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error("s3-svc upload failed: %s: %s", resp.status_code, resp.text[:300])

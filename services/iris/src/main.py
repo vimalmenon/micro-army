@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import httpx
+from shared.correlation import correlation_headers
 from fastapi import FastAPI, HTTPException
 
 from config import settings
@@ -122,6 +123,7 @@ async def _store_record(record: EmailRecord) -> dict:
             resp = await client.post(
                 f"{dynamo_svc_url}/vimal/item",
                 json=item,
+                headers=correlation_headers(),
             )
             if resp.status_code not in (200, 201):
                 logger.warning("Failed to store email record: %s", resp.text)
@@ -140,6 +142,7 @@ async def get_email(email_id: str):
             resp = await client.get(
                 f"{dynamo_svc_url}/vimal/item/{app_encoded}",
                 params={"id": email_id},
+                headers=correlation_headers(),
             )
             if resp.status_code == 404:
                 raise HTTPException(status_code=404, detail="Email not found")
@@ -164,6 +167,7 @@ async def _store_subscriber(record: SubscriberRecord) -> dict:
             resp = await client.post(
                 f"{dynamo_svc_url}/vimal/item",
                 json=item,
+                headers=correlation_headers(),
             )
             if resp.status_code not in (200, 201):
                 logger.warning("Failed to store subscriber: %s", resp.text)
@@ -182,6 +186,7 @@ async def _get_subscriber(email: str) -> dict | None:
             resp = await client.get(
                 f"{dynamo_svc_url}/vimal/item/{app_encoded}",
                 params={"id": sub_id},
+                headers=correlation_headers(),
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -204,6 +209,7 @@ async def _query_subscribers() -> list[dict]:
                     "expression_attr_names": {"#app": "app"},
                     "expression_attr_values": {":app": SUBSCRIBER_PARTITION},
                 },
+                headers=correlation_headers(),
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -271,6 +277,7 @@ async def unsubscribe(req: UnsubscribeRequest):
                     "update_expression": "SET silenced = :s, silenced_at = :at",
                     "expression_attr_values": {":s": True, ":at": now},
                 },
+                headers=correlation_headers(),
             )
             if resp.status_code not in (200, 201):
                 logger.warning("Failed to update subscriber %s: %s", str(req.email), resp.text)

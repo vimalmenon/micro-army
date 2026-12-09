@@ -9,6 +9,7 @@ from logging import getLogger
 from typing import cast
 
 import httpx
+from shared.correlation import correlation_headers
 
 from cluster_nodes import _build_headers, _fetch_json
 
@@ -79,7 +80,7 @@ async def _check_one(
     url = f"{target.scheme}://{target.host}:{target.port}{target.path}"
     start = asyncio.get_event_loop().time()
     try:
-        resp = await client.get(url, timeout=5.0)
+        resp = await client.get(url, timeout=5.0, headers=correlation_headers())
         elapsed = (asyncio.get_event_loop().time() - start) * 1000
         return ServiceStatus(
             name=target.name,
