@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -28,6 +28,7 @@ from models import (
 )
 from service_health import check_all_services, ServiceStatus
 from service_history import get_service_history
+from metrics_dashboard import get_service_metrics
 from release_notes import get_release_notes
 from log_explorer import search_logs
 from loki_client import list_app_labels
@@ -121,6 +122,20 @@ async def services_status():
 async def service_history(name: str):
     """Return 24h up/down history + restarts + error count for one service."""
     return await get_service_history(name)
+
+
+@app.get(
+    "/api/v1/services/{name}/metrics",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def service_metrics(
+    name: str,
+    range: str = Query("1h"),
+    step: str = Query("1m"),
+):
+    """Return Prometheus metric timeseries for one service."""
+    return await get_service_metrics(name, range, step)
 
 
 @app.get("/api/v1/release-notes", tags=["system"], dependencies=[Depends(require_admin)])
