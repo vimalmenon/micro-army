@@ -26,6 +26,7 @@ from models import (
 )
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
+from shared.correlation import CorrelationIdMiddleware
 
 setup_logging("iris")
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ app = FastAPI(
 )
 
 app.add_middleware(MetricsMiddleware)
+app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, methods=["GET"])
 
 

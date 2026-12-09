@@ -1,20 +1,22 @@
-"""Structured JSON logging for micro-army services.
-
-Replaces basic Python logging with JSON-formatted output suitable for
-Loki / Promtail ingestion. Each log line is a single JSON object.
-
-Usage:
-    from shared.logging import setup_logging
-    setup_logging("dynamo-svc")
-    logger = logging.getLogger(__name__)
-    logger.info("Server started", extra={"port": 8000})
-"""
+"""Structured JSON logging for micro-army services."""
 
 import json
 import logging
 import sys
 from datetime import datetime, timezone
 from typing import Any
+
+from shared.correlation import get_correlation_id
+
+
+class CorrelationIdFilter(logging.Filter):
+    """Attach the current correlation ID to log records when present."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        correlation_id = get_correlation_id()
+        if correlation_id:
+            record.correlation_id = correlation_id
+        return True
 
 
 class JSONFormatter(logging.Formatter):
@@ -25,7 +27,6 @@ class JSONFormatter(logging.Formatter):
         self.service_name = service_name
 
     def format(self, record: logging.LogRecord) -> str:
-        # Basic fields
         fields: dict[str, Any] = {
             "timestamp": datetime.fromtimestamp(
                 record.created, tz=timezone.utc
@@ -36,45 +37,61 @@ class JSONFormatter(logging.Formatter):
             "message": record.getMessage(),
         }
 
-        # Exception info
+        correlation_id = getattr(record, "correlation_id", None) or get_correlation_id()
+        if correlation_id:
+            fields["correlation_id"] = correlation_id
+
         if record.exc_info and record.exc_info[0]:
             fields["exception"] = {
                 "type": record.exc_info[0].__name__,
                 "message": str(record.exc_info[1]),
             }
 
-        # Extra fields from the caller (e.g. extra={"request_id": "abc"})
+        excluded = {
+            "args",
+            "asctime",
+            "created",
+            "correlation_id",
+            "exc_info",
+            "exc_text",
+            "filename",
+            "funcName",
+            "levelname",
+            "levelno",
+            "lineno",
+            "message",
+            "module",
+            "msecs",
+            "msg",
+            "name",
+            "pathname",
+            "process",
+            "processName",
+            "relativeCreated",
+            "stack_info",
+            "thread",
+            "threadName",
+            "service_name",
+        }
         for key, value in record.__dict__.items():
-            if key not in (
-                "args", "asctime", "created", "exc_info", "exc_text",
-                "filename", "funcName", "levelname", "levelno", "lineno",
-                "message", "module", "msecs", "msg", "name", "pathname",
-                "process", "processName", "relativeCreated", "stack_info",
-                "thread", "threadName", "service_name",
-            ):
+            if key not in excluded:
                 fields[key] = value
 
         return json.dumps(fields, default=str)
 
 
 def setup_logging(service_name: str, level: int = logging.INFO) -> None:
-    """Configure the root logger with JSON output to stdout.
-
-    Args:
-        service_name: Name of the service (appears in every log line).
-        level: Logging level (default: INFO).
-    """
+    """Configure the root logger with JSON output to stdout."""
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JSONFormatter(service_name))
+    handler.addFilter(CorrelationIdFilter())
 
     root = logging.getLogger()
-    # Remove default handlers to avoid duplicate output
-    for h in root.handlers[:]:
-        root.removeHandler(h)
+    for existing_handler in root.handlers[:]:
+        root.removeHandler(existing_handler)
     root.addHandler(handler)
     root.setLevel(level)
 
-    # Quiet noisy third-party loggers
     logging.getLogger("boto3").setLevel(logging.WARNING)
     logging.getLogger("botocore").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)

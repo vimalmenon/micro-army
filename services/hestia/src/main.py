@@ -31,6 +31,7 @@ from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
+from shared.correlation import CorrelationIdMiddleware
 from sophia_routes import router as sophia_router
 
 setup_logging("hestia")
@@ -72,6 +73,7 @@ app.add_middleware(
 
 # ─── Prometheus metrics ─────────────────────────
 app.add_middleware(MetricsMiddleware)
+app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 app.include_router(sophia_router)
 

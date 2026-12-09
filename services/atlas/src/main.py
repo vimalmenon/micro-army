@@ -16,6 +16,7 @@ from models import detect_content_type, s3_key_for
 from s3_client import S3Client
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
+from shared.correlation import CorrelationIdMiddleware
 
 setup_logging("atlas")
 logger = logging.getLogger(__name__)
@@ -38,6 +39,7 @@ app = FastAPI(
 
 # ─── Prometheus metrics ─────────────────────────
 app.add_middleware(MetricsMiddleware)
+app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 
 s3 = S3Client()
