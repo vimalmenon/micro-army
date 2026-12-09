@@ -1,11 +1,16 @@
-FROM python:3.13-slim
+FROM python:3.13-slim AS builder
 
 WORKDIR /app
-
-COPY requirements.txt .
+COPY services/pythia/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY src/ src/
+FROM python:3.13-slim
+WORKDIR /app
+COPY --from=builder /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
+COPY services/pythia/src/ ./src/
+COPY shared/ ./shared/
+ENV PYTHONPATH=/app/src:/app/shared
 
 EXPOSE 8000
 
