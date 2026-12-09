@@ -79,5 +79,5 @@ jobs:
         with:
           image_name: pythia
           dockerfile: services/pythia/Dockerfile
-          build_context: services/pythia
+          build_context: .
           release_type: ${{ github.event.inputs.release_type || 'patch' }}
