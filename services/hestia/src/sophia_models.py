@@ -19,6 +19,22 @@ class AskResponse(BaseModel):
     sources: list[Source]
 
 
+class Thread(BaseModel):
+    id: str
+    question: str
+    answer: str
+    sources: list[Source]
+    created_at: str
+
+
+class ThreadListResponse(BaseModel):
+    threads: list[Thread]
+
+
+class ThreadResponse(BaseModel):
+    thread: Thread
+
+
 class BacklogItem(BaseModel):
     identifier: str
     title: str

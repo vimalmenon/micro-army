@@ -9,6 +9,7 @@ from auth.dependencies import require_admin
 from clio_client import put_wiki_article
 from linear_client import get_backlog
 from log_rag import answer_logs
+import chat_store
 from sophia_models import (
     AnomalyFeedResponse,
     AskLogsRequest,
@@ -42,6 +43,8 @@ from sophia_models import (
     SuggestNextResponse,
     TopicSuggestRequest,
     TopicSuggestResponse,
+    ThreadListResponse,
+    ThreadResponse,
     WikiWriteRequest,
     WikiWriteResponse,
 )
@@ -89,7 +92,38 @@ async def ask(body: AskRequest):
     except UpstreamError as exc:
         logger.error("upstream error while answering: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
+
+    try:
+        await chat_store.save_thread(body.question, result["answer"], result["sources"])
+    except Exception as exc:  # noqa: BLE001 — persistence must not block the answer
+        logger.warning("failed to persist ask thread: %s", exc)
+
     return AskResponse(**result)
+
+
+@router.get(
+    "/ask/threads",
+    response_model=ThreadListResponse,
+    tags=["ask"],
+    dependencies=[Depends(require_admin)],
+)
+async def ask_threads(q: str | None = None):
+    """List persisted Sophia chat threads."""
+    return ThreadListResponse(threads=await chat_store.list_threads(q))
+
+
+@router.get(
+    "/ask/threads/{thread_id}",
+    response_model=ThreadResponse,
+    tags=["ask"],
+    dependencies=[Depends(require_admin)],
+)
+async def ask_thread(thread_id: str):
+    """Return one persisted Sophia chat thread."""
+    thread = await chat_store.get_thread(thread_id)
+    if thread is None:
+        raise HTTPException(status_code=404, detail="thread not found")
+    return ThreadResponse(thread=thread)
 
 
 # ─── Ask Logs ───────────────────────────────────
