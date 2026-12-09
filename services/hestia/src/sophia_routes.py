@@ -65,7 +65,7 @@ router = APIRouter()
 # ─── Ask ────────────────────────────────────────
 
 
-@router.post("/ask", response_model=AskResponse, tags=["ask"])
+@router.post("/ask", response_model=AskResponse, tags=["ask"], dependencies=[Depends(require_admin)])
 async def ask(body: AskRequest):
     """Answer a question using RAG over the Athena wiki."""
     try:
