@@ -112,7 +112,7 @@ class DecisionResponse(BaseModel):
 class NextDecisionRequest(BaseModel):
     identifier: str
     title: str
-    decision: str  # approved | denied
+    decision: str  # pick | later
 
 
 class EnhanceStoryRequest(BaseModel):

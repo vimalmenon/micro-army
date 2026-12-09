@@ -241,11 +241,11 @@ async def decide(
     return {"decision": decision, "title": title, "identifier": identifier}
 
 
-async def decide_next(identifier: str, title: str, decision: str = "approved") -> dict:
-    """Apply a next-story decision: 'approved' moves it to Todo (ready to take over); all are logged."""
-    decision = (decision or "denied").lower()
+async def decide_next(identifier: str, title: str, decision: str = "pick") -> dict:
+    """Apply a next-story decision: 'pick' moves it to Todo (ready to take over); all are logged."""
+    decision = (decision or "later").lower()
     label = f"{identifier} — {title}"
-    if decision == "approved":
+    if decision == "pick":
         try:
             await update_state(identifier, "Todo")
         except UpstreamError as exc:
