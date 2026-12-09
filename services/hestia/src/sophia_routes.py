@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from athena_client import UpstreamError
 from auth.dependencies import require_admin
+from auth.cognito import CognitoClaims
 from clio_client import put_wiki_article
 from linear_client import get_backlog
 from log_rag import answer_logs
@@ -214,22 +215,20 @@ async def po_roadmap_sync():
     "/po/focus",
     response_model=FocusResponse,
     tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
 )
-async def po_get_focus():
-    """Return the current PO focus area (which app/feature to target next)."""
-    return FocusResponse(focus=await get_focus())
+async def po_get_focus(claims: CognitoClaims | None = Depends(require_admin)):
+    """Return the current user's PO focus area."""
+    return FocusResponse(focus=await get_focus(claims.sub if claims else "default"))
 
 
 @router.post(
     "/po/focus",
     response_model=FocusResponse,
     tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
 )
-async def po_set_focus(body: FocusRequest):
-    """Set the PO focus area (which app/feature to target next)."""
-    result = await set_focus(body.focus)
+async def po_set_focus(body: FocusRequest, claims: CognitoClaims | None = Depends(require_admin)):
+    """Set the current user's PO focus area."""
+    result = await set_focus(claims.sub if claims else "default", body.focus)
     return FocusResponse(**result)
 
 
@@ -269,12 +268,11 @@ async def po_wiki(body: WikiWriteRequest):
     "/po/suggest-next",
     response_model=SuggestNextResponse,
     tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
 )
-async def po_suggest_next():
+async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin)):
     """Suggest the next story to pick up, with LLM reasoning."""
     try:
-        result = await suggest_next()
+        result = await suggest_next(user_id=claims.sub if claims else "default")
     except UpstreamError as exc:
         logger.error("upstream error suggesting next: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -288,12 +286,11 @@ async def po_suggest_next():
     "/po/suggest-improvements",
     response_model=SuggestImprovementsResponse,
     tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
 )
-async def po_suggest_improvements():
+async def po_suggest_improvements(claims: CognitoClaims | None = Depends(require_admin)):
     """Propose improvements (propose-only — nothing is auto-created)."""
     try:
-        result = await suggest_improvements()
+        result = await suggest_improvements(user_id=claims.sub if claims else "default")
     except UpstreamError as exc:
         logger.error("upstream error suggesting improvements: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -304,12 +301,11 @@ async def po_suggest_improvements():
     "/po/suggest-story",
     response_model=SuggestStoryResponse,
     tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
 )
-async def po_suggest_story():
+async def po_suggest_story(claims: CognitoClaims | None = Depends(require_admin)):
     """Propose a new roadmap story (propose-only — nothing is auto-created)."""
     try:
-        result = await suggest_story()
+        result = await suggest_story(user_id=claims.sub if claims else "default")
     except UpstreamError as exc:
         logger.error("upstream error suggesting story: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))

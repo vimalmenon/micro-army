@@ -52,7 +52,7 @@ def _backlog_text(items: list[dict]) -> str:
     return "\n".join(lines)
 
 
-async def suggest_next(limit: int = 5) -> dict:
+async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
     """Suggest the next story to pick up, with LLM reasoning."""
     backlog = await get_backlog()
     active = _active_stories(backlog)[:limit]
@@ -61,7 +61,7 @@ async def suggest_next(limit: int = 5) -> dict:
 
     prompt = (
         "You are a product owner for the Complete Automate platform."
-        f"{_focus_line(await get_focus())}"
+        f"{_focus_line(await get_focus(user_id))}"
         " Here are the highest-priority unstarted stories in the backlog:\n\n"
         f"{_backlog_text(active)}\n\n"
         "Recommend which story to pick up next and why, in 2-3 sentences. Consider "
@@ -82,7 +82,7 @@ async def suggest_next(limit: int = 5) -> dict:
     return {"recommendation": recommendation, "backlog": backlog_out}
 
 
-async def suggest_improvements() -> dict:
+async def suggest_improvements(user_id: str = "default") -> dict:
     """Propose improvements (features/fixes/doc gaps) from the backlog. Propose-only."""
     backlog = await get_backlog()
     active = _active_stories(backlog)
@@ -90,7 +90,7 @@ async def suggest_improvements() -> dict:
     prompt = (
         "You are a product owner for the Complete Automate platform (admin dashboard + "
         "microservices + homelab)."
-        f"{_focus_line(await get_focus())}"
+        f"{_focus_line(await get_focus(user_id))}"
         " Here is the current backlog:\n\n"
         f"{_backlog_text(active[:20])}\n\n"
         "Propose 3-5 concrete improvements: new features, fixes, or documentation gaps "
@@ -103,7 +103,7 @@ async def suggest_improvements() -> dict:
     return {"improvements": _parse_improvements(text)}
 
 
-async def suggest_story() -> dict:
+async def suggest_story(user_id: str = "default") -> dict:
     """Propose a new roadmap story derived from the backlog. Propose-only."""
     backlog = await get_backlog()
     active = _active_stories(backlog)
@@ -111,7 +111,7 @@ async def suggest_story() -> dict:
     prompt = (
         "You are a product owner for the Complete Automate platform (admin dashboard + "
         "microservices + homelab)."
-        f"{_focus_line(await get_focus())}"
+        f"{_focus_line(await get_focus(user_id))}"
         " Here is the current backlog:\n\n"
         f"{_backlog_text(active[:20])}\n\n"
         "Propose ONE new roadmap story aligned with the focus area — a feature or fix that fills a gap in the "
@@ -411,15 +411,15 @@ def _focus_line(focus: str | None) -> str:
     return f" The current focus area is: {focus}." if focus else ""
 
 
-async def get_focus() -> str | None:
-    """Return the current PO focus area (which app/feature to target next)."""
-    item = await get_item("po", "focus")
+async def get_focus(user_id: str = "default") -> str | None:
+    """Return a user's PO focus area (defaults to the shared 'default' user)."""
+    item = await get_item("po", f"focus:{user_id}")
     return (item or {}).get("focus")
 
 
-async def set_focus(focus: str) -> dict:
-    """Persist the PO focus area."""
-    await put_item("po", "focus", focus=focus)
+async def set_focus(user_id: str, focus: str) -> dict:
+    """Persist a user's PO focus area."""
+    await put_item("po", f"focus:{user_id}", focus=focus)
     return {"focus": focus}
 
 
