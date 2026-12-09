@@ -12,6 +12,7 @@ from config import settings
 from models import HealthResponse, SendMessageRequest, SendMessageResponse
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
+from shared.correlation import CorrelationIdMiddleware
 from telegram_sender import telegram_sender
 
 setup_logging("hermes")
@@ -33,6 +34,7 @@ app = FastAPI(
 )
 
 app.add_middleware(MetricsMiddleware)
+app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, methods=["GET"])
 
 

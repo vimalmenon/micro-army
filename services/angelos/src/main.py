@@ -23,6 +23,7 @@ from config import settings
 from models import CreateMessageRequest, HealthResponse, MessageResponse
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
+from shared.correlation import CorrelationIdMiddleware
 
 setup_logging("angelos")
 logger = logging.getLogger(__name__)
@@ -64,6 +65,7 @@ app.add_middleware(
 
 # ─── Prometheus metrics ─────────────────────────
 app.add_middleware(MetricsMiddleware)
+app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 
 

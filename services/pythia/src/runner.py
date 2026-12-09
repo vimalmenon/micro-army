@@ -11,7 +11,6 @@ from enricher import enrich_leads
 from scorer import score_items
 from store import lead_exists, list_leads, store_lead
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 

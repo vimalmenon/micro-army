@@ -11,9 +11,12 @@ from config import settings
 from llm import generate
 from models import GenerateRequest, GenerateResponse, HealthResponse, LeadStateUpdate
 from runner import run_pipeline
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
 from store import get_lead, list_leads, update_lead_state
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+setup_logging("pythia")
 logger = logging.getLogger("pythia")
 
 
@@ -41,6 +44,10 @@ app.add_middleware(
     allow_headers=["Content-Type"],
     max_age=600,
 )
+
+app.add_middleware(MetricsMiddleware)
+app.add_middleware(CorrelationIdMiddleware)
+app.add_route("/metrics", metrics_handler, include_in_schema=False)
 
 
 @app.get("/health", response_model=HealthResponse)
