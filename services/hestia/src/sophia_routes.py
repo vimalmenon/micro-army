@@ -34,6 +34,8 @@ from sophia_models import (
     EnhanceRequest,
     EnhanceStoryRequest,
     EnhanceStoryResponse,
+    FocusRequest,
+    FocusResponse,
     IdeaRequest,
     NextDecisionRequest,
     NextSuggestion,
@@ -42,6 +44,7 @@ from sophia_models import (
     PriorityResponse,
     RoadmapResponse,
     ReviseRequest,
+    SuggestFocusResponse,
     SuggestImprovementsResponse,
     SuggestNextResponse,
     SuggestStoryResponse,
@@ -75,8 +78,11 @@ from po import (
     detect_drift,
     digest,
     enhance_story,
+    get_focus,
     pick_story,
+    set_focus,
     set_priority,
+    suggest_focus,
     suggest_improvements,
     suggest_next,
     suggest_story,
@@ -202,6 +208,45 @@ async def po_roadmap_sync():
         logger.error("upstream error syncing roadmap: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return RoadmapResponse(**result)
+
+
+@router.get(
+    "/po/focus",
+    response_model=FocusResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_get_focus():
+    """Return the current PO focus area (which app/feature to target next)."""
+    return FocusResponse(focus=await get_focus())
+
+
+@router.post(
+    "/po/focus",
+    response_model=FocusResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_set_focus(body: FocusRequest):
+    """Set the PO focus area (which app/feature to target next)."""
+    result = await set_focus(body.focus)
+    return FocusResponse(**result)
+
+
+@router.post(
+    "/po/focus/suggest",
+    response_model=SuggestFocusResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_suggest_focus():
+    """Propose the next focus area from the backlog, with reasoning."""
+    try:
+        result = await suggest_focus()
+    except UpstreamError as exc:
+        logger.error("upstream error suggesting focus: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return SuggestFocusResponse(**result)
 
 
 @router.post(

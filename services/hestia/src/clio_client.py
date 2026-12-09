@@ -42,3 +42,32 @@ async def put_wiki_article(
 
     data = resp.json()
     return data.get("item", item)
+
+
+async def get_item(app: str, id_: str) -> dict | None:
+    """Read a Clio KV item by app+id; returns None on 404 or error."""
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{app}"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(url, params={"id": id_}, headers=correlation_headers())
+    except httpx.HTTPError as exc:
+        logger.warning("clio get item failed: %s", exc)
+        return None
+    if resp.status_code == 404:
+        return None
+    if resp.status_code != 200:
+        logger.warning("clio get item returned %s", resp.status_code)
+        return None
+    return resp.json().get("item")
+
+
+async def put_item(app: str, id_: str, **fields) -> dict:
+    """Upsert a Clio KV item by app+id."""
+    item = {"app": app, "id": id_, **fields}
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(url, json=item, headers=correlation_headers())
+    if resp.status_code != 200:
+        logger.warning("clio put item returned %s", resp.status_code)
+        raise UpstreamError(f"clio put item returned {resp.status_code}")
+    return resp.json().get("item", item)
