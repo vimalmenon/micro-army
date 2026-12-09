@@ -168,6 +168,15 @@ class PickStoryResponse(BaseModel):
     state: str
 
 
+class PriorityRequest(BaseModel):
+    priority: int
+
+
+class PriorityResponse(BaseModel):
+    identifier: str
+    priority: int | None = None
+
+
 class DigestResponse(BaseModel):
     next: str
     improvements: str
