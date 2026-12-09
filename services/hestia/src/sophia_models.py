@@ -78,6 +78,19 @@ class RoadmapResponse(BaseModel):
     orphans: list[RoadmapStory] = []
 
 
+class FocusRequest(BaseModel):
+    focus: str
+
+
+class FocusResponse(BaseModel):
+    focus: str | None = None
+
+
+class SuggestFocusResponse(BaseModel):
+    focus: str
+    reasoning: str = ""
+
+
 class WikiWriteRequest(BaseModel):
     id: str
     title: str
