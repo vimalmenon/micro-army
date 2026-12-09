@@ -14,6 +14,45 @@ class Settings:
             "PYTHIA_SVC_URL", "http://pythia.microservices.svc.cluster.local:8000"
         )
     )
+    athena_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "ATHENA_SVC_URL", "http://athena.microservices.svc.cluster.local:8000"
+        )
+    )
+    max_articles: int = field(default_factory=lambda: int(os.getenv("MAX_ARTICLES", "3")))
+    loki_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "LOKI_SVC_URL", "http://loki.loki.svc.cluster.local:3100"
+        )
+    )
+    log_lookback: str = field(default_factory=lambda: os.getenv("LOG_LOOKBACK", "1h"))
+    log_limit: int = field(default_factory=lambda: int(os.getenv("LOG_LIMIT", "50")))
+    linear_api_key: str = field(default_factory=lambda: os.getenv("LINEAR_API_KEY", ""))
+    clio_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "CLIO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
+        )
+    )
+    deepseek_api_key: str = field(default_factory=lambda: os.getenv("DEEPSEEK_API_KEY", ""))
+    deepseek_search_base_url: str = field(
+        default_factory=lambda: os.getenv(
+            "DEEPSEEK_SEARCH_BASE_URL", "https://api.deepseek.com/v1/tools/search"
+        )
+    )
+    prometheus_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "PROMETHEUS_SVC_URL",
+            "http://prometheus-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090",
+        )
+    )
+    grafana_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "GRAFANA_SVC_URL", "http://prometheus-grafana.monitoring.svc.cluster.local"
+        )
+    )
+    baseline_lookback: str = field(default_factory=lambda: os.getenv("BASELINE_LOOKBACK", "24h"))
+    baseline_step: str = field(default_factory=lambda: os.getenv("BASELINE_STEP", "5m"))
+    z_threshold: float = field(default_factory=lambda: float(os.getenv("Z_THRESHOLD", "3.5")))
     service_port: int = field(default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000")))
     api_key: str = field(default_factory=lambda: os.getenv("API_KEY", ""))
     # --- Cognito Auth (Google sign-in, admin group gate) ---

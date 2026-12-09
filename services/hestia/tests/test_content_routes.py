@@ -1,6 +1,6 @@
 """Tests for the phased content routes (registered correctly)."""
 
-from main import app
+from src.main import app
 
 
 def test_phased_routes_registered():
