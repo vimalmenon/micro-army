@@ -75,7 +75,10 @@ async def forward(path: str, request: Request, client: httpx.AsyncClient = Depen
             request.method,
             url,
             headers={
-                **_forward_headers(httpx.Headers(request.headers.raw)),
+                **{
+                    name.decode("latin-1"): value.decode("latin-1")
+                    for name, value in _forward_headers(httpx.Headers(request.headers.raw))
+                },
                 **correlation_headers(),
             },
             content=await request.body(),
