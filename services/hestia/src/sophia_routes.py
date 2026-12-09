@@ -40,6 +40,7 @@ from sophia_models import (
     PickStoryResponse,
     PriorityRequest,
     PriorityResponse,
+    RoadmapResponse,
     ReviseRequest,
     SuggestImprovementsResponse,
     SuggestNextResponse,
@@ -64,6 +65,7 @@ from content_store import (
 )
 from phases import is_valid_phase
 from po import (
+    build_roadmap,
     cancel_story,
     create_story,
     create_story_from_input,
@@ -78,6 +80,7 @@ from po import (
     suggest_improvements,
     suggest_next,
     suggest_story,
+    sync_roadmap,
 )
 from rag import answer
 from script_writer import suggest_topics
@@ -167,6 +170,38 @@ async def po_backlog():
         logger.error("upstream error reading backlog: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return BacklogResponse(items=[BacklogItem(**item) for item in items])
+
+
+@router.get(
+    "/po/roadmap",
+    response_model=RoadmapResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_roadmap():
+    """Return the structured roadmap (epics → stories by priority)."""
+    try:
+        result = await build_roadmap()
+    except UpstreamError as exc:
+        logger.error("upstream error building roadmap: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return RoadmapResponse(**result)
+
+
+@router.post(
+    "/po/roadmap/sync",
+    response_model=RoadmapResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_roadmap_sync():
+    """Rebuild the roadmap and persist it to the product-roadmap wiki article."""
+    try:
+        result = await sync_roadmap()
+    except UpstreamError as exc:
+        logger.error("upstream error syncing roadmap: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return RoadmapResponse(**result)
 
 
 @router.post(
