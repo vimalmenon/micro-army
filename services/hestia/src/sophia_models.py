@@ -365,3 +365,12 @@ class LogQueryRequest(BaseModel):
 
 class AlertActionRequest(BaseModel):
     minutes: int = 60
+
+
+class DigestConfigRequest(BaseModel):
+    topics: list[str] = []
+
+
+class DigestLatestResponse(BaseModel):
+    digest: str
+    created_at: str | None = None

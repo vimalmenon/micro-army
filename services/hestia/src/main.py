@@ -33,7 +33,13 @@ from release_notes import get_release_notes
 from log_explorer import search_logs
 from loki_client import list_app_labels
 from alert_center import acknowledge, get_alerts, mute, snooze
-from sophia_models import AlertActionRequest, LogQueryRequest
+from daily_digest import get_config, get_latest, run_digest, set_config
+from sophia_models import (
+    AlertActionRequest,
+    DigestConfigRequest,
+    DigestLatestResponse,
+    LogQueryRequest,
+)
 from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
@@ -184,6 +190,38 @@ async def mute_alert(alert_id: str, request: AlertActionRequest):
 async def snooze_alert(alert_id: str, request: AlertActionRequest):
     """Snooze an alert for the requested duration."""
     return await snooze(alert_id, request.minutes)
+
+
+@app.post("/api/v1/digest/generate", tags=["system"], dependencies=[Depends(require_admin)])
+async def generate_daily_digest():
+    """Generate, store, and deliver the daily operations digest."""
+    return await run_digest()
+
+
+@app.get(
+    "/api/v1/digest/latest",
+    response_model=DigestLatestResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def latest_daily_digest():
+    """Return the latest stored daily digest."""
+    item = await get_latest()
+    if not item:
+        raise HTTPException(status_code=404, detail="Digest not found")
+    return DigestLatestResponse(digest=item.get("text", ""), created_at=item.get("created_at"))
+
+
+@app.get("/api/v1/digest/config", tags=["system"], dependencies=[Depends(require_admin)])
+async def digest_config():
+    """Return configured digest topics."""
+    return {"topics": await get_config()}
+
+
+@app.put("/api/v1/digest/config", tags=["system"], dependencies=[Depends(require_admin)])
+async def update_digest_config(request: DigestConfigRequest):
+    """Update configured digest topics."""
+    return {"topics": await set_config(request.topics)}
 
 
 # ─── Cluster Nodes (admin-gated) ──────
