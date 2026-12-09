@@ -345,3 +345,7 @@ class LogQueryRequest(BaseModel):
     text: str | None = None
     since_minutes: int = 60
     limit: int = 200
+
+
+class AlertActionRequest(BaseModel):
+    minutes: int = 60
