@@ -54,6 +54,8 @@ app.add_middleware(
     allow_origins=[
         "https://completeautomate.com",
         "https://www.completeautomate.com",
+        "https://vimalmenon.com",
+        "https://www.vimalmenon.com",
     ],
     allow_methods=["POST", "OPTIONS"],
     allow_headers=["Content-Type"],
