@@ -6,7 +6,10 @@ import sys
 from datetime import datetime, timezone
 from typing import Any
 
-from shared.correlation import get_correlation_id
+try:
+    from .correlation import get_correlation_id
+except ImportError:  # pragma: no cover - bare import when tests run from shared/
+    from correlation import get_correlation_id
 
 
 class CorrelationIdFilter(logging.Filter):

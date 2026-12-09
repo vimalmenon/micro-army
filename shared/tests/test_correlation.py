@@ -5,8 +5,8 @@ from io import StringIO
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from shared.correlation import CorrelationIdMiddleware, get_correlation_id
-from shared.log_config import CorrelationIdFilter, JSONFormatter
+from correlation import CorrelationIdMiddleware, get_correlation_id
+from log_config import CorrelationIdFilter, JSONFormatter
 
 
 def make_app() -> FastAPI:

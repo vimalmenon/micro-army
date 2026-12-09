@@ -39,7 +39,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install boto3==1.35.0 pytest==8.3.4
+          pip install boto3==1.35.0 pytest==8.3.4 fastapi prometheus-client httpx
 
       - name: Run shared tests
         run: |
