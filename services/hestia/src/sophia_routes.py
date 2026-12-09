@@ -36,6 +36,7 @@ from sophia_models import (
     IdeaRequest,
     NextDecisionRequest,
     NextSuggestion,
+    PickStoryResponse,
     ReviseRequest,
     SuggestImprovementsResponse,
     SuggestNextResponse,
@@ -66,6 +67,7 @@ from po import (
     detect_drift,
     digest,
     enhance_story,
+    pick_story,
     suggest_improvements,
     suggest_next,
 )
@@ -289,6 +291,22 @@ async def po_cancel_story(identifier: str):
         logger.error("story cancellation failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return CancelStoryResponse(**result)
+
+
+@router.post(
+    "/po/story/{identifier}/pick",
+    response_model=PickStoryResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_pick_story(identifier: str):
+    """Mark a backlog story as picked up (Todo)."""
+    try:
+        result = await pick_story(identifier)
+    except UpstreamError as exc:
+        logger.error("story pick failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return PickStoryResponse(**result)
 
 
 @router.delete(

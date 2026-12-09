@@ -160,6 +160,12 @@ async def delete_story(identifier: str) -> dict:
     return await delete_issue(identifier)
 
 
+async def pick_story(identifier: str) -> dict:
+    """Move a backlog story to Todo (ready to take over)."""
+    await update_state(identifier, "Todo")
+    return {"identifier": identifier, "state": "Todo"}
+
+
 def _parse_json_object(text: str) -> dict:
     """Parse an LLM JSON-object response, returning {} on any failure."""
     text = (text or "").strip()

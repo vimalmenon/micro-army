@@ -136,6 +136,11 @@ class DeleteStoryResponse(BaseModel):
     deleted: bool
 
 
+class PickStoryResponse(BaseModel):
+    identifier: str
+    state: str
+
+
 class DigestResponse(BaseModel):
     next: str
     improvements: str
