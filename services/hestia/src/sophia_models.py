@@ -126,6 +126,16 @@ class EnhanceStoryResponse(BaseModel):
     description: str
 
 
+class CancelStoryResponse(BaseModel):
+    identifier: str
+    state: str
+
+
+class DeleteStoryResponse(BaseModel):
+    identifier: str
+    deleted: bool
+
+
 class DigestResponse(BaseModel):
     next: str
     improvements: str

@@ -166,6 +166,30 @@ async def update_state(identifier: str, state_name: str) -> dict:
     return {"identifier": node.get("identifier"), "state": (node.get("state") or {}).get("name")}
 
 
+async def delete_issue(identifier: str) -> dict:
+    """Hard-delete a COM issue from Linear."""
+    if not settings.linear_api_key:
+        raise UpstreamError("LINEAR_API_KEY not set")
+
+    headers = {"Authorization": settings.linear_api_key, "Content-Type": "application/json"}
+    mutation = "mutation($id: String!) { issueDelete(id: $id) { success } }"
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://api.linear.app/graphql",
+            json={"query": mutation, "variables": {"id": identifier}},
+            headers=headers,
+        )
+
+    if resp.status_code != 200:
+        raise UpstreamError(f"linear returned {resp.status_code}")
+    data = resp.json()
+    if data.get("errors"):
+        raise UpstreamError("linear graphql returned errors")
+
+    node = (data.get("data") or {}).get("issueDelete", {})
+    return {"identifier": identifier, "deleted": bool(node.get("success"))}
+
+
 async def get_issue(identifier: str) -> dict:
     """Fetch a single COM issue (title + description + state)."""
     if not settings.linear_api_key:

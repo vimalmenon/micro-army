@@ -7,10 +7,12 @@ from athena_client import UpstreamError
 from po import (
     _active_stories,
     _parse_improvements,
+    cancel_story,
     create_story,
     create_story_from_input,
     decide,
     decide_next,
+    delete_story,
     detect_drift,
     digest,
     enhance_story,
@@ -209,6 +211,26 @@ class TestDecideNext:
             result = asyncio.run(decide_next("COM-127", "Title", "denied"))
         up.assert_not_called()
         assert result["decision"] == "denied"
+
+
+class TestCancelDeleteStory:
+    def test_cancel_story(self):
+        with patch(
+            "po.update_state",
+            new=AsyncMock(return_value={"identifier": "COM-127", "state": "Canceled"}),
+        ) as up:
+            result = asyncio.run(cancel_story("COM-127"))
+        up.assert_called_once_with("COM-127", "Canceled")
+        assert result == {"identifier": "COM-127", "state": "Canceled"}
+
+    def test_delete_story(self):
+        with patch(
+            "po.delete_issue",
+            new=AsyncMock(return_value={"identifier": "COM-127", "deleted": True}),
+        ) as di:
+            result = asyncio.run(delete_story("COM-127"))
+        di.assert_called_once_with("COM-127")
+        assert result == {"identifier": "COM-127", "deleted": True}
 
 
 class TestEnhanceStory:

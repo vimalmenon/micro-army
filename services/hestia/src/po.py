@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import put_wiki_article
-from linear_client import create_issue, get_backlog, get_issue, update_issue, update_state
+from linear_client import create_issue, delete_issue, get_backlog, get_issue, update_issue, update_state
 from pythia_client import generate_text
 
 logger = logging.getLogger(__name__)
@@ -147,6 +147,17 @@ async def create_story(
 ) -> dict:
     """Create a Linear story from an approved suggestion."""
     return await create_issue(title, description, priority, parent_id)
+
+
+async def cancel_story(identifier: str) -> dict:
+    """Move a backlog story to Linear's Canceled state (no longer required)."""
+    await update_state(identifier, "Canceled")
+    return {"identifier": identifier, "state": "Canceled"}
+
+
+async def delete_story(identifier: str) -> dict:
+    """Hard-delete a backlog story from Linear."""
+    return await delete_issue(identifier)
 
 
 def _parse_json_object(text: str) -> dict:
