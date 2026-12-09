@@ -19,7 +19,7 @@ class TestPoBacklog:
                 "url": "u",
             }
         ]
-        with patch("src.main.get_backlog", new=AsyncMock(return_value=items)):
+        with patch("sophia_routes.get_backlog", new=AsyncMock(return_value=items)):
             resp = client.get("/po/backlog")
 
         assert resp.status_code == 200
@@ -28,7 +28,7 @@ class TestPoBacklog:
         assert body["items"][0]["parent"] == "COM-122"
 
     def test_upstream_error_returns_502(self, client):
-        with patch("src.main.get_backlog", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch("sophia_routes.get_backlog", new=AsyncMock(side_effect=UpstreamError("boom"))):
             resp = client.get("/po/backlog")
 
         assert resp.status_code == 502
@@ -36,7 +36,7 @@ class TestPoBacklog:
 
 class TestPoWiki:
     def test_writes_wiki_article(self, client):
-        with patch("src.main.put_wiki_article", new=AsyncMock(return_value={})):
+        with patch("sophia_routes.put_wiki_article", new=AsyncMock(return_value={})):
             resp = client.post(
                 "/po/wiki",
                 json={"id": "product/roadmap", "title": "Roadmap", "content": "x"},
@@ -49,7 +49,7 @@ class TestPoWiki:
 
     def test_upstream_error_returns_502(self, client):
         with patch(
-            "src.main.put_wiki_article", new=AsyncMock(side_effect=UpstreamError("boom"))
+            "sophia_routes.put_wiki_article", new=AsyncMock(side_effect=UpstreamError("boom"))
         ):
             resp = client.post(
                 "/po/wiki", json={"id": "x", "title": "y", "content": "z"}
@@ -77,7 +77,7 @@ class TestPoAuth:
         claims = SimpleNamespace(cognito_groups=["Admin"])
         with (
             patch("auth.dependencies.verifier.verify", new=AsyncMock(return_value=claims)),
-            patch("src.main.get_backlog", new=AsyncMock(return_value=[])),
+            patch("sophia_routes.get_backlog", new=AsyncMock(return_value=[])),
         ):
             resp = client.get("/po/backlog", headers={"Authorization": "Bearer t"})
         assert resp.status_code == 200
@@ -91,7 +91,7 @@ class TestPoSuggestNext:
                 {"identifier": "COM-149", "title": "S1.1", "priority": 2, "epic": "COM-146"}
             ],
         }
-        with patch("src.main.suggest_next", new=AsyncMock(return_value=result)):
+        with patch("sophia_routes.suggest_next", new=AsyncMock(return_value=result)):
             resp = client.post("/po/suggest-next")
 
         assert resp.status_code == 200
@@ -100,7 +100,7 @@ class TestPoSuggestNext:
         assert body["backlog"][0]["identifier"] == "COM-149"
 
     def test_upstream_error_502(self, client):
-        with patch("src.main.suggest_next", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch("sophia_routes.suggest_next", new=AsyncMock(side_effect=UpstreamError("boom"))):
             resp = client.post("/po/suggest-next")
 
         assert resp.status_code == 502
@@ -109,7 +109,7 @@ class TestPoSuggestNext:
 class TestPoSuggestImprovements:
     def test_returns_improvements(self, client):
         with patch(
-            "src.main.suggest_improvements",
+            "sophia_routes.suggest_improvements",
             new=AsyncMock(return_value={"improvements": [{"title": "Add X", "description": "", "priority": 3}]}),
         ):
             resp = client.post("/po/suggest-improvements")
@@ -119,7 +119,7 @@ class TestPoSuggestImprovements:
 
     def test_upstream_error_502(self, client):
         with patch(
-            "src.main.suggest_improvements", new=AsyncMock(side_effect=UpstreamError("boom"))
+            "sophia_routes.suggest_improvements", new=AsyncMock(side_effect=UpstreamError("boom"))
         ):
             resp = client.post("/po/suggest-improvements")
 
@@ -128,14 +128,14 @@ class TestPoSuggestImprovements:
 
 class TestPoWikiDrift:
     def test_returns_findings(self, client):
-        with patch("src.main.detect_drift", new=AsyncMock(return_value={"findings": "x"})):
+        with patch("sophia_routes.detect_drift", new=AsyncMock(return_value={"findings": "x"})):
             resp = client.post("/po/wiki/drift")
 
         assert resp.status_code == 200
         assert resp.json()["findings"] == "x"
 
     def test_502(self, client):
-        with patch("src.main.detect_drift", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch("sophia_routes.detect_drift", new=AsyncMock(side_effect=UpstreamError("boom"))):
             resp = client.post("/po/wiki/drift")
 
         assert resp.status_code == 502
@@ -144,7 +144,7 @@ class TestPoWikiDrift:
 class TestPoCreateStory:
     def test_creates(self, client):
         with patch(
-            "src.main.create_story",
+            "sophia_routes.create_story",
             new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
         ):
             resp = client.post(
@@ -155,7 +155,7 @@ class TestPoCreateStory:
         assert resp.json()["identifier"] == "COM-157"
 
     def test_502(self, client):
-        with patch("src.main.create_story", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch("sophia_routes.create_story", new=AsyncMock(side_effect=UpstreamError("boom"))):
             resp = client.post("/po/create-story", json={"title": "New"})
 
         assert resp.status_code == 502
@@ -164,14 +164,14 @@ class TestPoCreateStory:
 class TestPoDecision:
     def test_decision(self, client):
         result = {"decision": "denied", "title": "X", "identifier": None}
-        with patch("src.main.decide", new=AsyncMock(return_value=result)):
+        with patch("sophia_routes.decide", new=AsyncMock(return_value=result)):
             resp = client.post("/po/decision", json={"title": "X", "decision": "denied"})
 
         assert resp.status_code == 200
         assert resp.json()["decision"] == "denied"
 
     def test_502(self, client):
-        with patch("src.main.decide", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch("sophia_routes.decide", new=AsyncMock(side_effect=UpstreamError("boom"))):
             resp = client.post("/po/decision", json={"title": "X", "decision": "approved"})
 
         assert resp.status_code == 502
@@ -180,7 +180,7 @@ class TestPoDecision:
 class TestPoNextDecision:
     def test_decision(self, client):
         result = {"decision": "approved", "title": "COM-127 — X", "identifier": "COM-127"}
-        with patch("src.main.decide_next", new=AsyncMock(return_value=result)):
+        with patch("sophia_routes.decide_next", new=AsyncMock(return_value=result)):
             resp = client.post(
                 "/po/next-story/decision",
                 json={"identifier": "COM-127", "title": "X", "decision": "approved"},
@@ -192,7 +192,7 @@ class TestPoNextDecision:
 class TestPoEnhanceStory:
     def test_enhance(self, client):
         result = {"identifier": "COM-127", "title": "T", "description": "D"}
-        with patch("src.main.enhance_story", new=AsyncMock(return_value=result)):
+        with patch("sophia_routes.enhance_story", new=AsyncMock(return_value=result)):
             resp = client.post(
                 "/po/story/enhance", json={"identifier": "COM-127", "instruction": "add detail"}
             )
@@ -203,14 +203,14 @@ class TestPoEnhanceStory:
 class TestPoDigest:
     def test_digest(self, client):
         result = {"next": "n", "improvements": "i", "drift": "d"}
-        with patch("src.main.digest", new=AsyncMock(return_value=result)):
+        with patch("sophia_routes.digest", new=AsyncMock(return_value=result)):
             resp = client.post("/po/digest")
 
         assert resp.status_code == 200
         assert resp.json() == result
 
     def test_502(self, client):
-        with patch("src.main.digest", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch("sophia_routes.digest", new=AsyncMock(side_effect=UpstreamError("boom"))):
             resp = client.post("/po/digest")
 
         assert resp.status_code == 502

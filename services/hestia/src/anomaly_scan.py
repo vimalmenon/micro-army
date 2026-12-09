@@ -9,7 +9,7 @@ from anomaly_explainer import explain, grafana_explore_url, loki_explore_url
 from baseline import summarize
 from config import settings
 from loki_client import query_logs
-from models import Anomaly
+from sophia_models import Anomaly
 from prometheus_api import query, query_range
 
 logger = logging.getLogger(__name__)

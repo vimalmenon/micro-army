@@ -39,7 +39,7 @@
     Atlas   ──► AWS S3          Clio  ──► AWS DynamoDB
     Hermes  ──► Telegram Bot API  Arachne ──► Cloudflare API (+ k8s ingresses)
     Iris    ──► SMTP            Admin (Helios) ──► Hestia + Cognito
-    Sophia  ──► Athena (wiki) + Pythia (LLM)   ← RAG Q&A
+    Sophia  ──► Hestia  ← temporary compatibility proxy for former Sophia routes
 ```
 
 ## Services
@@ -61,23 +61,21 @@
 ### Athena — Ἀθηνᾶ (Goddess of Wisdom) · Wiki / knowledge base
 - **What:** Hosts documentation, guides, and knowledge articles — the wisdom of the ecosystem.
 - **Connects to:** Clio (article storage, `app="wiki"`), Atlas (file attachments).
-- **Connected by:** the wiki frontend, and **Sophia** for RAG retrieval.
+- **Connected by:** the wiki frontend, and **Hestia** for RAG retrieval.
 - **How it works:** CRUD + `search` over Markdown articles; read routes are public, write routes require a Cognito `require_user` token.
 - **Stack:** Python · FastAPI · Markdown
 
 ### Pythia — Πυθία (Oracle of Delphi) · AI / LLM
 - **What:** AI-powered insights — lead collection, scoring & enrichment, plus a generic `POST /generate` endpoint.
 - **Connects to:** Clio (storage), DeepSeek (`deepseek-chat` via `api.deepseek.com/v1`) for the LLM.
-- **Connected by:** Angelos (enrich contact messages), Hestia (admin LLM features), Sophia (RAG answer generation).
+- **Connected by:** Angelos (enrich contact messages), Hestia (admin LLM features and RAG answer generation).
 - **How it works:** Calls the LLM's `chat/completions` through a shared `llm.py`; exposes `POST /generate` so other services can generate answers.
 - **Stack:** Python · FastAPI · DeepSeek · DynamoDB
 
-### Sophia — Σοφία (Goddess of Wisdom) · RAG Q&A assistant
-- **What:** Answers natural-language questions about the architecture — "what is X", "what's it connected to", "how does it work".
-- **Connects to:** Athena (wiki, retrieval), Pythia (LLM, generation).
-- **Connected by:** the admin dashboard (via the `/ask-api/` proxy).
-- **How it works:** Tokenizes the question into keywords, searches Athena, builds a context, and asks Pythia to generate a grounded, cited answer.
-- **Stack:** Python · FastAPI · httpx
+### Sophia — Σοφία (Goddess of Wisdom) · Compatibility proxy
+- **What:** Temporarily forwards former Sophia API paths to Hestia.
+- **Connected by:** existing clients including the admin dashboard's `/ask-api/` proxy.
+- **How it works:** Forwards requests and authorization to Hestia until clients and ingress routing migrate.
 
 ### Angelos — Ἄγγελος (Messenger Deity) · Contact form API
 - **What:** Processes incoming messages from the marketing-site contact form — validates, stores, routes.
@@ -94,10 +92,10 @@
 - **Stack:** Python · FastAPI · SMTP
 
 ### Hestia — Ἑστία (Goddess of the Hearth) · Backend API gateway
-- **What:** The central API gateway and service-health monitor — the hearth fire connecting the microservices.
-- **Connects to:** Clio, Pythia, and the in-cluster k8s API (deployments/nodes for health & version).
+- **What:** The central API gateway, RAG assistant, product-owner and content workflows, and service-health monitor.
+- **Connects to:** Clio, Athena, Pythia, Loki, Prometheus, Linear, DeepSeek search, and the in-cluster k8s API.
 - **Connected by:** the admin dashboard (Helios).
-- **How it works:** Proxies admin requests to Clio/Pythia, enforces server-side Cognito `require_admin` on privileged routes, and aggregates `/api/v1/services/status` health + deployed image tags.
+- **How it works:** Proxies admin requests to Clio/Pythia, searches Athena and generates RAG answers via Pythia, enforces Cognito `require_admin` on privileged routes, and aggregates service health and image tags.
 - **Stack:** Python · FastAPI · k8s
 
 ### Hermes — Ἑρμῆς (Messenger of the Gods) · Telegram messaging

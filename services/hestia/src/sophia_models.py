@@ -1,11 +1,6 @@
 from pydantic import BaseModel, field_validator
 
 
-class HealthResponse(BaseModel):
-    service: str = "sophia"
-    status: str = "healthy"
-
-
 class AskRequest(BaseModel):
     question: str
 

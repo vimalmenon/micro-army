@@ -19,6 +19,7 @@ on:
     paths:
       - "shared/**"
       - "services/hestia/**"
+      - "services/sophia/src/main.py"
       - ".github/workflows/**"
 
 jobs:

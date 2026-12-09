@@ -1,6 +1,6 @@
 """Tests for the /anomalies route (registered)."""
 
-from main import app
+from src.main import app
 
 
 def test_anomalies_route_registered():

@@ -31,6 +31,7 @@ from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
+from sophia_routes import router as sophia_router
 
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="hestia",
-    description="Admin backend — messages and leads management",
+    description="Admin backend, RAG, product-owner, content, and anomaly APIs",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -64,7 +65,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"^https?://admin\.(completeautomate\.com|homelab\.local)$",
-    allow_methods=["GET", "PATCH", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-API-Key"],
     max_age=600,
 )
@@ -72,6 +73,7 @@ app.add_middleware(
 # ─── Prometheus metrics ─────────────────────────
 app.add_middleware(MetricsMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
+app.include_router(sophia_router)
 
 
 # ─── API Key Auth ────────────────────────────────

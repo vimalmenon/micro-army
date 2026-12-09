@@ -8,7 +8,29 @@ Hestia (Ἑστία) was the goddess of the hearth, home, and domestic life. Eve
 
 This microservice is the backend API for the admin dashboard. It proxies requests to Clio (data), Pythia (leads), and other services, providing a single stable access point. Like Hestia's hearth at the center of the home, this service is the warm, reliable middle layer that ties the admin experience together.
 
-**Domain:** Admin API — proxies Clio & Pythia for dashboard
+**Domain:** Admin API, RAG Q&A, product-owner, content workflows and anomaly detection
 **Stack:** FastAPI + httpx
-**Dependencies:** Clio (DynamoDB), Pythia (leads)
-**Auth:** API key (consumed by Helios)
+**Dependencies:** Clio, Pythia, Athena, Loki, Prometheus, Linear and DeepSeek search
+**Auth:** Cognito admin group for privileged routes; `/ask` remains public.
+
+The former Sophia routes are available at their existing paths on Hestia:
+`/ask`, `/ask-logs`, `/po/*`, `/blog/*`, `/script/*` and `/anomalies`.
+Sophia temporarily forwards those paths to Hestia so existing clients can
+continue using their Sophia URL.
+
+### Migration and deployment
+
+Before deploying the Sophia proxy, deploy the updated Hestia image and copy
+Sophia's configured environment variables and secret references to the Hestia
+deployment. In particular, configure `LINEAR_API_KEY` and `DEEPSEEK_API_KEY`
+where those features are used, and ensure the Cognito pool, client and admin
+group match the former Sophia deployment. Do not copy secret values into this
+repository. Preserve any non-default service URLs and settings: `ATHENA_SVC_URL`,
+`PYTHIA_SVC_URL`, `CLIO_SVC_URL`, `LOKI_SVC_URL`, `PROMETHEUS_SVC_URL`,
+`GRAFANA_SVC_URL`, `DEEPSEEK_SEARCH_BASE_URL`, `MAX_ARTICLES`, `LOG_LOOKBACK`,
+`LOG_LIMIT`, `BASELINE_LOOKBACK`, `BASELINE_STEP` and `Z_THRESHOLD`.
+
+The compatibility proxy uses `HESTIA_SVC_URL` (default
+`http://hestia.microservices.svc.cluster.local:8000`). After all consumers and
+ingress routes point to Hestia, the Sophia deployment can be retired. Deployment
+manifests and ingress routing live in the separate homelab-army repository.

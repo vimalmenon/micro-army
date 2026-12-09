@@ -1,485 +1,84 @@
-"""Sophia — RAG Q&A microservice.
-
-Goddess of wisdom. Answers questions by searching the Athena wiki for
-relevant articles, assembling a context, and generating a grounded answer
-via Pythia (the LLM service), citing the sources used.
-"""
+"""Temporary compatibility proxy for Sophia's former API."""
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import Response
 
-from athena_client import UpstreamError
-from auth.dependencies import require_admin
-from clio_client import put_wiki_article
-from linear_client import get_backlog
-from log_rag import answer_logs
-from models import (
-    AnomalyFeedResponse,
-    AskLogsRequest,
-    AskRequest,
-    AskResponse,
-    BackRequest,
-    BacklogItem,
-    BacklogResponse,
-    ContentItem,
-    ContentItemListResponse,
-    ContentPatchRequest,
-    CreateStoryRequest,
-    CreateStoryResponse,
-    CreateStoryFromInputRequest,
-    CreateStoryFromInputResponse,
-    DecisionRequest,
-    DecisionResponse,
-    DigestResponse,
-    DriftResponse,
-    EnhanceRequest,
-    EnhanceStoryRequest,
-    EnhanceStoryResponse,
-    HealthResponse,
-    IdeaRequest,
-    NextDecisionRequest,
-    NextSuggestion,
-    ReviseRequest,
-    SuggestImprovementsResponse,
-    SuggestNextResponse,
-    TopicSuggestRequest,
-    TopicSuggestResponse,
-    WikiWriteRequest,
-    WikiWriteResponse,
-)
-import blog_pipeline
-import script_pipeline
-from anomaly_scan import run_scan
-from blog_writer import suggest_blog_topics
-from content_store import (
-    create_item as store_create_item,
-    delete_item as store_delete_item,
-    get_item as store_get_item,
-    list_items as store_list_items,
-    update_item as store_update_item,
-)
-from phases import is_valid_phase
-from po import create_story, create_story_from_input, decide, decide_next, detect_drift, digest, enhance_story, suggest_improvements, suggest_next
-from rag import answer
-from script_writer import suggest_topics
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("sophia")
 logger = logging.getLogger(__name__)
 
+HESTIA_URL = os.getenv(
+    "HESTIA_SVC_URL", "http://hestia.microservices.svc.cluster.local:8000"
+).rstrip("/")
+_ALLOWED_PATHS = {"ask", "ask-logs", "po", "blog", "script", "anomalies", "docs", "redoc", "openapi.json"}
+_HOP_BY_HOP = {
+    b"connection", b"keep-alive", b"proxy-authenticate",
+    b"proxy-authorization", b"te", b"trailer", b"transfer-encoding", b"upgrade",
+}
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Starting sophia...")
-    yield
-    logger.info("Shutting down sophia...")
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(connect=10.0, read=None, write=60.0, pool=10.0)
+    ) as client:
+        app.state.hestia_client = client
+        yield
 
 
-app = FastAPI(
-    title="sophia",
-    description="RAG Q&A — grounded answers from the Athena wiki via Pythia",
-    version="1.0.0",
-    lifespan=lifespan,
-)
-
-# ─── Prometheus metrics ─────────────────────────
+app = FastAPI(title="sophia", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(MetricsMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 
 
-# ─── Health ─────────────────────────────────────
-
-
-@app.get("/health", response_model=HealthResponse, tags=["system"])
+@app.get("/health")
 async def health():
-    return HealthResponse()
+    return {"service": "sophia", "status": "healthy"}
 
 
-# ─── Ask ────────────────────────────────────────
+def _client(request: Request) -> httpx.AsyncClient:
+    return request.app.state.hestia_client
 
 
-@app.post("/ask", response_model=AskResponse, tags=["ask"])
-async def ask(body: AskRequest):
-    """Answer a question using RAG over the Athena wiki."""
-    try:
-        result = await answer(body.question)
-    except UpstreamError as exc:
-        logger.error("upstream error while answering: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return AskResponse(**result)
+def _forward_headers(headers: httpx.Headers) -> list[tuple[bytes, bytes]]:
+    connection_headers = {
+        name.strip().encode("ascii").lower()
+        for value in headers.get_list("connection")
+        for name in value.split(",")
+    }
+    return [
+        (name, value)
+        for name, value in headers.raw
+        if name.lower() not in _HOP_BY_HOP | connection_headers
+    ]
 
 
-# ─── Ask Logs ───────────────────────────────────
+@app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
+async def forward(path: str, request: Request, client: httpx.AsyncClient = Depends(_client)):
+    if path.split("/", 1)[0] not in _ALLOWED_PATHS:
+        raise HTTPException(status_code=404, detail="Not Found")
 
-
-@app.post(
-    "/ask-logs",
-    response_model=AskResponse,
-    tags=["ask"],
-    dependencies=[Depends(require_admin)],
-)
-async def ask_logs(body: AskLogsRequest):
-    """Answer a question grounded in cluster logs queried from Loki."""
-    try:
-        result = await answer_logs(body.question)
-    except UpstreamError as exc:
-        logger.error("upstream error while answering logs: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return AskResponse(**result)
-
-
-# ─── Product Owner (AI-PO) ──────────────────────
-
-
-@app.get(
-    "/po/backlog",
-    response_model=BacklogResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_backlog():
-    """Return the Linear COM backlog (stories + epics)."""
-    try:
-        items = await get_backlog()
-    except UpstreamError as exc:
-        logger.error("upstream error reading backlog: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return BacklogResponse(items=[BacklogItem(**item) for item in items])
-
-
-@app.post(
-    "/po/wiki",
-    response_model=WikiWriteResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_wiki(body: WikiWriteRequest):
-    """Upsert a wiki article (e.g. product/roadmap)."""
-    try:
-        await put_wiki_article(body.id, body.title, body.content, body.tags)
-    except UpstreamError as exc:
-        logger.error("upstream error writing wiki: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return WikiWriteResponse(id=body.id, title=body.title)
-
-
-@app.post(
-    "/po/suggest-next",
-    response_model=SuggestNextResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_suggest_next():
-    """Suggest the next story to pick up, with LLM reasoning."""
-    try:
-        result = await suggest_next()
-    except UpstreamError as exc:
-        logger.error("upstream error suggesting next: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return SuggestNextResponse(
-        recommendation=result["recommendation"],
-        backlog=[NextSuggestion(**item) for item in result["backlog"]],
+    url = httpx.URL(HESTIA_URL).copy_with(
+        raw_path=request.scope["raw_path"], query=request.scope["query_string"]
     )
-
-
-@app.post(
-    "/po/suggest-improvements",
-    response_model=SuggestImprovementsResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_suggest_improvements():
-    """Propose improvements (propose-only — nothing is auto-created)."""
     try:
-        result = await suggest_improvements()
-    except UpstreamError as exc:
-        logger.error("upstream error suggesting improvements: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return SuggestImprovementsResponse(**result)
-
-
-@app.post(
-    "/po/wiki/drift",
-    response_model=DriftResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_wiki_drift():
-    """Detect wiki drift (propose-only — returns findings)."""
-    try:
-        result = await detect_drift()
-    except UpstreamError as exc:
-        logger.error("upstream error detecting drift: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return DriftResponse(**result)
-
-
-@app.post(
-    "/po/create-story",
-    response_model=CreateStoryResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_create_story(body: CreateStoryRequest):
-    """Create a Linear story from an approved suggestion."""
-    try:
-        result = await create_story(body.title, body.description, body.priority, body.parent)
-    except UpstreamError as exc:
-        logger.error("upstream error creating story: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return CreateStoryResponse(**result)
-
-
-@app.post(
-    "/po/create-from-input",
-    response_model=CreateStoryFromInputResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_create_story_from_input(body: CreateStoryFromInputRequest):
-    """Create a new Linear story from free-form stakeholder input."""
-    try:
-        result = await create_story_from_input(body.input)
-    except UpstreamError as exc:
-        logger.error("upstream error creating story from input: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return CreateStoryFromInputResponse(**result)
-
-
-@app.post(
-    "/po/decision",
-    response_model=DecisionResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_decision(body: DecisionRequest):
-    """Apply a product-owner decision (approved/denied/postponed) and log it to the wiki."""
-    try:
-        result = await decide(body.title, body.description, body.priority, body.decision)
-    except UpstreamError as exc:
-        logger.error("upstream error recording decision: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return DecisionResponse(**result)
-
-
-@app.post(
-    "/po/next-story/decision",
-    response_model=DecisionResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_next_decision(body: NextDecisionRequest):
-    """Apply/discard a next-story suggestion; approved moves it to Todo."""
-    try:
-        result = await decide_next(body.identifier, body.title, body.decision)
-    except UpstreamError as exc:
-        logger.error("upstream error recording next-story decision: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return DecisionResponse(**result)
-
-
-@app.post(
-    "/po/story/enhance",
-    response_model=EnhanceStoryResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_enhance_story(body: EnhanceStoryRequest):
-    """Enhance a backlog story's title/description via the LLM."""
-    try:
-        result = await enhance_story(body.identifier, body.instruction)
-    except UpstreamError as exc:
-        logger.error("story enhancement failed: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return EnhanceStoryResponse(**result)
-
-
-@app.post(
-    "/po/digest",
-    response_model=DigestResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_digest():
-    """Aggregate next + improvements + drift into one digest."""
-    try:
-        result = await digest()
-    except UpstreamError as exc:
-        logger.error("upstream error building digest: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return DigestResponse(**result)
-
-
-# ─── Phased content routes (blog + script) ─────
-
-
-def _register_content_routes(app, flow, pipeline, suggest_topics_fn):
-    """Register the phased content routes for one flow ('blog' | 'script')."""
-
-    @app.post(
-        f"/{flow}/items",
-        response_model=ContentItem,
-        tags=[flow],
-        dependencies=[Depends(require_admin)],
-        name=f"{flow}_create_item",
-    )
-    async def _create(body: IdeaRequest):
-        item = await store_create_item(
-            flow, body.topic, body.angle, audience=body.audience, tone=body.tone
-        )
-        return ContentItem(**item)
-
-    @app.get(
-        f"/{flow}/items",
-        response_model=ContentItemListResponse,
-        tags=[flow],
-        dependencies=[Depends(require_admin)],
-        name=f"{flow}_list_items",
-    )
-    async def _list(phase: str | None = None):
-        items = await store_list_items(kind=flow, phase=phase)
-        return ContentItemListResponse(items=[ContentItem(**i) for i in items])
-
-    @app.get(
-        f"/{flow}/items/{{item_id}}",
-        response_model=ContentItem,
-        tags=[flow],
-        dependencies=[Depends(require_admin)],
-        name=f"{flow}_get_item",
-    )
-    async def _get(item_id: str):
-        item = await store_get_item(item_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="item not found")
-        return ContentItem(**item)
-
-    @app.post(
-        f"/{flow}/items/{{item_id}}/advance",
-        response_model=ContentItem,
-        tags=[flow],
-        dependencies=[Depends(require_admin)],
-        name=f"{flow}_advance",
-    )
-    async def _advance(item_id: str):
-        item = await store_get_item(item_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="item not found")
-        try:
-            updated = await pipeline.advance(item)
-        except UpstreamError as exc:
-            logger.error("%s advance failed: %s", flow, exc)
-            raise HTTPException(status_code=502, detail=str(exc))
-        return ContentItem(**updated)
-
-    @app.post(
-        f"/{flow}/items/{{item_id}}/back",
-        response_model=ContentItem,
-        tags=[flow],
-        dependencies=[Depends(require_admin)],
-        name=f"{flow}_back",
-    )
-    async def _back(item_id: str, body: BackRequest):
-        item = await store_get_item(item_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="item not found")
-        if not is_valid_phase(body.phase):
-            raise HTTPException(status_code=400, detail=f"invalid phase: {body.phase}")
-        updated = await store_update_item(item_id, phase=body.phase)
-        return ContentItem(**updated)
-
-    @app.patch(
-        f"/{flow}/items/{{item_id}}",
-        response_model=ContentItem,
-        tags=[flow],
-        dependencies=[Depends(require_admin)],
-        name=f"{flow}_patch_item",
-    )
-    async def _patch(item_id: str, body: ContentPatchRequest):
-        item = await store_get_item(item_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="item not found")
-        updates = body.model_dump(exclude_unset=True)
-        updated = await store_update_item(item_id, **updates)
-        return ContentItem(**updated)
-
-    @app.post(
-        f"/{flow}/items/{{item_id}}/revise",
-        response_model=ContentItem,
-        tags=[flow],
-        dependencies=[Depends(require_admin)],
-        name=f"{flow}_revise",
-    )
-    async def _revise(item_id: str, body: ReviseRequest):
-        item = await store_get_item(item_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="item not found")
-        try:
-            updated = await pipeline.revise(item, body.scope, body.keep_sections)
-        except UpstreamError as exc:
-            logger.error("%s revise failed: %s", flow, exc)
-            raise HTTPException(status_code=502, detail=str(exc))
-        return ContentItem(**updated)
-
-    @app.post(
-        f"/{flow}/items/{{item_id}}/enhance",
-        response_model=ContentItem,
-        tags=[flow],
-        dependencies=[Depends(require_admin)],
-        name=f"{flow}_enhance",
-    )
-    async def _enhance(item_id: str, body: EnhanceRequest):
-        item = await store_get_item(item_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="item not found")
-        try:
-            updated = await pipeline.enhance(item, body.instruction)
-        except UpstreamError as exc:
-            logger.error("%s enhance failed: %s", flow, exc)
-            raise HTTPException(status_code=502, detail=str(exc))
-        return ContentItem(**updated)
-
-    @app.delete(
-        f"/{flow}/items/{{item_id}}",
-        status_code=204,
-        tags=[flow],
-        dependencies=[Depends(require_admin)],
-        name=f"{flow}_delete_item",
-    )
-    async def _delete(item_id: str):
-        if not await store_delete_item(item_id):
-            raise HTTPException(status_code=404, detail="item not found")
-
-    @app.post(
-        f"/{flow}/topics",
-        response_model=TopicSuggestResponse,
-        tags=[flow],
-        dependencies=[Depends(require_admin)],
-        name=f"{flow}_topics",
-    )
-    async def _topics(body: TopicSuggestRequest):
-        try:
-            return TopicSuggestResponse(topics=await suggest_topics_fn(body.niche))
-        except UpstreamError as exc:
-            logger.error("%s topic suggestion failed: %s", flow, exc)
-            raise HTTPException(status_code=502, detail=str(exc))
-
-
-_register_content_routes(app, "blog", blog_pipeline, suggest_blog_topics)
-_register_content_routes(app, "script", script_pipeline, suggest_topics)
-
-
-# ─── Anomaly detection ──────────────────────────
-
-
-@app.get(
-    "/anomalies",
-    response_model=AnomalyFeedResponse,
-    tags=["system"],
-    dependencies=[Depends(require_admin)],
-)
-async def anomalies():
-    """Flag cluster anomalies with a probable cause, deep-linked to logs/metrics."""
-    return AnomalyFeedResponse(anomalies=await run_scan())
+        async with client.stream(
+            request.method,
+            url,
+            headers=_forward_headers(httpx.Headers(request.headers.raw)),
+            content=await request.body(),
+        ) as upstream:
+            body = b"".join([chunk async for chunk in upstream.aiter_raw()])
+            response = Response(content=body, status_code=upstream.status_code)
+            response.raw_headers = _forward_headers(upstream.headers)
+            return response
+    except httpx.RequestError as exc:
+        logger.exception("Hestia proxy request failed")
+        raise HTTPException(status_code=502, detail="Hestia is unavailable") from exc

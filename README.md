@@ -8,12 +8,12 @@ Microservices army — backend services running on the homelab k3s cluster.
 |---|---|---|
 | **clio** | DynamoDB gateway — single source of truth for all data | FastAPI + boto3 |
 | **pythia** | Lead oracle — AI-powered lead collection, scoring & enrichment + `POST /generate` | FastAPI + DeepSeek + DynamoDB |
-| **sophia** | RAG Q&A assistant — answers questions from the wiki via the LLM | FastAPI + httpx |
+| **sophia** | Temporary compatibility proxy to Hestia's former Sophia endpoints | FastAPI + httpx |
 | **angelos** | Contact form — public message intake | FastAPI + Clio |
 | **iris** | Email delivery — transactional messages | FastAPI + SMTP |
 | **hermes** | Telegram messaging — notifications & alerts to the team chat | FastAPI + Telegram Bot API |
 | ~~helios~~ | Admin dashboard — **moved to vimalmenon/web/apps/admin** | React + Vite |
-| **hestia** | Admin backend API — proxies Clio & Pythia for admin dashboard | FastAPI + httpx |
+| **hestia** | Admin API, RAG assistant, product-owner, content & anomaly workflows | FastAPI + httpx |
 | **atlas** | S3 storage service — file uploads & retrieval | FastAPI + boto3 |
 | **athena** | Wiki service — knowledge base with Markdown support | FastAPI |
 | **orpheus** | YouTube service — video metadata & content management | FastAPI |
@@ -28,7 +28,7 @@ Full application architecture — what each service is, what it's connected to, 
 - 12 microservices + 3 web apps, all on the **Olympus** k3s cluster
 - Single source of truth: **Clio** (DynamoDB) and **Atlas** (S3)
 - API gateway: **Hestia** → proxies Clio/Pythia, enforces admin auth
-- RAG Q&A: **Sophia** → retrieves from Athena, generates via Pythia
+- RAG Q&A: **Hestia** → retrieves from Athena, generates via Pythia
 - External: AWS DynamoDB / S3 / Cognito, Telegram, Cloudflare, DeepSeek, SMTP
 
 ## Structure

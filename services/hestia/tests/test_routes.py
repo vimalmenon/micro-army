@@ -21,6 +21,20 @@ class TestHealth:
         assert resp.status_code == 200
 
 
+def test_cors_preflight_allows_migrated_post_routes(client):
+    resp = client.options(
+        "/ask",
+        headers={
+            "Origin": "https://admin.completeautomate.com",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers["access-control-allow-origin"] == "https://admin.completeautomate.com"
+    assert "POST" in resp.headers["access-control-allow-methods"]
+
+
 class TestAuth:
     def test_no_token_returns_401(self, client, _cognito_configured):
         resp = client.get("/messages")

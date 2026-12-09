@@ -31,7 +31,7 @@ class TestCreateItem:
         assert sent["id"] == item["id"]
 
     def test_idea_validates_as_content_item(self):
-        from models import ContentItem
+        from sophia_models import ContentItem
 
         mock_post = AsyncMock(return_value=_Resp(200))
         with patch("content_store.httpx.AsyncClient") as cls:
@@ -44,7 +44,7 @@ class TestCreateItem:
 
 class TestContentItemModel:
     def test_none_list_fields_coerce_to_empty(self):
-        from models import ContentItem
+        from sophia_models import ContentItem
 
         item = ContentItem(
             id="x", kind="script", phase="idea", topic="t",
