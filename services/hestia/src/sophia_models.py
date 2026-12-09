@@ -91,6 +91,14 @@ class SuggestFocusResponse(BaseModel):
     reasoning: str = ""
 
 
+class SuggestTextRequest(BaseModel):
+    text: str
+
+
+class SuggestTextResponse(BaseModel):
+    suggestions: list[str]
+
+
 class WikiWriteRequest(BaseModel):
     id: str
     title: str
