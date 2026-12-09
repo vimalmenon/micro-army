@@ -16,6 +16,7 @@ from po import (
     detect_drift,
     digest,
     enhance_story,
+    pick_story,
     record_decision,
     suggest_improvements,
     suggest_next,
@@ -231,6 +232,15 @@ class TestCancelDeleteStory:
             result = asyncio.run(delete_story("COM-127"))
         di.assert_called_once_with("COM-127")
         assert result == {"identifier": "COM-127", "deleted": True}
+
+    def test_pick_story(self):
+        with patch(
+            "po.update_state",
+            new=AsyncMock(return_value={"identifier": "COM-127", "state": "Todo"}),
+        ) as up:
+            result = asyncio.run(pick_story("COM-127"))
+        up.assert_called_once_with("COM-127", "Todo")
+        assert result == {"identifier": "COM-127", "state": "Todo"}
 
 
 class TestEnhanceStory:
