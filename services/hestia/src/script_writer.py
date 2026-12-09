@@ -51,6 +51,31 @@ def _brief_text(brief: dict | None) -> str:
     return "\n".join(parts)
 
 
+# Richer prompt directives for audiences that need a specific framing.
+_AUDIENCE_GUIDANCE = {
+    "product managers": (
+        "Write for product managers: lead with the value proposition and 'why this "
+        "matters', frame the topic around product strategy, roadmaps, and stakeholder "
+        "communication, and use B2B/tech framing without assuming deep engineering context."
+    ),
+    "developers": (
+        "Write for software developers: include concrete technical detail and "
+        "implementation trade-offs."
+    ),
+    "business owners": (
+        "Write for business owners: emphasise ROI, cost, and business outcomes over "
+        "technical depth."
+    ),
+    "beginners": (
+        "Write for beginners: define terms, avoid jargon, and explain concepts step by step."
+    ),
+}
+
+
+def _audience_guidance(audience: str) -> str:
+    return _AUDIENCE_GUIDANCE.get(audience, f"Write for a {audience} audience.")
+
+
 async def research_brief(topic: str, angle: str, sources: list[dict]) -> dict:
     prompt = (
         f"Topic: {topic}\nAngle: {angle or '(none given)'}\n\n"
@@ -100,7 +125,8 @@ async def generate_script_text(
     brief: dict | None = None,
 ) -> str:
     prompt = (
-        f"Topic: {topic}\nAudience: {audience}\nTarget length: {length}\nTone: {tone}\n"
+        f"Topic: {topic}\nAudience: {audience}\n{_audience_guidance(audience)}\n"
+        f"Target length: {length}\nTone: {tone}\n"
         f"{_focus_line(focus_points)}\n\nBrief:\n{_brief_text(brief)}\n\n"
         "Outline:\n" + json.dumps(outline, indent=2) + "\n\n"
         "Research:\n" + _research_context(sources) + "\n\n"
@@ -134,7 +160,8 @@ async def generate_revision(
 ) -> str:
     keep = ", ".join(keep_sections) if keep_sections else "none"
     prompt = (
-        f"Topic: {topic}\nAudience: {audience}\nTarget length: {length}\nTone: {tone}\n"
+        f"Topic: {topic}\nAudience: {audience}\n{_audience_guidance(audience)}\n"
+        f"Target length: {length}\nTone: {tone}\n"
         f"{_revise_directive(scope, focus_points)}\n\n"
         f"Existing script:\n{existing_script}\n\n"
         f"Outline:\n{json.dumps(outline, indent=2)}\n\n"
@@ -159,7 +186,8 @@ async def generate_enhancement(
 ) -> str:
     directive = instruction or "improve engagement, clarity, and flow"
     prompt = (
-        f"Topic: {topic}\nAudience: {audience}\nTarget length: {length}\nTone: {tone}\n\n"
+        f"Topic: {topic}\nAudience: {audience}\n{_audience_guidance(audience)}\n"
+        f"Target length: {length}\nTone: {tone}\n\n"
         f"Existing script:\n{existing_script}\n\n"
         f"Outline:\n{json.dumps(outline, indent=2)}\n\n"
         "Research:\n" + _research_context(sources) + "\n\n"
