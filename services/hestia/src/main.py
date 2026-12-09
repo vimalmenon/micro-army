@@ -29,6 +29,9 @@ from models import (
 from service_health import check_all_services, ServiceStatus
 from service_history import get_service_history
 from release_notes import get_release_notes
+from log_explorer import search_logs
+from loki_client import list_app_labels
+from sophia_models import LogQueryRequest
 from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
@@ -124,6 +127,23 @@ async def service_history(name: str):
 async def release_notes():
     """Return recently merged pull requests across Complete Automate repos."""
     return {"releases": await get_release_notes()}
+
+
+@app.post("/api/v1/logs/query", tags=["system"], dependencies=[Depends(require_admin)])
+async def logs_query(request: LogQueryRequest):
+    """Search cluster logs through Loki."""
+    return await search_logs(
+        request.service,
+        request.text,
+        request.since_minutes,
+        request.limit,
+    )
+
+
+@app.get("/api/v1/logs/services", tags=["system"], dependencies=[Depends(require_admin)])
+async def logs_services():
+    """List application labels available in Loki."""
+    return {"services": await list_app_labels()}
 
 
 # ─── Cluster Nodes (admin-gated) ──────
