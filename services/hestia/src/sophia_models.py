@@ -338,3 +338,10 @@ class Anomaly(BaseModel):
 
 class AnomalyFeedResponse(BaseModel):
     anomalies: list[Anomaly]
+
+
+class LogQueryRequest(BaseModel):
+    service: str | None = None
+    text: str | None = None
+    since_minutes: int = 60
+    limit: int = 200
