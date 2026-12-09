@@ -1,4 +1,4 @@
-"""Audit log for screenshot requests, persisted in Clio (app='screenshots')."""
+"""Audit log for uploads, persisted in Clio (app='uploads')."""
 
 import logging
 import uuid
@@ -12,20 +12,20 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 
-async def log_screenshot(
-    url: str,
+async def log_upload(
+    name: str,
     success: bool,
-    screenshot_key: str = "",
+    object_key: str = "",
     message: str = "",
     actor: str = "admin",
 ) -> None:
-    """Persist a screenshot request outcome in Clio. Fail-soft — never raises."""
+    """Persist an upload outcome in Clio. Fail-soft — never raises."""
     item = {
-        "app": "screenshots",
+        "app": "uploads",
         "id": uuid.uuid4().hex[:12],
-        "url": url,
+        "name": name,
         "success": success,
-        "screenshot_key": screenshot_key,
+        "object_key": object_key,
         "message": message,
         "actor": actor,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -39,4 +39,4 @@ async def log_screenshot(
         if resp.status_code != 200:
             logger.error("clio audit returned %s: %s", resp.status_code, resp.text[:200])
     except Exception as exc:  # noqa: BLE001 — auditing must never break the request
-        logger.warning("failed to write screenshot audit: %s", exc)
+        logger.warning("failed to write upload audit: %s", exc)

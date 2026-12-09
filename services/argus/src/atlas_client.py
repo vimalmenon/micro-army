@@ -1,4 +1,4 @@
-"""Upload screenshots to the Atlas S3 gateway."""
+"""Upload images to the Atlas S3 gateway."""
 
 import base64
 import logging
@@ -10,17 +10,22 @@ from config import settings
 
 logger = logging.getLogger(__name__)
 
-SCREENSHOT_FOLDER = "screenshots"
 
+async def upload_image(data_b64: str, name: str, key: str | None = None) -> str:
+    """Upload base64-encoded bytes to Atlas S3. Returns the S3 object key.
 
-async def upload_png(png: bytes, name: str) -> str:
-    """Upload PNG bytes to Atlas S3 under the 'screenshots' subfolder.
-
-    Returns the S3 object key (e.g. ``images/screenshots/<name>.png``).
-    Raises RuntimeError on a non-200 response.
+    Raises ValueError on invalid base64, RuntimeError on a non-200 response.
     """
+    try:
+        base64.b64decode(data_b64, validate=True)
+    except Exception:  # noqa: BLE001
+        raise ValueError("invalid base64 data")
+
+    payload: dict = {"name": name, "data": data_b64}
+    if key:
+        payload["key"] = key
+
     url = f"{settings.atlas_svc_url.rstrip('/')}/upload"
-    payload = {"name": name, "data": base64.b64encode(png).decode(), "key": SCREENSHOT_FOLDER}
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.post(url, json=payload, headers=correlation_headers())
 
@@ -31,7 +36,10 @@ async def upload_png(png: bytes, name: str) -> str:
     return resp.json().get("s3_key", "")
 
 
-def screenshot_url(s3_key: str) -> str:
+def image_url(s3_key: str, key: str | None = None) -> str:
     """Return a retrievable URL for an S3 key via the Atlas /bytes endpoint."""
     name = s3_key.rsplit("/", 1)[-1]
-    return f"{settings.atlas_svc_url.rstrip('/')}/bytes?name={name}&key={SCREENSHOT_FOLDER}"
+    query = f"name={name}"
+    if key:
+        query += f"&key={key}"
+    return f"{settings.atlas_svc_url.rstrip('/')}/bytes?{query}"
