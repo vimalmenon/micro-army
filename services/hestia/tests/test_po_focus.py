@@ -14,8 +14,15 @@ def test_focus_line():
 
 
 def test_get_focus():
-    with patch("po.get_item", new=AsyncMock(return_value={"focus": "Admin PWA"})):
+    with patch("po.get_item", new=AsyncMock(return_value={"focus": "Admin PWA"})) as g:
         assert asyncio.run(get_focus()) == "Admin PWA"
+    g.assert_awaited_once_with("po", "focus:default")
+
+
+def test_get_focus_per_user():
+    with patch("po.get_item", new=AsyncMock(return_value={"focus": "Backup"})) as g:
+        assert asyncio.run(get_focus("user-123")) == "Backup"
+    g.assert_awaited_once_with("po", "focus:user-123")
 
 
 def test_get_focus_unset():
@@ -25,8 +32,14 @@ def test_get_focus_unset():
 
 def test_set_focus():
     with patch("po.put_item", new=AsyncMock(return_value={})) as p:
-        assert asyncio.run(set_focus("Backup")) == {"focus": "Backup"}
-    p.assert_awaited_once_with("po", "focus", focus="Backup")
+        assert asyncio.run(set_focus("default", "Backup")) == {"focus": "Backup"}
+    p.assert_awaited_once_with("po", "focus:default", focus="Backup")
+
+
+def test_set_focus_per_user():
+    with patch("po.put_item", new=AsyncMock(return_value={})) as p:
+        assert asyncio.run(set_focus("user-123", "Backup")) == {"focus": "Backup"}
+    p.assert_awaited_once_with("po", "focus:user-123", focus="Backup")
 
 
 def test_suggest_focus_parses_json():
