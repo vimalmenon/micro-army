@@ -38,6 +38,8 @@ from sophia_models import (
     NextDecisionRequest,
     NextSuggestion,
     PickStoryResponse,
+    PriorityRequest,
+    PriorityResponse,
     ReviseRequest,
     SuggestImprovementsResponse,
     SuggestNextResponse,
@@ -71,6 +73,7 @@ from po import (
     digest,
     enhance_story,
     pick_story,
+    set_priority,
     suggest_improvements,
     suggest_next,
 )
@@ -341,6 +344,24 @@ async def po_pick_story(identifier: str):
         logger.error("story pick failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return PickStoryResponse(**result)
+
+
+@router.post(
+    "/po/story/{identifier}/priority",
+    response_model=PriorityResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_set_priority(identifier: str, body: PriorityRequest):
+    """Set a backlog story's priority."""
+    if body.priority < 0 or body.priority > 4:
+        raise HTTPException(status_code=400, detail="priority must be 0-4")
+    try:
+        result = await set_priority(identifier, body.priority)
+    except UpstreamError as exc:
+        logger.error("story priority update failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return PriorityResponse(**result)
 
 
 @router.delete(

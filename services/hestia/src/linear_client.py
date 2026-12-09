@@ -259,3 +259,30 @@ async def update_issue(
 
     node = (data.get("data") or {}).get("issueUpdate", {}).get("issue", {})
     return {"identifier": node.get("identifier"), "title": node.get("title")}
+
+
+async def update_priority(identifier: str, priority: int) -> dict:
+    """Set a COM issue's priority (0=None, 1=Urgent, 2=High, 3=Medium, 4=Low)."""
+    if not settings.linear_api_key:
+        raise UpstreamError("LINEAR_API_KEY not set")
+
+    headers = {"Authorization": settings.linear_api_key, "Content-Type": "application/json"}
+    mutation = (
+        "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) "
+        "{ success issue { identifier priority } } }"
+    )
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://api.linear.app/graphql",
+            json={"query": mutation, "variables": {"id": identifier, "input": {"priority": priority}}},
+            headers=headers,
+        )
+
+    if resp.status_code != 200:
+        raise UpstreamError(f"linear returned {resp.status_code}")
+    data = resp.json()
+    if data.get("errors"):
+        raise UpstreamError("linear graphql returned errors")
+
+    node = (data.get("data") or {}).get("issueUpdate", {}).get("issue", {})
+    return {"identifier": node.get("identifier"), "priority": node.get("priority")}
