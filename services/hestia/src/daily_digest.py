@@ -10,12 +10,13 @@ from alert_center import get_alerts
 from config import settings
 from linear_client import get_backlog
 from pythia_client import generate_text
+from po import get_focus
 from release_notes import get_release_notes
 from service_health import check_all_services
 
 logger = logging.getLogger(__name__)
 
-TOPICS = ["health", "alerts", "backlog", "releases"]
+TOPICS = ["health", "alerts", "backlog", "releases", "focus"]
 SYSTEM = "You are a concise operations assistant writing a morning digest for a homelab admin."
 
 
@@ -106,6 +107,10 @@ async def _collect(topics: list[str]) -> dict[str, str]:
         collected["releases"] = ", ".join(
             f"{release.get('repo', '')}: {release.get('title', '')}" for release in releases
         ) or "none"
+
+    if "focus" in topics:
+        focus = await get_focus()
+        collected["focus"] = focus or "none"
 
     return collected
 

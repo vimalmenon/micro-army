@@ -45,3 +45,27 @@ class TestRunDigest:
         assert result == {"digest": "daily digest", "topics": ["health"]}
         store_digest.assert_awaited_once_with("daily digest")
         send_digest.assert_awaited_once_with("daily digest")
+
+
+class TestFocusCollection:
+    def test_collects_focus_when_enabled(self):
+        mock_generate = AsyncMock(return_value="## focus\nBackup hardening")
+        with (
+            patch("daily_digest.get_focus", new=AsyncMock(return_value="Backup hardening")),
+            patch("daily_digest.generate_text", new=mock_generate),
+        ):
+            asyncio.run(generate_digest(["focus"]))
+
+        prompt = mock_generate.call_args.args[0]
+        assert "Backup hardening" in prompt
+
+    def test_collects_focus_none(self):
+        mock_generate = AsyncMock(return_value="x")
+        with (
+            patch("daily_digest.get_focus", new=AsyncMock(return_value=None)),
+            patch("daily_digest.generate_text", new=mock_generate),
+        ):
+            asyncio.run(generate_digest(["focus"]))
+
+        prompt = mock_generate.call_args.args[0]
+        assert "none" in prompt
