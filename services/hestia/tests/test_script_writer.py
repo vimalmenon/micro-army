@@ -7,6 +7,7 @@ import pytest
 
 from athena_client import UpstreamError
 from script_writer import (
+    _audience_guidance,
     _focus_line,
     _research_context,
     generate_enhancement,
@@ -104,3 +105,13 @@ class TestSuggestTopics:
         with patch("script_writer.generate_text", new=AsyncMock(return_value="not json")):
             with pytest.raises(UpstreamError):
                 asyncio.run(suggest_topics("niche"))
+
+
+class TestAudienceGuidance:
+    def test_product_managers_gets_pm_specific_guidance(self):
+        guidance = _audience_guidance("product managers")
+        assert "value proposition" in guidance
+        assert "product strategy" in guidance
+
+    def test_unknown_audience_falls_back_to_generic(self):
+        assert _audience_guidance("general") == "Write for a general audience."
