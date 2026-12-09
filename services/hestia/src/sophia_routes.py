@@ -17,6 +17,7 @@ from sophia_models import (
     BackRequest,
     BacklogItem,
     BacklogResponse,
+    CancelStoryResponse,
     ContentItem,
     ContentItemListResponse,
     ContentPatchRequest,
@@ -26,6 +27,7 @@ from sophia_models import (
     CreateStoryFromInputResponse,
     DecisionRequest,
     DecisionResponse,
+    DeleteStoryResponse,
     DigestResponse,
     DriftResponse,
     EnhanceRequest,
@@ -54,7 +56,19 @@ from content_store import (
     update_item as store_update_item,
 )
 from phases import is_valid_phase
-from po import create_story, create_story_from_input, decide, decide_next, detect_drift, digest, enhance_story, suggest_improvements, suggest_next
+from po import (
+    cancel_story,
+    create_story,
+    create_story_from_input,
+    decide,
+    decide_next,
+    delete_story,
+    detect_drift,
+    digest,
+    enhance_story,
+    suggest_improvements,
+    suggest_next,
+)
 from rag import answer
 from script_writer import suggest_topics
 logger = logging.getLogger(__name__)
@@ -259,6 +273,38 @@ async def po_enhance_story(body: EnhanceStoryRequest):
         logger.error("story enhancement failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return EnhanceStoryResponse(**result)
+
+
+@router.post(
+    "/po/story/{identifier}/cancel",
+    response_model=CancelStoryResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_cancel_story(identifier: str):
+    """Mark a backlog story as no longer required (Canceled)."""
+    try:
+        result = await cancel_story(identifier)
+    except UpstreamError as exc:
+        logger.error("story cancellation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return CancelStoryResponse(**result)
+
+
+@router.delete(
+    "/po/story/{identifier}",
+    response_model=DeleteStoryResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_delete_story(identifier: str):
+    """Hard-delete a backlog story from Linear."""
+    try:
+        result = await delete_story(identifier)
+    except UpstreamError as exc:
+        logger.error("story deletion failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return DeleteStoryResponse(**result)
 
 
 @router.post(

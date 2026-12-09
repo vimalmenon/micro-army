@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from athena_client import UpstreamError
-from linear_client import create_issue, get_backlog, get_issue, update_issue, update_state
+from linear_client import create_issue, delete_issue, get_backlog, get_issue, update_issue, update_state
 
 
 class TestGetBacklog:
@@ -151,6 +151,27 @@ class TestUpdateState:
             mock_client.return_value.__aenter__.return_value.post = AsyncMock(return_value=states_resp)
             with pytest.raises(UpstreamError):
                 asyncio.run(update_state("COM-127", "Nope"))
+
+
+class TestDeleteIssue:
+    def test_deletes_issue(self, monkeypatch):
+        monkeypatch.setattr("linear_client.settings.linear_api_key", "test-key")
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"data": {"issueDelete": {"success": True}}}
+
+        with patch("linear_client.httpx.AsyncClient") as mock_client:
+            mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+                return_value=mock_resp
+            )
+            result = asyncio.run(delete_issue("COM-127"))
+
+        assert result == {"identifier": "COM-127", "deleted": True}
+
+    def test_missing_key_raises(self, monkeypatch):
+        monkeypatch.setattr("linear_client.settings.linear_api_key", "")
+        with pytest.raises(UpstreamError):
+            asyncio.run(delete_issue("COM-127"))
 
 
 class TestGetIssue:
