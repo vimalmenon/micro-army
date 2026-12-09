@@ -7,10 +7,6 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
-
 CORRELATION_ID_HEADER = "X-Correlation-ID"
 REQUEST_ID_HEADER = "X-Request-ID"
 
@@ -36,19 +32,48 @@ def correlation_headers(
     return result
 
 
-class CorrelationIdMiddleware(BaseHTTPMiddleware):
-    """Set, propagate, and echo a request correlation ID."""
+def _header_from_scope(scope: dict[str, Any], name: str) -> str | None:
+    """Read a (case-insensitive) header value from an ASGI scope."""
+    target = name.lower().encode("latin-1")
+    for key, value in scope.get("headers", []):
+        if key == target:
+            return value.decode("latin-1")
+    return None
 
-    async def dispatch(self, request: Request, call_next: Any) -> Response:
+
+class CorrelationIdMiddleware:
+    """Set, propagate, and echo a request correlation ID.
+
+    Implemented as a pure ASGI middleware (not ``BaseHTTPMiddleware``) so that
+    streaming responses (e.g. Sophia's upstream proxy) are not buffered and
+    broken by Starlette's task-group wrapping.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
         correlation_id = (
-            request.headers.get(CORRELATION_ID_HEADER)
-            or request.headers.get(REQUEST_ID_HEADER)
+            _header_from_scope(scope, CORRELATION_ID_HEADER)
+            or _header_from_scope(scope, REQUEST_ID_HEADER)
             or uuid.uuid4().hex
         )
+
         token = _correlation_id.set(correlation_id)
+
+        async def send_with_correlation(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                header_key = CORRELATION_ID_HEADER.lower().encode("latin-1")
+                headers = [(k, v) for k, v in message.get("headers", []) if k != header_key]
+                headers.append((header_key, correlation_id.encode("latin-1")))
+                message["headers"] = headers
+            await send(message)
+
         try:
-            response = await call_next(request)
-            response.headers[CORRELATION_ID_HEADER] = correlation_id
-            return response
+            await self.app(scope, receive, send_with_correlation)
         finally:
             _correlation_id.reset(token)
