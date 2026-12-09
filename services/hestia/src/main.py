@@ -28,6 +28,7 @@ from models import (
 )
 from service_health import check_all_services, ServiceStatus
 from service_history import get_service_history
+from release_notes import get_release_notes
 from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
@@ -117,6 +118,12 @@ async def services_status():
 async def service_history(name: str):
     """Return 24h up/down history + restarts + error count for one service."""
     return await get_service_history(name)
+
+
+@app.get("/api/v1/release-notes", tags=["system"], dependencies=[Depends(require_admin)])
+async def release_notes():
+    """Return recently merged pull requests across Complete Automate repos."""
+    return {"releases": await get_release_notes()}
 
 
 # ─── Cluster Nodes (admin-gated) ──────
