@@ -98,6 +98,28 @@ async def suggest_improvements() -> dict:
     return {"improvements": _parse_improvements(text)}
 
 
+async def suggest_story() -> dict:
+    """Propose a new roadmap story derived from the backlog. Propose-only."""
+    backlog = await get_backlog()
+    active = _active_stories(backlog)
+
+    prompt = (
+        "You are a product owner for the Complete Automate platform (admin dashboard + "
+        "microservices + homelab). Here is the current backlog:\n\n"
+        f"{_backlog_text(active[:20])}\n\n"
+        "Propose ONE new roadmap story — a feature or fix that fills a gap in the "
+        "backlog. Return ONLY a JSON object with \"title\" (short and imperative), "
+        "\"description\" (2-4 sentences including acceptance criteria), and "
+        "\"priority\" (1=Urgent, 2=High, 3=Medium, 4=Low)."
+    )
+    raw = await generate_text(prompt)
+    data = _parse_json_object(raw)
+    title = (data.get("title") or "").strip()
+    description = (data.get("description") or "").strip()
+    priority = data.get("priority") if isinstance(data.get("priority"), int) else 3
+    return {"title": title, "description": description, "priority": priority}
+
+
 def _articles_text(articles: list[dict]) -> str:
     lines = []
     for a in articles:
