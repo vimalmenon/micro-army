@@ -24,6 +24,7 @@ def test_get_service_metrics_maps_pythia_container_name():
         asyncio.run(get_service_metrics("pythia", "1h", "1m"))
 
     assert any('container="pythia-api"' in call.args[0] for call in query.await_args_list)
+    assert any('pod=~"pythia-api-.*"' in call.args[0] for call in query.await_args_list)
 
 
 def test_get_service_metrics_fails_soft_per_metric():
