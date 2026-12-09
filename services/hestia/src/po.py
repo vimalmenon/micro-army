@@ -442,3 +442,25 @@ async def suggest_focus() -> dict:
         "focus": (data.get("focus") or "").strip(),
         "reasoning": (data.get("reasoning") or "").strip(),
     }
+
+
+async def suggest_text(text: str) -> list[str]:
+    """Return 3-5 short AI suggestions for a partial text input."""
+    prompt = (
+        "Given this partial input, propose 3-5 short, specific continuations or "
+        "related ideas (each under 8 words). Return ONLY a JSON array of strings.\n\n"
+        f'Input: "{text}"'
+    )
+    raw = await generate_text(prompt)
+    cleaned = (raw or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`").strip()
+        if cleaned.lower().startswith("json"):
+            cleaned = cleaned[4:].strip()
+    try:
+        data = json.loads(cleaned)
+        if isinstance(data, list):
+            return [str(s).strip() for s in data if isinstance(s, str) and s.strip()][:5]
+    except (json.JSONDecodeError, TypeError):
+        pass
+    return []
