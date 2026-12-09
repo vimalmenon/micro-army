@@ -52,13 +52,13 @@ async def get_service_metrics(name: str, lookback: str = "1h", step: str = "1m")
             "rx",
             "Network RX",
             "bytes/s",
-            f'sum(rate(container_network_receive_bytes_total{{namespace="microservices", container="{container}"}}[5m]))',
+            f'sum(rate(container_network_receive_bytes_total{{namespace="microservices", pod=~"{container}-.*"}}[5m]))',
         ),
         (
             "tx",
             "Network TX",
             "bytes/s",
-            f'sum(rate(container_network_transmit_bytes_total{{namespace="microservices", container="{container}"}}[5m]))',
+            f'sum(rate(container_network_transmit_bytes_total{{namespace="microservices", pod=~"{container}-.*"}}[5m]))',
         ),
     ]
 
