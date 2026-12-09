@@ -27,6 +27,7 @@ from models import (
     PortfolioResponse,
 )
 from service_health import check_all_services, ServiceStatus
+from service_history import get_service_history
 from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
@@ -106,6 +107,16 @@ async def services_status():
     """Check health of all internal microservices concurrently."""
     results = await check_all_services()
     return {"services": [s.__dict__ for s in results]}
+
+
+@app.get(
+    "/api/v1/services/{name}/history",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def service_history(name: str):
+    """Return 24h up/down history + restarts + error count for one service."""
+    return await get_service_history(name)
 
 
 # ─── Cluster Nodes (admin-gated) ──────
