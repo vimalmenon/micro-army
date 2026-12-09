@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from athena_client import UpstreamError
 from auth.dependencies import require_admin
 from config import settings
 from models import (
@@ -40,8 +41,12 @@ from sophia_models import (
     DigestConfigRequest,
     DigestLatestResponse,
     LogQueryRequest,
+    ScreenshotListResponse,
+    ScreenshotRecord,
+    ScreenshotUploadRequest,
 )
 from actions import execute_action, list_action_log, log_action
+from screenshot_client import add_screenshot, list_screenshots
 from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
@@ -247,6 +252,35 @@ async def run_action(request: ActionRunRequest):
 async def action_log():
     """Return the Kubernetes action audit log."""
     return {"actions": await list_action_log()}
+
+
+@app.post(
+    "/api/v1/screenshots",
+    response_model=ScreenshotRecord,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def add_screenshot_endpoint(request: ScreenshotUploadRequest):
+    """Add a screenshot (image upload or URL) with scene + website tags."""
+    try:
+        return ScreenshotRecord(**await add_screenshot(request.model_dump(exclude_none=True)))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/screenshots",
+    response_model=ScreenshotListResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_screenshots_endpoint():
+    """List the screenshot library."""
+    try:
+        items = await list_screenshots()
+        return ScreenshotListResponse(items=[ScreenshotRecord(**i) for i in items])
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 # ─── Portfolio (admin only) ────────

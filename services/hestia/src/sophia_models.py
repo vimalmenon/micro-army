@@ -177,6 +177,30 @@ class PriorityResponse(BaseModel):
     priority: int | None = None
 
 
+class ScreenshotUploadRequest(BaseModel):
+    name: str | None = None
+    data: str | None = None
+    key: str | None = None
+    url: str | None = None
+    scene: str = ""
+    website: str = ""
+
+
+class ScreenshotRecord(BaseModel):
+    id: str
+    name: str
+    scene: str
+    website: str
+    s3_key: str | None = None
+    url: str | None = None
+    source_url: str | None = None
+    created_at: str
+
+
+class ScreenshotListResponse(BaseModel):
+    items: list[ScreenshotRecord]
+
+
 class DigestResponse(BaseModel):
     next: str
     improvements: str

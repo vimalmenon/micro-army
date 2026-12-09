@@ -50,6 +50,11 @@ class Settings:
             "HERMES_SVC_URL", "http://hermes.microservices.svc.cluster.local:8000"
         )
     )
+    argus_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "ARGUS_SVC_URL", "http://argus.microservices.svc.cluster.local:8000"
+        )
+    )
     grafana_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "GRAFANA_SVC_URL", "http://prometheus-grafana.monitoring.svc.cluster.local"

@@ -1,4 +1,4 @@
-"""Argus — media upload service (images stored in Atlas S3)."""
+"""Argus — screenshot library service (images in Atlas S3, metadata in Clio)."""
 
 import logging
 import uuid
@@ -9,12 +9,12 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException, Request
 
 from atlas_client import image_url, upload_image
-from audit import log_upload
 from config import settings
-from models import HealthResponse, UploadRequest, UploadResponse
+from models import HealthResponse, ScreenshotListResponse, ScreenshotRecord, UploadRequest
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
+from store import list_screenshots, save_screenshot
 
 setup_logging("argus")
 logger = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="argus",
-    description="Media upload microservice",
+    description="Screenshot library microservice",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -64,26 +64,44 @@ async def health():
     return HealthResponse()
 
 
-@app.post("/upload", response_model=UploadResponse, tags=["upload"])
+@app.post("/upload", response_model=ScreenshotRecord, tags=["screenshots"])
 async def upload(body: UploadRequest, request: Request):
-    """Upload an image to Atlas S3 and return a retrievable link."""
+    """Add a screenshot: upload an image (base64) or reference a URL, with scene + website tags."""
     ip = _client_ip(request)
     if _rate_limited(ip):
         raise HTTPException(status_code=429, detail="Too many uploads. Try again later.")
 
-    name = body.name.strip() or f"{uuid.uuid4().hex[:12]}.png"
-    try:
-        s3_key = await upload_image(body.data, name, key=body.key)
-    except ValueError as exc:
-        await log_upload(name, False, message=str(exc))
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:  # noqa: BLE001
-        await log_upload(name, False, message=f"storage failed: {exc}")
-        raise HTTPException(status_code=502, detail="failed to store image")
+    if not body.data and not body.url:
+        raise HTTPException(status_code=400, detail="provide either data (base64 image) or url")
 
-    await log_upload(name, True, object_key=s3_key, message="stored")
-    return UploadResponse(
-        s3_key=s3_key,
-        url=image_url(s3_key, body.key),
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+    name = (body.name or "").strip() or (
+        f"{uuid.uuid4().hex[:12]}.png" if body.data else uuid.uuid4().hex[:12]
     )
+
+    s3_key = None
+    link = None
+    if body.data:
+        try:
+            s3_key = await upload_image(body.data, name, key=body.key)
+            link = image_url(s3_key, body.key)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception:  # noqa: BLE001
+            raise HTTPException(status_code=502, detail="failed to store image")
+
+    record = await save_screenshot(
+        name=name,
+        scene=body.scene.strip(),
+        website=body.website.strip(),
+        s3_key=s3_key,
+        url=link,
+        source_url=(body.url or "").strip() or None,
+    )
+    return ScreenshotRecord(**record)
+
+
+@app.get("/screenshots", response_model=ScreenshotListResponse, tags=["screenshots"])
+async def screenshots():
+    """List the screenshot library, newest first."""
+    items = await list_screenshots()
+    return ScreenshotListResponse(items=[ScreenshotRecord(**i) for i in items])
