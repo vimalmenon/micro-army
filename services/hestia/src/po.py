@@ -323,3 +323,78 @@ async def digest() -> dict:
         "improvements": _format_improvements(improv_r["improvements"]),
         "drift": drift_r["findings"],
     }
+
+
+def _story_dict(item: dict) -> dict:
+    return {
+        "identifier": item.get("identifier"),
+        "title": item.get("title"),
+        "priority": item.get("priority"),
+        "state": item.get("state"),
+    }
+
+
+async def build_roadmap() -> dict:
+    """Build a structured roadmap: epics → stories, active stories sorted by priority."""
+    backlog = await get_backlog()
+    parent_ids = {item.get("parent") for item in backlog if item.get("parent")}
+    epics: dict[str, dict] = {}
+    for item in backlog:
+        if item.get("identifier") in parent_ids:
+            epics[item["identifier"]] = {
+                "identifier": item["identifier"],
+                "title": item["title"],
+                "stories": [],
+            }
+
+    orphans: list[dict] = []
+    for item in backlog:
+        ident = item.get("identifier")
+        if ident in parent_ids:
+            continue  # it's an epic header
+        story = _story_dict(item)
+        parent = item.get("parent")
+        if parent and parent in epics:
+            epics[parent]["stories"].append(story)
+        else:
+            orphans.append(story)
+
+    def sort_key(s: dict):
+        pri = s.get("priority")
+        return (pri if isinstance(pri, int) else 99, s.get("identifier") or "")
+
+    for epic in epics.values():
+        epic["stories"].sort(key=sort_key)
+    orphans.sort(key=sort_key)
+
+    ordered = sorted(epics.values(), key=lambda e: e["identifier"] or "")
+    return {"epics": ordered, "orphans": orphans}
+
+
+def _render_roadmap_markdown(roadmap: dict) -> str:
+    """Render a roadmap into markdown for the wiki article."""
+    lines = ["# Product Roadmap", ""]
+    for epic in roadmap["epics"]:
+        lines.append(f"## {epic['title']} ({epic['identifier']})")
+        for s in epic["stories"]:
+            pri = _PRIORITY_LABELS.get(s["priority"] if isinstance(s["priority"], int) else -1, "?")
+            state = s.get("state") or "no state"
+            lines.append(f"- [{pri}] {s['identifier']} — {s['title']} ({state})")
+        if not epic["stories"]:
+            lines.append("- (no stories)")
+        lines.append("")
+    if roadmap["orphans"]:
+        lines.append("## Unparented")
+        for s in roadmap["orphans"]:
+            pri = _PRIORITY_LABELS.get(s["priority"] if isinstance(s["priority"], int) else -1, "?")
+            state = s.get("state") or "no state"
+            lines.append(f"- [{pri}] {s['identifier']} — {s['title']} ({state})")
+    return "\n".join(lines)
+
+
+async def sync_roadmap() -> dict:
+    """Build the roadmap and persist it to the product-roadmap wiki article."""
+    roadmap = await build_roadmap()
+    markdown = _render_roadmap_markdown(roadmap)
+    await put_wiki_article("product-roadmap", "Product Roadmap", markdown, ["product", "roadmap"])
+    return roadmap

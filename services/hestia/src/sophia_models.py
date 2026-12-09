@@ -60,6 +60,24 @@ class BacklogResponse(BaseModel):
     items: list[BacklogItem]
 
 
+class RoadmapStory(BaseModel):
+    identifier: str
+    title: str
+    priority: int | None = None
+    state: str | None = None
+
+
+class RoadmapEpic(BaseModel):
+    identifier: str
+    title: str
+    stories: list[RoadmapStory]
+
+
+class RoadmapResponse(BaseModel):
+    epics: list[RoadmapEpic]
+    orphans: list[RoadmapStory] = []
+
+
 class WikiWriteRequest(BaseModel):
     id: str
     title: str
