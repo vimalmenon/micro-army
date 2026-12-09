@@ -64,7 +64,7 @@ app = FastAPI(
 # portfolio/messages/leads pages render empty with no visible error.
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"^https?://admin\.(completeautomate\.com|homelab\.local)$",
+    allow_origin_regex=r"^https?://(admin|hestia)\.(completeautomate\.com|homelab\.local)$",
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-API-Key"],
     max_age=600,
@@ -96,20 +96,19 @@ async def health():
     return HealthResponse()
 
 
-# ─── Service Health (public, no auth required) ────
+# ─── Service Health (admin-gated) ────
 
 
-@app.get("/api/v1/services/status", tags=["system"])
+@app.get("/api/v1/services/status", tags=["system"], dependencies=[Depends(require_admin)])
 async def services_status():
     """Check health of all internal microservices concurrently."""
     results = await check_all_services()
     return {"services": [s.__dict__ for s in results]}
 
 
-# ─── Cluster Nodes (public, no auth required) ──────
-# ─── Cluster Nodes (public, no auth required) ──────
+# ─── Cluster Nodes (admin-gated) ──────
 
-@app.get("/api/v1/cluster/nodes", tags=["system"])
+@app.get("/api/v1/cluster/nodes", tags=["system"], dependencies=[Depends(require_admin)])
 async def cluster_nodes():
     """List cluster nodes with CPU, memory, storage, and status."""
     nodes = await get_cluster_nodes()

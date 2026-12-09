@@ -11,7 +11,15 @@ This microservice is the backend API for the admin dashboard. It proxies request
 **Domain:** Admin API, RAG Q&A, product-owner, content workflows and anomaly detection
 **Stack:** FastAPI + httpx
 **Dependencies:** Clio, Pythia, Athena, Loki, Prometheus, Linear and DeepSeek search
-**Auth:** Cognito admin group for privileged routes; `/ask` remains public.
+**Auth:** AWS Cognito — every route is gated by `require_admin` (verifies the Cognito JWT and requires the `Admin` group) except:
+
+- `/health` — liveness/readiness probes (public)
+- `/metrics` — Prometheus scraping (public)
+- `POST /messages` — the public contact form (served by Angelos, not here)
+
+Everything else returns 401 without a valid token: `/ask`, `/ask-logs`, `/po/*`,
+`/blog/items`, `/script/items`, `/anomalies`, `/portfolio`, `/messages`,
+`/leads`, `/api/v1/services/status`, `/api/v1/cluster/nodes`.
 
 **API documentation:** [Hestia Swagger UI](https://hestia.completeautomate.com/docs#/)
 
