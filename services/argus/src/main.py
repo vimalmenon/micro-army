@@ -1,4 +1,4 @@
-"""Argus — screenshot a page and suggest UI/UX improvements."""
+"""Argus — media upload service (images stored in Atlas S3)."""
 
 import logging
 import uuid
@@ -8,15 +8,13 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Request
 
-from atlas_client import screenshot_url, upload_png
-from audit import log_screenshot
+from atlas_client import image_url, upload_image
+from audit import log_upload
 from config import settings
-from models import HealthResponse, ScreenshotRequest, ScreenshotResponse
-from screenshot import capture_png, validate_url
+from models import HealthResponse, UploadRequest, UploadResponse
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from vision import suggest_ui_improvements
 
 setup_logging("argus")
 logger = logging.getLogger(__name__)
@@ -34,7 +32,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="argus",
-    description="Screenshot + UI/UX review microservice",
+    description="Media upload microservice",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -66,42 +64,26 @@ async def health():
     return HealthResponse()
 
 
-@app.post("/screenshot", response_model=ScreenshotResponse, tags=["screenshots"])
-async def screenshot(body: ScreenshotRequest, request: Request):
-    """Capture a full-page screenshot of a URL and suggest UI/UX improvements."""
+@app.post("/upload", response_model=UploadResponse, tags=["upload"])
+async def upload(body: UploadRequest, request: Request):
+    """Upload an image to Atlas S3 and return a retrievable link."""
     ip = _client_ip(request)
     if _rate_limited(ip):
-        raise HTTPException(status_code=429, detail="Too many screenshot requests. Try again later.")
+        raise HTTPException(status_code=429, detail="Too many uploads. Try again later.")
 
-    url = body.url
+    name = body.name.strip() or f"{uuid.uuid4().hex[:12]}.png"
     try:
-        url = validate_url(body.url)
+        s3_key = await upload_image(body.data, name, key=body.key)
     except ValueError as exc:
-        await log_screenshot(body.url, False, message=str(exc))
+        await log_upload(name, False, message=str(exc))
         raise HTTPException(status_code=400, detail=str(exc))
-
-    try:
-        png = await capture_png(url, body.full_page, body.viewport_width, body.viewport_height)
-    except ValueError as exc:
-        await log_screenshot(url, False, message=str(exc))
-        raise HTTPException(status_code=413, detail=str(exc))
-    except Exception as exc:  # noqa: BLE001 — navigation/timeout failures
-        await log_screenshot(url, False, message=f"capture failed: {exc}")
-        raise HTTPException(status_code=422, detail=f"could not capture {url}: {exc}")
-
-    name = f"{datetime.now(timezone.utc):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}.png"
-    try:
-        s3_key = await upload_png(png, name)
     except Exception as exc:  # noqa: BLE001
-        await log_screenshot(url, False, message=f"storage failed: {exc}")
-        raise HTTPException(status_code=502, detail="failed to store screenshot")
+        await log_upload(name, False, message=f"storage failed: {exc}")
+        raise HTTPException(status_code=502, detail="failed to store image")
 
-    suggestions = await suggest_ui_improvements(png)
-
-    await log_screenshot(url, True, screenshot_key=s3_key, message=f"{len(suggestions)} suggestions")
-    return ScreenshotResponse(
-        screenshot_key=s3_key,
-        screenshot_url=screenshot_url(s3_key),
-        suggestions=suggestions,
-        captured_at=datetime.now(timezone.utc).isoformat(),
+    await log_upload(name, True, object_key=s3_key, message="stored")
+    return UploadResponse(
+        s3_key=s3_key,
+        url=image_url(s3_key, body.key),
+        uploaded_at=datetime.now(timezone.utc).isoformat(),
     )
