@@ -7,12 +7,24 @@ class HealthResponse(BaseModel):
 
 
 class UploadRequest(BaseModel):
+    name: str | None = None
+    data: str | None = None  # base64-encoded image bytes (optional when url given)
+    key: str | None = None
+    url: str | None = None  # a URL reference (optional when data given)
+    scene: str = ""
+    website: str = ""  # admin | vimal-menon | complete-automate
+
+
+class ScreenshotRecord(BaseModel):
+    id: str
     name: str
-    data: str  # base64-encoded image bytes
-    key: str | None = None  # optional subfolder
+    scene: str
+    website: str
+    s3_key: str | None = None
+    url: str | None = None
+    source_url: str | None = None
+    created_at: str
 
 
-class UploadResponse(BaseModel):
-    s3_key: str
-    url: str
-    uploaded_at: str
+class ScreenshotListResponse(BaseModel):
+    items: list[ScreenshotRecord]

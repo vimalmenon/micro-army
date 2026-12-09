@@ -1,0 +1,75 @@
+"""Screenshot library persistence in Clio (app='screenshots')."""
+
+import logging
+import uuid
+from datetime import datetime, timezone
+
+import httpx
+from shared.correlation import correlation_headers
+
+from config import settings
+
+logger = logging.getLogger(__name__)
+
+
+async def save_screenshot(
+    name: str,
+    scene: str,
+    website: str,
+    s3_key: str | None = None,
+    url: str | None = None,
+    source_url: str | None = None,
+) -> dict:
+    """Persist a screenshot record. Returns the record dict (without 'app')."""
+    record = {
+        "app": "screenshots",
+        "id": uuid.uuid4().hex[:12],
+        "name": name,
+        "scene": scene,
+        "website": website,
+        "s3_key": s3_key,
+        "url": url,
+        "source_url": source_url,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    clio = settings.clio_svc_url.rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{clio}/vimal/item", json=record, headers=correlation_headers()
+            )
+        if resp.status_code != 200:
+            logger.error("clio save screenshot returned %s: %s", resp.status_code, resp.text[:200])
+            raise RuntimeError(f"clio returned {resp.status_code}")
+    except Exception as exc:  # noqa: BLE001 — still return the record so the caller can proceed
+        logger.warning("failed to persist screenshot record: %s", exc)
+
+    return {k: v for k, v in record.items() if k != "app"}
+
+
+async def list_screenshots() -> list[dict]:
+    """Return screenshot records, newest first."""
+    clio = settings.clio_svc_url.rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{clio}/vimal/scan",
+                json={
+                    "filter_expression": "#app = :app_val",
+                    "expression_attr_values": {":app_val": "screenshots"},
+                    "expression_attr_names": {"#app": "app"},
+                    "limit": 200,
+                },
+                headers=correlation_headers(),
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("failed to list screenshots: %s", exc)
+        return []
+
+    if resp.status_code != 200:
+        logger.error("clio scan screenshots returned %s: %s", resp.status_code, resp.text[:200])
+        return []
+
+    items = resp.json().get("items", [])
+    items.sort(key=lambda item: item.get("created_at", ""), reverse=True)
+    return [{k: v for k, v in item.items() if k != "app"} for item in items]
