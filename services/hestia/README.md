@@ -23,10 +23,11 @@ Everything else returns 401 without a valid token: `/ask`, `/ask-logs`, `/po/*`,
 
 **API documentation:** [Hestia Swagger UI](https://hestia.completeautomate.com/docs#/)
 
+The admin dashboard (`admin.completeautomate.com`) is a static SPA with no backend
+proxy — its nginx serves only the built bundle, and the frontend calls this API
+directly at `https://hestia.completeautomate.com` (cross-origin, CORS enabled).
 The former Sophia routes are available at their existing paths on Hestia:
-`/ask`, `/ask-logs`, `/po/*`, `/blog/*`, `/script/*` and `/anomalies`.
-Sophia temporarily forwards those paths to Hestia so existing clients can
-continue using their Sophia URL. The Swagger UI will include these routes once
+`/ask`, `/ask-logs`, `/po/*`, `/blog/*`, `/script/*` and `/anomalies`. The Swagger UI will include these routes once
 the updated Hestia image is deployed.
 
 ### Migration and deployment
