@@ -35,11 +35,13 @@ from loki_client import list_app_labels
 from alert_center import acknowledge, get_alerts, mute, snooze
 from daily_digest import get_config, get_latest, run_digest, set_config
 from sophia_models import (
+    ActionRunRequest,
     AlertActionRequest,
     DigestConfigRequest,
     DigestLatestResponse,
     LogQueryRequest,
 )
+from actions import execute_action, list_action_log, log_action
 from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
@@ -231,6 +233,20 @@ async def cluster_nodes():
     """List cluster nodes with CPU, memory, storage, and status."""
     nodes = await get_cluster_nodes()
     return {"nodes": nodes}
+
+
+@app.post("/api/v1/actions/run", tags=["system"], dependencies=[Depends(require_admin)])
+async def run_action(request: ActionRunRequest):
+    """Execute a confirmed Kubernetes action and record the result."""
+    result = await execute_action(request.type, request.target)
+    await log_action(request.type, request.target, result)
+    return result
+
+
+@app.get("/api/v1/actions/log", tags=["system"], dependencies=[Depends(require_admin)])
+async def action_log():
+    """Return the Kubernetes action audit log."""
+    return {"actions": await list_action_log()}
 
 
 # ─── Portfolio (admin only) ────────

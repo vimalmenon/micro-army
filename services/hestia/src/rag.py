@@ -1,11 +1,12 @@
 """RAG orchestration — search Athena, build context, generate a grounded answer."""
 
+import json
 import logging
 import re
 
 from athena_client import search_articles
 from config import settings
-from pythia_client import generate
+from pythia_client import generate, generate_text
 
 logger = logging.getLogger(__name__)
 
@@ -64,11 +65,11 @@ async def answer(question: str) -> dict:
     """
     keywords = _keywords(question)
     if not keywords:
-        return {"answer": NO_RESULTS_ANSWER, "sources": []}
+        return {"answer": NO_RESULTS_ANSWER, "sources": [], "actions": []}
 
     matches = await _search_keywords(keywords)
     if not matches:
-        return {"answer": NO_RESULTS_ANSWER, "sources": []}
+        return {"answer": NO_RESULTS_ANSWER, "sources": [], "actions": []}
 
     top = matches[: settings.max_articles]
 
@@ -81,4 +82,39 @@ async def answer(question: str) -> dict:
     answer_text = await generate(question, context)
 
     sources = [{"id": a.get("id", ""), "title": a.get("title", "")} for a in top]
-    return {"answer": answer_text, "sources": sources}
+    actions = await suggest_actions(question, answer_text)
+    return {"answer": answer_text, "sources": sources, "actions": actions}
+
+
+async def suggest_actions(question: str, answer: str) -> list[dict]:
+    """Suggest runnable Kubernetes actions for an answer."""
+    prompt = (
+        "Return ONLY a JSON array of runnable actions. Each item must have exactly:\n"
+        '{"type": "restart_deployment"|"delete_pod", "target": "name"}\n\n'
+        "Use restart_deployment for restarting a deployment and delete_pod for deleting "
+        "a pod. The target must be a real Kubernetes service or pod name, such as "
+        '"pythia-api" or "hestia". Return [] when no action is appropriate.\n\n'
+        f"Question: {question}\n\nAnswer: {answer}\n"
+    )
+    try:
+        raw = await generate_text(prompt)
+        cleaned = raw.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+            cleaned = re.sub(r"\s*```$", "", cleaned)
+
+        parsed = json.loads(cleaned)
+        if not isinstance(parsed, list):
+            return []
+
+        return [
+            {"type": item["type"], "target": item["target"]}
+            for item in parsed
+            if isinstance(item, dict)
+            and item.get("type") in {"restart_deployment", "delete_pod"}
+            and isinstance(item.get("target"), str)
+            and item["target"].strip()
+        ]
+    except Exception:  # noqa: BLE001 — a malformed reply degrades to no actions
+        logger.exception("failed to parse suggested actions")
+        return []

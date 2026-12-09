@@ -14,9 +14,20 @@ class Source(BaseModel):
     title: str
 
 
+class Action(BaseModel):
+    type: str
+    target: str
+
+
+class ActionRunRequest(BaseModel):
+    type: str
+    target: str
+
+
 class AskResponse(BaseModel):
     answer: str
     sources: list[Source]
+    actions: list[Action] = []
 
 
 class Thread(BaseModel):
