@@ -1,0 +1,16 @@
+# Agora upstream registry — declarative, no code needed to add an upstream.
+# auth modes (reserved): none | cognito | bearer | basic | infisical
+# (credential brokering is a follow-up; the seed upstreams are no-auth.)
+upstreams:
+  - name: clio
+    base_url: http://clio.microservices.svc.cluster.local:8000
+    auth: none
+    timeout: 10
+  - name: grafana
+    base_url: http://prometheus-grafana.monitoring.svc.cluster.local
+    auth: none
+    timeout: 15
+  - name: github
+    base_url: https://api.github.com
+    auth: none
+    timeout: 15
