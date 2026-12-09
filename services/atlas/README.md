@@ -10,3 +10,11 @@ This microservice handles all file storage in S3. Like Atlas bearing the weight 
 
 **Domain:** File storage & retrieval
 **Dependencies:** AWS S3 (`completeautomate-media` bucket)
+
+## API documentation
+
+Atlas is cluster-internal. Forward its port, then open [Swagger UI](http://localhost:8000/docs#/):
+
+```bash
+kubectl -n microservices port-forward service/atlas 8000:8000
+```

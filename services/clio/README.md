@@ -11,3 +11,11 @@ This microservice is the single source of truth for all data in the micro-army e
 **Domain:** Data persistence & retrieval
 **Dependencies:** AWS DynamoDB
 **Consumed by:** All other microservices
+
+## API documentation
+
+Clio is cluster-internal. Forward its port, then open [Swagger UI](http://localhost:8000/docs#/):
+
+```bash
+kubectl -n microservices port-forward service/clio 8000:8000
+```

@@ -10,3 +10,11 @@ This microservice sends emails — from transactional notifications to contact f
 
 **Domain:** Email delivery (SMTP)
 **Dependencies:** Clio (DynamoDB), Zoho SMTP
+
+## API documentation
+
+Iris is cluster-internal. Forward its port, then open [Swagger UI](http://localhost:8000/docs#/):
+
+```bash
+kubectl -n microservices port-forward service/iris 8000:8000
+```

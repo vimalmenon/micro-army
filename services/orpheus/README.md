@@ -10,3 +10,12 @@ This microservice manages YouTube video metadata, scheduling, and uploads. Like 
 
 **Domain:** Video metadata, scheduling, YouTube API integration
 **Dependencies:** Clio (DynamoDB), Atlas (S3)
+
+## API documentation
+
+Open [Orpheus Swagger UI](https://youtube.homelab.local/docs#/) on the homelab network.
+Alternatively, forward the service port and open [Swagger UI](http://localhost:8000/docs#/):
+
+```bash
+kubectl -n microservices port-forward service/orpheus 8000:8000
+```

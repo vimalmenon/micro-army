@@ -11,6 +11,14 @@ This microservice is the lead oracle for Complete Automate — it scours the web
 **Domain:** Lead collection, scoring, enrichment, and management
 **Dependencies:** Clio (DynamoDB), DeepSeek/OpenRouter (LLM scoring), Google CSE (enrichment)
 
+## API documentation
+
+Pythia is cluster-internal. Forward its port, then open [Swagger UI](http://localhost:8000/docs#/):
+
+```bash
+kubectl -n microservices port-forward service/pythia 8000:8000
+```
+
 ## Pipeline
 
 ```

@@ -11,3 +11,5 @@ This microservice powers the contact form on completeautomate.com — accepting 
 **Domain:** Contact form API (public endpoint)
 **Dependencies:** Clio (DynamoDB)
 **Endpoint:** POST /messages (public, CORS-enabled)
+
+**API documentation:** [Angelos Swagger UI](https://messages.completeautomate.com/docs#/)

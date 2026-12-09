@@ -5,6 +5,14 @@ Telegram messaging microservice for the Complete Automate army.
 Hermes sends text messages to a Telegram chat via the Bot API. It's the army's
 herald — one `POST /send`, one message, delivered.
 
+## API documentation
+
+Hermes is cluster-internal. Forward its port, then open [Swagger UI](http://localhost:8000/docs#/):
+
+```bash
+kubectl -n microservices port-forward service/hermes 8000:8000
+```
+
 ## API
 
 | Method | Path | Description |

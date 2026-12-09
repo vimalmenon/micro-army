@@ -10,3 +10,5 @@ This microservice is a markdown wiki engine — storing, organizing, and retriev
 
 **Domain:** Knowledge management, search, file attachments
 **Dependencies:** Clio (DynamoDB), Atlas (S3)
+
+**API documentation:** [Athena Swagger UI](https://wiki.completeautomate.com/docs#/) (Authelia sign-in required).

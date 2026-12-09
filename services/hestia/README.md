@@ -13,10 +13,13 @@ This microservice is the backend API for the admin dashboard. It proxies request
 **Dependencies:** Clio, Pythia, Athena, Loki, Prometheus, Linear and DeepSeek search
 **Auth:** Cognito admin group for privileged routes; `/ask` remains public.
 
+**API documentation:** [Hestia Swagger UI](https://hestia.completeautomate.com/docs#/)
+
 The former Sophia routes are available at their existing paths on Hestia:
 `/ask`, `/ask-logs`, `/po/*`, `/blog/*`, `/script/*` and `/anomalies`.
 Sophia temporarily forwards those paths to Hestia so existing clients can
-continue using their Sophia URL.
+continue using their Sophia URL. The Swagger UI will include these routes once
+the updated Hestia image is deployed.
 
 ### Migration and deployment
 
