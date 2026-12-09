@@ -32,7 +32,8 @@ from metrics_dashboard import get_service_metrics
 from release_notes import get_release_notes
 from log_explorer import search_logs
 from loki_client import list_app_labels
-from sophia_models import LogQueryRequest
+from alert_center import acknowledge, get_alerts, mute, snooze
+from sophia_models import AlertActionRequest, LogQueryRequest
 from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
@@ -159,6 +160,30 @@ async def logs_query(request: LogQueryRequest):
 async def logs_services():
     """List application labels available in Loki."""
     return {"services": await list_app_labels()}
+
+
+@app.get("/api/v1/alerts", tags=["system"], dependencies=[Depends(require_admin)])
+async def alerts():
+    """Return currently firing alerts with persisted state."""
+    return {"alerts": await get_alerts()}
+
+
+@app.post("/api/v1/alerts/{alert_id}/ack", tags=["system"], dependencies=[Depends(require_admin)])
+async def acknowledge_alert(alert_id: str):
+    """Acknowledge an alert."""
+    return await acknowledge(alert_id)
+
+
+@app.post("/api/v1/alerts/{alert_id}/mute", tags=["system"], dependencies=[Depends(require_admin)])
+async def mute_alert(alert_id: str, request: AlertActionRequest):
+    """Mute an alert for the requested duration."""
+    return await mute(alert_id, request.minutes)
+
+
+@app.post("/api/v1/alerts/{alert_id}/snooze", tags=["system"], dependencies=[Depends(require_admin)])
+async def snooze_alert(alert_id: str, request: AlertActionRequest):
+    """Snooze an alert for the requested duration."""
+    return await snooze(alert_id, request.minutes)
 
 
 # ─── Cluster Nodes (admin-gated) ──────
