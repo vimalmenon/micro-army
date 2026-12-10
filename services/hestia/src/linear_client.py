@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 BACKLOG_QUERY = """
 query {
-  issues(filter: { team: { key: { eq: "COM" } } }, first: 100) {
+  issues(filter: { team: { key: { eq: "COM" } } }, first: 250) {
     nodes {
       identifier
       title
