@@ -29,6 +29,17 @@ _DONE_STATES = {"Done", "Canceled", "Duplicate", "Archived"}
 _PRIORITY_LABELS = {0: "None", 1: "Urgent", 2: "High", 3: "Medium", 4: "Low"}
 
 
+async def _ensure_editable(identifier: str) -> dict:
+    """Fetch a story and raise UpstreamError if it is in a terminal (Done/Canceled) state."""
+    story = await get_issue(identifier)
+    if not story.get("title"):
+        raise UpstreamError(f"story {identifier} not found")
+    state = story.get("state") or ""
+    if state in _DONE_STATES:
+        raise UpstreamError(f"story {identifier} is {state}; not editable")
+    return story
+
+
 def _active_stories(items: list[dict]) -> list[dict]:
     """Filter to actionable stories (have a parent = not an epic) and sort by priority."""
     stories = [i for i in items if i.get("parent")]
@@ -188,6 +199,7 @@ async def create_story(
 
 async def cancel_story(identifier: str) -> dict:
     """Move a backlog story to Linear's Canceled state (no longer required)."""
+    await _ensure_editable(identifier)
     await update_state(identifier, "Canceled")
     return {"identifier": identifier, "state": "Canceled"}
 
@@ -199,12 +211,14 @@ async def delete_story(identifier: str) -> dict:
 
 async def pick_story(identifier: str) -> dict:
     """Move a backlog story to Todo (ready to take over)."""
+    await _ensure_editable(identifier)
     await update_state(identifier, "Todo")
     return {"identifier": identifier, "state": "Todo"}
 
 
 async def set_priority(identifier: str, priority: int) -> dict:
     """Set a backlog story's priority (0=None, 1=Urgent, 2=High, 3=Medium, 4=Low)."""
+    await _ensure_editable(identifier)
     return await update_priority(identifier, priority)
 
 
@@ -298,9 +312,7 @@ async def decide_next(identifier: str, title: str, decision: str = "pick") -> di
 
 async def enhance_story(identifier: str, instruction: str) -> dict:
     """Enhance a backlog story's title/description per an instruction, via the LLM."""
-    story = await get_issue(identifier)
-    if not story.get("title"):
-        raise UpstreamError(f"story {identifier} not found")
+    story = await _ensure_editable(identifier)
 
     prompt = (
         "You are a product owner improving a backlog story.\n\n"

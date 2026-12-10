@@ -216,10 +216,16 @@ class TestDecideNext:
 
 class TestCancelDeleteStory:
     def test_cancel_story(self):
-        with patch(
-            "po.update_state",
-            new=AsyncMock(return_value={"identifier": "COM-127", "state": "Canceled"}),
-        ) as up:
+        with (
+            patch(
+                "po.get_issue",
+                new=AsyncMock(return_value={"identifier": "COM-127", "title": "X", "state": "Backlog"}),
+            ),
+            patch(
+                "po.update_state",
+                new=AsyncMock(return_value={"identifier": "COM-127", "state": "Canceled"}),
+            ) as up,
+        ):
             result = asyncio.run(cancel_story("COM-127"))
         up.assert_called_once_with("COM-127", "Canceled")
         assert result == {"identifier": "COM-127", "state": "Canceled"}
@@ -234,10 +240,16 @@ class TestCancelDeleteStory:
         assert result == {"identifier": "COM-127", "deleted": True}
 
     def test_pick_story(self):
-        with patch(
-            "po.update_state",
-            new=AsyncMock(return_value={"identifier": "COM-127", "state": "Todo"}),
-        ) as up:
+        with (
+            patch(
+                "po.get_issue",
+                new=AsyncMock(return_value={"identifier": "COM-127", "title": "X", "state": "Backlog"}),
+            ),
+            patch(
+                "po.update_state",
+                new=AsyncMock(return_value={"identifier": "COM-127", "state": "Todo"}),
+            ) as up,
+        ):
             result = asyncio.run(pick_story("COM-127"))
         up.assert_called_once_with("COM-127", "Todo")
         assert result == {"identifier": "COM-127", "state": "Todo"}
