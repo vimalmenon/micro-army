@@ -90,6 +90,17 @@ class FocusResponse(BaseModel):
     focus: str | None = None
 
 
+class StorySpecs(BaseModel):
+    identifier: str
+    acceptance_criteria: str = ""
+    test_notes: str = ""
+
+
+class StorySpecsRequest(BaseModel):
+    acceptance_criteria: str = ""
+    test_notes: str = ""
+
+
 class SuggestFocusResponse(BaseModel):
     focus: str
     reasoning: str = ""

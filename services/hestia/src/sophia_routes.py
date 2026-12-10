@@ -48,6 +48,8 @@ from sophia_models import (
     ProposalListResponse,
     RoadmapResponse,
     ReviseRequest,
+    StorySpecs,
+    StorySpecsRequest,
     SuggestFocusResponse,
     SuggestImprovementsResponse,
     SuggestNextResponse,
@@ -86,10 +88,12 @@ from po import (
     digest,
     enhance_story,
     get_focus,
+    get_story_specs,
     pending_oracle_approvals,
     pick_story,
     set_focus,
     set_priority,
+    set_story_specs,
     suggest_focus,
     suggest_improvements,
     suggest_next,
@@ -437,6 +441,30 @@ async def po_next_decision(body: NextDecisionRequest):
         logger.error("upstream error recording next-story decision: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return DecisionResponse(**result)
+
+
+@router.get(
+    "/po/story/{identifier}/specs",
+    response_model=StorySpecs,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_get_story_specs(identifier: str):
+    """Return a story's acceptance criteria + test notes."""
+    return StorySpecs(**(await get_story_specs(identifier)))
+
+
+@router.post(
+    "/po/story/{identifier}/specs",
+    response_model=StorySpecs,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_set_story_specs(identifier: str, body: StorySpecsRequest):
+    """Persist a story's acceptance criteria + test notes."""
+    return StorySpecs(
+        **(await set_story_specs(identifier, body.acceptance_criteria, body.test_notes))
+    )
 
 
 @router.post(

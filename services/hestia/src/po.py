@@ -502,6 +502,33 @@ async def set_focus(user_id: str, focus: str) -> dict:
     return {"focus": focus}
 
 
+async def get_story_specs(identifier: str) -> dict:
+    """Return a story's acceptance criteria + test notes (defaults to "")."""
+    item = await get_item("po", f"specs:{identifier}")
+    return {
+        "identifier": identifier,
+        "acceptance_criteria": (item or {}).get("acceptance_criteria", ""),
+        "test_notes": (item or {}).get("test_notes", ""),
+    }
+
+
+async def set_story_specs(
+    identifier: str, acceptance_criteria: str = "", test_notes: str = ""
+) -> dict:
+    """Persist a story's acceptance criteria + test notes to Clio KV."""
+    await put_item(
+        "po",
+        f"specs:{identifier}",
+        acceptance_criteria=acceptance_criteria,
+        test_notes=test_notes,
+    )
+    return {
+        "identifier": identifier,
+        "acceptance_criteria": acceptance_criteria,
+        "test_notes": test_notes,
+    }
+
+
 async def suggest_focus() -> dict:
     """Propose the next focus area (app/feature) from the backlog, with reasoning."""
     backlog = await get_backlog()
