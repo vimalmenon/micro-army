@@ -138,6 +138,7 @@ async def query_oracle(question: str) -> dict:
     if not guidelines:
         decision_text = "No guidelines configured yet."
         rationale = "Add guidelines before asking the Oracle."
+        clarifying_question = ""
         guideline_ids: list[str] = []
     else:
         guideline_context = "\n".join(
@@ -154,8 +155,13 @@ async def query_oracle(question: str) -> dict:
         prompt = (
             "Answer the following business question using only the guidelines below. "
             "Return STRICT JSON with exactly these keys: "
-            '"decision" (string), "rationale" (string), and '
-            '"guideline_ids" (list of guideline ids relied upon). '
+            '"decision" (string), "rationale" (string), '
+            '"guideline_ids" (list of guideline ids relied upon), and '
+            '"clarifying_question" (string). '
+            "If the question is ambiguous, incomplete, or not covered by the guidelines, "
+            'set "decision" to an empty string and include a "clarifying_question" '
+            "(a specific question to disambiguate). Otherwise set "
+            '"clarifying_question" to an empty string. '
             "Do not wrap the JSON in markdown.\n\n"
             f"Question: {question}\n\n"
             f"Guidelines:\n{guideline_context}"
@@ -177,6 +183,7 @@ async def query_oracle(question: str) -> dict:
                 raise ValueError("oracle response was not a JSON object")
             decision_text = str(parsed.get("decision", ""))
             rationale = str(parsed.get("rationale", ""))
+            clarifying_question = str(parsed.get("clarifying_question", ""))
             raw_guideline_ids = parsed.get("guideline_ids", [])
             guideline_ids = (
                 [str(value) for value in raw_guideline_ids]
@@ -186,6 +193,7 @@ async def query_oracle(question: str) -> dict:
         except (json.JSONDecodeError, TypeError, ValueError):
             decision_text = raw_text
             rationale = ""
+            clarifying_question = ""
             guideline_ids = []
 
     item = {
@@ -194,6 +202,7 @@ async def query_oracle(question: str) -> dict:
         "question": question,
         "decision": decision_text,
         "rationale": rationale,
+        "clarifying_question": clarifying_question,
         "guidelines_used": guideline_ids,
         "correct": None,
         "created_at": _now(),
