@@ -148,9 +148,12 @@ async def query_oracle(question: str) -> dict:
         )
         system = (
             "You are the Business Oracle for Complete Automate, supporting Vimal "
-            "Menon. You make decisions grounded ONLY in the provided guidelines. "
-            "If the guidelines do not cover the question, say so and recommend "
-            "adding a guideline."
+            "Menon. Your scope is STRICTLY limited to maturing the admin product "
+            "(admin.completeautomate.com). You make decisions grounded ONLY in the "
+            "provided guidelines. If the question is outside this scope (e.g. offices, "
+            "expenses, pricing, hiring), flag it as out of scope and defer rather than "
+            "deciding. If the guidelines do not cover the question, say so and "
+            "recommend adding a guideline."
         )
         prompt = (
             "Answer the following business question using only the guidelines below. "
@@ -328,7 +331,9 @@ async def propose_improvements() -> list[dict]:
     )
     system = (
         "You are the Business Oracle for Complete Automate, supporting Vimal Menon. "
-        "You continuously improve your own operating guidelines."
+        "You continuously improve your own operating guidelines. Your scope is "
+        "STRICTLY limited to maturing the admin product (admin.completeautomate.com); "
+        "propose only guidelines within that scope."
     )
     prompt = (
         "Review the current guidelines and recent decisions below. Identify useful "
@@ -559,7 +564,8 @@ async def oracle_focus() -> dict:
         )
         system = (
             "You are the Business Oracle for Complete Automate, supporting Vimal "
-            "Menon. Summarize your current focus."
+            "Menon. Summarize your current focus, which is strictly limited to "
+            "maturing the admin product (admin.completeautomate.com)."
         )
         prompt = (
             "Summarize in 2-3 specific sentences what the Business Oracle is "
