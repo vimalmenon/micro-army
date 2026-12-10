@@ -43,6 +43,8 @@ from sophia_models import (
     PickStoryResponse,
     PriorityRequest,
     PriorityResponse,
+    Proposal,
+    ProposalListResponse,
     RoadmapResponse,
     ReviseRequest,
     SuggestFocusResponse,
@@ -82,6 +84,7 @@ from po import (
     digest,
     enhance_story,
     get_focus,
+    pending_oracle_approvals,
     pick_story,
     set_focus,
     set_priority,
@@ -249,6 +252,22 @@ async def po_suggest_focus():
         logger.error("upstream error suggesting focus: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return SuggestFocusResponse(**result)
+
+
+@router.get(
+    "/po/oracle-approvals",
+    response_model=ProposalListResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_oracle_approvals():
+    """List Oracle proposals awaiting approval (business decisions needing sign-off)."""
+    try:
+        items = await pending_oracle_approvals()
+        return ProposalListResponse(items=[Proposal(**p) for p in items])
+    except UpstreamError as exc:
+        logger.error("upstream error listing oracle approvals: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @router.post(

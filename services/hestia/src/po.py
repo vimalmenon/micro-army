@@ -19,6 +19,7 @@ from linear_client import (
     update_priority,
     update_state,
 )
+from oracle import list_proposals, oracle_focus
 from pythia_client import generate_text
 
 logger = logging.getLogger(__name__)
@@ -68,11 +69,27 @@ async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
     backlog = await get_backlog()
     active = _active_stories(backlog)[:limit]
     if not active:
-        return {"recommendation": "No unstarted stories in the backlog.", "backlog": []}
+        return {
+            "recommendation": "No unstarted stories in the backlog.",
+            "backlog": [],
+            "oracle_focus": "",
+        }
 
+    try:
+        _focus = await oracle_focus()
+        oracle_focus_text = _focus.get("focus", "")
+    except Exception:  # fail-soft: the PO still works if the Oracle is unreachable
+        oracle_focus_text = ""
+
+    oracle_line = (
+        f" The business focus (from the Oracle) is: {oracle_focus_text}. Align the recommendation with it."
+        if oracle_focus_text
+        else ""
+    )
     prompt = (
         "You are a product owner for the Complete Automate platform."
         f"{_focus_line(await get_focus(user_id))}"
+        f"{oracle_line}"
         " Here are the highest-priority unstarted stories in the backlog:\n\n"
         f"{_backlog_text(active)}\n\n"
         "Recommend which story to pick up next and why, in 2-3 sentences. Consider "
@@ -90,7 +107,16 @@ async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
         }
         for s in active
     ]
-    return {"recommendation": recommendation, "backlog": backlog_out}
+    return {
+        "recommendation": recommendation,
+        "backlog": backlog_out,
+        "oracle_focus": oracle_focus_text,
+    }
+
+
+async def pending_oracle_approvals() -> list[dict]:
+    """Return Oracle proposals awaiting approval."""
+    return [proposal for proposal in await list_proposals() if proposal.get("status") == "pending"]
 
 
 async def suggest_improvements(user_id: str = "default") -> dict:
