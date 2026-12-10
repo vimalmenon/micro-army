@@ -41,7 +41,13 @@ from sophia_models import (
     DesignSuggestResponse,
     DigestConfigRequest,
     DigestLatestResponse,
+    Guideline,
+    GuidelineListResponse,
+    GuidelineUpsertRequest,
     LogQueryRequest,
+    OracleDecision,
+    OracleDecisionResponse,
+    OracleQueryRequest,
     ScreenshotListResponse,
     ScreenshotRecord,
     ScreenshotUploadRequest,
@@ -49,6 +55,15 @@ from sophia_models import (
 from actions import execute_action, list_action_log, log_action
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
 from design_suggest import generate_suggestions
+from oracle import (
+    delete_guideline,
+    flag_decision,
+    get_guideline,
+    list_decisions,
+    list_guidelines,
+    query_oracle,
+    upsert_guideline,
+)
 from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
@@ -312,6 +327,116 @@ async def suggest_screenshot_endpoint(screenshot_id: str):
     try:
         result = await generate_suggestions(screenshot_id)
         return DesignSuggestResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+# ─── Oracle (business decision-maker) ────────
+
+
+@app.get(
+    "/api/v1/oracle/guidelines",
+    response_model=GuidelineListResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_list_guidelines():
+    """List Oracle decision guidelines."""
+    try:
+        items = await list_guidelines()
+        return GuidelineListResponse(items=[Guideline(**g) for g in items])
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/guidelines",
+    response_model=Guideline,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_upsert_guideline(body: GuidelineUpsertRequest):
+    """Create or update a decision guideline."""
+    try:
+        return Guideline(**await upsert_guideline(body.model_dump()))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/guidelines/{guideline_id}",
+    response_model=Guideline,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_get_guideline(guideline_id: str):
+    """Fetch a single guideline by id."""
+    try:
+        item = await get_guideline(guideline_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="guideline not found")
+        return Guideline(**item)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.delete(
+    "/api/v1/oracle/guidelines/{guideline_id}",
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_delete_guideline(guideline_id: str):
+    """Delete a guideline."""
+    try:
+        if not await delete_guideline(guideline_id):
+            raise HTTPException(status_code=404, detail="guideline not found")
+        return {"deleted": True, "id": guideline_id}
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/query",
+    response_model=OracleDecisionResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_query(body: OracleQueryRequest):
+    """Ask the Oracle a business question; returns a guideline-grounded decision."""
+    try:
+        return OracleDecisionResponse(decision=OracleDecision(**await query_oracle(body.question)))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/decisions",
+    response_model=list[OracleDecision],
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_list_decisions():
+    """List past Oracle decisions (newest first)."""
+    try:
+        items = await list_decisions()
+        return [OracleDecision(**d) for d in items]
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/decisions/{decision_id}/feedback",
+    response_model=OracleDecision,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_flag_decision(decision_id: str, correct: bool, note: str = ""):
+    """Flag an Oracle decision as correct/incorrect (feedback loop + audit trail)."""
+    try:
+        updated = await flag_decision(decision_id, correct, note)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="decision not found")
+        return OracleDecision(**updated)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 

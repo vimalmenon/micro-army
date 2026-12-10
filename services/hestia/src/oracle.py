@@ -1,0 +1,296 @@
+import json
+import logging
+import uuid
+from datetime import datetime, timezone
+
+import httpx
+from shared.correlation import correlation_headers
+
+from athena_client import UpstreamError
+from config import settings
+from pythia_client import generate_text
+
+logger = logging.getLogger(__name__)
+
+GUIDELINES_APP = "oracle-guidelines"
+DECISIONS_APP = "oracle-decisions"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _without_app(item: dict) -> dict:
+    return {key: value for key, value in item.items() if key != "app"}
+
+
+async def list_guidelines() -> list[dict]:
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/scan"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.post(
+            url,
+            json={
+                "filter_expression": "app = :app",
+                "expression_attr_values": {":app": GUIDELINES_APP},
+            },
+            headers=correlation_headers(),
+        )
+
+    if response.status_code != 200:
+        logger.error(
+            "clio scan guidelines returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio scan guidelines returned {response.status_code}")
+
+    items = response.json().get("items", [])
+    items = [_without_app(item) for item in items]
+    items.sort(key=lambda item: (item.get("priority", 3), item.get("title", "")))
+    return items
+
+
+async def get_guideline(guideline_id: str) -> dict | None:
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{GUIDELINES_APP}"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.get(
+            url,
+            params={"id": guideline_id},
+            headers=correlation_headers(),
+        )
+
+    if response.status_code == 404:
+        return None
+    if response.status_code != 200:
+        logger.error(
+            "clio get guideline returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio get guideline returned {response.status_code}")
+
+    item = response.json().get("item")
+    return _without_app(item) if item else None
+
+
+async def upsert_guideline(body: dict) -> dict:
+    guideline_id = body.get("id")
+    existing = await get_guideline(guideline_id) if guideline_id else None
+    now = _now()
+
+    item = {
+        "app": GUIDELINES_APP,
+        "id": guideline_id or f"gl-{uuid.uuid4().hex[:12]}",
+        "title": body["title"],
+        "content": body["content"],
+        "category": body.get("category", "general"),
+        "priority": body.get("priority", 3),
+        "tags": body.get("tags", []),
+        "created_at": existing.get("created_at", now) if existing else now,
+        "updated_at": now,
+    }
+
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.post(
+            url,
+            json=item,
+            headers=correlation_headers(),
+        )
+
+    if response.status_code != 200:
+        logger.error(
+            "clio put guideline returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio put guideline returned {response.status_code}")
+
+    saved = response.json().get("item", item)
+    return _without_app(saved)
+
+
+async def delete_guideline(guideline_id: str) -> bool:
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{GUIDELINES_APP}"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.delete(
+            url,
+            params={"id": guideline_id},
+            headers=correlation_headers(),
+        )
+
+    if response.status_code == 404:
+        return False
+    if response.status_code != 200:
+        logger.error(
+            "clio delete guideline returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio delete guideline returned {response.status_code}")
+    return True
+
+
+async def query_oracle(question: str) -> dict:
+    guidelines = await list_guidelines()
+
+    if not guidelines:
+        decision_text = "No guidelines configured yet."
+        rationale = "Add guidelines before asking the Oracle."
+        guideline_ids: list[str] = []
+    else:
+        guideline_context = "\n".join(
+            f"[{guideline.get('id')}] {guideline.get('title', '')} — "
+            f"{guideline.get('content', '')}"
+            for guideline in guidelines
+        )
+        system = (
+            "You are the Business Oracle for Complete Automate. You make decisions "
+            "grounded ONLY in the provided guidelines. If the guidelines do not "
+            "cover the question, say so and recommend adding a guideline."
+        )
+        prompt = (
+            "Answer the following business question using only the guidelines below. "
+            "Return STRICT JSON with exactly these keys: "
+            '"decision" (string), "rationale" (string), and '
+            '"guideline_ids" (list of guideline ids relied upon). '
+            "Do not wrap the JSON in markdown.\n\n"
+            f"Question: {question}\n\n"
+            f"Guidelines:\n{guideline_context}"
+        )
+        raw_text = await generate_text(prompt, system)
+        cleaned_text = raw_text.strip()
+
+        if cleaned_text.startswith("```"):
+            lines = cleaned_text.splitlines()
+            if lines and lines[0].strip().startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            cleaned_text = "\n".join(lines).strip()
+
+        try:
+            parsed = json.loads(cleaned_text)
+            if not isinstance(parsed, dict):
+                raise ValueError("oracle response was not a JSON object")
+            decision_text = str(parsed.get("decision", ""))
+            rationale = str(parsed.get("rationale", ""))
+            raw_guideline_ids = parsed.get("guideline_ids", [])
+            guideline_ids = (
+                [str(value) for value in raw_guideline_ids]
+                if isinstance(raw_guideline_ids, list)
+                else []
+            )
+        except (json.JSONDecodeError, TypeError, ValueError):
+            decision_text = raw_text
+            rationale = ""
+            guideline_ids = []
+
+    item = {
+        "app": DECISIONS_APP,
+        "id": f"dc-{uuid.uuid4().hex[:12]}",
+        "question": question,
+        "decision": decision_text,
+        "rationale": rationale,
+        "guidelines_used": guideline_ids,
+        "correct": None,
+        "created_at": _now(),
+    }
+
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.post(
+            url,
+            json=item,
+            headers=correlation_headers(),
+        )
+
+    if response.status_code != 200:
+        logger.error(
+            "clio put decision returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio put decision returned {response.status_code}")
+
+    saved = response.json().get("item", item)
+    return _without_app(saved)
+
+
+async def list_decisions() -> list[dict]:
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/scan"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.post(
+            url,
+            json={
+                "filter_expression": "app = :app",
+                "expression_attr_values": {":app": DECISIONS_APP},
+            },
+            headers=correlation_headers(),
+        )
+
+    if response.status_code != 200:
+        logger.error(
+            "clio scan decisions returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio scan decisions returned {response.status_code}")
+
+    items = response.json().get("items", [])
+    items = [_without_app(item) for item in items]
+    items.sort(key=lambda item: item.get("created_at", ""), reverse=True)
+    return items
+
+
+async def flag_decision(
+    decision_id: str,
+    correct: bool,
+    note: str = "",
+) -> dict | None:
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{DECISIONS_APP}"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.get(
+            url,
+            params={"id": decision_id},
+            headers=correlation_headers(),
+        )
+
+    if response.status_code == 404:
+        return None
+    if response.status_code != 200:
+        logger.error(
+            "clio get decision returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio get decision returned {response.status_code}")
+
+    stored = response.json().get("item")
+    if not stored:
+        return None
+
+    stored["correct"] = correct
+    if note:
+        stored.setdefault("feedback_notes", []).append(note)
+
+    put_url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        put_response = await client.post(
+            put_url,
+            json=stored,
+            headers=correlation_headers(),
+        )
+
+    if put_response.status_code != 200:
+        logger.error(
+            "clio put decision feedback returned %s: %s",
+            put_response.status_code,
+            put_response.text[:300],
+        )
+        raise UpstreamError(
+            f"clio put decision feedback returned {put_response.status_code}"
+        )
+
+    updated = put_response.json().get("item", stored)
+    return _without_app(updated)
