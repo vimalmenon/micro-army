@@ -236,10 +236,10 @@ async def delete_story(identifier: str) -> dict:
 
 
 async def pick_story(identifier: str) -> dict:
-    """Move a backlog story to Todo (ready to take over)."""
+    """Move a backlog story to In Progress."""
     await _ensure_editable(identifier)
-    await update_state(identifier, "Todo")
-    return {"identifier": identifier, "state": "Todo"}
+    await update_state(identifier, "In Progress")
+    return {"identifier": identifier, "state": "In Progress"}
 
 
 async def set_priority(identifier: str, priority: int) -> dict:
@@ -324,12 +324,12 @@ async def decide(
 
 
 async def decide_next(identifier: str, title: str, decision: str = "pick") -> dict:
-    """Apply a next-story decision: 'pick' moves it to Todo (ready to take over); all are logged."""
+    """Apply a next-story decision: 'pick' moves it to In Progress; all are logged."""
     decision = (decision or "later").lower()
     label = f"{identifier} — {title}"
     if decision == "pick":
         try:
-            await update_state(identifier, "Todo")
+            await update_state(identifier, "In Progress")
         except UpstreamError as exc:
             logger.warning("failed to move %s to Todo: %s", identifier, exc)
     await record_decision(label, decision, "next-story suggestion")

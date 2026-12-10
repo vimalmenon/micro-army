@@ -196,11 +196,11 @@ class TestRecordDecision:
 class TestDecideNext:
     def test_pick_moves_state_and_records(self):
         with (
-            patch("po.update_state", new=AsyncMock(return_value={"identifier": "COM-127", "state": "Todo"})) as up,
+            patch("po.update_state", new=AsyncMock(return_value={"identifier": "COM-127", "state": "In Progress"})) as up,
             patch("po.record_decision", new=AsyncMock()),
         ):
             result = asyncio.run(decide_next("COM-127", "Title", "pick"))
-        up.assert_called_once_with("COM-127", "Todo")
+        up.assert_called_once_with("COM-127", "In Progress")
         assert result["decision"] == "pick"
         assert result["identifier"] == "COM-127"
 
@@ -247,12 +247,12 @@ class TestCancelDeleteStory:
             ),
             patch(
                 "po.update_state",
-                new=AsyncMock(return_value={"identifier": "COM-127", "state": "Todo"}),
+                new=AsyncMock(return_value={"identifier": "COM-127", "state": "In Progress"}),
             ) as up,
         ):
             result = asyncio.run(pick_story("COM-127"))
-        up.assert_called_once_with("COM-127", "Todo")
-        assert result == {"identifier": "COM-127", "state": "Todo"}
+        up.assert_called_once_with("COM-127", "In Progress")
+        assert result == {"identifier": "COM-127", "state": "In Progress"}
 
 
 class TestEnhanceStory:

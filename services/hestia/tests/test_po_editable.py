@@ -65,7 +65,7 @@ def test_set_priority_rejects_done():
 def test_pick_story_allows_active():
     with patch(
         "po.get_issue", new=AsyncMock(return_value={"identifier": "COM-1", "title": "X", "state": "Backlog"})
-    ), patch("po.update_state", new=AsyncMock(return_value={"identifier": "COM-1", "state": "Todo"})) as upd:
+    ), patch("po.update_state", new=AsyncMock(return_value={"identifier": "COM-1", "state": "In Progress"})) as upd:
         result = asyncio.run(pick_story("COM-1"))
-    assert result["state"] == "Todo"
-    upd.assert_awaited_once_with("COM-1", "Todo")
+    assert result["state"] == "In Progress"
+    upd.assert_awaited_once_with("COM-1", "In Progress")
