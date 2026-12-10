@@ -531,3 +531,18 @@ class OracleFocusResponse(BaseModel):
     focus: str
     top_guidelines: list[Guideline] = []
     recent_decisions: list[OracleDecision] = []
+
+
+class Proposal(BaseModel):
+    id: str
+    type: str = "new_guideline"
+    title: str
+    content: str = ""
+    category: str = "general"
+    priority: int = 3
+    status: str = "pending"
+    created_at: str
+
+
+class ProposalListResponse(BaseModel):
+    items: list[Proposal]

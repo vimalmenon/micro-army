@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 GUIDELINES_APP = "oracle-guidelines"
 DECISIONS_APP = "oracle-decisions"
+PROPOSALS_APP = "oracle-proposals"
 
 
 def _now() -> str:
@@ -145,9 +146,10 @@ async def query_oracle(question: str) -> dict:
             for guideline in guidelines
         )
         system = (
-            "You are the Business Oracle for Complete Automate. You make decisions "
-            "grounded ONLY in the provided guidelines. If the guidelines do not "
-            "cover the question, say so and recommend adding a guideline."
+            "You are the Business Oracle for Complete Automate, supporting Vimal "
+            "Menon. You make decisions grounded ONLY in the provided guidelines. "
+            "If the guidelines do not cover the question, say so and recommend "
+            "adding a guideline."
         )
         prompt = (
             "Answer the following business question using only the guidelines below. "
@@ -296,6 +298,236 @@ async def flag_decision(
     return _without_app(updated)
 
 
+async def propose_improvements() -> list[dict]:
+    guidelines = await list_guidelines()
+    decisions = await list_decisions()
+
+    guideline_context = "\n".join(
+        f"[{guideline.get('id')}] {guideline.get('title', '')} — "
+        f"{guideline.get('content', '')}"
+        for guideline in guidelines
+    )
+    decision_context = "\n".join(
+        f"Question: {decision.get('question', '')}\n"
+        f"Decision: {decision.get('decision', '')}"
+        + (
+            f"\nCorrect: {decision.get('correct')}"
+            if decision.get("correct") is not None
+            else ""
+        )
+        for decision in decisions
+    )
+    system = (
+        "You are the Business Oracle for Complete Automate, supporting Vimal Menon. "
+        "You continuously improve your own operating guidelines."
+    )
+    prompt = (
+        "Review the current guidelines and recent decisions below. Identify useful "
+        "improvements to the Oracle's operating guidelines. Return a STRICT JSON "
+        "array of improvement proposals. Each proposal must have exactly these "
+        'fields: {"type":"new_guideline","title":str,"content":str,'
+        '"category":str,"priority":int}. The type must always be '
+        '"new_guideline" and priority must be between 1 and 5. '
+        "Do not wrap the response in markdown.\n\n"
+        f"Current guidelines:\n{guideline_context}\n\n"
+        f"Recent decisions:\n{decision_context}"
+    )
+
+    raw_text = await generate_text(prompt, system)
+    cleaned_text = raw_text.strip()
+
+    if cleaned_text.startswith("```"):
+        lines = cleaned_text.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned_text = "\n".join(lines).strip()
+
+    try:
+        parsed = json.loads(cleaned_text)
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+    if not isinstance(parsed, list):
+        return []
+
+    persisted: list[dict] = []
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        for proposal in parsed:
+            if not isinstance(proposal, dict):
+                continue
+
+            try:
+                priority = int(proposal.get("priority", 3))
+            except (TypeError, ValueError):
+                continue
+
+            if not 1 <= priority <= 5:
+                continue
+
+            item = {
+                "app": PROPOSALS_APP,
+                "id": f"pr-{uuid.uuid4().hex[:12]}",
+                "type": "new_guideline",
+                "title": str(proposal.get("title", "")),
+                "content": str(proposal.get("content", "")),
+                "category": str(proposal.get("category", "general")),
+                "priority": priority,
+                "status": "pending",
+                "created_at": _now(),
+            }
+            response = await client.post(
+                url,
+                json=item,
+                headers=correlation_headers(),
+            )
+
+            if response.status_code != 200:
+                logger.error(
+                    "clio put proposal returned %s: %s",
+                    response.status_code,
+                    response.text[:300],
+                )
+                raise UpstreamError(
+                    f"clio put proposal returned {response.status_code}"
+                )
+
+            saved = response.json().get("item", item)
+            persisted.append(_without_app(saved))
+
+    return persisted
+
+
+async def list_proposals() -> list[dict]:
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/scan"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.post(
+            url,
+            json={
+                "filter_expression": "app = :app",
+                "expression_attr_values": {":app": PROPOSALS_APP},
+            },
+            headers=correlation_headers(),
+        )
+
+    if response.status_code != 200:
+        logger.error(
+            "clio scan proposals returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio scan proposals returned {response.status_code}")
+
+    items = response.json().get("items", [])
+    items = [_without_app(item) for item in items]
+    items.sort(key=lambda item: item.get("created_at", ""), reverse=True)
+    return items
+
+
+async def apply_proposal(proposal_id: str, approve: bool) -> dict | None:
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{PROPOSALS_APP}"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.get(
+            url,
+            params={"id": proposal_id},
+            headers=correlation_headers(),
+        )
+
+    if response.status_code == 404:
+        return None
+    if response.status_code != 200:
+        logger.error(
+            "clio get proposal returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio get proposal returned {response.status_code}")
+
+    proposal = response.json().get("item")
+    if not proposal:
+        return None
+
+    if approve and proposal.get("type") == "new_guideline":
+        guideline = await upsert_guideline(
+            {
+                "title": proposal["title"],
+                "content": proposal["content"],
+                "category": proposal["category"],
+                "priority": proposal["priority"],
+                "tags": ["oracle-improved"],
+            }
+        )
+
+        wiki_url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/wiki"
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            wiki_response = await client.get(
+                wiki_url,
+                params={"id": "oracle"},
+                headers=correlation_headers(),
+            )
+
+            if wiki_response.status_code == 200:
+                wiki_item = wiki_response.json().get("item")
+                if wiki_item:
+                    content = wiki_item.get("content", "").rstrip()
+                    bullet = (
+                        f"- {guideline.get('id')} — {proposal['title']} "
+                        f"(priority {proposal['priority']})"
+                    )
+                    wiki_item["content"] = f"{content}\n\n{bullet}"
+                    wiki_item["updated_at"] = _now()
+
+                    save_response = await client.post(
+                        f"{settings.clio_svc_url.rstrip('/')}/vimal/item",
+                        json=wiki_item,
+                        headers=correlation_headers(),
+                    )
+                    if save_response.status_code != 200:
+                        logger.error(
+                            "clio put oracle wiki returned %s: %s",
+                            save_response.status_code,
+                            save_response.text[:300],
+                        )
+                        raise UpstreamError(
+                            "clio put oracle wiki returned "
+                            f"{save_response.status_code}"
+                        )
+            elif wiki_response.status_code != 404:
+                logger.error(
+                    "clio get oracle wiki returned %s: %s",
+                    wiki_response.status_code,
+                    wiki_response.text[:300],
+                )
+                raise UpstreamError(
+                    f"clio get oracle wiki returned {wiki_response.status_code}"
+                )
+
+    proposal["status"] = "approved" if approve else "rejected"
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        put_response = await client.post(
+            f"{settings.clio_svc_url.rstrip('/')}/vimal/item",
+            json=proposal,
+            headers=correlation_headers(),
+        )
+
+    if put_response.status_code != 200:
+        logger.error(
+            "clio put proposal status returned %s: %s",
+            put_response.status_code,
+            put_response.text[:300],
+        )
+        raise UpstreamError(
+            f"clio put proposal status returned {put_response.status_code}"
+        )
+
+    updated = put_response.json().get("item", proposal)
+    return _without_app(updated)
+
+
 async def oracle_focus() -> dict:
     guidelines = await list_guidelines()
     decisions = await list_decisions()
@@ -317,8 +549,8 @@ async def oracle_focus() -> dict:
             for decision in recent_decisions
         )
         system = (
-            "You are the Business Oracle for Complete Automate. "
-            "Summarize your current focus."
+            "You are the Business Oracle for Complete Automate, supporting Vimal "
+            "Menon. Summarize your current focus."
         )
         prompt = (
             "Summarize in 2-3 specific sentences what the Business Oracle is "
