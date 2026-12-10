@@ -50,11 +50,10 @@ def test_query_oracle_no_guidelines():
     empty = MagicMock()
     empty.status_code = 200
     empty.json.return_value = {"items": []}
-    put_resp = MagicMock()
-    put_resp.status_code = 200
-    put_resp.json.return_value = {"item": {"id": "dc-x", "decision": "No guidelines configured yet."}}
-    with patch("oracle.httpx.AsyncClient") as mc:
-        mc.return_value.__aenter__.return_value.post = AsyncMock(side_effect=[empty, put_resp])
+    with patch("oracle.httpx.AsyncClient") as mc, patch(
+        "oracle._append_decision_to_wiki", new=AsyncMock()
+    ):
+        mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=empty)
         result = _run(query_oracle("what now?"))
     assert result["decision"] == "No guidelines configured yet."
 
@@ -63,12 +62,11 @@ def test_query_oracle_parses_json():
     scan = MagicMock()
     scan.status_code = 200
     scan.json.return_value = {"items": [{"id": "g1", "title": "T", "content": "C", "priority": 1}]}
-    put_resp = MagicMock()
-    put_resp.status_code = 200
-    put_resp.json.return_value = {"item": {"id": "dc-y", "decision": "go", "rationale": "because", "guidelines_used": ["g1"]}}
     raw = '{"decision": "go", "rationale": "because", "guideline_ids": ["g1"]}'
-    with patch("oracle.httpx.AsyncClient") as mc, patch("oracle.generate_text", new=AsyncMock(return_value=raw)):
-        mc.return_value.__aenter__.return_value.post = AsyncMock(side_effect=[scan, put_resp])
+    with patch("oracle.httpx.AsyncClient") as mc, patch(
+        "oracle.generate_text", new=AsyncMock(return_value=raw)
+    ), patch("oracle._append_decision_to_wiki", new=AsyncMock()):
+        mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=scan)
         result = _run(query_oracle("q"))
     assert result["decision"] == "go"
     assert result["guidelines_used"] == ["g1"]

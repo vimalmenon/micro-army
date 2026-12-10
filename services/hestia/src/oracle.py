@@ -132,6 +132,58 @@ async def delete_guideline(guideline_id: str) -> bool:
     return True
 
 
+async def _append_decision_to_wiki(decision: dict) -> None:
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/wiki"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.get(
+            url,
+            params={"id": "oracle"},
+            headers=correlation_headers(),
+        )
+
+        if response.status_code == 404:
+            return
+        if response.status_code != 200:
+            logger.error(
+                "clio get oracle wiki returned %s: %s",
+                response.status_code,
+                response.text[:300],
+            )
+            raise UpstreamError(
+                f"clio get oracle wiki returned {response.status_code}"
+            )
+
+        wiki_item = response.json().get("item")
+        if not wiki_item:
+            return
+
+        block = (
+            f"### {decision['created_at']} — {decision['question']}\n"
+            f"- Decision: {decision['decision']}\n"
+            f"- Clarifying question: {decision['clarifying_question']}\n"
+            f"- Rationale: {decision['rationale']}\n"
+            f"- Guidelines used: {', '.join(decision['guidelines_used'])}"
+        )
+        wiki_item["content"] = f"{wiki_item.get('content', '')}\n\n{block}"
+        wiki_item["updated_at"] = _now()
+
+        save_response = await client.post(
+            f"{settings.clio_svc_url.rstrip('/')}/vimal/item",
+            json=wiki_item,
+            headers=correlation_headers(),
+        )
+
+    if save_response.status_code != 200:
+        logger.error(
+            "clio put oracle wiki returned %s: %s",
+            save_response.status_code,
+            save_response.text[:300],
+        )
+        raise UpstreamError(
+            f"clio put oracle wiki returned {save_response.status_code}"
+        )
+
+
 async def query_oracle(question: str) -> dict:
     guidelines = await list_guidelines()
 
@@ -199,8 +251,7 @@ async def query_oracle(question: str) -> dict:
             clarifying_question = ""
             guideline_ids = []
 
-    item = {
-        "app": DECISIONS_APP,
+    decision = {
         "id": f"dc-{uuid.uuid4().hex[:12]}",
         "question": question,
         "decision": decision_text,
@@ -210,25 +261,8 @@ async def query_oracle(question: str) -> dict:
         "correct": None,
         "created_at": _now(),
     }
-
-    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        response = await client.post(
-            url,
-            json=item,
-            headers=correlation_headers(),
-        )
-
-    if response.status_code != 200:
-        logger.error(
-            "clio put decision returned %s: %s",
-            response.status_code,
-            response.text[:300],
-        )
-        raise UpstreamError(f"clio put decision returned {response.status_code}")
-
-    saved = response.json().get("item", item)
-    return _without_app(saved)
+    await _append_decision_to_wiki(decision)
+    return decision
 
 
 async def list_decisions() -> list[dict]:
