@@ -54,6 +54,7 @@ class BacklogItem(BaseModel):
     parent: str | None = None
     url: str | None = None
     description: str | None = None
+    created_at: str | None = None
     labels: list[str] = []
 
 

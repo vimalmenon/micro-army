@@ -16,6 +16,7 @@ query {
       identifier
       title
       description
+      createdAt
       state { name }
       priority
       assignee { name }
@@ -61,6 +62,7 @@ async def get_backlog() -> list[dict]:
             "identifier": n.get("identifier"),
             "title": n.get("title"),
             "description": n.get("description"),
+            "created_at": n.get("createdAt"),
             "state": (n.get("state") or {}).get("name"),
             "priority": n.get("priority"),
             "assignee": (n.get("assignee") or {}).get("name") if n.get("assignee") else None,
@@ -202,7 +204,7 @@ async def get_issue(identifier: str) -> dict:
     headers = {"Authorization": settings.linear_api_key, "Content-Type": "application/json"}
     query = (
         "query($id: String!) { issue(id: $id) "
-        "{ identifier title description state { name } } }"
+        "{ identifier title description createdAt state { name } } }"
     )
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.post(
@@ -224,6 +226,7 @@ async def get_issue(identifier: str) -> dict:
         "identifier": node.get("identifier"),
         "title": node.get("title"),
         "description": node.get("description"),
+        "created_at": node.get("createdAt"),
         "state": (node.get("state") or {}).get("name"),
     }
 
