@@ -578,7 +578,8 @@ async def apply_proposal(proposal_id: str, approve: bool) -> dict | None:
 
 async def oracle_focus() -> dict:
     guidelines = await list_guidelines()
-    decisions = await list_decisions()
+    # Only in-scope decisions (a deferred/out-of-scope question has an empty decision).
+    decisions = [d for d in await list_decisions() if d.get("decision")]
 
     top_guidelines = guidelines[:5]
     recent_decisions = decisions[:5]
@@ -604,7 +605,9 @@ async def oracle_focus() -> dict:
         prompt = (
             "Summarize in 2-3 specific sentences what the Business Oracle is "
             "currently focused on and why, based on the top-priority guidelines "
-            "and recent decisions below. Do not invent guidelines.\n\n"
+            "and recent decisions below. Do not invent guidelines. Describe ONLY "
+            "the in-scope focus (maturing the admin product). Do NOT mention any "
+            "out-of-scope topics such as offices, expenses, pricing, or hiring.\n\n"
             f"Top guidelines:\n{guideline_context}\n\n"
             f"Recent decisions:\n{decision_context}"
         )
