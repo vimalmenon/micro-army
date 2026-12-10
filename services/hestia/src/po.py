@@ -81,6 +81,16 @@ def _backlog_text(items: list[dict]) -> str:
     return "\n".join(lines)
 
 
+async def _story_template_text() -> str:
+    """Fetch the reusable PM story template from the wiki (fail-soft)."""
+    try:
+        article = await get_article("pm-story-template")
+        return article.get("content", "")
+    except Exception as exc:  # noqa: BLE001 — story creation must work without the template
+        logger.warning("failed to fetch product management story template: %s", exc)
+        return ""
+
+
 async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
     """Suggest the next story to pick up, with LLM reasoning."""
     backlog = await get_backlog()
@@ -162,12 +172,21 @@ async def suggest_story(user_id: str = "default") -> dict:
     backlog = await get_backlog()
     active = _active_stories(backlog)
 
+    template_text = await _story_template_text()
+    template_line = (
+        f"\n\nFollow this reusable story template when writing the description "
+        f"(include each section that applies):\n\n{template_text}\n\n"
+        if template_text
+        else ""
+    )
+
     prompt = (
         "You are a product owner for the Complete Automate platform (admin dashboard + "
         "microservices + homelab)."
         f"{_focus_line(await get_focus(user_id))}"
         " Here is the current backlog:\n\n"
         f"{_backlog_text(active[:20])}\n\n"
+        f"{template_line}"
         "Propose ONE new roadmap story aligned with the focus area — a feature or fix that fills a gap in the "
         "backlog. Return ONLY a JSON object with \"title\" (short and imperative), "
         "\"description\" (2-4 sentences including acceptance criteria), and "
@@ -303,10 +322,18 @@ def _parse_json_object(text: str) -> dict:
 
 async def create_story_from_input(input_text: str) -> dict:
     """Turn a free-form stakeholder input into a new Linear story, via the LLM."""
+    template_text = await _story_template_text()
+    template_line = (
+        f"\n\nFollow this reusable story template when writing the description "
+        f"(include each section that applies):\n\n{template_text}\n\n"
+        if template_text
+        else ""
+    )
     prompt = (
         "You are a product owner for the Complete Automate platform (admin dashboard + "
         "microservices + homelab). A stakeholder gave this input:\n\n"
         f'"""{input_text}"""\n\n'
+        f"{template_line}"
         "Turn it into a well-formed backlog story. Return ONLY a JSON object with "
         '"title" (short and imperative), "description" (2-4 sentences; include acceptance '
         'criteria if useful), and "priority" (1=Urgent, 2=High, 3=Medium, 4=Low).'

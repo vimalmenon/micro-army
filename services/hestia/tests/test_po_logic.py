@@ -111,6 +111,7 @@ class TestCreateStory:
 class TestCreateStoryFromInput:
     def test_generates_and_creates(self):
         with (
+            patch("po.get_article", new=AsyncMock(return_value={"content": ""})),
             patch(
                 "po.generate_text",
                 new=AsyncMock(return_value='{"title":"Dark mode","description":"Add a toggle","priority":2}'),
@@ -126,6 +127,7 @@ class TestCreateStoryFromInput:
 
     def test_malformed_json_falls_back_to_input(self):
         with (
+            patch("po.get_article", new=AsyncMock(return_value={"content": ""})),
             patch("po.generate_text", new=AsyncMock(return_value="not json")),
             patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-162"})) as create_mock,
         ):
