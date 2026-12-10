@@ -150,6 +150,7 @@ class DriftResponse(BaseModel):
 class CreateStoryRequest(BaseModel):
     title: str
     description: str = ""
+    acceptance_criteria: str = ""
     priority: int | None = None
     parent: str | None = None
 
@@ -157,6 +158,11 @@ class CreateStoryRequest(BaseModel):
 class CreateStoryResponse(BaseModel):
     identifier: str
     url: str | None = None
+
+
+class ArchiveResponse(BaseModel):
+    identifier: str
+    state: str = "Archived"
 
 
 class CreateStoryFromInputRequest(BaseModel):

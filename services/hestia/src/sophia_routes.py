@@ -13,6 +13,7 @@ from log_rag import answer_logs
 import chat_store
 from sophia_models import (
     AnomalyFeedResponse,
+    ArchiveResponse,
     AskLogsRequest,
     AskRequest,
     AskResponse,
@@ -73,6 +74,7 @@ from content_store import (
 )
 from phases import is_valid_phase
 from po import (
+    archive_story,
     build_roadmap,
     cancel_story,
     create_story,
@@ -376,7 +378,13 @@ async def po_wiki_drift():
 async def po_create_story(body: CreateStoryRequest):
     """Create a Linear story from an approved suggestion."""
     try:
-        result = await create_story(body.title, body.description, body.priority, body.parent)
+        result = await create_story(
+            body.title,
+            body.description,
+            body.priority,
+            body.parent,
+            body.acceptance_criteria,
+        )
     except UpstreamError as exc:
         logger.error("upstream error creating story: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -511,6 +519,22 @@ async def po_delete_story(identifier: str):
         logger.error("story deletion failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return DeleteStoryResponse(**result)
+
+
+@router.post(
+    "/po/story/{identifier}/archive",
+    response_model=ArchiveResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_archive_story(identifier: str):
+    """Soft-archive a backlog story to Linear's Archived state."""
+    try:
+        result = await archive_story(identifier)
+    except UpstreamError as exc:
+        logger.error("story archive failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return ArchiveResponse(**result)
 
 
 @router.post(
