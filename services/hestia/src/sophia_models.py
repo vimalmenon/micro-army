@@ -547,3 +547,15 @@ class Proposal(BaseModel):
 
 class ProposalListResponse(BaseModel):
     items: list[Proposal]
+
+
+class GapItem(BaseModel):
+    title: str
+    description: str = ""
+    severity: str = "medium"
+    priority: int = 3
+
+
+class GapReportResponse(BaseModel):
+    gaps: list[GapItem] = []
+    baseline: list[Guideline] = []

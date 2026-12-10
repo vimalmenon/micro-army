@@ -8,6 +8,7 @@ from shared.correlation import correlation_headers
 
 from athena_client import UpstreamError
 from config import settings
+from linear_client import get_backlog
 from pythia_client import generate_text
 
 logger = logging.getLogger(__name__)
@@ -618,3 +619,96 @@ async def oracle_focus() -> dict:
         "top_guidelines": top_guidelines,
         "recent_decisions": recent_decisions,
     }
+
+
+async def gap_report() -> dict:
+    guidelines = await list_guidelines()
+    backlog = await get_backlog()
+
+    active_backlog = [
+        story
+        for story in backlog
+        if str(story.get("state", "")).strip().lower() not in {"done", "canceled"}
+    ]
+
+    guideline_context = json.dumps(
+        [
+            {
+                "id": guideline.get("id"),
+                "title": guideline.get("title"),
+                "content": guideline.get("content"),
+            }
+            for guideline in guidelines
+        ],
+        ensure_ascii=False,
+    )
+    backlog_context = json.dumps(
+        [
+            {
+                "identifier": story.get("identifier"),
+                "title": story.get("title"),
+                "priority": story.get("priority"),
+            }
+            for story in active_backlog
+        ],
+        ensure_ascii=False,
+    )
+    system = (
+        "You are the Business Oracle for Complete Automate. Identify gaps between "
+        "the desired baseline and the current backlog."
+    )
+    prompt = (
+        "Compare the baseline guidelines against the active backlog below. Identify "
+        "meaningful gaps where the backlog does not adequately address the baseline. "
+        "Return a STRICT JSON array of gaps. Each gap must be an object with exactly "
+        'these fields: {"title": str, "description": str, '
+        '"severity": "high"|"medium"|"low", "priority": int}. '
+        "Priority must be an integer from 1 to 5. Do not wrap the response in "
+        "markdown.\n\n"
+        f"Baseline guidelines:\n{guideline_context}\n\n"
+        f"Active backlog:\n{backlog_context}"
+    )
+
+    raw_text = await generate_text(prompt, system)
+    cleaned_text = raw_text.strip()
+
+    if cleaned_text.startswith("```"):
+        lines = cleaned_text.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned_text = "\n".join(lines).strip()
+
+    gaps: list[dict] = []
+    try:
+        parsed = json.loads(cleaned_text)
+        if isinstance(parsed, list):
+            for gap in parsed:
+                if not isinstance(gap, dict):
+                    continue
+
+                severity = gap.get("severity", "medium")
+                if severity not in {"high", "medium", "low"}:
+                    continue
+
+                try:
+                    priority = int(gap.get("priority", 3))
+                except (TypeError, ValueError):
+                    continue
+
+                if not 1 <= priority <= 5:
+                    continue
+
+                gaps.append(
+                    {
+                        "title": str(gap.get("title", "")),
+                        "description": str(gap.get("description", "")),
+                        "severity": severity,
+                        "priority": priority,
+                    }
+                )
+    except (json.JSONDecodeError, TypeError, ValueError):
+        gaps = []
+
+    return {"gaps": gaps, "baseline": guidelines}
