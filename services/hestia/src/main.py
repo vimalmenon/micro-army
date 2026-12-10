@@ -49,6 +49,8 @@ from sophia_models import (
     OracleDecisionResponse,
     OracleFocusResponse,
     OracleQueryRequest,
+    Proposal,
+    ProposalListResponse,
     ScreenshotListResponse,
     ScreenshotRecord,
     ScreenshotUploadRequest,
@@ -57,12 +59,15 @@ from actions import execute_action, list_action_log, log_action
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
 from design_suggest import generate_suggestions
 from oracle import (
+    apply_proposal,
     delete_guideline,
     flag_decision,
     get_guideline,
     list_decisions,
     list_guidelines,
+    list_proposals,
     oracle_focus,
+    propose_improvements,
     query_oracle,
     upsert_guideline,
 )
@@ -422,6 +427,70 @@ async def oracle_focus_endpoint():
     try:
         result = await oracle_focus()
         return OracleFocusResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/improve",
+    response_model=list[Proposal],
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_improve():
+    """Ask the Oracle to propose improvements to its own guidelines (pending approval)."""
+    try:
+        result = await propose_improvements()
+        return [Proposal(**p) for p in result]
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/proposals",
+    response_model=ProposalListResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_list_proposals():
+    """List pending/processed improvement proposals."""
+    try:
+        result = await list_proposals()
+        return ProposalListResponse(items=[Proposal(**p) for p in result])
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/proposals/{proposal_id}/approve",
+    response_model=Proposal,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_approve_proposal(proposal_id: str):
+    """Approve a proposal — applies the guideline and updates the wiki."""
+    try:
+        result = await apply_proposal(proposal_id, True)
+        if result is None:
+            raise HTTPException(status_code=404, detail="proposal not found")
+        return Proposal(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/proposals/{proposal_id}/reject",
+    response_model=Proposal,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_reject_proposal(proposal_id: str):
+    """Reject a proposal without applying it."""
+    try:
+        result = await apply_proposal(proposal_id, False)
+        if result is None:
+            raise HTTPException(status_code=404, detail="proposal not found")
+        return Proposal(**result)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
