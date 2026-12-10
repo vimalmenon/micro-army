@@ -58,7 +58,7 @@ class Settings:
     dashscope_api_key: str = field(default_factory=lambda: os.getenv("DASHSCOPE_API_KEY", ""))
     dashscope_base_url: str = field(
         default_factory=lambda: os.getenv(
-            "DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
+            "DASHSCOPE_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
         )
     )
     grafana_svc_url: str = field(
