@@ -14,7 +14,7 @@ from models import HealthResponse, ScreenshotListResponse, ScreenshotRecord, Upl
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from store import list_screenshots, save_screenshot
+from store import get_screenshot, list_screenshots, save_screenshot
 
 setup_logging("argus")
 logger = logging.getLogger(__name__)
@@ -105,3 +105,11 @@ async def screenshots():
     """List the screenshot library, newest first."""
     items = await list_screenshots()
     return ScreenshotListResponse(items=[ScreenshotRecord(**i) for i in items])
+
+
+@app.get("/screenshots/{screenshot_id}", response_model=ScreenshotRecord, tags=["screenshots"])
+async def screenshot(screenshot_id: str):
+    item = await get_screenshot(screenshot_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="screenshot not found")
+    return ScreenshotRecord(**item)

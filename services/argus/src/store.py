@@ -47,6 +47,34 @@ async def save_screenshot(
     return {k: v for k, v in record.items() if k != "app"}
 
 
+async def get_screenshot(screenshot_id: str) -> dict | None:
+    """Return one screenshot record, or None when it does not exist or cannot be fetched."""
+    clio = settings.clio_svc_url.rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"{clio}/vimal/item/screenshots",
+                params={"id": screenshot_id},
+                headers=correlation_headers(),
+            )
+        if resp.status_code == 404:
+            return None
+        if resp.status_code != 200:
+            logger.warning(
+                "clio get screenshot returned %s: %s",
+                resp.status_code,
+                resp.text[:200],
+            )
+            return None
+        item = resp.json().get("item")
+        if not item:
+            return None
+        return {k: v for k, v in item.items() if k != "app"}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("failed to get screenshot: %s", exc)
+        return None
+
+
 async def list_screenshots() -> list[dict]:
     """Return screenshot records, newest first."""
     clio = settings.clio_svc_url.rstrip("/")
