@@ -483,3 +483,45 @@ class DigestConfigRequest(BaseModel):
 class DigestLatestResponse(BaseModel):
     digest: str
     created_at: str | None = None
+
+
+class Guideline(BaseModel):
+    id: str
+    title: str
+    content: str
+    category: str = "general"
+    priority: int = 3
+    tags: list[str] = []
+    created_at: str
+    updated_at: str
+
+
+class GuidelineUpsertRequest(BaseModel):
+    id: str | None = None
+    title: str
+    content: str
+    category: str = "general"
+    priority: int = 3
+    tags: list[str] = []
+
+
+class GuidelineListResponse(BaseModel):
+    items: list[Guideline]
+
+
+class OracleQueryRequest(BaseModel):
+    question: str
+
+
+class OracleDecision(BaseModel):
+    id: str
+    question: str
+    decision: str
+    rationale: str
+    guidelines_used: list[str] = []
+    correct: bool | None = None
+    created_at: str
+
+
+class OracleDecisionResponse(BaseModel):
+    decision: OracleDecision
