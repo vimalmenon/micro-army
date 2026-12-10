@@ -18,6 +18,7 @@ query {
       description
       state { name }
       priority
+      assignee { name }
       parent { identifier }
       url
       labels { nodes { name } }
@@ -62,6 +63,7 @@ async def get_backlog() -> list[dict]:
             "description": n.get("description"),
             "state": (n.get("state") or {}).get("name"),
             "priority": n.get("priority"),
+            "assignee": (n.get("assignee") or {}).get("name") if n.get("assignee") else None,
             "parent": (n.get("parent") or {}).get("identifier") if n.get("parent") else None,
             "url": n.get("url"),
             "labels": [l.get("name") for l in (n.get("labels") or {}).get("nodes", [])],
