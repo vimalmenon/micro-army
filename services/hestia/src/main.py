@@ -41,6 +41,8 @@ from sophia_models import (
     DesignSuggestResponse,
     DigestConfigRequest,
     DigestLatestResponse,
+    GapItem,
+    GapReportResponse,
     Guideline,
     GuidelineListResponse,
     GuidelineUpsertRequest,
@@ -62,6 +64,7 @@ from oracle import (
     apply_proposal,
     delete_guideline,
     flag_decision,
+    gap_report,
     get_guideline,
     list_decisions,
     list_guidelines,
@@ -427,6 +430,24 @@ async def oracle_focus_endpoint():
     try:
         result = await oracle_focus()
         return OracleFocusResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/gap-report",
+    response_model=GapReportResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_gap_report():
+    """Generate a gap report comparing the current backlog against the Oracle baseline."""
+    try:
+        result = await gap_report()
+        return GapReportResponse(
+            gaps=[GapItem(**g) for g in result["gaps"]],
+            baseline=[Guideline(**b) for b in result["baseline"]],
+        )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
