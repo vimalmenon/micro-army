@@ -19,6 +19,7 @@ async def save_screenshot(
     s3_key: str | None = None,
     url: str | None = None,
     source_url: str | None = None,
+    viewport: str = "",
 ) -> dict:
     """Persist a screenshot record. Returns the record dict (without 'app')."""
     record = {
@@ -27,6 +28,7 @@ async def save_screenshot(
         "name": name,
         "scene": scene,
         "website": website,
+        "viewport": viewport,
         "s3_key": s3_key,
         "url": url,
         "source_url": source_url,
@@ -75,8 +77,12 @@ async def get_screenshot(screenshot_id: str) -> dict | None:
         return None
 
 
-async def list_screenshots() -> list[dict]:
-    """Return screenshot records, newest first."""
+async def list_screenshots(
+    page: str | None = None,
+    viewport: str | None = None,
+    since: str | None = None,
+) -> list[dict]:
+    """Return filtered screenshot records, newest first."""
     clio = settings.clio_svc_url.rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -100,4 +106,24 @@ async def list_screenshots() -> list[dict]:
 
     items = resp.json().get("items", [])
     items.sort(key=lambda item: item.get("created_at", ""), reverse=True)
+
+    if page is not None:
+        page_filter = page.lower()
+        items = [
+            item
+            for item in items
+            if page_filter in (item.get("source_url") or "").lower()
+        ]
+
+    if viewport is not None:
+        viewport_filter = viewport.lower()
+        items = [
+            item
+            for item in items
+            if (item.get("viewport") or "").lower() == viewport_filter
+        ]
+
+    if since is not None:
+        items = [item for item in items if item.get("created_at", "") >= since]
+
     return [{k: v for k, v in item.items() if k != "app"} for item in items]

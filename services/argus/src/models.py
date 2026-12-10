@@ -13,6 +13,7 @@ class UploadRequest(BaseModel):
     url: str | None = None  # a URL reference (optional when data given)
     scene: str = ""
     website: str = ""  # admin | vimal-menon | complete-automate
+    viewport: str = ""
 
 
 class ScreenshotRecord(BaseModel):
@@ -20,6 +21,7 @@ class ScreenshotRecord(BaseModel):
     name: str
     scene: str
     website: str
+    viewport: str = ""
     s3_key: str | None = None
     url: str | None = None
     source_url: str | None = None
