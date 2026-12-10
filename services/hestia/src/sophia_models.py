@@ -518,6 +518,7 @@ class OracleDecision(BaseModel):
     question: str
     decision: str
     rationale: str
+    clarifying_question: str = ""
     guidelines_used: list[str] = []
     correct: bool | None = None
     created_at: str
