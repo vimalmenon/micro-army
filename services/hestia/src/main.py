@@ -46,7 +46,7 @@ from sophia_models import (
     ScreenshotUploadRequest,
 )
 from actions import execute_action, list_action_log, log_action
-from screenshot_client import add_screenshot, list_screenshots
+from screenshot_client import add_screenshot, get_screenshot, list_screenshots
 from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
@@ -279,6 +279,20 @@ async def list_screenshots_endpoint():
     try:
         items = await list_screenshots()
         return ScreenshotListResponse(items=[ScreenshotRecord(**i) for i in items])
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/screenshots/{screenshot_id}",
+    response_model=ScreenshotRecord,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_screenshot_endpoint(screenshot_id: str):
+    """Fetch a single screenshot by id (read-only, for the design agent)."""
+    try:
+        return ScreenshotRecord(**await get_screenshot(screenshot_id))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 

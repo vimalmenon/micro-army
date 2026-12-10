@@ -33,3 +33,17 @@ async def list_screenshots() -> list[dict]:
         logger.error("argus list returned %s: %s", resp.status_code, resp.text[:300])
         raise UpstreamError(f"argus list returned {resp.status_code}")
     return resp.json().get("items", [])
+
+
+async def get_screenshot(screenshot_id: str) -> dict:
+    """Fetch a single screenshot from Argus by id."""
+    url = f"{settings.argus_svc_url.rstrip('/')}/screenshots/{screenshot_id}"
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(url, headers=correlation_headers())
+
+    if resp.status_code == 404:
+        raise UpstreamError(f"screenshot {screenshot_id} not found")
+    if resp.status_code != 200:
+        logger.error("argus get returned %s: %s", resp.status_code, resp.text[:300])
+        raise UpstreamError(f"argus get returned {resp.status_code}")
+    return resp.json()
