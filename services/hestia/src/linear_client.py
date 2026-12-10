@@ -20,6 +20,7 @@ query {
       priority
       parent { identifier }
       url
+      labels { nodes { name } }
     }
   }
 }
@@ -63,6 +64,7 @@ async def get_backlog() -> list[dict]:
             "priority": n.get("priority"),
             "parent": (n.get("parent") or {}).get("identifier") if n.get("parent") else None,
             "url": n.get("url"),
+            "labels": [l.get("name") for l in (n.get("labels") or {}).get("nodes", [])],
         }
         for n in nodes
     ]

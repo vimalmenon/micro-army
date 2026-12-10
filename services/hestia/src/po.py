@@ -350,6 +350,8 @@ def _story_dict(item: dict) -> dict:
         "title": item.get("title"),
         "priority": item.get("priority"),
         "state": item.get("state"),
+        "labels": item.get("labels") or [],
+        "description": item.get("description"),
     }
 
 
