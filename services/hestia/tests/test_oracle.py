@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from oracle import (
     flag_decision,
+    focus_chat,
     list_decisions,
     list_guidelines,
     query_oracle,
@@ -85,3 +86,75 @@ def test_flag_decision_sets_correct():
         result = _run(flag_decision("dc-1", True, "bad"))
     assert result["correct"] is True
     assert result["feedback_notes"] == ["bad"]
+
+
+def test_focus_chat_focus():
+    with patch(
+        "oracle.generate_text",
+        new=AsyncMock(
+            return_value='{"action": "focus", "target": "COM-608", "clarifying_question": ""}'
+        ),
+    ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
+        "oracle._get_focus_state",
+        new=AsyncMock(return_value={"focused": [], "defocused": []}),
+    ), patch("oracle._save_focus_state", new=AsyncMock()) as save_state, patch(
+        "oracle._append_focus_to_wiki", new=AsyncMock()
+    ):
+        result = _run(focus_chat("Focus on COM-608"))
+
+    assert result["action"] == "focus"
+    assert result["target"] == "COM-608"
+    assert result["focused"] == ["COM-608"]
+    save_state.assert_awaited_once_with({"focused": ["COM-608"], "defocused": []})
+
+
+def test_focus_chat_defocus_removes_from_focused():
+    with patch(
+        "oracle.generate_text",
+        new=AsyncMock(
+            return_value='{"action": "defocus", "target": "COM-608", "clarifying_question": ""}'
+        ),
+    ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
+        "oracle._get_focus_state",
+        new=AsyncMock(return_value={"focused": ["COM-608", "COM-170"], "defocused": []}),
+    ), patch("oracle._save_focus_state", new=AsyncMock()), patch(
+        "oracle._append_focus_to_wiki", new=AsyncMock()
+    ):
+        result = _run(focus_chat("Defocus COM-608"))
+
+    assert result["focused"] == ["COM-170"]
+    assert result["defocused"] == ["COM-608"]
+
+
+def test_focus_chat_clarify_no_persist():
+    with patch(
+        "oracle.generate_text",
+        new=AsyncMock(
+            return_value='{"action": "clarify", "target": "", "clarifying_question": "Which story do you mean?"}'
+        ),
+    ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
+        "oracle._get_focus_state",
+        new=AsyncMock(return_value={"focused": [], "defocused": []}),
+    ), patch("oracle._save_focus_state", new=AsyncMock()) as save_state, patch(
+        "oracle._append_focus_to_wiki", new=AsyncMock()
+    ):
+        result = _run(focus_chat("Focus on that one"))
+
+    assert result["action"] == "clarify"
+    assert result["clarifying_question"] == "Which story do you mean?"
+    save_state.assert_not_awaited()
+
+
+def test_focus_chat_malformed_json_falls_back_to_clarify():
+    with patch(
+        "oracle.generate_text",
+        new=AsyncMock(return_value="not json"),
+    ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
+        "oracle._get_focus_state",
+        new=AsyncMock(return_value={"focused": [], "defocused": []}),
+    ), patch("oracle._save_focus_state", new=AsyncMock()), patch(
+        "oracle._append_focus_to_wiki", new=AsyncMock()
+    ):
+        result = _run(focus_chat("Focus somewhere"))
+
+    assert result["action"] == "clarify"

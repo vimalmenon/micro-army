@@ -7,6 +7,7 @@ import httpx
 from shared.correlation import correlation_headers
 
 from athena_client import UpstreamError
+from clio_client import get_item, put_item
 from config import settings
 from linear_client import get_backlog
 from pythia_client import generate_text
@@ -16,6 +17,8 @@ logger = logging.getLogger(__name__)
 GUIDELINES_APP = "oracle-guidelines"
 DECISIONS_APP = "oracle-decisions"
 PROPOSALS_APP = "oracle-proposals"
+ORACLE_FOCUS_APP = "oracle-focus"
+ORACLE_FOCUS_ID = "current"
 
 
 def _now() -> str:
@@ -581,6 +584,9 @@ async def oracle_focus() -> dict:
     guidelines = await list_guidelines()
     # Only in-scope decisions (a deferred/out-of-scope question has an empty decision).
     decisions = [d for d in await list_decisions() if d.get("decision")]
+    state = await _get_focus_state()
+    focused = state["focused"]
+    defocused = state["defocused"]
 
     top_guidelines = guidelines[:5]
     recent_decisions = decisions[:5]
@@ -598,6 +604,12 @@ async def oracle_focus() -> dict:
             f"Decision: {decision.get('decision', '')}"
             for decision in recent_decisions
         )
+        focus_line = (
+            "\n\nExplicit focus targets (the PO asked you to focus on these): "
+            f"{', '.join(focused)}."
+            if focused
+            else ""
+        )
         system = (
             "You are the Business Oracle for Complete Automate, supporting Vimal "
             "Menon. Summarize your current focus, which is strictly limited to "
@@ -611,6 +623,7 @@ async def oracle_focus() -> dict:
             "out-of-scope topics such as offices, expenses, pricing, or hiring.\n\n"
             f"Top guidelines:\n{guideline_context}\n\n"
             f"Recent decisions:\n{decision_context}"
+            f"{focus_line}"
         )
         focus = await generate_text(prompt, system)
 
@@ -618,6 +631,177 @@ async def oracle_focus() -> dict:
         "focus": focus,
         "top_guidelines": top_guidelines,
         "recent_decisions": recent_decisions,
+        "focused": focused,
+        "defocused": defocused,
+    }
+
+
+async def _get_focus_state() -> dict:
+    """Read the Oracle's persistent focus/defocus state (fail-soft)."""
+    item = await get_item(ORACLE_FOCUS_APP, ORACLE_FOCUS_ID)
+    if not item:
+        return {"focused": [], "defocused": []}
+    focused = item.get("focused") if isinstance(item.get("focused"), list) else []
+    defocused = item.get("defocused") if isinstance(item.get("defocused"), list) else []
+    return {"focused": focused, "defocused": defocused}
+
+
+async def _save_focus_state(state: dict) -> None:
+    """Persist the Oracle's focus/defocus state to Clio."""
+    await put_item(
+        ORACLE_FOCUS_APP,
+        ORACLE_FOCUS_ID,
+        focused=state["focused"],
+        defocused=state["defocused"],
+    )
+
+
+async def _append_focus_to_wiki(action: str, target: str) -> None:
+    """Append a focus/defocus change to the Oracle wiki article (fail-soft)."""
+    verb = "FOCUS" if action == "focus" else "DEFOCUS"
+    now = _now()
+    block = f"- [{now}] **{verb}** — {target}"
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/wiki"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.get(
+            url,
+            params={"id": "oracle"},
+            headers=correlation_headers(),
+        )
+        if response.status_code == 404:
+            return
+        if response.status_code != 200:
+            logger.error(
+                "clio get oracle wiki returned %s: %s",
+                response.status_code,
+                response.text[:300],
+            )
+            raise UpstreamError(f"clio get oracle wiki returned {response.status_code}")
+        wiki_item = response.json().get("item")
+        if not wiki_item:
+            return
+        wiki_item["content"] = f"{wiki_item.get('content', '').rstrip()}\n\n{block}"
+        wiki_item["updated_at"] = now
+        save_response = await client.post(
+            url,
+            json=wiki_item,
+            headers=correlation_headers(),
+        )
+    if save_response.status_code != 200:
+        logger.error(
+            "clio put oracle wiki returned %s: %s",
+            save_response.status_code,
+            save_response.text[:300],
+        )
+        raise UpstreamError(f"clio put oracle wiki returned {save_response.status_code}")
+
+
+async def focus_chat(message: str) -> dict:
+    """Classify and apply a PO focus/defocus chat message.
+
+    Returns a dict with keys: action ("focus"|"defocus"|"clarify"),
+    target (str), clarifying_question (str), focused (list[str]),
+    defocused (list[str]).
+    """
+    message = (message or "").strip()
+
+    # Fetch active backlog fail-soft (a Linear outage must not break a
+    # simple focus command).
+    try:
+        backlog = await get_backlog()
+    except Exception:
+        backlog = []
+    active = [
+        story
+        for story in backlog
+        if str(story.get("state", "")).strip().lower() not in {"done", "canceled"}
+    ]
+    story_context = "\n".join(
+        f"- {story.get('identifier')} — {story.get('title')}" for story in active
+    ) or "(no active stories)"
+
+    system = (
+        "You are the Business Oracle for Complete Automate. The Product Owner "
+        "sends you a short chat message telling you which story or feature to "
+        "focus on next, or which to defocus/deprioritize. Map the message to a "
+        "known story or feature from the active backlog. Your scope is STRICTLY "
+        "limited to maturing the admin product (admin.completeautomate.com); "
+        "flag out-of-scope requests as defer/out-of-scope rather than acting on them."
+    )
+    prompt = (
+        "Classify the following message into one of three intents and return "
+        "STRICT JSON with exactly these keys: \"action\" (one of \"focus\", "
+        "\"defocus\", \"clarify\"), \"target\" (string: the story identifier or "
+        "feature name), and \"clarifying_question\" (string). "
+        "If the message clearly names a story or feature to focus on, set action "
+        "to \"focus\" and target to that identifier or feature name. "
+        "If it clearly names one to defocus/deprioritize, set action to "
+        "\"defocus\". "
+        "If the message is ambiguous, names no recognizable story/feature from the "
+        "active backlog, or names something outside the admin product scope, set "
+        "action to \"clarify\", target to an empty string, and clarifying_question "
+        "to a specific question that disambiguates. "
+        "Do not wrap the JSON in markdown.\n\n"
+        f"Active backlog stories:\n{story_context}\n\n"
+        f"Message: {message}"
+    )
+    raw_text = await generate_text(prompt, system)
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned = "\n".join(lines).strip()
+
+    state = await _get_focus_state()
+
+    try:
+        parsed = json.loads(cleaned)
+        if not isinstance(parsed, dict):
+            raise ValueError("not an object")
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return {
+            "action": "clarify",
+            "target": "",
+            "clarifying_question": "Could not parse the focus instruction. Please name a story or feature.",
+            "focused": state["focused"],
+            "defocused": state["defocused"],
+        }
+
+    action = parsed.get("action")
+    target = str(parsed.get("target", "") or "").strip()
+    clarifying_question = str(parsed.get("clarifying_question", "") or "").strip()
+
+    if action not in {"focus", "defocus"} or not target:
+        return {
+            "action": "clarify",
+            "target": "",
+            "clarifying_question": clarifying_question
+            or "Could not recognize that story or feature. Please specify a story identifier or title.",
+            "focused": state["focused"],
+            "defocused": state["defocused"],
+        }
+
+    if action == "focus":
+        state["defocused"] = [t for t in state["defocused"] if t != target]
+        if target not in state["focused"]:
+            state["focused"].append(target)
+    else:
+        state["focused"] = [t for t in state["focused"] if t != target]
+        if target not in state["defocused"]:
+            state["defocused"].append(target)
+
+    await _save_focus_state(state)
+    await _append_focus_to_wiki(action, target)
+
+    return {
+        "action": action,
+        "target": target,
+        "clarifying_question": "",
+        "focused": state["focused"],
+        "defocused": state["defocused"],
     }
 
 
