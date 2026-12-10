@@ -54,6 +54,7 @@ class BacklogItem(BaseModel):
     parent: str | None = None
     url: str | None = None
     description: str | None = None
+    labels: list[str] = []
 
 
 class BacklogResponse(BaseModel):
@@ -65,6 +66,8 @@ class RoadmapStory(BaseModel):
     title: str
     priority: int | None = None
     state: str | None = None
+    labels: list[str] = []
+    description: str | None = None
 
 
 class RoadmapEpic(BaseModel):
