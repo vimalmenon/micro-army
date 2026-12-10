@@ -525,3 +525,9 @@ class OracleDecision(BaseModel):
 
 class OracleDecisionResponse(BaseModel):
     decision: OracleDecision
+
+
+class OracleFocusResponse(BaseModel):
+    focus: str
+    top_guidelines: list[Guideline] = []
+    recent_decisions: list[OracleDecision] = []

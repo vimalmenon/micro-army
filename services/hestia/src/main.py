@@ -47,6 +47,7 @@ from sophia_models import (
     LogQueryRequest,
     OracleDecision,
     OracleDecisionResponse,
+    OracleFocusResponse,
     OracleQueryRequest,
     ScreenshotListResponse,
     ScreenshotRecord,
@@ -61,6 +62,7 @@ from oracle import (
     get_guideline,
     list_decisions,
     list_guidelines,
+    oracle_focus,
     query_oracle,
     upsert_guideline,
 )
@@ -405,6 +407,21 @@ async def oracle_query(body: OracleQueryRequest):
     """Ask the Oracle a business question; returns a guideline-grounded decision."""
     try:
         return OracleDecisionResponse(decision=OracleDecision(**await query_oracle(body.question)))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/focus",
+    response_model=OracleFocusResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_focus_endpoint():
+    """Summarize the Oracle's current business focus."""
+    try:
+        result = await oracle_focus()
+        return OracleFocusResponse(**result)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
