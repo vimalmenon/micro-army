@@ -294,3 +294,43 @@ async def flag_decision(
 
     updated = put_response.json().get("item", stored)
     return _without_app(updated)
+
+
+async def oracle_focus() -> dict:
+    guidelines = await list_guidelines()
+    decisions = await list_decisions()
+
+    top_guidelines = guidelines[:5]
+    recent_decisions = decisions[:5]
+
+    if not top_guidelines and not recent_decisions:
+        focus = "No guidelines or decisions yet. Add guidelines to give the Oracle a focus."
+    else:
+        guideline_context = "\n".join(
+            f"[{guideline.get('id')}] {guideline.get('title', '')} — "
+            f"{guideline.get('content', '')}"
+            for guideline in top_guidelines
+        )
+        decision_context = "\n".join(
+            f"Question: {decision.get('question', '')}\n"
+            f"Decision: {decision.get('decision', '')}"
+            for decision in recent_decisions
+        )
+        system = (
+            "You are the Business Oracle for Complete Automate. "
+            "Summarize your current focus."
+        )
+        prompt = (
+            "Summarize in 2-3 specific sentences what the Business Oracle is "
+            "currently focused on and why, based on the top-priority guidelines "
+            "and recent decisions below. Do not invent guidelines.\n\n"
+            f"Top guidelines:\n{guideline_context}\n\n"
+            f"Recent decisions:\n{decision_context}"
+        )
+        focus = await generate_text(prompt, system)
+
+    return {
+        "focus": focus,
+        "top_guidelines": top_guidelines,
+        "recent_decisions": recent_decisions,
+    }
