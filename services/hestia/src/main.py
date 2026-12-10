@@ -49,6 +49,8 @@ from sophia_models import (
     LogQueryRequest,
     OracleDecision,
     OracleDecisionResponse,
+    OracleFocusChatRequest,
+    OracleFocusChatResponse,
     OracleFocusResponse,
     OracleQueryRequest,
     Proposal,
@@ -64,6 +66,7 @@ from oracle import (
     apply_proposal,
     delete_guideline,
     flag_decision,
+    focus_chat,
     gap_report,
     get_guideline,
     list_decisions,
@@ -430,6 +433,21 @@ async def oracle_focus_endpoint():
     try:
         result = await oracle_focus()
         return OracleFocusResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/focus",
+    response_model=OracleFocusChatResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_set_focus(body: OracleFocusChatRequest):
+    """Apply a Product Owner focus/defocus instruction."""
+    try:
+        result = await focus_chat(body.message)
+        return OracleFocusChatResponse(**result)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 

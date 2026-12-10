@@ -550,6 +550,20 @@ class OracleFocusResponse(BaseModel):
     focus: str
     top_guidelines: list[Guideline] = []
     recent_decisions: list[OracleDecision] = []
+    focused: list[str] = []
+    defocused: list[str] = []
+
+
+class OracleFocusChatRequest(BaseModel):
+    message: str
+
+
+class OracleFocusChatResponse(BaseModel):
+    action: str
+    target: str = ""
+    clarifying_question: str = ""
+    focused: list[str] = []
+    defocused: list[str] = []
 
 
 class Proposal(BaseModel):
