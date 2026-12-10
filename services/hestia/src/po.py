@@ -6,6 +6,7 @@ Linear backlog (and wiki) to the LLM. Propose-only — nothing is auto-created.
 
 import json
 import logging
+import uuid
 from datetime import datetime, timezone
 
 from athena_client import UpstreamError, get_article, search_articles
@@ -28,6 +29,22 @@ logger = logging.getLogger(__name__)
 _DONE_STATES = {"Done", "Canceled", "Duplicate", "Archived"}
 
 _PRIORITY_LABELS = {0: "None", 1: "Urgent", 2: "High", 3: "Medium", 4: "Low"}
+
+
+async def _audit(action_type: str, identifier: str, detail: str = "") -> None:
+    try:
+        await put_item(
+            "actions",
+            f"story-{uuid.uuid4().hex[:12]}",
+            action_type=action_type,
+            target=identifier,
+            message=detail,
+            success=True,
+            actor="admin",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+    except Exception as exc:
+        logger.warning("failed to audit story action %s for %s: %s", action_type, identifier, exc)
 
 
 async def _ensure_editable(identifier: str) -> dict:
@@ -217,35 +234,57 @@ async def detect_drift() -> dict:
 
 
 async def create_story(
-    title: str, description: str = "", priority: int | None = None, parent_id: str | None = None
+    title: str,
+    description: str = "",
+    priority: int | None = None,
+    parent_id: str | None = None,
+    acceptance_criteria: str = "",
 ) -> dict:
     """Create a Linear story from an approved suggestion."""
-    return await create_issue(title, description, priority, parent_id)
+    if acceptance_criteria:
+        description += "\n\n## Acceptance criteria\n" + acceptance_criteria
+    created = await create_issue(title, description, priority, parent_id)
+    await _audit("story_create", created["identifier"], title)
+    return created
 
 
 async def cancel_story(identifier: str) -> dict:
     """Move a backlog story to Linear's Canceled state (no longer required)."""
     await _ensure_editable(identifier)
     await update_state(identifier, "Canceled")
+    await _audit("story_cancel", identifier)
     return {"identifier": identifier, "state": "Canceled"}
+
+
+async def archive_story(identifier: str) -> dict:
+    """Move a backlog story to Linear's Archived state."""
+    await _ensure_editable(identifier)
+    await update_state(identifier, "Archived")
+    await _audit("story_archive", identifier)
+    return {"identifier": identifier, "state": "Archived"}
 
 
 async def delete_story(identifier: str) -> dict:
     """Hard-delete a backlog story from Linear."""
-    return await delete_issue(identifier)
+    result = await delete_issue(identifier)
+    await _audit("story_delete", identifier)
+    return result
 
 
 async def pick_story(identifier: str) -> dict:
     """Move a backlog story to In Progress."""
     await _ensure_editable(identifier)
     await update_state(identifier, "In Progress")
+    await _audit("story_pick", identifier)
     return {"identifier": identifier, "state": "In Progress"}
 
 
 async def set_priority(identifier: str, priority: int) -> dict:
     """Set a backlog story's priority (0=None, 1=Urgent, 2=High, 3=Medium, 4=Low)."""
     await _ensure_editable(identifier)
-    return await update_priority(identifier, priority)
+    result = await update_priority(identifier, priority)
+    await _audit("story_priority", identifier, detail=f"priority={priority}")
+    return result
 
 
 def _parse_json_object(text: str) -> dict:
