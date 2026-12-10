@@ -23,11 +23,20 @@ async def add_screenshot(payload: dict) -> dict:
     return resp.json()
 
 
-async def list_screenshots() -> list[dict]:
-    """Fetch the screenshot library from Argus."""
+async def list_screenshots(
+    page: str | None = None, viewport: str | None = None, since: str | None = None
+) -> list[dict]:
+    """Fetch the screenshot library from Argus, optionally filtered by page/viewport/since."""
     url = f"{settings.argus_svc_url.rstrip('/')}/screenshots"
+    params: dict = {}
+    if page:
+        params["page"] = page
+    if viewport:
+        params["viewport"] = viewport
+    if since:
+        params["since"] = since
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.get(url, headers=correlation_headers())
+        resp = await client.get(url, params=params or None, headers=correlation_headers())
 
     if resp.status_code != 200:
         logger.error("argus list returned %s: %s", resp.status_code, resp.text[:300])

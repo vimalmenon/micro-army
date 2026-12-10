@@ -232,6 +232,7 @@ class ScreenshotUploadRequest(BaseModel):
     url: str | None = None
     scene: str = ""
     website: str = ""
+    viewport: str = ""
 
 
 class ScreenshotRecord(BaseModel):
@@ -242,6 +243,7 @@ class ScreenshotRecord(BaseModel):
     s3_key: str | None = None
     url: str | None = None
     source_url: str | None = None
+    viewport: str = ""
     created_at: str
 
 

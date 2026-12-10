@@ -96,14 +96,19 @@ async def upload(body: UploadRequest, request: Request):
         s3_key=s3_key,
         url=link,
         source_url=(body.url or "").strip() or None,
+        viewport=body.viewport,
     )
     return ScreenshotRecord(**record)
 
 
 @app.get("/screenshots", response_model=ScreenshotListResponse, tags=["screenshots"])
-async def screenshots():
+async def screenshots(
+    page: str | None = None,
+    viewport: str | None = None,
+    since: str | None = None,
+):
     """List the screenshot library, newest first."""
-    items = await list_screenshots()
+    items = await list_screenshots(page, viewport, since)
     return ScreenshotListResponse(items=[ScreenshotRecord(**i) for i in items])
 
 

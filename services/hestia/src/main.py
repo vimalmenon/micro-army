@@ -274,10 +274,12 @@ async def add_screenshot_endpoint(request: ScreenshotUploadRequest):
     tags=["system"],
     dependencies=[Depends(require_admin)],
 )
-async def list_screenshots_endpoint():
-    """List the screenshot library."""
+async def list_screenshots_endpoint(
+    page: str | None = None, viewport: str | None = None, since: str | None = None
+):
+    """List the screenshot library, optionally filtered by page/viewport/since."""
     try:
-        items = await list_screenshots()
+        items = await list_screenshots(page=page, viewport=viewport, since=since)
         return ScreenshotListResponse(items=[ScreenshotRecord(**i) for i in items])
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
