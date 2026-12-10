@@ -61,6 +61,9 @@ class Settings:
             "DASHSCOPE_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
         )
     )
+    dashscope_vision_model: str = field(
+        default_factory=lambda: os.getenv("DASHSCOPE_VISION_MODEL", "qwen3.6-flash")
+    )
     grafana_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "GRAFANA_SVC_URL", "http://prometheus-grafana.monitoring.svc.cluster.local"

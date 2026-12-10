@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 async def analyze_image(data_url: str, prompt: str) -> str:
     url = f"{settings.dashscope_base_url.rstrip('/')}/chat/completions"
     payload = {
-        "model": "qwen-vl-max",
+        "model": settings.dashscope_vision_model,
         "messages": [
             {
                 "role": "user",
