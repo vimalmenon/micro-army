@@ -38,6 +38,7 @@ from daily_digest import get_config, get_latest, run_digest, set_config
 from sophia_models import (
     ActionRunRequest,
     AlertActionRequest,
+    DesignSuggestResponse,
     DigestConfigRequest,
     DigestLatestResponse,
     LogQueryRequest,
@@ -47,6 +48,7 @@ from sophia_models import (
 )
 from actions import execute_action, list_action_log, log_action
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
+from design_suggest import generate_suggestions
 from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
 from shared.log_config import setup_logging
@@ -295,6 +297,21 @@ async def get_screenshot_endpoint(screenshot_id: str):
     """Fetch a single screenshot by id (read-only, for the design agent)."""
     try:
         return ScreenshotRecord(**await get_screenshot(screenshot_id))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/screenshots/{screenshot_id}/suggest",
+    response_model=DesignSuggestResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def suggest_screenshot_endpoint(screenshot_id: str):
+    """Generate UI/UX suggestions for a screenshot (on-demand, grounded in design standards)."""
+    try:
+        result = await generate_suggestions(screenshot_id)
+        return DesignSuggestResponse(**result)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 

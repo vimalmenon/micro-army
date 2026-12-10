@@ -251,6 +251,21 @@ class ScreenshotListResponse(BaseModel):
     items: list[ScreenshotRecord]
 
 
+class DesignSuggestion(BaseModel):
+    title: str
+    description: str
+    severity: str = "medium"
+    component: str = ""
+    standard: str = ""
+
+
+class DesignSuggestResponse(BaseModel):
+    screenshot_id: str
+    standards_article: str = "design-standards"
+    suggestions: list[DesignSuggestion] = []
+    warnings: list[str] = []
+
+
 class DigestResponse(BaseModel):
     next: str
     improvements: str
