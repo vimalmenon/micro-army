@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/playwright/python:v1.64.1-noble
+FROM python:3.13-slim
 
 WORKDIR /app
 COPY services/argus/requirements.txt .
