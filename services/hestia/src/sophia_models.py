@@ -88,6 +88,51 @@ class RoadmapResponse(BaseModel):
     orphans: list[RoadmapStory] = []
 
 
+class DependencyLink(BaseModel):
+    identifier: str
+    title: str | None = None
+    cross_epic: bool = False
+
+
+class TraceabilityStory(BaseModel):
+    identifier: str
+    title: str
+    priority: int | None = None
+    state: str | None = None
+    labels: list[str] = []
+    dependencies: list[DependencyLink] = []
+
+
+class TraceabilityEpic(BaseModel):
+    identifier: str
+    title: str
+    stories: list[TraceabilityStory]
+
+
+class DependencyEdge(BaseModel):
+    source: str
+    target: str
+    cross_epic: bool = False
+
+
+class SharedDependencyConsumer(BaseModel):
+    identifier: str
+    title: str | None = None
+
+
+class SharedDependency(BaseModel):
+    name: str
+    consumers: list[SharedDependencyConsumer] = []
+    status: str | None = None
+
+
+class TraceabilityResponse(BaseModel):
+    epics: list[TraceabilityEpic]
+    orphans: list[TraceabilityStory] = []
+    dependencies: list[DependencyEdge] = []
+    shared_dependencies: list[SharedDependency] = []
+
+
 class FocusRequest(BaseModel):
     focus: str
 
