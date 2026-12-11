@@ -9,6 +9,23 @@ from screenshot_client import get_screenshot
 from vision_client import analyze_image
 
 
+SHARED_COMPONENT_LIBRARY = """- Badge — small rounded status pill; tone: neutral | primary | info | success | warning | danger
+- Button — action button; variant: primary | outline | ghost; size: sm | md
+- Card — bordered surface container; as: div | li | section | article
+- PageHeader — page title with optional description and actions slot
+- ErrorNote — inline error/alert message; renders role="alert"
+- EmptyNote — dashed no-data / empty placeholder
+- Skeleton — loading placeholder rows; rows prop
+- ClearableInput — text input with built-in clear button
+- Select — styled native dropdown; options are strings or {value,label}
+- StoryRow — story display row with identifier, title, state, priority, labels, and optional right action
+- SuggestionTextarea — textarea with type-ahead suggestions, selection fill, click-away close, and clear button
+- PONav — segmented tab navigation for Product Owner pages
+- StorySpecs — story spec / acceptance-criteria editor
+- Tabs / TabLinks — generic in-page or link-style tab bar
+- DataTable — semantic table with client-side paging"""
+
+
 async def generate_suggestions(screenshot_id: str) -> dict:
     warnings: list[str] = []
     standards_text = ""
@@ -20,7 +37,9 @@ async def generate_suggestions(screenshot_id: str) -> dict:
         standards_text = (
             "- Maintain clear visual hierarchy and consistent spacing.\n"
             "- Ensure sufficient color contrast and readable typography.\n"
-            "- Keep layouts consistent, responsive, and accessible."
+            "- Keep layouts consistent, responsive, and accessible.\n\n"
+            "Shared component library:\n"
+            f"{SHARED_COMPONENT_LIBRARY}"
         )
         warnings.append(f"could not fetch design standards: {exc}")
 
@@ -47,6 +66,9 @@ MUST align every suggestion with the provided design standards.
 Design standards:
 {standards_text}
 
+Shared component library:
+{SHARED_COMPONENT_LIBRARY}
+
 Screenshot metadata:
 - Website: {rec.get("website", "")}
 - Scene: {rec.get("scene", "")}
@@ -57,6 +79,7 @@ Return ONLY a JSON array of objects with exactly these fields:
 "title", "description", "severity", "component", "standard"
 
 severity must be one of "high", "medium", or "low".
+`component` must be one of the shared components listed in the component library (name it exactly), or an empty string when no shared component applies.
 standard must name the violated standard, or be "" when none applies.
 Return no prose and no markdown fence."""
 
