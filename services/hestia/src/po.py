@@ -6,6 +6,7 @@ Linear backlog (and wiki) to the LLM. Propose-only — nothing is auto-created.
 
 import json
 import logging
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
@@ -622,6 +623,142 @@ async def build_roadmap() -> dict:
 
     ordered = sorted(epics.values(), key=lambda e: e["identifier"] or "")
     return {"epics": ordered, "orphans": orphans}
+
+
+async def build_traceability() -> dict:
+    """Build epic/story traceability with dependency links and shared dependencies."""
+    backlog = await get_backlog()
+    specs = {s["identifier"]: s for s in await list_story_specs()}
+
+    parent_ids = {item.get("parent") for item in backlog if item.get("parent")}
+    title_by_id = {
+        item.get("identifier"): item.get("title")
+        for item in backlog
+        if item.get("identifier")
+    }
+    epic_by_story = {
+        item.get("identifier"): item.get("parent")
+        for item in backlog
+        if item.get("identifier")
+    }
+
+    epics: dict[str, dict] = {}
+    for item in backlog:
+        if item.get("identifier") in parent_ids:
+            epics[item["identifier"]] = {
+                "identifier": item["identifier"],
+                "title": item["title"],
+                "stories": [],
+            }
+
+    orphans: list[dict] = []
+    dependencies: list[dict] = []
+
+    for item in backlog:
+        identifier = item.get("identifier")
+        if identifier in parent_ids:
+            continue
+
+        story_parent = item.get("parent")
+        story = _story_dict(item)
+        story = {
+            key: story[key]
+            for key in ("identifier", "title", "priority", "state", "labels")
+        }
+        story["dependencies"] = []
+
+        for blocker_id in specs.get(identifier, {}).get("blocked_by", []):
+            blocker_epic = epic_by_story.get(blocker_id)
+            cross_epic = blocker_epic is not None and blocker_epic != story_parent
+            story["dependencies"].append(
+                {
+                    "identifier": blocker_id,
+                    "title": title_by_id.get(blocker_id),
+                    "cross_epic": cross_epic,
+                }
+            )
+            dependencies.append(
+                {
+                    "source": identifier,
+                    "target": blocker_id,
+                    "cross_epic": cross_epic,
+                }
+            )
+
+        story["dependencies"].sort(key=lambda link: link["identifier"])
+
+        if story_parent and story_parent in epics:
+            epics[story_parent]["stories"].append(story)
+        else:
+            orphans.append(story)
+
+    def sort_key(story: dict):
+        priority = story.get("priority")
+        return (
+            priority if isinstance(priority, int) else 99,
+            story.get("identifier") or "",
+        )
+
+    for epic in epics.values():
+        epic["stories"].sort(key=sort_key)
+    orphans.sort(key=sort_key)
+    dependencies.sort(key=lambda edge: (edge["source"], edge["target"]))
+
+    shared_dependencies = []
+    try:
+        article = await get_article("cross-epic-dependency-map")
+        content = article.get("content", "")
+        for line in content.splitlines():
+            if not line.startswith("|"):
+                continue
+
+            cells = line.split("|")
+            if len(cells) < 4:
+                continue
+
+            name_cell = cells[1].strip()
+            consumers_cell = cells[2].strip()
+            status = cells[3].strip().replace("**", "")
+            consumer_ids = re.findall(r"COM-\d+", consumers_cell)
+
+            if not name_cell or not consumer_ids:
+                continue
+            if re.fullmatch(r":?-+:?", name_cell):
+                continue
+
+            name_match = re.search(r"\*\*(.+?)\*\*", name_cell)
+            if name_match:
+                name = name_match.group(1).strip()
+            else:
+                name = name_cell.replace("*", "").strip()
+                name = re.split(r"\s+for\s+|\s+—\s+", name, maxsplit=1)[0].strip()
+
+            if not name:
+                continue
+
+            shared_dependencies.append(
+                {
+                    "name": name,
+                    "consumers": [
+                        {
+                            "identifier": consumer_id,
+                            "title": title_by_id.get(consumer_id),
+                        }
+                        for consumer_id in consumer_ids
+                    ],
+                    "status": status,
+                }
+            )
+    except Exception as exc:  # noqa: BLE001 — dependency map is optional
+        logger.warning("failed to fetch cross-epic dependency map: %s", exc)
+        shared_dependencies = []
+
+    return {
+        "epics": sorted(epics.values(), key=lambda epic: epic["identifier"] or ""),
+        "orphans": orphans,
+        "dependencies": dependencies,
+        "shared_dependencies": shared_dependencies,
+    }
 
 
 async def backlog_readiness() -> dict:

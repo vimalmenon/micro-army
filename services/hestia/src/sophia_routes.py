@@ -70,6 +70,7 @@ from sophia_models import (
     ThreadResponse,
     TransitionRequest,
     TransitionResponse,
+    TraceabilityResponse,
     WikiWriteRequest,
     WikiWriteResponse,
 )
@@ -89,6 +90,7 @@ from po import (
     archive_story,
     backlog_readiness,
     build_roadmap,
+    build_traceability,
     burn_down,
     cancel_story,
     complete_story,
@@ -279,6 +281,22 @@ async def po_roadmap():
         logger.error("upstream error building roadmap: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return RoadmapResponse(**result)
+
+
+@router.get(
+    "/po/traceability",
+    response_model=TraceabilityResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_traceability():
+    """Return read-only epic, story, and dependency traceability."""
+    try:
+        result = await build_traceability()
+    except UpstreamError as exc:
+        logger.error("upstream error building traceability: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return TraceabilityResponse(**result)
 
 
 @router.get(
