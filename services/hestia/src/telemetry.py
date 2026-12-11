@@ -10,6 +10,16 @@ logger = logging.getLogger(__name__)
 _lock = asyncio.Lock()
 
 
+def _coerce_counts(raw: dict) -> dict:
+    counts = {}
+    for key, value in raw.items():
+        try:
+            counts[key] = int(value)
+        except (TypeError, ValueError):
+            counts[key] = 0
+    return counts
+
+
 async def record_event(event: str, meta: dict | None = None) -> dict:
     """Record one telemetry event without allowing telemetry failures to escape."""
     event = (event or "").strip()
@@ -24,6 +34,7 @@ async def record_event(event: str, meta: dict | None = None) -> dict:
 
             if not isinstance(counts, dict):
                 counts = {}
+            counts = _coerce_counts(counts)
             if not isinstance(last_meta, dict):
                 last_meta = {}
 
@@ -55,6 +66,7 @@ async def get_telemetry() -> dict:
         counts = item.get("counts", {})
         if not isinstance(counts, dict):
             counts = {}
+        counts = _coerce_counts(counts)
 
         return {
             "counts": counts,

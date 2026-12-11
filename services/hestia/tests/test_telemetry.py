@@ -11,7 +11,7 @@ def _run(coro):
 def test_record_event_increments_count():
     with patch(
         "telemetry.get_item",
-        new=AsyncMock(side_effect=[None, {"counts": {"session_start": 1}}]),
+        new=AsyncMock(side_effect=[None, {"counts": {"session_start": "1"}}]),
     ), patch("telemetry.put_item", new=AsyncMock(return_value={})) as put_item:
         _run(record_event("session_start"))
         result = _run(record_event("session_start"))
