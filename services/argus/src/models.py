@@ -14,6 +14,7 @@ class UploadRequest(BaseModel):
     scene: str = ""
     website: str = ""  # admin | vimal-menon | complete-automate
     viewport: str = ""
+    scope: str = ""
 
 
 class ScreenshotRecord(BaseModel):
@@ -22,6 +23,7 @@ class ScreenshotRecord(BaseModel):
     scene: str
     website: str
     viewport: str = ""
+    scope: str = ""
     s3_key: str | None = None
     url: str | None = None
     source_url: str | None = None

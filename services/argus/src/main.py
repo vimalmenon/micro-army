@@ -97,6 +97,7 @@ async def upload(body: UploadRequest, request: Request):
         url=link,
         source_url=(body.url or "").strip() or None,
         viewport=body.viewport,
+        scope=body.scope,
     )
     return ScreenshotRecord(**record)
 

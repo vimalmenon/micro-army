@@ -51,6 +51,7 @@ Screenshot metadata:
 - Website: {rec.get("website", "")}
 - Scene: {rec.get("scene", "")}
 - Viewport: {rec.get("viewport", "")}
+- Capture scope: {rec.get("scope", "") or "screen"}
 
 Return ONLY a JSON array of objects with exactly these fields:
 "title", "description", "severity", "component", "standard"

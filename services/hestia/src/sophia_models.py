@@ -272,6 +272,7 @@ class ScreenshotUploadRequest(BaseModel):
     scene: str = ""
     website: str = ""
     viewport: str = ""
+    scope: str = ""
 
 
 class ScreenshotRecord(BaseModel):
@@ -283,6 +284,7 @@ class ScreenshotRecord(BaseModel):
     url: str | None = None
     source_url: str | None = None
     viewport: str = ""
+    scope: str = ""
     created_at: str
 
 
