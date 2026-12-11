@@ -633,6 +633,38 @@ class GapReportResponse(BaseModel):
     baseline: list[Guideline] = []
 
 
+class OracleQuestion(BaseModel):
+    id: str
+    question: str
+    answer: str = ""
+    status: str = "pending"
+    created_at: str
+    answered_at: str | None = None
+
+
+class OracleQuestionListResponse(BaseModel):
+    items: list[OracleQuestion]
+
+
+class OracleQuestionRequest(BaseModel):
+    question: str
+
+
+class OracleAnswerRequest(BaseModel):
+    answer: str
+
+
+class OracleDigestResponse(BaseModel):
+    updated: bool
+    summary: str = ""
+    last_digest_at: str | None = None
+
+
+class OracleKnowledgeResponse(BaseModel):
+    content: str = ""
+    updated_at: str | None = None
+
+
 class CompleteStoryResponse(BaseModel):
     identifier: str
     state: str

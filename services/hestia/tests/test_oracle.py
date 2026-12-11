@@ -2,10 +2,14 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from oracle import (
+    answer_question,
+    ask_question,
+    digest_po_updates,
     flag_decision,
     focus_chat,
     list_decisions,
     list_guidelines,
+    list_questions,
     query_oracle,
     upsert_guideline,
 )
@@ -28,7 +32,9 @@ def test_list_guidelines_strips_app_and_sorts():
         {"app": "oracle-guidelines", "id": "g2", "title": "A", "priority": 1},
     ]
     with patch("oracle.httpx.AsyncClient") as mc:
-        mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=_scan_response(items))
+        mc.return_value.__aenter__.return_value.post = AsyncMock(
+            return_value=_scan_response(items)
+        )
         result = _run(list_guidelines())
     assert [g["id"] for g in result] == ["g2", "g1"]
     assert all("app" not in g for g in result)
@@ -38,7 +44,14 @@ def test_upsert_guideline_new_generates_id():
     put_resp = MagicMock()
     put_resp.status_code = 200
     put_resp.json.return_value = {
-        "item": {"app": "oracle-guidelines", "id": "gl-x", "title": "T", "content": "C", "created_at": "now", "updated_at": "now"}
+        "item": {
+            "app": "oracle-guidelines",
+            "id": "gl-x",
+            "title": "T",
+            "content": "C",
+            "created_at": "now",
+            "updated_at": "now",
+        }
     }
     with patch("oracle.httpx.AsyncClient") as mc:
         mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=put_resp)
@@ -62,7 +75,9 @@ def test_query_oracle_no_guidelines():
 def test_query_oracle_parses_json():
     scan = MagicMock()
     scan.status_code = 200
-    scan.json.return_value = {"items": [{"id": "g1", "title": "T", "content": "C", "priority": 1}]}
+    scan.json.return_value = {
+        "items": [{"id": "g1", "title": "T", "content": "C", "priority": 1}]
+    }
     raw = '{"decision": "go", "rationale": "because", "guideline_ids": ["g1"]}'
     with patch("oracle.httpx.AsyncClient") as mc, patch(
         "oracle.generate_text", new=AsyncMock(return_value=raw)
@@ -76,10 +91,19 @@ def test_query_oracle_parses_json():
 def test_flag_decision_sets_correct():
     get_resp = MagicMock()
     get_resp.status_code = 200
-    get_resp.json.return_value = {"item": {"id": "dc-1", "decision": "x", "correct": None}}
+    get_resp.json.return_value = {
+        "item": {"id": "dc-1", "decision": "x", "correct": None}
+    }
     put_resp = MagicMock()
     put_resp.status_code = 200
-    put_resp.json.return_value = {"item": {"id": "dc-1", "decision": "x", "correct": True, "feedback_notes": ["bad"]}}
+    put_resp.json.return_value = {
+        "item": {
+            "id": "dc-1",
+            "decision": "x",
+            "correct": True,
+            "feedback_notes": ["bad"],
+        }
+    }
     with patch("oracle.httpx.AsyncClient") as mc:
         mc.return_value.__aenter__.return_value.get = AsyncMock(return_value=get_resp)
         mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=put_resp)
@@ -97,7 +121,9 @@ def test_focus_chat_focus():
     ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
         "oracle._get_focus_state",
         new=AsyncMock(return_value={"focused": [], "defocused": []}),
-    ), patch("oracle._save_focus_state", new=AsyncMock()) as save_state, patch(
+    ), patch(
+        "oracle._save_focus_state", new=AsyncMock()
+    ) as save_state, patch(
         "oracle._append_focus_to_wiki", new=AsyncMock()
     ):
         result = _run(focus_chat("Focus on COM-608"))
@@ -116,8 +142,12 @@ def test_focus_chat_defocus_removes_from_focused():
         ),
     ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
         "oracle._get_focus_state",
-        new=AsyncMock(return_value={"focused": ["COM-608", "COM-170"], "defocused": []}),
-    ), patch("oracle._save_focus_state", new=AsyncMock()), patch(
+        new=AsyncMock(
+            return_value={"focused": ["COM-608", "COM-170"], "defocused": []}
+        ),
+    ), patch(
+        "oracle._save_focus_state", new=AsyncMock()
+    ), patch(
         "oracle._append_focus_to_wiki", new=AsyncMock()
     ):
         result = _run(focus_chat("Defocus COM-608"))
@@ -135,7 +165,9 @@ def test_focus_chat_clarify_no_persist():
     ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
         "oracle._get_focus_state",
         new=AsyncMock(return_value={"focused": [], "defocused": []}),
-    ), patch("oracle._save_focus_state", new=AsyncMock()) as save_state, patch(
+    ), patch(
+        "oracle._save_focus_state", new=AsyncMock()
+    ) as save_state, patch(
         "oracle._append_focus_to_wiki", new=AsyncMock()
     ):
         result = _run(focus_chat("Focus on that one"))
@@ -152,9 +184,169 @@ def test_focus_chat_malformed_json_falls_back_to_clarify():
     ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
         "oracle._get_focus_state",
         new=AsyncMock(return_value={"focused": [], "defocused": []}),
-    ), patch("oracle._save_focus_state", new=AsyncMock()), patch(
+    ), patch(
+        "oracle._save_focus_state", new=AsyncMock()
+    ), patch(
         "oracle._append_focus_to_wiki", new=AsyncMock()
     ):
         result = _run(focus_chat("Focus somewhere"))
 
     assert result["action"] == "clarify"
+
+
+def test_list_questions_strips_app_and_sorts():
+    items = [
+        {
+            "app": "oracle-questions",
+            "id": "q-old",
+            "question": "Old",
+            "created_at": "2026-01-01",
+        },
+        {
+            "app": "oracle-questions",
+            "id": "q-new",
+            "question": "New",
+            "created_at": "2026-02-01",
+        },
+    ]
+    with patch(
+        "oracle.query_items",
+        new=AsyncMock(return_value=items),
+    ):
+        result = _run(list_questions())
+
+    assert [item["id"] for item in result] == ["q-new", "q-old"]
+    assert all("app" not in item for item in result)
+
+
+def test_ask_question_creates_pending():
+    response = MagicMock()
+    response.status_code = 200
+    response.json.return_value = {
+        "item": {
+            "app": "oracle-questions",
+            "id": "q-created",
+            "question": "What next?",
+            "answer": "",
+            "status": "pending",
+            "created_at": "2026-01-01",
+            "answered_at": None,
+        }
+    }
+    with patch("oracle.httpx.AsyncClient") as mc:
+        mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=response)
+        result = _run(ask_question("What next?"))
+
+    assert result["id"].startswith("q-")
+    assert result["status"] == "pending"
+    assert "app" not in result
+
+
+def test_answer_question_updates_and_appends():
+    get_response = MagicMock()
+    get_response.status_code = 200
+    get_response.json.return_value = {
+        "item": {
+            "app": "oracle-questions",
+            "id": "q-1",
+            "question": "What next?",
+            "answer": "",
+            "status": "pending",
+            "created_at": "2026-01-01",
+            "answered_at": None,
+        }
+    }
+    post_response = MagicMock()
+    post_response.status_code = 200
+    post_response.json.return_value = {
+        "item": {
+            "app": "oracle-questions",
+            "id": "q-1",
+            "question": "What next?",
+            "answer": "Ship it",
+            "status": "answered",
+            "created_at": "2026-01-01",
+            "answered_at": "2026-02-01",
+        }
+    }
+    with patch("oracle.httpx.AsyncClient") as mc, patch(
+        "oracle._append_knowledge",
+        new=AsyncMock(),
+    ) as append_knowledge:
+        mc.return_value.__aenter__.return_value.get = AsyncMock(
+            return_value=get_response
+        )
+        mc.return_value.__aenter__.return_value.post = AsyncMock(
+            return_value=post_response
+        )
+        result = _run(answer_question("q-1", "Ship it"))
+
+    assert result["status"] == "answered"
+    assert result["answer"] == "Ship it"
+    append_knowledge.assert_awaited_once()
+
+
+def test_answer_question_not_found_returns_none():
+    response = MagicMock()
+    response.status_code = 404
+    with patch("oracle.httpx.AsyncClient") as mc:
+        mc.return_value.__aenter__.return_value.get = AsyncMock(return_value=response)
+        assert _run(answer_question("q-missing", "Answer")) is None
+
+
+def test_digest_po_updates_no_new_info():
+    with patch(
+        "oracle.get_backlog",
+        new=AsyncMock(
+            return_value=[
+                {"identifier": "COM-1", "state": "Todo", "title": "Story"},
+            ]
+        ),
+    ), patch(
+        "oracle._get_digest_state",
+        new=AsyncMock(
+            return_value={
+                "fingerprint": "<same>",
+                "last_digest_at": "x",
+            }
+        ),
+    ), patch(
+        "oracle._fingerprint",
+        new=AsyncMock(return_value="<same>"),
+    ):
+        result = _run(digest_po_updates())
+
+    assert result["updated"] is False
+    assert "No new information" in result["summary"]
+
+
+def test_digest_po_updates_refreshes():
+    with patch(
+        "oracle.get_backlog",
+        new=AsyncMock(
+            return_value=[
+                {"identifier": "COM-1", "state": "Todo", "title": "Story"},
+            ]
+        ),
+    ), patch(
+        "oracle._fingerprint",
+        new=AsyncMock(return_value="new"),
+    ), patch(
+        "oracle._get_digest_state",
+        new=AsyncMock(return_value={"fingerprint": "old"}),
+    ), patch(
+        "oracle.generate_text",
+        new=AsyncMock(return_value="A concise summary."),
+    ), patch(
+        "oracle._append_knowledge",
+        new=AsyncMock(),
+    ) as append_knowledge, patch(
+        "oracle._save_digest_state",
+        new=AsyncMock(),
+    ) as save_digest_state:
+        result = _run(digest_po_updates())
+
+    assert result["updated"] is True
+    assert result["summary"] == "A concise summary."
+    append_knowledge.assert_awaited_once()
+    save_digest_state.assert_awaited_once()
