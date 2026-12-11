@@ -640,3 +640,27 @@ class ReadinessSummary(BaseModel):
 class ReadinessResponse(BaseModel):
     stories: list[ReadinessStory] = []
     summary: ReadinessSummary
+
+
+class QAQuestion(BaseModel):
+    id: str
+    role: str
+    question: str
+    answer: str = ""
+    status: str = "open"
+    author: str = ""
+    created_at: str = ""
+    answered_at: str | None = None
+
+
+class QAListResponse(BaseModel):
+    items: list[QAQuestion] = []
+
+
+class QACreateRequest(BaseModel):
+    role: str
+    question: str
+
+
+class QAAnswerRequest(BaseModel):
+    answer: str

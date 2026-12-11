@@ -47,6 +47,10 @@ from sophia_models import (
     PriorityResponse,
     Proposal,
     ProposalListResponse,
+    QAAnswerRequest,
+    QACreateRequest,
+    QAListResponse,
+    QAQuestion,
     ReadinessResponse,
     RoadmapResponse,
     ReviseRequest,
@@ -106,11 +110,67 @@ from po import (
     suggest_text,
     sync_roadmap,
 )
+from qa_store import answer_question, create_question, list_questions
 from rag import answer
 from script_writer import suggest_topics
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+# ─── Q&A ────────────────────────────────────────
+
+
+@router.get(
+    "/qa",
+    response_model=QAListResponse,
+    tags=["qa"],
+    dependencies=[Depends(require_admin)],
+)
+async def qa_list():
+    """List Q&A questions across the PO, Oracle, and UX Designer."""
+    try:
+        items = await list_questions()
+    except UpstreamError as exc:
+        logger.error("upstream error listing qa questions: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return QAListResponse(items=[QAQuestion(**item) for item in items])
+
+
+@router.post(
+    "/qa",
+    response_model=QAQuestion,
+    tags=["qa"],
+)
+async def qa_create(body: QACreateRequest, claims: CognitoClaims | None = Depends(require_admin)):
+    """Post a new question to the PO, Oracle, or UX Designer."""
+    try:
+        author = claims.email if claims and claims.email else "admin"
+        item = await create_question(body.role, body.question, author=author)
+    except UpstreamError as exc:
+        logger.error("upstream error creating qa question: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return QAQuestion(**item)
+
+
+@router.post(
+    "/qa/{question_id}/answer",
+    response_model=QAQuestion,
+    tags=["qa"],
+)
+async def qa_answer(
+    question_id: str,
+    body: QAAnswerRequest,
+    claims: CognitoClaims | None = Depends(require_admin),
+):
+    """Answer a Q&A question (marks it answered)."""
+    try:
+        author = claims.email if claims and claims.email else "admin"
+        item = await answer_question(question_id, body.answer, author=author)
+    except UpstreamError as exc:
+        logger.error("upstream error answering qa question: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return QAQuestion(**item)
 
 
 # ─── Ask ────────────────────────────────────────
