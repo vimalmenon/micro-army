@@ -536,23 +536,29 @@ async def get_story_specs(identifier: str) -> dict:
         "identifier": identifier,
         "acceptance_criteria": (item or {}).get("acceptance_criteria", ""),
         "test_notes": (item or {}).get("test_notes", ""),
+        "copilot_prompt": (item or {}).get("copilot_prompt", ""),
     }
 
 
 async def set_story_specs(
-    identifier: str, acceptance_criteria: str = "", test_notes: str = ""
+    identifier: str,
+    acceptance_criteria: str = "",
+    test_notes: str = "",
+    copilot_prompt: str = "",
 ) -> dict:
-    """Persist a story's acceptance criteria + test notes to Clio KV."""
+    """Persist a story's acceptance criteria + test notes + Copilot prompt to Clio KV."""
     await put_item(
         "po",
         f"specs:{identifier}",
         acceptance_criteria=acceptance_criteria,
         test_notes=test_notes,
+        copilot_prompt=copilot_prompt,
     )
     return {
         "identifier": identifier,
         "acceptance_criteria": acceptance_criteria,
         "test_notes": test_notes,
+        "copilot_prompt": copilot_prompt,
     }
 
 
