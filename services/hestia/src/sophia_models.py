@@ -141,6 +141,19 @@ class FocusResponse(BaseModel):
     focus: str | None = None
 
 
+class FocusAreaAddRequest(BaseModel):
+    name: str
+
+
+class FocusAreaActivateRequest(BaseModel):
+    name: str
+
+
+class FocusAreasResponse(BaseModel):
+    focuses: list[str] = []
+    active: str | None = None
+
+
 class TelemetryEventRequest(BaseModel):
     event: str
     meta: dict | None = None
