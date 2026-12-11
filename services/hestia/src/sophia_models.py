@@ -141,6 +141,37 @@ class FocusResponse(BaseModel):
     focus: str | None = None
 
 
+class PushSubscriptionKeys(BaseModel):
+    p256dh: str
+    auth: str
+
+
+class PushSubscriptionRequest(BaseModel):
+    endpoint: str
+    keys: PushSubscriptionKeys
+    user_agent: str = ""
+
+
+class PushSubscriptionResponse(BaseModel):
+    id: str
+    endpoint: str
+    created_at: str | None = None
+    user_agent: str = ""
+
+
+class PushSubscriptionListResponse(BaseModel):
+    items: list[PushSubscriptionResponse] = []
+
+
+class VapidPublicKeyResponse(BaseModel):
+    public_key: str
+    subject: str = ""
+
+
+class PushDeleteResponse(BaseModel):
+    deleted: bool
+
+
 class StorySpecs(BaseModel):
     identifier: str
     acceptance_criteria: str = ""

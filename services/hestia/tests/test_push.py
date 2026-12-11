@@ -1,0 +1,133 @@
+"""Tests for web-push subscription + VAPID key management."""
+
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from push import (
+    delete_subscription,
+    generate_vapid_keys,
+    get_vapid_keys,
+    get_vapid_public_key,
+    list_subscriptions,
+    save_subscription,
+)
+
+
+def test_generate_vapid_keys():
+    keys = generate_vapid_keys()
+
+    assert isinstance(keys["private_key"], str)
+    assert isinstance(keys["public_key"], str)
+    assert keys["private_key"]
+    assert keys["public_key"]
+    assert keys["private_key"] != keys["public_key"]
+
+    for value in keys.values():
+        assert "=" not in value
+        assert "+" not in value
+        assert "/" not in value
+
+
+def test_get_vapid_keys_persists_on_first_use():
+    with (
+        patch("push.get_item", new=AsyncMock(return_value=None)),
+        patch("push.put_item", new=AsyncMock()) as put,
+    ):
+        keys = asyncio.run(get_vapid_keys())
+
+    assert keys["private_key"]
+    assert keys["public_key"]
+    put.assert_awaited_once_with(
+        "push",
+        "vapid",
+        private_key=keys["private_key"],
+        public_key=keys["public_key"],
+    )
+
+
+def test_get_vapid_keys_reuses_existing():
+    existing = {"private_key": "p", "public_key": "u"}
+
+    with (
+        patch("push.get_item", new=AsyncMock(return_value=existing)),
+        patch("push.put_item", new=AsyncMock()) as put,
+    ):
+        assert asyncio.run(get_vapid_keys()) == existing
+
+    put.assert_not_awaited()
+
+
+def test_get_vapid_public_key():
+    with patch(
+        "push.get_vapid_keys",
+        new=AsyncMock(return_value={"private_key": "p", "public_key": "u"}),
+    ):
+        assert asyncio.run(get_vapid_public_key()) == "u"
+
+
+def test_save_subscription_dedupes_by_endpoint():
+    put = AsyncMock()
+
+    with patch("push.put_item", new=put):
+        first = asyncio.run(
+            save_subscription("https://example.com/push", "p256dh", "auth")
+        )
+        second = asyncio.run(
+            save_subscription("https://example.com/push", "p256dh", "auth")
+        )
+
+    assert first["id"].startswith("sub:")
+    assert first["id"] == second["id"]
+
+
+def test_list_subscriptions_maps_and_sorts():
+    items = [
+        {
+            "id": "sub:old",
+            "endpoint": "https://old.example",
+            "p256dh": "old-p256dh",
+            "auth": "old-auth",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "user_agent": "old-agent",
+        },
+        {
+            "id": "sub:new",
+            "endpoint": "https://new.example",
+            "p256dh": "new-p256dh",
+            "auth": "new-auth",
+            "created_at": "2026-02-01T00:00:00+00:00",
+            "user_agent": "new-agent",
+        },
+    ]
+
+    with patch("push.query_items", new=AsyncMock(return_value=items)):
+        result = asyncio.run(list_subscriptions())
+
+    assert result == [
+        {
+            "id": "sub:new",
+            "endpoint": "https://new.example",
+            "created_at": "2026-02-01T00:00:00+00:00",
+            "user_agent": "new-agent",
+        },
+        {
+            "id": "sub:old",
+            "endpoint": "https://old.example",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "user_agent": "old-agent",
+        },
+    ]
+
+
+def test_delete_subscription():
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+
+    with patch("push.httpx.AsyncClient") as mock_client:
+        mock_client.return_value.__aenter__.return_value.delete = AsyncMock(
+            return_value=mock_resp
+        )
+        assert asyncio.run(delete_subscription("sub:x")) is True
+
+        mock_resp.status_code = 404
+        assert asyncio.run(delete_subscription("sub:x")) is False

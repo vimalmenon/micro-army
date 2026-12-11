@@ -10,6 +10,13 @@ from auth.cognito import CognitoClaims
 from clio_client import put_wiki_article
 from linear_client import get_backlog
 from log_rag import answer_logs
+from config import settings
+from push import (
+    delete_subscription,
+    get_vapid_public_key,
+    list_subscriptions,
+    save_subscription,
+)
 import chat_store
 from sophia_models import (
     AnomalyFeedResponse,
@@ -41,6 +48,11 @@ from sophia_models import (
     FocusRequest,
     FocusResponse,
     IdeaRequest,
+    PushDeleteResponse,
+    PushSubscriptionListResponse,
+    PushSubscriptionRequest,
+    PushSubscriptionResponse,
+    VapidPublicKeyResponse,
     NextDecisionRequest,
     NextSuggestion,
     PickStoryResponse,
@@ -366,6 +378,66 @@ async def po_set_focus(body: FocusRequest, claims: CognitoClaims | None = Depend
     """Set the current user's PO focus area."""
     result = await set_focus(claims.sub if claims else "default", body.focus)
     return FocusResponse(**result)
+
+
+@router.get(
+    "/push/vapid-public-key",
+    response_model=VapidPublicKeyResponse,
+    tags=["push-notifications"],
+    dependencies=[Depends(require_admin)],
+)
+async def push_vapid_public_key():
+    return VapidPublicKeyResponse(
+        public_key=await get_vapid_public_key(),
+        subject=settings.vapid_subject,
+    )
+
+
+@router.post(
+    "/push/subscriptions",
+    response_model=PushSubscriptionResponse,
+    tags=["push-notifications"],
+    dependencies=[Depends(require_admin)],
+)
+async def push_save_subscription(body: PushSubscriptionRequest):
+    try:
+        result = await save_subscription(
+            body.endpoint,
+            body.keys.p256dh,
+            body.keys.auth,
+            body.user_agent,
+        )
+    except UpstreamError as exc:
+        logger.error("upstream error saving push subscription: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return PushSubscriptionResponse(**result)
+
+
+@router.get(
+    "/push/subscriptions",
+    response_model=PushSubscriptionListResponse,
+    tags=["push-notifications"],
+    dependencies=[Depends(require_admin)],
+)
+async def push_list_subscriptions():
+    return PushSubscriptionListResponse(
+        items=[PushSubscriptionResponse(**item) for item in await list_subscriptions()]
+    )
+
+
+@router.delete(
+    "/push/subscriptions/{sub_id}",
+    response_model=PushDeleteResponse,
+    tags=["push-notifications"],
+    dependencies=[Depends(require_admin)],
+)
+async def push_delete_subscription(sub_id: str):
+    try:
+        deleted = await delete_subscription(sub_id)
+    except UpstreamError as exc:
+        logger.error("upstream error deleting push subscription: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return PushDeleteResponse(deleted=deleted)
 
 
 @router.post(
