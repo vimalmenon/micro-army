@@ -291,11 +291,56 @@ async def delete_story(identifier: str) -> dict:
 
 
 async def pick_story(identifier: str) -> dict:
-    """Move a backlog story to In Progress."""
+    """Move a backlog story to In Progress and record its start date."""
     await _ensure_editable(identifier)
     await update_state(identifier, "In Progress")
+    await _record_story_dates(identifier, started_at=_now_iso(), clear_completed=True)
     await _audit("story_pick", identifier)
     return {"identifier": identifier, "state": "In Progress"}
+
+
+async def complete_story(identifier: str) -> dict:
+    """Move a backlog story to Done and record its completion date."""
+    await _ensure_editable(identifier)
+    await update_state(identifier, "Done")
+    await _record_story_dates(identifier, completed_at=_now_iso(), start_if_missing=True)
+    await _audit("story_complete", identifier)
+    return {"identifier": identifier, "state": "Done"}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def _record_story_dates(
+    identifier: str,
+    started_at: str | None = None,
+    completed_at: str | None = None,
+    clear_completed: bool = False,
+    start_if_missing: bool = False,
+) -> None:
+    """Record start/completion dates on a story's specs item, fail-soft.
+
+    Reads the existing specs item, updates only the date fields, and writes the
+    whole item back so a date transition never clobbers acceptance criteria or
+    test notes. Any failure is logged and swallowed so it cannot block the state
+    transition.
+    """
+    try:
+        existing = await get_item("po", f"specs:{identifier}") or {}
+        if started_at is not None:
+            existing["started_at"] = started_at
+        if completed_at is not None:
+            existing["completed_at"] = completed_at
+        if clear_completed:
+            existing["completed_at"] = None
+        if start_if_missing and not existing.get("started_at"):
+            existing["started_at"] = _now_iso()
+        existing.pop("app", None)
+        existing.pop("id", None)
+        await put_item("po", f"specs:{identifier}", **existing)
+    except Exception as exc:  # noqa: BLE001 — date recording is best-effort
+        logger.warning("failed to record story dates for %s: %s", identifier, exc)
 
 
 async def set_priority(identifier: str, priority: int) -> dict:
@@ -538,6 +583,8 @@ async def get_story_specs(identifier: str) -> dict:
         "test_notes": (item or {}).get("test_notes", ""),
         "copilot_prompt": (item or {}).get("copilot_prompt", ""),
         "blocked_by": _parse_blocked_by((item or {}).get("blocked_by")),
+        "started_at": (item or {}).get("started_at"),
+        "completed_at": (item or {}).get("completed_at"),
     }
 
 
@@ -550,6 +597,9 @@ async def set_story_specs(
 ) -> dict:
     """Persist a story's acceptance criteria + test notes + Copilot prompt to Clio KV."""
     blocked = blocked_by or []
+    existing = await get_item("po", f"specs:{identifier}") or {}
+    started_at = existing.get("started_at")
+    completed_at = existing.get("completed_at")
     await put_item(
         "po",
         f"specs:{identifier}",
@@ -557,6 +607,8 @@ async def set_story_specs(
         test_notes=test_notes,
         copilot_prompt=copilot_prompt,
         blocked_by=blocked,
+        started_at=started_at,
+        completed_at=completed_at,
     )
     return {
         "identifier": identifier,
@@ -564,6 +616,8 @@ async def set_story_specs(
         "test_notes": test_notes,
         "copilot_prompt": copilot_prompt,
         "blocked_by": blocked,
+        "started_at": started_at,
+        "completed_at": completed_at,
     }
 
 
@@ -591,6 +645,8 @@ async def list_story_specs() -> list[dict]:
                 "test_notes": item.get("test_notes", ""),
                 "copilot_prompt": item.get("copilot_prompt", ""),
                 "blocked_by": _parse_blocked_by(item.get("blocked_by")),
+                "started_at": item.get("started_at"),
+                "completed_at": item.get("completed_at"),
             }
         )
     return specs

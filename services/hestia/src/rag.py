@@ -58,9 +58,11 @@ async def _search_keywords(keywords: list[str]) -> list[dict]:
     return [article for article, _ in ranked]
 
 
-async def answer(question: str) -> dict:
+async def answer(question: str, history: list[dict] | None = None) -> dict:
     """Answer a question using the Athena wiki as the knowledge base.
 
+    ``history`` is an optional list of prior ``{question, answer}`` turns that
+    gives the answer conversational context (follow-up questions).
     Returns {"answer": str, "sources": [{"id": ..., "title": ...}, ...]}.
     """
     keywords = _keywords(question)
@@ -79,7 +81,7 @@ async def answer(question: str) -> dict:
         f"Article: {a.get('title', '')}\n{a.get('content', '')}" for a in top
     )
 
-    answer_text = await generate(question, context)
+    answer_text = await generate(question, context, history=history)
 
     sources = [{"id": a.get("id", ""), "title": a.get("title", "")} for a in top]
     actions = await suggest_actions(question, answer_text)
