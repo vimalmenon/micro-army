@@ -7,7 +7,7 @@ import httpx
 from shared.correlation import correlation_headers
 
 from athena_client import UpstreamError
-from clio_client import get_item, put_item
+from clio_client import get_item, put_item, query_items
 from config import settings
 from linear_client import get_backlog
 from pythia_client import generate_text
@@ -19,6 +19,11 @@ DECISIONS_APP = "oracle-decisions"
 PROPOSALS_APP = "oracle-proposals"
 ORACLE_FOCUS_APP = "oracle-focus"
 ORACLE_FOCUS_ID = "current"
+QUESTIONS_APP = "oracle-questions"
+KNOWLEDGE_APP = "oracle-knowledge"
+KNOWLEDGE_ID = "current"
+DIGEST_STATE_APP = "oracle-digest-state"
+DIGEST_STATE_ID = "current"
 
 
 def _now() -> str:
@@ -153,9 +158,7 @@ async def _append_decision_to_wiki(decision: dict) -> None:
                 response.status_code,
                 response.text[:300],
             )
-            raise UpstreamError(
-                f"clio get oracle wiki returned {response.status_code}"
-            )
+            raise UpstreamError(f"clio get oracle wiki returned {response.status_code}")
 
         wiki_item = response.json().get("item")
         if not wiki_item:
@@ -592,7 +595,9 @@ async def oracle_focus() -> dict:
     recent_decisions = decisions[:5]
 
     if not top_guidelines and not recent_decisions:
-        focus = "No guidelines or decisions yet. Add guidelines to give the Oracle a focus."
+        focus = (
+            "No guidelines or decisions yet. Add guidelines to give the Oracle a focus."
+        )
     else:
         guideline_context = "\n".join(
             f"[{guideline.get('id')}] {guideline.get('title', '')} — "
@@ -693,7 +698,9 @@ async def _append_focus_to_wiki(action: str, target: str) -> None:
             save_response.status_code,
             save_response.text[:300],
         )
-        raise UpstreamError(f"clio put oracle wiki returned {save_response.status_code}")
+        raise UpstreamError(
+            f"clio put oracle wiki returned {save_response.status_code}"
+        )
 
 
 async def focus_chat(message: str) -> dict:
@@ -716,9 +723,12 @@ async def focus_chat(message: str) -> dict:
         for story in backlog
         if str(story.get("state", "")).strip().lower() not in {"done", "canceled"}
     ]
-    story_context = "\n".join(
-        f"- {story.get('identifier')} — {story.get('title')}" for story in active
-    ) or "(no active stories)"
+    story_context = (
+        "\n".join(
+            f"- {story.get('identifier')} — {story.get('title')}" for story in active
+        )
+        or "(no active stories)"
+    )
 
     system = (
         "You are the Business Oracle for Complete Automate. The Product Owner "
@@ -730,16 +740,16 @@ async def focus_chat(message: str) -> dict:
     )
     prompt = (
         "Classify the following message into one of three intents and return "
-        "STRICT JSON with exactly these keys: \"action\" (one of \"focus\", "
-        "\"defocus\", \"clarify\"), \"target\" (string: the story identifier or "
-        "feature name), and \"clarifying_question\" (string). "
+        'STRICT JSON with exactly these keys: "action" (one of "focus", '
+        '"defocus", "clarify"), "target" (string: the story identifier or '
+        'feature name), and "clarifying_question" (string). '
         "If the message clearly names a story or feature to focus on, set action "
-        "to \"focus\" and target to that identifier or feature name. "
+        'to "focus" and target to that identifier or feature name. '
         "If it clearly names one to defocus/deprioritize, set action to "
-        "\"defocus\". "
+        '"defocus". '
         "If the message is ambiguous, names no recognizable story/feature from the "
         "active backlog, or names something outside the admin product scope, set "
-        "action to \"clarify\", target to an empty string, and clarifying_question "
+        'action to "clarify", target to an empty string, and clarifying_question '
         "to a specific question that disambiguates. "
         "Do not wrap the JSON in markdown.\n\n"
         f"Active backlog stories:\n{story_context}\n\n"
@@ -896,3 +906,173 @@ async def gap_report() -> dict:
         gaps = []
 
     return {"gaps": gaps, "baseline": guidelines}
+
+
+async def list_questions() -> list[dict]:
+    items = [_without_app(item) for item in await query_items(QUESTIONS_APP)]
+    items.sort(key=lambda item: item.get("created_at", ""), reverse=True)
+    return items
+
+
+async def ask_question(question: str) -> dict:
+    item = {
+        "app": QUESTIONS_APP,
+        "id": f"q-{uuid.uuid4().hex[:12]}",
+        "question": question,
+        "answer": "",
+        "status": "pending",
+        "created_at": _now(),
+        "answered_at": None,
+    }
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.post(url, json=item, headers=correlation_headers())
+
+    if response.status_code != 200:
+        logger.error(
+            "clio put question returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio put question returned {response.status_code}")
+
+    saved = response.json().get("item", item)
+    return _without_app(saved)
+
+
+async def _append_knowledge(block: str) -> None:
+    existing = await get_item(KNOWLEDGE_APP, KNOWLEDGE_ID)
+    content = (existing.get("content") or "") if existing else ""
+    new_content = f"{content.rstrip()}\n\n{block}" if content.strip() else block
+    await put_item(KNOWLEDGE_APP, KNOWLEDGE_ID, content=new_content, updated_at=_now())
+
+
+async def get_knowledge() -> dict:
+    item = await get_item(KNOWLEDGE_APP, KNOWLEDGE_ID)
+    return {
+        "content": item.get("content", "") if item else "",
+        "updated_at": item.get("updated_at") if item else None,
+    }
+
+
+async def answer_question(question_id: str, answer: str) -> dict | None:
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{QUESTIONS_APP}"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.get(
+            url,
+            params={"id": question_id},
+            headers=correlation_headers(),
+        )
+
+    if response.status_code == 404:
+        return None
+    if response.status_code != 200:
+        logger.error(
+            "clio get question returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio get question returned {response.status_code}")
+
+    stored = response.json().get("item")
+    if not stored:
+        return None
+
+    stored["answer"] = answer
+    stored["status"] = "answered"
+    stored["answered_at"] = _now()
+
+    put_url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        put_response = await client.post(
+            put_url,
+            json=stored,
+            headers=correlation_headers(),
+        )
+
+    if put_response.status_code != 200:
+        logger.error(
+            "clio put question answer returned %s: %s",
+            put_response.status_code,
+            put_response.text[:300],
+        )
+        raise UpstreamError(
+            f"clio put question answer returned {put_response.status_code}"
+        )
+
+    await _append_knowledge(
+        f"- [{stored['answered_at']}] **Q:** {stored['question']} — **A:** {answer}"
+    )
+    return _without_app(put_response.json().get("item", stored))
+
+
+async def _fingerprint(active: list[dict]) -> str:
+    return json.dumps(
+        sorted(
+            (story.get("identifier"), story.get("state"), story.get("title"))
+            for story in active
+        ),
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+
+
+async def _get_digest_state() -> dict:
+    item = await get_item(DIGEST_STATE_APP, DIGEST_STATE_ID)
+    return {
+        "fingerprint": item.get("fingerprint") if item else None,
+        "last_digest_at": item.get("last_digest_at") if item else None,
+    }
+
+
+async def _save_digest_state(fingerprint: str) -> None:
+    await put_item(
+        DIGEST_STATE_APP,
+        DIGEST_STATE_ID,
+        fingerprint=fingerprint,
+        last_digest_at=_now(),
+    )
+
+
+async def digest_po_updates() -> dict:
+    backlog = await get_backlog()
+    active = [
+        story
+        for story in backlog
+        if str(story.get("state", "")).strip().lower() not in {"done", "canceled"}
+    ]
+    fingerprint = await _fingerprint(active)
+    state = await _get_digest_state()
+
+    if state.get("fingerprint") == fingerprint:
+        return {
+            "updated": False,
+            "summary": "No new information available since the last digest.",
+            "last_digest_at": state.get("last_digest_at"),
+        }
+
+    story_context = (
+        "\n".join(
+            f"- {story.get('identifier')} [{story.get('state')}] {story.get('title')}"
+            for story in active
+        )
+        or "(no active stories)"
+    )
+    system = (
+        "You are the Business Oracle for Complete Automate, supporting Vimal Menon. "
+        "Summarize the product owner's current backlog into a concise knowledge "
+        "update for the Oracle's knowledge base. Scope is STRICTLY limited to "
+        "maturing the admin product (admin.completeautomate.com)."
+    )
+    prompt = (
+        "Summarize the product owner's current active backlog below into a concise "
+        "2-4 sentence knowledge update. Focus on what is being worked on, the "
+        "highest-priority items, and any notable gaps. Do not invent stories. Do "
+        "not mention out-of-scope topics (offices, expenses, pricing, hiring).\n\n"
+        "Active backlog:\n" + story_context
+    )
+    summary = (await generate_text(prompt, system)).strip()
+    now = _now()
+    await _append_knowledge(f"- [{now}] **Digest:** {summary}")
+    await _save_digest_state(fingerprint)
+    return {"updated": True, "summary": summary, "last_digest_at": now}

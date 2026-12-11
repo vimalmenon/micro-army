@@ -47,11 +47,17 @@ from sophia_models import (
     GuidelineListResponse,
     GuidelineUpsertRequest,
     LogQueryRequest,
+    OracleAnswerRequest,
     OracleDecision,
     OracleDecisionResponse,
+    OracleDigestResponse,
     OracleFocusChatRequest,
     OracleFocusChatResponse,
     OracleFocusResponse,
+    OracleKnowledgeResponse,
+    OracleQuestion,
+    OracleQuestionListResponse,
+    OracleQuestionRequest,
     OracleQueryRequest,
     Proposal,
     ProposalListResponse,
@@ -63,15 +69,20 @@ from actions import execute_action, list_action_log, log_action
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
 from design_suggest import generate_suggestions
 from oracle import (
+    answer_question,
     apply_proposal,
+    ask_question,
     delete_guideline,
+    digest_po_updates,
     flag_decision,
     focus_chat,
     gap_report,
     get_guideline,
+    get_knowledge,
     list_decisions,
     list_guidelines,
     list_proposals,
+    list_questions,
     oracle_focus,
     propose_improvements,
     query_oracle,
@@ -151,7 +162,9 @@ async def health():
 # ─── Service Health (admin-gated) ────
 
 
-@app.get("/api/v1/services/status", tags=["system"], dependencies=[Depends(require_admin)])
+@app.get(
+    "/api/v1/services/status", tags=["system"], dependencies=[Depends(require_admin)]
+)
 async def services_status():
     """Check health of all internal microservices concurrently."""
     results = await check_all_services()
@@ -182,7 +195,9 @@ async def service_metrics(
     return await get_service_metrics(name, range, step)
 
 
-@app.get("/api/v1/release-notes", tags=["system"], dependencies=[Depends(require_admin)])
+@app.get(
+    "/api/v1/release-notes", tags=["system"], dependencies=[Depends(require_admin)]
+)
 async def release_notes():
     """Return recently merged pull requests across Complete Automate repos."""
     return {"releases": await get_release_notes()}
@@ -199,7 +214,9 @@ async def logs_query(request: LogQueryRequest):
     )
 
 
-@app.get("/api/v1/logs/services", tags=["system"], dependencies=[Depends(require_admin)])
+@app.get(
+    "/api/v1/logs/services", tags=["system"], dependencies=[Depends(require_admin)]
+)
 async def logs_services():
     """List application labels available in Loki."""
     return {"services": await list_app_labels()}
@@ -211,25 +228,39 @@ async def alerts():
     return {"alerts": await get_alerts()}
 
 
-@app.post("/api/v1/alerts/{alert_id}/ack", tags=["system"], dependencies=[Depends(require_admin)])
+@app.post(
+    "/api/v1/alerts/{alert_id}/ack",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
 async def acknowledge_alert(alert_id: str):
     """Acknowledge an alert."""
     return await acknowledge(alert_id)
 
 
-@app.post("/api/v1/alerts/{alert_id}/mute", tags=["system"], dependencies=[Depends(require_admin)])
+@app.post(
+    "/api/v1/alerts/{alert_id}/mute",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
 async def mute_alert(alert_id: str, request: AlertActionRequest):
     """Mute an alert for the requested duration."""
     return await mute(alert_id, request.minutes)
 
 
-@app.post("/api/v1/alerts/{alert_id}/snooze", tags=["system"], dependencies=[Depends(require_admin)])
+@app.post(
+    "/api/v1/alerts/{alert_id}/snooze",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
 async def snooze_alert(alert_id: str, request: AlertActionRequest):
     """Snooze an alert for the requested duration."""
     return await snooze(alert_id, request.minutes)
 
 
-@app.post("/api/v1/digest/generate", tags=["system"], dependencies=[Depends(require_admin)])
+@app.post(
+    "/api/v1/digest/generate", tags=["system"], dependencies=[Depends(require_admin)]
+)
 async def generate_daily_digest():
     """Generate, store, and deliver the daily operations digest."""
     return await run_digest()
@@ -246,16 +277,22 @@ async def latest_daily_digest():
     item = await get_latest()
     if not item:
         raise HTTPException(status_code=404, detail="Digest not found")
-    return DigestLatestResponse(digest=item.get("text", ""), created_at=item.get("created_at"))
+    return DigestLatestResponse(
+        digest=item.get("text", ""), created_at=item.get("created_at")
+    )
 
 
-@app.get("/api/v1/digest/config", tags=["system"], dependencies=[Depends(require_admin)])
+@app.get(
+    "/api/v1/digest/config", tags=["system"], dependencies=[Depends(require_admin)]
+)
 async def digest_config():
     """Return configured digest topics."""
     return {"topics": await get_config()}
 
 
-@app.put("/api/v1/digest/config", tags=["system"], dependencies=[Depends(require_admin)])
+@app.put(
+    "/api/v1/digest/config", tags=["system"], dependencies=[Depends(require_admin)]
+)
 async def update_digest_config(request: DigestConfigRequest):
     """Update configured digest topics."""
     return {"topics": await set_config(request.topics)}
@@ -263,7 +300,10 @@ async def update_digest_config(request: DigestConfigRequest):
 
 # ─── Cluster Nodes (admin-gated) ──────
 
-@app.get("/api/v1/cluster/nodes", tags=["system"], dependencies=[Depends(require_admin)])
+
+@app.get(
+    "/api/v1/cluster/nodes", tags=["system"], dependencies=[Depends(require_admin)]
+)
 async def cluster_nodes():
     """List cluster nodes with CPU, memory, storage, and status."""
     nodes = await get_cluster_nodes()
@@ -293,7 +333,9 @@ async def action_log():
 async def add_screenshot_endpoint(request: ScreenshotUploadRequest):
     """Add a screenshot (image upload or URL) with scene + website tags."""
     try:
-        return ScreenshotRecord(**await add_screenshot(request.model_dump(exclude_none=True)))
+        return ScreenshotRecord(
+            **await add_screenshot(request.model_dump(exclude_none=True))
+        )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -417,7 +459,9 @@ async def oracle_delete_guideline(guideline_id: str):
 async def oracle_query(body: OracleQueryRequest):
     """Ask the Oracle a business question; returns a guideline-grounded decision."""
     try:
-        return OracleDecisionResponse(decision=OracleDecision(**await query_oracle(body.question)))
+        return OracleDecisionResponse(
+            decision=OracleDecision(**await query_oracle(body.question))
+        )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -566,10 +610,85 @@ async def oracle_flag_decision(decision_id: str, correct: bool, note: str = ""):
         raise HTTPException(status_code=502, detail=str(exc))
 
 
+@app.get(
+    "/api/v1/oracle/questions",
+    response_model=OracleQuestionListResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_list_questions():
+    try:
+        return OracleQuestionListResponse(
+            items=[OracleQuestion(**q) for q in await list_questions()]
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/questions",
+    response_model=OracleQuestion,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_ask_question(body: OracleQuestionRequest):
+    try:
+        return OracleQuestion(**await ask_question(body.question))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/questions/{question_id}/answer",
+    response_model=OracleQuestion,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_answer_question(question_id: str, body: OracleAnswerRequest):
+    try:
+        result = await answer_question(question_id, body.answer)
+        if result is None:
+            raise HTTPException(status_code=404, detail="question not found")
+        return OracleQuestion(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/digest",
+    response_model=OracleDigestResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_digest():
+    try:
+        return OracleDigestResponse(**await digest_po_updates())
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/knowledge",
+    response_model=OracleKnowledgeResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_get_knowledge():
+    try:
+        return OracleKnowledgeResponse(**await get_knowledge())
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
 # ─── Portfolio (admin only) ────────
 
-@app.get("/portfolio", response_model=PortfolioResponse, tags=["portfolio"],
-         dependencies=[Depends(require_admin)])
+
+@app.get(
+    "/portfolio",
+    response_model=PortfolioResponse,
+    tags=["portfolio"],
+    dependencies=[Depends(require_admin)],
+)
 async def portfolio():
     """Live stock portfolio with current prices from yfinance."""
     return await get_portfolio()
@@ -578,7 +697,12 @@ async def portfolio():
 # ─── Messages ────────────────────────────────────
 
 
-@app.get("/messages", response_model=MessageListResponse, tags=["messages"], dependencies=[Depends(require_admin)])
+@app.get(
+    "/messages",
+    response_model=MessageListResponse,
+    tags=["messages"],
+    dependencies=[Depends(require_admin)],
+)
 async def list_messages(limit: int = 50):
     """List all contact form messages, newest first."""
     dynamo_svc_url = settings.dynamo_svc_url.rstrip("/")
@@ -595,7 +719,9 @@ async def list_messages(limit: int = 50):
         )
 
     if resp.status_code != 200:
-        logger.error("dynamo-svc scan returned %s: %s", resp.status_code, resp.text[:200])
+        logger.error(
+            "dynamo-svc scan returned %s: %s", resp.status_code, resp.text[:200]
+        )
         raise HTTPException(
             status_code=502,
             detail=f"Failed to list messages: upstream returned {resp.status_code}",
@@ -611,7 +737,12 @@ async def list_messages(limit: int = 50):
     return MessageListResponse(messages=messages, count=len(messages))
 
 
-@app.get("/messages/{message_id}", response_model=MessageDetail, tags=["messages"], dependencies=[Depends(require_admin)])
+@app.get(
+    "/messages/{message_id}",
+    response_model=MessageDetail,
+    tags=["messages"],
+    dependencies=[Depends(require_admin)],
+)
 async def get_message(message_id: str):
     """Get a single message by ID."""
     dynamo_svc_url = settings.dynamo_svc_url.rstrip("/")
@@ -626,7 +757,9 @@ async def get_message(message_id: str):
     if resp.status_code == 404:
         raise HTTPException(status_code=404, detail="Message not found")
     if resp.status_code != 200:
-        logger.error("dynamo-svc get returned %s: %s", resp.status_code, resp.text[:200])
+        logger.error(
+            "dynamo-svc get returned %s: %s", resp.status_code, resp.text[:200]
+        )
         raise HTTPException(
             status_code=502,
             detail=f"Failed to get message: upstream returned {resp.status_code}",
@@ -636,7 +769,12 @@ async def get_message(message_id: str):
     return MessageDetail(**data["item"])
 
 
-@app.patch("/messages/{message_id}/read", response_model=MessageUpdateResponse, tags=["messages"], dependencies=[Depends(require_admin)])
+@app.patch(
+    "/messages/{message_id}/read",
+    response_model=MessageUpdateResponse,
+    tags=["messages"],
+    dependencies=[Depends(require_admin)],
+)
 async def mark_read(message_id: str):
     """Mark a message as read."""
     dynamo_svc_url = settings.dynamo_svc_url.rstrip("/")
@@ -656,7 +794,9 @@ async def mark_read(message_id: str):
     if resp.status_code == 404:
         raise HTTPException(status_code=404, detail="Message not found")
     if resp.status_code != 200:
-        logger.error("dynamo-svc update returned %s: %s", resp.status_code, resp.text[:200])
+        logger.error(
+            "dynamo-svc update returned %s: %s", resp.status_code, resp.text[:200]
+        )
         raise HTTPException(
             status_code=502,
             detail=f"Failed to update message: upstream returned {resp.status_code}",
@@ -665,7 +805,12 @@ async def mark_read(message_id: str):
     return MessageUpdateResponse(id=message_id, read=True)
 
 
-@app.delete("/messages/{message_id}", response_model=MessageDeleteResponse, tags=["messages"], dependencies=[Depends(require_admin)])
+@app.delete(
+    "/messages/{message_id}",
+    response_model=MessageDeleteResponse,
+    tags=["messages"],
+    dependencies=[Depends(require_admin)],
+)
 async def delete_message(message_id: str):
     """Delete a contact form message by ID."""
     dynamo_svc_url = settings.dynamo_svc_url.rstrip("/")
@@ -680,7 +825,9 @@ async def delete_message(message_id: str):
     if resp.status_code == 404:
         raise HTTPException(status_code=404, detail="Message not found")
     if resp.status_code != 200:
-        logger.error("dynamo-svc delete returned %s: %s", resp.status_code, resp.text[:200])
+        logger.error(
+            "dynamo-svc delete returned %s: %s", resp.status_code, resp.text[:200]
+        )
         raise HTTPException(
             status_code=502,
             detail=f"Failed to delete message: upstream returned {resp.status_code}",
