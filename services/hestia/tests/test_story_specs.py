@@ -95,6 +95,8 @@ def test_list_story_specs():
                     "test_notes": "TN",
                     "copilot_prompt": "",
                     "blocked_by": ["COM-188"],
+                    "started_at": None,
+                    "completed_at": None,
                 },
             ]
         ),
@@ -108,13 +110,18 @@ def test_list_story_specs():
             "test_notes": "TN",
             "copilot_prompt": "",
             "blocked_by": ["COM-188"],
+            "started_at": None,
+            "completed_at": None,
         }
     ]
     q.assert_awaited_once_with("po", id_prefix="specs:")
 
 
 def test_set_story_specs_calls_put_item():
-    with patch("po.put_item", new=AsyncMock()) as p:
+    with (
+        patch("po.get_item", new=AsyncMock(return_value=None)),
+        patch("po.put_item", new=AsyncMock()) as p,
+    ):
         result = asyncio.run(set_story_specs("COM-607", "AC", "TN", "run npm test"))
 
     assert result == {
@@ -123,6 +130,8 @@ def test_set_story_specs_calls_put_item():
         "test_notes": "TN",
         "copilot_prompt": "run npm test",
         "blocked_by": [],
+        "started_at": None,
+        "completed_at": None,
     }
     p.assert_awaited_once_with(
         "po",
@@ -131,6 +140,8 @@ def test_set_story_specs_calls_put_item():
         test_notes="TN",
         copilot_prompt="run npm test",
         blocked_by=[],
+        started_at=None,
+        completed_at=None,
     )
 
 
@@ -141,6 +152,8 @@ def test_get_story_specs_route(client):
         "test_notes": "TN",
         "copilot_prompt": "",
         "blocked_by": [],
+        "started_at": None,
+        "completed_at": None,
     }
     with patch("sophia_routes.get_story_specs", new=AsyncMock(return_value=result)):
         response = client.get("/po/story/COM-607/specs")
@@ -156,6 +169,8 @@ def test_set_story_specs_route(client):
         "test_notes": "TN",
         "copilot_prompt": "run npm test",
         "blocked_by": [],
+        "started_at": None,
+        "completed_at": None,
     }
     with patch("sophia_routes.set_story_specs", new=AsyncMock(return_value=result)) as s:
         response = client.post(

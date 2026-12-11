@@ -24,6 +24,7 @@ from sophia_models import (
     ContentItem,
     ContentItemListResponse,
     ContentPatchRequest,
+    CompleteStoryResponse,
     CreateStoryRequest,
     CreateStoryResponse,
     CreateStoryFromInputRequest,
@@ -79,6 +80,7 @@ from po import (
     archive_story,
     build_roadmap,
     cancel_story,
+    complete_story,
     create_story,
     create_story_from_input,
     decide,
@@ -116,7 +118,9 @@ router = APIRouter()
 async def ask(body: AskRequest):
     """Answer a question using RAG over the Athena wiki."""
     try:
-        result = await answer(body.question)
+        result = await answer(
+            body.question, history=[turn.model_dump() for turn in body.history]
+        )
     except UpstreamError as exc:
         logger.error("upstream error while answering: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -533,6 +537,22 @@ async def po_pick_story(identifier: str):
         logger.error("story pick failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return PickStoryResponse(**result)
+
+
+@router.post(
+    "/po/story/{identifier}/complete",
+    response_model=CompleteStoryResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_complete_story(identifier: str):
+    """Mark a backlog story as done and record its completion date."""
+    try:
+        result = await complete_story(identifier)
+    except UpstreamError as exc:
+        logger.error("story completion failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return CompleteStoryResponse(**result)
 
 
 @router.post(

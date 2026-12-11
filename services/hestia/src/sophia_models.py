@@ -1,8 +1,14 @@
 from pydantic import BaseModel, field_validator
 
 
+class ChatTurn(BaseModel):
+    question: str
+    answer: str
+
+
 class AskRequest(BaseModel):
     question: str
+    history: list[ChatTurn] = []
 
 
 class AskLogsRequest(BaseModel):
@@ -96,6 +102,8 @@ class StorySpecs(BaseModel):
     test_notes: str = ""
     copilot_prompt: str = ""
     blocked_by: list[str] = []
+    started_at: str | None = None
+    completed_at: str | None = None
 
     @field_validator("blocked_by", mode="before")
     @classmethod
@@ -604,3 +612,8 @@ class GapItem(BaseModel):
 class GapReportResponse(BaseModel):
     gaps: list[GapItem] = []
     baseline: list[Guideline] = []
+
+
+class CompleteStoryResponse(BaseModel):
+    identifier: str
+    state: str

@@ -16,13 +16,26 @@ SYSTEM_PROMPT = (
 )
 
 
-async def generate(question: str, context: str) -> str:
+async def generate(
+    question: str, context: str, history: list[dict] | None = None
+) -> str:
     """Generate an answer grounded in the provided context.
 
-    Returns the generated text (str).
+    When ``history`` is given (a list of prior ``{question, answer}`` turns),
+    it is injected as conversation context so a follow-up builds on earlier
+    answers. Returns the generated text (str).
     """
+    conversation = ""
+    if history:
+        turns = "\n".join(
+            f"Q: {turn.get('question', '')}\nA: {turn.get('answer', '')}"
+            for turn in history
+            if isinstance(turn, dict)
+        )
+        conversation = f"Conversation so far:\n{turns}\n\n"
     prompt = (
         "Answer using only the context below. Cite the article titles you used.\n\n"
+        f"{conversation}"
         f"Question: {question}\n\nContext:\n{context}"
     )
     url = f"{settings.pythia_svc_url.rstrip('/')}/generate"
