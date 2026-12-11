@@ -177,3 +177,49 @@ async def delete_subscription(sub_id: str) -> bool:
         )
         raise UpstreamError(f"clio delete push subscription returned {resp.status_code}")
     return True
+
+
+async def record_notification(title: str, body: str, sender: str) -> dict:
+    """Record a sent custom notification in the Clio notification history."""
+    created_at = datetime.now(timezone.utc).isoformat()
+    notification_id = (
+        "ntf:"
+        + hashlib.sha256(
+            f"{created_at}:{title}:{body}:{sender}".encode()
+        ).hexdigest()[:20]
+    )
+    await put_item(
+        "notifications",
+        notification_id,
+        title=title,
+        body=body,
+        sender=sender,
+        created_at=created_at,
+    )
+    return {
+        "id": notification_id,
+        "title": title,
+        "body": body,
+        "sender": sender,
+        "created_at": created_at,
+    }
+
+
+async def list_notifications(limit: int = 50) -> list[dict]:
+    """List recorded custom notifications, newest-first."""
+    items = await query_items("notifications")
+    notifications = [
+        {
+            "id": item.get("id", ""),
+            "title": item.get("title", ""),
+            "body": item.get("body", ""),
+            "sender": item.get("sender", ""),
+            "created_at": item.get("created_at"),
+        }
+        for item in items
+    ]
+    notifications.sort(
+        key=lambda item: item.get("created_at") or "",
+        reverse=True,
+    )
+    return notifications[:limit]
