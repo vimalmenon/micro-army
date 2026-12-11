@@ -20,6 +20,7 @@ async def save_screenshot(
     url: str | None = None,
     source_url: str | None = None,
     viewport: str = "",
+    scope: str = "",
 ) -> dict:
     """Persist a screenshot record. Returns the record dict (without 'app')."""
     record = {
@@ -29,6 +30,7 @@ async def save_screenshot(
         "scene": scene,
         "website": website,
         "viewport": viewport,
+        "scope": scope,
         "s3_key": s3_key,
         "url": url,
         "source_url": source_url,
