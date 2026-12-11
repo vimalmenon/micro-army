@@ -36,6 +36,9 @@ class Settings:
             "CLIO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
         )
     )
+    vapid_subject: str = field(
+        default_factory=lambda: os.getenv("VAPID_SUBJECT", "mailto:vimal.webs@gmail.com")
+    )
     deepseek_api_key: str = field(default_factory=lambda: os.getenv("DEEPSEEK_API_KEY", ""))
     deepseek_search_base_url: str = field(
         default_factory=lambda: os.getenv(

@@ -1,0 +1,119 @@
+"""Web push subscription + VAPID key management."""
+
+import base64
+import hashlib
+import logging
+from datetime import datetime, timezone
+
+import httpx
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from shared.correlation import correlation_headers
+
+from athena_client import UpstreamError
+from clio_client import get_item, put_item, query_items
+from config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def generate_vapid_keys() -> dict:
+    """Generate a fresh VAPID EC P-256 key pair (RFC 8292 encoding)."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    return {
+        "private_key": _b64url(
+            key.private_bytes(
+                serialization.Encoding.DER,
+                serialization.PrivateFormat.TraditionalOpenSSL,
+                serialization.NoEncryption(),
+            )
+        ),
+        "public_key": _b64url(
+            key.public_key().public_bytes(
+                serialization.Encoding.X962,
+                serialization.PublicFormat.UncompressedPoint,
+            )
+        ),
+    }
+
+
+async def get_vapid_keys() -> dict:
+    """Return the persisted VAPID key pair, generating + persisting on first use."""
+    item = await get_item("push", "vapid")
+    if item and item.get("private_key") and item.get("public_key"):
+        return {
+            "private_key": item["private_key"],
+            "public_key": item["public_key"],
+        }
+
+    logger.warning("VAPID keys missing; generating a new key pair")
+    keys = generate_vapid_keys()
+    await put_item("push", "vapid", **keys)
+    return keys
+
+
+async def get_vapid_public_key() -> str:
+    return (await get_vapid_keys())["public_key"]
+
+
+async def save_subscription(
+    endpoint: str,
+    p256dh: str,
+    auth: str,
+    user_agent: str = "",
+) -> dict:
+    """Persist a browser PushSubscription, deduped by endpoint hash."""
+    sub_id = "sub:" + hashlib.sha256(endpoint.encode()).hexdigest()[:24]
+    created_at = datetime.now(timezone.utc).isoformat()
+    await put_item(
+        "push",
+        sub_id,
+        endpoint=endpoint,
+        p256dh=p256dh,
+        auth=auth,
+        user_agent=user_agent,
+        created_at=created_at,
+    )
+    return {"id": sub_id, "endpoint": endpoint, "created_at": created_at}
+
+
+async def list_subscriptions() -> list[dict]:
+    """List stored push subscriptions, newest-first."""
+    items = await query_items("push", id_prefix="sub:")
+    subscriptions = [
+        {
+            "id": item.get("id", ""),
+            "endpoint": item.get("endpoint", ""),
+            "created_at": item.get("created_at"),
+            "user_agent": item.get("user_agent", ""),
+        }
+        for item in items
+    ]
+    subscriptions.sort(key=lambda item: item.get("created_at") or "", reverse=True)
+    return subscriptions
+
+
+async def delete_subscription(sub_id: str) -> bool:
+    """Delete a push subscription by id. Returns True on 200, False on 404."""
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/push"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.delete(
+            url,
+            params={"id": sub_id},
+            headers=correlation_headers(),
+        )
+
+    if resp.status_code == 404:
+        return False
+    if resp.status_code != 200:
+        logger.error(
+            "clio delete push subscription returned %s: %s",
+            resp.status_code,
+            resp.text[:300],
+        )
+        raise UpstreamError(f"clio delete push subscription returned {resp.status_code}")
+    return True
