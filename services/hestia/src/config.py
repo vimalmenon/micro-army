@@ -28,6 +28,9 @@ class Settings:
     log_lookback: str = field(default_factory=lambda: os.getenv("LOG_LOOKBACK", "1h"))
     log_limit: int = field(default_factory=lambda: int(os.getenv("LOG_LIMIT", "50")))
     linear_api_key: str = field(default_factory=lambda: os.getenv("LINEAR_API_KEY", ""))
+    story_default_assignee_email: str = field(
+        default_factory=lambda: os.getenv("STORY_DEFAULT_ASSIGNEE_EMAIL", "vimal.webs@gmail.com")
+    )
     clio_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "CLIO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"

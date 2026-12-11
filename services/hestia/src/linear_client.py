@@ -204,7 +204,7 @@ async def get_issue(identifier: str) -> dict:
     headers = {"Authorization": settings.linear_api_key, "Content-Type": "application/json"}
     query = (
         "query($id: String!) { issue(id: $id) "
-        "{ identifier title description createdAt state { name } } }"
+        "{ identifier title description createdAt state { name } assignee { id name } } }"
     )
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.post(
@@ -228,6 +228,8 @@ async def get_issue(identifier: str) -> dict:
         "description": node.get("description"),
         "created_at": node.get("createdAt"),
         "state": (node.get("state") or {}).get("name"),
+        "assignee_id": (node.get("assignee") or {}).get("id") if node.get("assignee") else None,
+        "assignee": (node.get("assignee") or {}).get("name") if node.get("assignee") else None,
     }
 
 
@@ -293,3 +295,62 @@ async def update_priority(identifier: str, priority: int) -> dict:
 
     node = (data.get("data") or {}).get("issueUpdate", {}).get("issue", {})
     return {"identifier": node.get("identifier"), "priority": node.get("priority")}
+
+
+async def find_user_by_email(email: str) -> dict:
+    """Find a Linear user by email address. Returns {} when no match."""
+    if not settings.linear_api_key:
+        raise UpstreamError("LINEAR_API_KEY not set")
+
+    headers = {"Authorization": settings.linear_api_key, "Content-Type": "application/json"}
+    query = "{ users { nodes { id name email } } }"
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://api.linear.app/graphql",
+            json={"query": query},
+            headers=headers,
+        )
+
+    if resp.status_code != 200:
+        raise UpstreamError(f"linear returned {resp.status_code}")
+    data = resp.json()
+    if data.get("errors"):
+        raise UpstreamError("linear graphql returned errors")
+
+    nodes = ((data.get("data") or {}).get("users") or {}).get("nodes") or []
+    user = next((node for node in nodes if (node.get("email") or "").lower() == email.lower()), None)
+    return (
+        {"id": user.get("id"), "name": user.get("name"), "email": user.get("email")}
+        if user
+        else {}
+    )
+
+
+async def update_assignee(identifier: str, user_id: str) -> dict:
+    """Assign a COM issue to a Linear user."""
+    if not settings.linear_api_key:
+        raise UpstreamError("LINEAR_API_KEY not set")
+
+    headers = {"Authorization": settings.linear_api_key, "Content-Type": "application/json"}
+    mutation = (
+        "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) "
+        "{ success issue { identifier assignee { id name } } } }"
+    )
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://api.linear.app/graphql",
+            json={
+                "query": mutation,
+                "variables": {"id": identifier, "input": {"assigneeId": user_id}},
+            },
+            headers=headers,
+        )
+
+    if resp.status_code != 200:
+        raise UpstreamError(f"linear returned {resp.status_code}")
+    data = resp.json()
+    if data.get("errors"):
+        raise UpstreamError("linear graphql returned errors")
+
+    node = (data.get("data") or {}).get("issueUpdate", {}).get("issue", {})
+    return {"identifier": node.get("identifier"), "assignee": (node.get("assignee") or {}).get("name")}

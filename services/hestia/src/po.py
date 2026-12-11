@@ -11,11 +11,14 @@ from datetime import datetime, timezone
 
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import get_item, put_item, put_wiki_article, query_items
+from config import settings
 from linear_client import (
     create_issue,
     delete_issue,
+    find_user_by_email,
     get_backlog,
     get_issue,
+    update_assignee,
     update_issue,
     update_priority,
     update_state,
@@ -290,11 +293,28 @@ async def delete_story(identifier: str) -> dict:
     return result
 
 
-async def pick_story(identifier: str) -> dict:
+async def _auto_assign_story(identifier: str, assignee_email: str | None) -> None:
+    try:
+        story = await get_issue(identifier)
+        if story.get("assignee"):
+            return
+        email = assignee_email or settings.story_default_assignee_email
+        user = await find_user_by_email(email)
+        if not user.get("id"):
+            logger.warning("no Linear user found for story %s assignee email %s", identifier, email)
+            return
+        await update_assignee(identifier, user["id"])
+        logger.info("assigned story %s to %s", identifier, user.get("name") or email)
+    except Exception as exc:  # noqa: BLE001 — assignment must not block story picking
+        logger.warning("failed to auto-assign story %s: %s", identifier, exc)
+
+
+async def pick_story(identifier: str, assignee_email: str | None = None) -> dict:
     """Move a backlog story to In Progress and record its start date."""
     await _ensure_editable(identifier)
     await update_state(identifier, "In Progress")
     await _record_story_dates(identifier, started_at=_now_iso(), clear_completed=True)
+    await _auto_assign_story(identifier, assignee_email)
     await _audit("story_pick", identifier)
     return {"identifier": identifier, "state": "In Progress"}
 
