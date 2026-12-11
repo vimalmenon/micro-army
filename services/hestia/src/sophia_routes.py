@@ -54,6 +54,7 @@ from sophia_models import (
     ReadinessResponse,
     RoadmapResponse,
     ReviseRequest,
+    StatusMigrationReport,
     StorySpecs,
     StorySpecsRequest,
     SuggestFocusResponse,
@@ -100,6 +101,7 @@ from po import (
     get_focus,
     get_story_specs,
     list_story_specs,
+    migrate_legacy_states,
     pending_oracle_approvals,
     pick_story,
     set_focus,
@@ -649,6 +651,22 @@ async def po_transition_story(identifier: str, body: TransitionRequest):
         logger.error("story transition failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return TransitionResponse(**result)
+
+
+@router.post(
+    "/po/statuses/migrate",
+    response_model=StatusMigrationReport,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_migrate_statuses():
+    """Map legacy story statuses to the closest new status (no data loss)."""
+    try:
+        result = await migrate_legacy_states()
+    except UpstreamError as exc:
+        logger.error("status migration failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return StatusMigrationReport(**result)
 
 
 @router.post(
