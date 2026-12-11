@@ -172,6 +172,24 @@ class PushDeleteResponse(BaseModel):
     deleted: bool
 
 
+class PushTestRequest(BaseModel):
+    title: str = "Complete Automate — Test notification"
+    body: str = "This is a test notification from the admin console. You're all set!"
+    url: str | None = None
+
+
+class PushTestResult(BaseModel):
+    endpoint: str
+    ok: bool
+    error: str = ""
+
+
+class PushTestResponse(BaseModel):
+    sent: int = 0
+    failed: int = 0
+    results: list[PushTestResult] = []
+
+
 class StorySpecs(BaseModel):
     identifier: str
     acceptance_criteria: str = ""

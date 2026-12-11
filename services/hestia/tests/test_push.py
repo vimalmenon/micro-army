@@ -10,7 +10,11 @@ from push import (
     get_vapid_public_key,
     list_subscriptions,
     save_subscription,
+    send_notification,
+    send_test_notification,
 )
+
+from pywebpush import WebPushException
 
 
 def test_generate_vapid_keys():
@@ -131,3 +135,81 @@ def test_delete_subscription():
 
         mock_resp.status_code = 404
         assert asyncio.run(delete_subscription("sub:x")) is False
+
+
+def test_send_notification_sends_to_all_subscriptions():
+    subscriptions = [
+        {
+            "endpoint": "https://push.example/one",
+            "p256dh": "p256dh-one",
+            "auth": "auth-one",
+        },
+        {
+            "endpoint": "https://push.example/two",
+            "p256dh": "p256dh-two",
+            "auth": "auth-two",
+        },
+    ]
+
+    with (
+        patch("push.query_items", new=AsyncMock(return_value=subscriptions)),
+        patch(
+            "push.get_vapid_keys",
+            new=AsyncMock(return_value={"private_key": "p", "public_key": "u"}),
+        ),
+        patch("push.webpush", new=MagicMock()) as webpush_mock,
+    ):
+        result = asyncio.run(send_notification("Title", "Body"))
+
+    assert result["sent"] == 2
+    assert result["failed"] == 0
+    assert webpush_mock.call_count == 2
+    assert webpush_mock.call_args_list[0].kwargs["vapid_private_key"] == "p"
+    assert webpush_mock.call_args_list[1].kwargs["vapid_private_key"] == "p"
+    assert webpush_mock.call_args_list[0].kwargs["subscription_info"] == {
+        "endpoint": "https://push.example/one",
+        "keys": {"p256dh": "p256dh-one", "auth": "auth-one"},
+    }
+
+
+def test_send_notification_no_subscriptions():
+    with patch("push.query_items", new=AsyncMock(return_value=[])):
+        result = asyncio.run(send_notification("Title", "Body"))
+
+    assert result == {"sent": 0, "failed": 0, "results": []}
+
+
+def test_send_notification_fails_soft_on_webpush_exception():
+    subscription = {
+        "endpoint": "https://push.example/expired",
+        "p256dh": "p256dh",
+        "auth": "auth",
+    }
+
+    with (
+        patch("push.query_items", new=AsyncMock(return_value=[subscription])),
+        patch(
+            "push.get_vapid_keys",
+            new=AsyncMock(return_value={"private_key": "p", "public_key": "u"}),
+        ),
+        patch(
+            "push.webpush",
+            new=MagicMock(side_effect=WebPushException("expired")),
+        ),
+    ):
+        result = asyncio.run(send_notification("Title", "Body"))
+
+    assert result["sent"] == 0
+    assert result["failed"] == 1
+    assert result["results"][0]["ok"] is False
+    assert "expired" in result["results"][0]["error"]
+
+
+def test_send_test_notification_uses_defaults():
+    with patch("push.send_notification", new=AsyncMock()) as send:
+        asyncio.run(send_test_notification())
+
+    send.assert_awaited_once_with(
+        "Complete Automate — Test notification",
+        "This is a test notification from the admin console. You're all set!",
+    )

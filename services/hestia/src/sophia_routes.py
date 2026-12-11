@@ -16,6 +16,8 @@ from push import (
     get_vapid_public_key,
     list_subscriptions,
     save_subscription,
+    send_notification,
+    send_test_notification,
 )
 import chat_store
 from sophia_models import (
@@ -52,6 +54,8 @@ from sophia_models import (
     PushSubscriptionListResponse,
     PushSubscriptionRequest,
     PushSubscriptionResponse,
+    PushTestRequest,
+    PushTestResponse,
     VapidPublicKeyResponse,
     NextDecisionRequest,
     NextSuggestion,
@@ -438,6 +442,24 @@ async def push_delete_subscription(sub_id: str):
         logger.error("upstream error deleting push subscription: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return PushDeleteResponse(deleted=deleted)
+
+
+@router.post(
+    "/push/test",
+    response_model=PushTestResponse,
+    tags=["push-notifications"],
+    dependencies=[Depends(require_admin)],
+)
+async def push_send_test(body: PushTestRequest | None = None):
+    try:
+        if body is None:
+            result = await send_test_notification()
+        else:
+            result = await send_notification(body.title, body.body, body.url)
+    except UpstreamError as exc:
+        logger.error("upstream error sending push test notification: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return PushTestResponse(**result)
 
 
 @router.post(
