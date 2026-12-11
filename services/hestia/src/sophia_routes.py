@@ -14,7 +14,9 @@ from config import settings
 from push import (
     delete_subscription,
     get_vapid_public_key,
+    list_notifications,
     list_subscriptions,
+    record_notification,
     save_subscription,
     send_notification,
     send_test_notification,
@@ -37,6 +39,8 @@ from sophia_models import (
     CompleteStoryResponse,
     CreateStoryRequest,
     CreateStoryResponse,
+    CustomNotificationRequest,
+    CustomNotificationResponse,
     CreateStoryFromInputRequest,
     CreateStoryFromInputResponse,
     DecisionRequest,
@@ -59,6 +63,8 @@ from sophia_models import (
     VapidPublicKeyResponse,
     NextDecisionRequest,
     NextSuggestion,
+    NotificationListResponse,
+    NotificationRecord,
     PickStoryResponse,
     PriorityRequest,
     PriorityResponse,
@@ -460,6 +466,45 @@ async def push_send_test(body: PushTestRequest | None = None):
         logger.error("upstream error sending push test notification: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return PushTestResponse(**result)
+
+
+@router.post(
+    "/push/send",
+    response_model=CustomNotificationResponse,
+    tags=["push-notifications"],
+    dependencies=[Depends(require_admin)],
+)
+async def push_send_custom(
+    body: CustomNotificationRequest,
+    claims: CognitoClaims | None = Depends(require_admin),
+):
+    sender = (
+        claims.email
+        if claims and claims.email
+        else (claims.username if claims and claims.username else "admin")
+    )
+    try:
+        result = await send_notification(body.title, body.body, body.url)
+        notification = await record_notification(body.title, body.body, sender)
+    except UpstreamError as exc:
+        logger.error("upstream error sending custom notification: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return CustomNotificationResponse(
+        **result,
+        notification=NotificationRecord(**notification),
+    )
+
+
+@router.get(
+    "/push/history",
+    response_model=NotificationListResponse,
+    tags=["push-notifications"],
+    dependencies=[Depends(require_admin)],
+)
+async def push_list_history():
+    return NotificationListResponse(
+        items=[NotificationRecord(**item) for item in await list_notifications()]
+    )
 
 
 @router.post(

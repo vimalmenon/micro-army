@@ -3,18 +3,24 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+from pydantic import ValidationError
+
 from push import (
     delete_subscription,
     generate_vapid_keys,
     get_vapid_keys,
     get_vapid_public_key,
+    list_notifications,
     list_subscriptions,
+    record_notification,
     save_subscription,
     send_notification,
     send_test_notification,
 )
 
 from pywebpush import WebPushException
+from sophia_models import CustomNotificationRequest
 
 
 def test_generate_vapid_keys():
@@ -213,3 +219,83 @@ def test_send_test_notification_uses_defaults():
         "Complete Automate — Test notification",
         "This is a test notification from the admin console. You're all set!",
     )
+
+
+def test_record_notification_persists():
+    with patch("push.put_item", new=AsyncMock()) as put:
+        result = asyncio.run(record_notification("T", "B", "admin"))
+
+    assert result["id"].startswith("ntf:")
+    assert result["title"] == "T"
+    assert result["body"] == "B"
+    assert result["sender"] == "admin"
+    assert isinstance(result["created_at"], str)
+    put.assert_awaited_once_with(
+        "notifications",
+        result["id"],
+        title="T",
+        body="B",
+        sender="admin",
+        created_at=result["created_at"],
+    )
+
+
+def test_list_notifications_maps_sorts_and_limits():
+    items = [
+        {
+            "id": "ntf:old",
+            "title": "Old",
+            "body": "Old body",
+            "sender": "admin",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "extra": "ignored",
+        },
+        {
+            "id": "ntf:new",
+            "title": "New",
+            "created_at": "2026-02-01T00:00:00+00:00",
+        },
+        {
+            "id": "ntf:middle",
+            "body": "Middle body",
+            "sender": "operator",
+            "created_at": "2026-01-15T00:00:00+00:00",
+        },
+    ]
+
+    with patch("push.query_items", new=AsyncMock(return_value=items)):
+        result = asyncio.run(list_notifications(limit=2))
+
+    assert result == [
+        {
+            "id": "ntf:new",
+            "title": "New",
+            "body": "",
+            "sender": "",
+            "created_at": "2026-02-01T00:00:00+00:00",
+        },
+        {
+            "id": "ntf:middle",
+            "title": "",
+            "body": "Middle body",
+            "sender": "operator",
+            "created_at": "2026-01-15T00:00:00+00:00",
+        },
+    ]
+
+
+def test_custom_notification_request_rejects_whitespace():
+    with pytest.raises(ValidationError):
+        CustomNotificationRequest(title="   ", body="ok")
+
+    with pytest.raises(ValidationError):
+        CustomNotificationRequest(title="ok", body="   ")
+
+    request = CustomNotificationRequest(title="ok", body="hello")
+    assert request.title == "ok"
+    assert request.body == "hello"
+
+
+def test_custom_notification_request_enforces_max_length():
+    with pytest.raises(ValidationError):
+        CustomNotificationRequest(title="Title", body="x" * 1001)

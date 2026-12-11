@@ -1,4 +1,4 @@
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class ChatTurn(BaseModel):
@@ -216,6 +216,39 @@ class PushTestResponse(BaseModel):
     sent: int = 0
     failed: int = 0
     results: list[PushTestResult] = []
+
+
+class CustomNotificationRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    body: str = Field(..., min_length=1, max_length=1000)
+    url: str | None = None
+
+    @field_validator("title", "body", mode="before")
+    @classmethod
+    def strip_required_text(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be empty")
+        return value
+
+
+class NotificationRecord(BaseModel):
+    id: str
+    title: str = ""
+    body: str = ""
+    sender: str = ""
+    created_at: str | None = None
+
+
+class NotificationListResponse(BaseModel):
+    items: list[NotificationRecord] = []
+
+
+class CustomNotificationResponse(BaseModel):
+    sent: int = 0
+    failed: int = 0
+    results: list[PushTestResult] = []
+    notification: NotificationRecord
 
 
 class StorySpecs(BaseModel):
