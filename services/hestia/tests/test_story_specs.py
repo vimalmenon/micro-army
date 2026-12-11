@@ -1,10 +1,10 @@
-"""Tests for per-story acceptance criteria, test notes, and Copilot prompt."""
+"""Tests for per-story acceptance criteria, test notes, Copilot prompt, and dependency tracking."""
 
 import asyncio
 
 from unittest.mock import AsyncMock, patch
 
-from po import get_story_specs, set_story_specs
+from po import _parse_blocked_by, get_story_specs, list_story_specs, set_story_specs
 
 
 def test_get_story_specs_returns_defaults():
@@ -15,6 +15,7 @@ def test_get_story_specs_returns_defaults():
     assert result["acceptance_criteria"] == ""
     assert result["test_notes"] == ""
     assert result["copilot_prompt"] == ""
+    assert result["blocked_by"] == []
     g.assert_awaited_once_with("po", "specs:COM-607")
 
 
@@ -46,6 +47,72 @@ def test_get_story_specs_returns_copilot_prompt():
     assert result["copilot_prompt"] == "run npm test"
 
 
+def test_get_story_specs_returns_blocked_by():
+    with patch(
+        "po.get_item",
+        new=AsyncMock(return_value={"blocked_by": ["COM-188", "COM-186"]}),
+    ):
+        result = asyncio.run(get_story_specs("COM-607"))
+
+    assert result["blocked_by"] == ["COM-188", "COM-186"]
+
+
+def test_get_story_specs_blocked_by_string():
+    with patch(
+        "po.get_item",
+        new=AsyncMock(return_value={"blocked_by": "COM-188, COM-186"}),
+    ):
+        result = asyncio.run(get_story_specs("COM-607"))
+
+    assert result["blocked_by"] == ["COM-188", "COM-186"]
+
+
+def test_parse_blocked_by_none():
+    assert _parse_blocked_by(None) == []
+
+
+def test_parse_blocked_by_string():
+    assert _parse_blocked_by(" a, b ,c ") == ["a", "b", "c"]
+
+
+def test_parse_blocked_by_list():
+    assert _parse_blocked_by([" a ", 2]) == ["a", "2"]
+
+
+def test_parse_blocked_by_unexpected():
+    assert _parse_blocked_by(123) == []
+
+
+def test_list_story_specs():
+    with patch(
+        "po.query_items",
+        new=AsyncMock(
+            return_value=[
+                {"id": "focus:vimal"},
+                {
+                    "id": "specs:COM-607",
+                    "acceptance_criteria": "AC",
+                    "test_notes": "TN",
+                    "copilot_prompt": "",
+                    "blocked_by": ["COM-188"],
+                },
+            ]
+        ),
+    ) as q:
+        result = asyncio.run(list_story_specs())
+
+    assert result == [
+        {
+            "identifier": "COM-607",
+            "acceptance_criteria": "AC",
+            "test_notes": "TN",
+            "copilot_prompt": "",
+            "blocked_by": ["COM-188"],
+        }
+    ]
+    q.assert_awaited_once_with("po", id_prefix="specs:")
+
+
 def test_set_story_specs_calls_put_item():
     with patch("po.put_item", new=AsyncMock()) as p:
         result = asyncio.run(set_story_specs("COM-607", "AC", "TN", "run npm test"))
@@ -55,6 +122,7 @@ def test_set_story_specs_calls_put_item():
         "acceptance_criteria": "AC",
         "test_notes": "TN",
         "copilot_prompt": "run npm test",
+        "blocked_by": [],
     }
     p.assert_awaited_once_with(
         "po",
@@ -62,6 +130,7 @@ def test_set_story_specs_calls_put_item():
         acceptance_criteria="AC",
         test_notes="TN",
         copilot_prompt="run npm test",
+        blocked_by=[],
     )
 
 
@@ -71,6 +140,7 @@ def test_get_story_specs_route(client):
         "acceptance_criteria": "AC",
         "test_notes": "TN",
         "copilot_prompt": "",
+        "blocked_by": [],
     }
     with patch("sophia_routes.get_story_specs", new=AsyncMock(return_value=result)):
         response = client.get("/po/story/COM-607/specs")
@@ -85,6 +155,7 @@ def test_set_story_specs_route(client):
         "acceptance_criteria": "AC",
         "test_notes": "TN",
         "copilot_prompt": "run npm test",
+        "blocked_by": [],
     }
     with patch("sophia_routes.set_story_specs", new=AsyncMock(return_value=result)) as s:
         response = client.post(
@@ -98,4 +169,4 @@ def test_set_story_specs_route(client):
 
     assert response.status_code == 200
     assert response.json() == result
-    s.assert_awaited_once_with("COM-607", "AC", "TN", "run npm test")
+    s.assert_awaited_once_with("COM-607", "AC", "TN", "run npm test", [])

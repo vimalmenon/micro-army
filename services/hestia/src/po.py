@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime, timezone
 
 from athena_client import UpstreamError, get_article, search_articles
-from clio_client import get_item, put_item, put_wiki_article
+from clio_client import get_item, put_item, put_wiki_article, query_items
 from linear_client import (
     create_issue,
     delete_issue,
@@ -537,6 +537,7 @@ async def get_story_specs(identifier: str) -> dict:
         "acceptance_criteria": (item or {}).get("acceptance_criteria", ""),
         "test_notes": (item or {}).get("test_notes", ""),
         "copilot_prompt": (item or {}).get("copilot_prompt", ""),
+        "blocked_by": _parse_blocked_by((item or {}).get("blocked_by")),
     }
 
 
@@ -545,21 +546,54 @@ async def set_story_specs(
     acceptance_criteria: str = "",
     test_notes: str = "",
     copilot_prompt: str = "",
+    blocked_by: list[str] | None = None,
 ) -> dict:
     """Persist a story's acceptance criteria + test notes + Copilot prompt to Clio KV."""
+    blocked = blocked_by or []
     await put_item(
         "po",
         f"specs:{identifier}",
         acceptance_criteria=acceptance_criteria,
         test_notes=test_notes,
         copilot_prompt=copilot_prompt,
+        blocked_by=blocked,
     )
     return {
         "identifier": identifier,
         "acceptance_criteria": acceptance_criteria,
         "test_notes": test_notes,
         "copilot_prompt": copilot_prompt,
+        "blocked_by": blocked,
     }
+
+
+def _parse_blocked_by(value) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(",") if item.strip()]
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return []
+
+
+async def list_story_specs() -> list[dict]:
+    items = await query_items("po", id_prefix="specs:")
+    specs = []
+    for item in items:
+        item_id = item.get("id", "")
+        if not item_id.startswith("specs:"):
+            continue
+        specs.append(
+            {
+                "identifier": item_id[len("specs:") :],
+                "acceptance_criteria": item.get("acceptance_criteria", ""),
+                "test_notes": item.get("test_notes", ""),
+                "copilot_prompt": item.get("copilot_prompt", ""),
+                "blocked_by": _parse_blocked_by(item.get("blocked_by")),
+            }
+        )
+    return specs
 
 
 async def suggest_focus() -> dict:

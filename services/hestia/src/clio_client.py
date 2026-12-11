@@ -71,3 +71,27 @@ async def put_item(app: str, id_: str, **fields) -> dict:
         logger.warning("clio put item returned %s", resp.status_code)
         raise UpstreamError(f"clio put item returned {resp.status_code}")
     return resp.json().get("item", item)
+
+
+async def query_items(app: str, id_prefix: str | None = None) -> list[dict]:
+    """Query Clio KV items by app and optional id prefix."""
+    expression_attr_values = {":app": app}
+    key_condition_expression = "app = :app"
+    if id_prefix:
+        key_condition_expression = "app = :app AND begins_with(id, :prefix)"
+        expression_attr_values[":prefix"] = id_prefix
+    payload = {
+        "key_condition_expression": key_condition_expression,
+        "expression_attr_values": expression_attr_values,
+    }
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/query"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(url, json=payload, headers=correlation_headers())
+    except httpx.HTTPError as exc:
+        logger.warning("clio query items failed: %s", exc)
+        return []
+    if resp.status_code != 200:
+        logger.warning("clio query items returned %s", resp.status_code)
+        return []
+    return resp.json().get("items", [])
