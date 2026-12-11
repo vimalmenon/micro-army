@@ -31,6 +31,9 @@ logger = logging.getLogger(__name__)
 # States that mean a story is no longer actionable.
 _DONE_STATES = {"Done", "Canceled", "Duplicate", "Archived"}
 
+# Non-terminal workflow states a story can be transitioned between via the UI.
+_ACTIVE_STATES = {"Pending", "Ready", "Blocked", "In Progress", "Todo", "Backlog"}
+
 _TEMPLATE_SECTIONS: list[tuple[str, str]] = [
     ("context", "## 1. Context"),
     ("acceptance_criteria", "## 2. Acceptance Criteria"),
@@ -334,6 +337,17 @@ async def complete_story(identifier: str) -> dict:
     await _record_story_dates(identifier, completed_at=_now_iso(), start_if_missing=True)
     await _audit("story_complete", identifier)
     return {"identifier": identifier, "state": "Done"}
+
+
+async def transition_story(identifier: str, state: str) -> dict:
+    """Move a story to a non-terminal workflow state (Pending/Ready/Blocked/...)."""
+    state = (state or "").strip()
+    if state not in _ACTIVE_STATES:
+        raise UpstreamError(f"unsupported transition state: {state}")
+    await _ensure_editable(identifier)
+    await update_state(identifier, state)
+    await _audit("story_transition", identifier, detail=f"state={state}")
+    return {"identifier": identifier, "state": state}
 
 
 def _now_iso() -> str:

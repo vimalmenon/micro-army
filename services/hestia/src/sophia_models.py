@@ -264,6 +264,15 @@ class PriorityResponse(BaseModel):
     priority: int | None = None
 
 
+class TransitionRequest(BaseModel):
+    state: str
+
+
+class TransitionResponse(BaseModel):
+    identifier: str
+    state: str
+
+
 class ScreenshotUploadRequest(BaseModel):
     name: str | None = None
     data: str | None = None
