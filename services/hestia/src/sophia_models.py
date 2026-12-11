@@ -141,6 +141,21 @@ class FocusResponse(BaseModel):
     focus: str | None = None
 
 
+class TelemetryEventRequest(BaseModel):
+    event: str
+    meta: dict | None = None
+
+
+class TelemetryRecordResponse(BaseModel):
+    recorded: bool
+
+
+class TelemetryCountsResponse(BaseModel):
+    counts: dict[str, int]
+    last_event_at: str | None
+    total: int
+
+
 class PushSubscriptionKeys(BaseModel):
     p256dh: str
     auth: str

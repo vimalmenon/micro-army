@@ -65,10 +65,14 @@ from sophia_models import (
     ScreenshotListResponse,
     ScreenshotRecord,
     ScreenshotUploadRequest,
+    TelemetryCountsResponse,
+    TelemetryEventRequest,
+    TelemetryRecordResponse,
 )
 from actions import execute_action, list_action_log, log_action
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
 from design_suggest import generate_suggestions
+from telemetry import get_telemetry, record_event
 from oracle import (
     answer_question,
     apply_proposal,
@@ -391,6 +395,29 @@ async def suggest_screenshot_endpoint(screenshot_id: str):
         return DesignSuggestResponse(**result)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/telemetry",
+    response_model=TelemetryRecordResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def telemetry_record(request: TelemetryEventRequest):
+    """Record a PWA telemetry event (install / engagement)."""
+    await record_event(request.event, request.meta)
+    return TelemetryRecordResponse(recorded=True)
+
+
+@app.get(
+    "/api/v1/telemetry",
+    response_model=TelemetryCountsResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def telemetry_counts():
+    """Return aggregated PWA telemetry counts."""
+    return TelemetryCountsResponse(**await get_telemetry())
 
 
 # ─── Oracle (business decision-maker) ────────
