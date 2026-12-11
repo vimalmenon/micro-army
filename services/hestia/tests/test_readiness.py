@@ -1,0 +1,122 @@
+"""Tests for backlog readiness checks."""
+
+import asyncio
+
+from unittest.mock import AsyncMock, patch
+
+from po import backlog_readiness
+
+
+def _full_description() -> str:
+    return """
+## 1. Context
+Context
+## 2. Acceptance Criteria
+Criteria
+## 3. Test Plan
+Tests
+## 4. Definition of Done
+Done
+## 5. Dependencies
+Dependencies
+"""
+
+
+def _backlog() -> list[dict]:
+    return [
+        {
+            "identifier": "COM-100",
+            "title": "Active epic",
+            "parent": None,
+            "priority": None,
+            "state": "Todo",
+        },
+        {
+            "identifier": "COM-101",
+            "title": "Ready story",
+            "description": _full_description(),
+            "parent": "COM-100",
+            "priority": 2,
+            "state": "Todo",
+            "url": "https://linear.app/story/COM-101",
+        },
+        {
+            "identifier": "COM-102",
+            "title": "Incomplete story",
+            "description": "## 1. Context\nContext\n## 2. Acceptance Criteria\nCriteria",
+            "parent": "COM-100",
+            "priority": 1,
+            "state": "Todo",
+            "url": "https://linear.app/story/COM-102",
+        },
+        {
+            "identifier": "COM-103",
+            "title": "Orphan story",
+            "description": _full_description(),
+            "parent": None,
+            "priority": 3,
+            "state": "Todo",
+            "url": "https://linear.app/story/COM-103",
+        },
+        {
+            "identifier": "COM-104",
+            "title": "Finished story",
+            "description": _full_description(),
+            "parent": "COM-100",
+            "priority": 1,
+            "state": "Done",
+        },
+        {
+            "identifier": "COM-105",
+            "title": "Canceled story",
+            "description": _full_description(),
+            "parent": "COM-100",
+            "priority": 1,
+            "state": "Canceled",
+        },
+    ]
+
+
+def test_ready_story_with_full_description_and_active_epic():
+    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+        result = asyncio.run(backlog_readiness())
+    story = next(story for story in result["stories"] if story["identifier"] == "COM-101")
+    assert story["missing_sections"] == []
+    assert story["epic_linked"] is True
+    assert story["ready"] is True
+
+
+def test_story_missing_sections_reports_missing_keys():
+    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+        result = asyncio.run(backlog_readiness())
+    story = next(story for story in result["stories"] if story["identifier"] == "COM-102")
+    assert story["missing_sections"] == [
+        "test_plan",
+        "definition_of_done",
+        "dependencies",
+    ]
+    assert story["ready"] is False
+
+
+def test_orphan_is_not_epic_linked_or_ready():
+    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+        result = asyncio.run(backlog_readiness())
+    story = next(story for story in result["stories"] if story["identifier"] == "COM-103")
+    assert story["epic_linked"] is False
+    assert story["ready"] is False
+
+
+def test_terminal_stories_and_epic_headers_are_excluded():
+    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+        result = asyncio.run(backlog_readiness())
+    identifiers = [story["identifier"] for story in result["stories"]]
+    assert identifiers == ["COM-101", "COM-102", "COM-103"]
+    assert "COM-100" not in identifiers
+    assert "COM-104" not in identifiers
+    assert "COM-105" not in identifiers
+
+
+def test_summary_totals_add_up():
+    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+        result = asyncio.run(backlog_readiness())
+    assert result["summary"] == {"total": 3, "ready": 1, "needs_work": 2}

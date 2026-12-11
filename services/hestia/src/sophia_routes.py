@@ -47,6 +47,7 @@ from sophia_models import (
     PriorityResponse,
     Proposal,
     ProposalListResponse,
+    ReadinessResponse,
     RoadmapResponse,
     ReviseRequest,
     StorySpecs,
@@ -78,6 +79,7 @@ from content_store import (
 from phases import is_valid_phase
 from po import (
     archive_story,
+    backlog_readiness,
     build_roadmap,
     cancel_story,
     complete_story,
@@ -210,6 +212,22 @@ async def po_roadmap():
         logger.error("upstream error building roadmap: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return RoadmapResponse(**result)
+
+
+@router.get(
+    "/po/readiness",
+    response_model=ReadinessResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_readiness():
+    """Return backlog-health readiness (template completeness + epic linkage)."""
+    try:
+        result = await backlog_readiness()
+    except UpstreamError as exc:
+        logger.error("upstream error computing readiness: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return ReadinessResponse(**result)
 
 
 @router.post(
