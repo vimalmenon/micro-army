@@ -617,3 +617,26 @@ class GapReportResponse(BaseModel):
 class CompleteStoryResponse(BaseModel):
     identifier: str
     state: str
+
+
+class ReadinessStory(BaseModel):
+    identifier: str
+    title: str
+    state: str | None = None
+    priority: int | None = None
+    missing_sections: list[str] = []
+    parent: str | None = None
+    epic_linked: bool = False
+    ready: bool = False
+    url: str | None = None
+
+
+class ReadinessSummary(BaseModel):
+    total: int = 0
+    ready: int = 0
+    needs_work: int = 0
+
+
+class ReadinessResponse(BaseModel):
+    stories: list[ReadinessStory] = []
+    summary: ReadinessSummary

@@ -31,6 +31,14 @@ logger = logging.getLogger(__name__)
 # States that mean a story is no longer actionable.
 _DONE_STATES = {"Done", "Canceled", "Duplicate", "Archived"}
 
+_TEMPLATE_SECTIONS: list[tuple[str, str]] = [
+    ("context", "## 1. Context"),
+    ("acceptance_criteria", "## 2. Acceptance Criteria"),
+    ("test_plan", "## 3. Test Plan"),
+    ("definition_of_done", "## 4. Definition of Done"),
+    ("dependencies", "## 5. Dependencies"),
+]
+
 _PRIORITY_LABELS = {0: "None", 1: "Urgent", 2: "High", 3: "Medium", 4: "Low"}
 
 
@@ -547,6 +555,61 @@ async def build_roadmap() -> dict:
 
     ordered = sorted(epics.values(), key=lambda e: e["identifier"] or "")
     return {"epics": ordered, "orphans": orphans}
+
+
+async def backlog_readiness() -> dict:
+    """Build backlog-health readiness from template completeness and epic linkage."""
+    backlog = await get_backlog()
+    parent_ids = {item.get("parent") for item in backlog if item.get("parent")}
+    state_by_id = {item.get("identifier"): (item.get("state") or "") for item in backlog}
+    stories: list[dict] = []
+
+    for item in backlog:
+        ident = item.get("identifier")
+        if ident in parent_ids:
+            continue
+        state = item.get("state") or ""
+        if state in _DONE_STATES:
+            continue
+        desc = item.get("description") or ""
+        missing = [
+            key
+            for key, marker in _TEMPLATE_SECTIONS
+            if marker.lower() not in desc.lower()
+        ]
+        parent = item.get("parent")
+        parent_state = state_by_id.get(parent) if parent else None
+        linked = bool(parent) and parent_state not in _DONE_STATES
+        stories.append(
+            {
+                "identifier": ident,
+                "title": item.get("title"),
+                "state": state,
+                "priority": item.get("priority"),
+                "missing_sections": missing,
+                "parent": parent,
+                "epic_linked": linked,
+                "ready": (not missing) and linked,
+                "url": item.get("url"),
+            }
+        )
+
+    stories.sort(
+        key=lambda s: (
+            not s["ready"],
+            s["priority"] if isinstance(s["priority"], int) else 99,
+            s["identifier"] or "",
+        )
+    )
+    ready_count = sum(1 for s in stories if s["ready"])
+    return {
+        "stories": stories,
+        "summary": {
+            "total": len(stories),
+            "ready": ready_count,
+            "needs_work": len(stories) - ready_count,
+        },
+    }
 
 
 def _render_roadmap_markdown(roadmap: dict) -> str:
