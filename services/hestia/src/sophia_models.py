@@ -273,6 +273,13 @@ class TransitionResponse(BaseModel):
     state: str
 
 
+class StatusMigrationReport(BaseModel):
+    mapping: dict[str, str]
+    migrated: list[dict] = []
+    unchanged: int = 0
+    unknown: list[dict] = []
+
+
 class ScreenshotUploadRequest(BaseModel):
     name: str | None = None
     data: str | None = None

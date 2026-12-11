@@ -34,6 +34,19 @@ _DONE_STATES = {"Done", "Canceled", "Duplicate", "Archived"}
 # Non-terminal workflow states a story can be transitioned between via the UI.
 _ACTIVE_STATES = {"Pending", "Ready", "Blocked", "In Progress", "Todo", "Backlog"}
 
+# Legacy -> new status mapping (COM-647). Identity for the six legacy states:
+# the standardization ADDED Pending/Ready/Blocked without renaming any state,
+# so no story actually changes status — this map documents that and lets us
+# normalize any legacy status a story might still carry.
+LEGACY_STATE_MAP: dict[str, str] = {
+    "Backlog": "Backlog",
+    "Todo": "Todo",
+    "In Progress": "In Progress",
+    "Done": "Done",
+    "Canceled": "Canceled",
+    "Archived": "Archived",
+}
+
 _TEMPLATE_SECTIONS: list[tuple[str, str]] = [
     ("context", "## 1. Context"),
     ("acceptance_criteria", "## 2. Acceptance Criteria"),
@@ -348,6 +361,39 @@ async def transition_story(identifier: str, state: str) -> dict:
     await update_state(identifier, state)
     await _audit("story_transition", identifier, detail=f"state={state}")
     return {"identifier": identifier, "state": state}
+
+
+async def migrate_legacy_states() -> dict:
+    """Map legacy statuses to the closest new status without data loss.
+
+    This is currently a no-op because the mapping is identity: the new states
+    were additive and did not rename any legacy state.
+    """
+    migrated = []
+    unchanged = 0
+    unknown = []
+    for story in await get_backlog():
+        state = story.get("state") or ""
+        new_state = LEGACY_STATE_MAP.get(state)
+        if new_state is None:
+            unknown.append({"identifier": story.get("identifier"), "state": state})
+        elif new_state != state:
+            await update_state(story.get("identifier"), new_state)
+            migrated.append(
+                {
+                    "identifier": story.get("identifier"),
+                    "from": state,
+                    "to": new_state,
+                }
+            )
+        else:
+            unchanged += 1
+    return {
+        "mapping": LEGACY_STATE_MAP,
+        "migrated": migrated,
+        "unchanged": unchanged,
+        "unknown": unknown,
+    }
 
 
 def _now_iso() -> str:
