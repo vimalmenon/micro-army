@@ -28,6 +28,7 @@ from models import (
     PortfolioResponse,
 )
 from service_health import check_all_services, ServiceStatus
+from self_health import get_self_health
 from service_history import get_service_history
 from metrics_dashboard import get_service_metrics
 from release_notes import get_release_notes
@@ -169,6 +170,12 @@ async def services_status():
     """Check health of all internal microservices concurrently."""
     results = await check_all_services()
     return {"services": [s.__dict__ for s in results]}
+
+
+@app.get("/api/v1/self-health", tags=["system"], dependencies=[Depends(require_admin)])
+async def self_health():
+    """Report hestia's own process health + dependency reachability."""
+    return await get_self_health()
 
 
 @app.get(
