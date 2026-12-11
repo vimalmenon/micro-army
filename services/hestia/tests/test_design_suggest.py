@@ -50,3 +50,35 @@ def test_bad_json_returns_warning():
         result = _run(generate_suggestions("x"))
     assert result["suggestions"] == []
     assert any("could not parse" in w for w in result["warnings"])
+
+
+def test_prompt_includes_shared_component_library():
+    captured = []
+    with patch(
+        "design_suggest.get_article",
+        new=AsyncMock(return_value={"content": "Design standards article body"}),
+    ), patch(
+        "design_suggest.get_screenshot",
+        new=AsyncMock(
+            return_value={
+                "id": "x",
+                "url": "http://a/bytes",
+                "website": "admin",
+                "scene": "s",
+                "viewport": "desktop",
+            }
+        ),
+    ), patch("design_suggest.httpx.AsyncClient") as mc, patch(
+        "design_suggest.analyze_image",
+        new=AsyncMock(
+            side_effect=lambda data_url, prompt: captured.append(prompt)
+            or '[{"title":"T","description":"D","severity":"high","component":"StoryRow","standard":"S"}]'
+        ),
+    ):
+        mc.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_image())
+        _run(generate_suggestions("x"))
+    assert "Shared component library" in captured[0]
+    assert "StoryRow" in captured[0]
+    assert "SuggestionTextarea" in captured[0]
+    assert "DataTable" in captured[0]
+    assert "must be one of the shared components" in captured[0]
