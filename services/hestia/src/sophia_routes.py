@@ -20,6 +20,7 @@ from sophia_models import (
     BackRequest,
     BacklogItem,
     BacklogResponse,
+    BurndownResponse,
     CancelStoryResponse,
     ContentItem,
     ContentItemListResponse,
@@ -88,6 +89,7 @@ from po import (
     archive_story,
     backlog_readiness,
     build_roadmap,
+    burn_down,
     cancel_story,
     complete_story,
     create_story,
@@ -293,6 +295,22 @@ async def po_readiness():
         logger.error("upstream error computing readiness: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return ReadinessResponse(**result)
+
+
+@router.get(
+    "/po/burndown",
+    response_model=BurndownResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_burndown():
+    """Return the sprint burn-down (remaining vs ideal per day)."""
+    try:
+        result = await burn_down()
+    except UpstreamError as exc:
+        logger.error("upstream error computing burn-down: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return BurndownResponse(**result)
 
 
 @router.post(

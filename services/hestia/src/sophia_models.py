@@ -660,6 +660,22 @@ class ReadinessResponse(BaseModel):
     summary: ReadinessSummary
 
 
+class BurndownPoint(BaseModel):
+    date: str
+    remaining: int
+    ideal: float
+
+
+class BurndownResponse(BaseModel):
+    start: str | None = None
+    end: str | None = None
+    total: int = 0
+    remaining: int = 0
+    completed: int = 0
+    points: list[BurndownPoint] = []
+    empty: bool = False
+
+
 class QAQuestion(BaseModel):
     id: str
     role: str

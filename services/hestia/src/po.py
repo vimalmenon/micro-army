@@ -7,7 +7,7 @@ Linear backlog (and wiki) to the LLM. Propose-only — nothing is auto-created.
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import get_item, put_item, put_wiki_article, query_items
@@ -669,6 +669,105 @@ async def backlog_readiness() -> dict:
             "ready": ready_count,
             "needs_work": len(stories) - ready_count,
         },
+    }
+
+
+async def burn_down() -> dict:
+    """Compute the sprint burn-down from story start + completion dates.
+
+    Scope = non-epic stories that are either active (not Done/Canceled/Archived/
+    Duplicate) or Done with a recorded completion date. Each scope story has a
+    start date (specs.started_at, else Linear created_at) and an optional
+    completion date (specs.completed_at). The window runs from the earliest
+    start date (clamped to at most 30 days back) to today; each day reports the
+    remaining count and the ideal (linear) count.
+    """
+    backlog = await get_backlog()
+    specs = {spec["identifier"]: spec for spec in await list_story_specs()}
+    parent_ids = {item.get("parent") for item in backlog if item.get("parent")}
+    scope: list[dict] = []
+
+    for item in backlog:
+        identifier = item.get("identifier")
+        if not identifier or identifier in parent_ids:
+            continue
+        spec = specs.get(identifier, {})
+        completed_at = spec.get("completed_at")
+        start_at = spec.get("started_at") or item.get("created_at")
+        if item.get("state") in _DONE_STATES and not completed_at:
+            continue
+        scope.append(
+            {
+                "start": start_at,
+                "completed": completed_at
+                if item.get("state") in _DONE_STATES
+                else None,
+            }
+        )
+
+    if not scope:
+        return {
+            "start": None,
+            "end": None,
+            "total": 0,
+            "remaining": 0,
+            "completed": 0,
+            "points": [],
+            "empty": True,
+        }
+
+    today = date.today()
+
+    def to_date(iso):
+        if not iso:
+            return None
+        try:
+            return datetime.fromisoformat(iso.replace("Z", "+00:00")).date()
+        except (ValueError, TypeError):
+            return None
+
+    start_dates = [to_date(item["start"]) for item in scope]
+    start_dates = [value for value in start_dates if value is not None]
+    start = min(start_dates) if start_dates else today - timedelta(days=14)
+    start = max(start, today - timedelta(days=30))
+    end = today
+
+    total = len(scope)
+    completed = sum(
+        1
+        for item in scope
+        if (completed_at := to_date(item["completed"])) is not None
+        and completed_at <= end
+    )
+    remaining = total - completed
+
+    total_days = (end - start).days or 1
+    points: list[dict] = []
+
+    for i in range(total_days + 1):
+        day = start + timedelta(days=i)
+        done_by = sum(
+            1
+            for item in scope
+            if (completed_at := to_date(item["completed"])) is not None
+            and completed_at <= day
+        )
+        points.append(
+            {
+                "date": day.isoformat(),
+                "remaining": total - done_by,
+                "ideal": round(total * (1 - i / total_days), 2),
+            }
+        )
+
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "total": total,
+        "remaining": remaining,
+        "completed": completed,
+        "points": points,
+        "empty": False,
     }
 
 
