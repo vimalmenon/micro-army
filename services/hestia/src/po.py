@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import get_item, put_item, put_wiki_article, query_items
 from config import settings
+from focus_areas import get_active_focus_area, set_active_focus_area
 from linear_client import (
     create_issue,
     delete_issue,
@@ -949,14 +950,21 @@ def _focus_line(focus: str | None) -> str:
 
 
 async def get_focus(user_id: str = "default") -> str | None:
-    """Return a user's PO focus area (defaults to the shared 'default' user)."""
+    """Return the active focus area (store) or fall back to the legacy per-user value."""
+    active = await get_active_focus_area()
+    if active:
+        return active
     item = await get_item("po", f"focus:{user_id}")
     return (item or {}).get("focus")
 
 
 async def set_focus(user_id: str, focus: str) -> dict:
-    """Persist a user's PO focus area."""
+    """Persist a user's PO focus area and sync it as the active focus area."""
     await put_item("po", f"focus:{user_id}", focus=focus)
+    try:
+        await set_active_focus_area(focus)
+    except (ValueError, UpstreamError) as exc:
+        logger.warning("failed to sync focus area to store: %s", exc)
     return {"focus": focus}
 
 

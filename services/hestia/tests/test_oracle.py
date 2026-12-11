@@ -10,6 +10,7 @@ from oracle import (
     list_decisions,
     list_guidelines,
     list_questions,
+    oracle_focus,
     query_oracle,
     upsert_guideline,
 )
@@ -350,3 +351,44 @@ def test_digest_po_updates_refreshes():
     assert result["summary"] == "A concise summary."
     append_knowledge.assert_awaited_once()
     save_digest_state.assert_awaited_once()
+
+
+def test_oracle_focus_includes_active_focus():
+    with patch(
+        "oracle.list_guidelines",
+        new=AsyncMock(return_value=[{"id": "g1", "title": "t", "content": "c"}]),
+    ), patch(
+        "oracle.list_decisions",
+        new=AsyncMock(return_value=[{"decision": "do X", "question": "q"}]),
+    ), patch(
+        "oracle._get_focus_state",
+        new=AsyncMock(return_value={"focused": [], "defocused": []}),
+    ), patch(
+        "oracle.get_active_focus_area", new=AsyncMock(return_value="Growth")
+    ), patch(
+        "oracle.generate_text", new=AsyncMock(return_value="Focus summary")
+    ) as gen:
+        result = _run(oracle_focus())
+
+    assert result["active_focus"] == "Growth"
+    assert "Growth" in gen.await_args.args[0]
+
+
+def test_oracle_focus_no_active_focus_is_none():
+    with patch(
+        "oracle.list_guidelines",
+        new=AsyncMock(return_value=[{"id": "g1", "title": "t", "content": "c"}]),
+    ), patch(
+        "oracle.list_decisions",
+        new=AsyncMock(return_value=[{"decision": "do X", "question": "q"}]),
+    ), patch(
+        "oracle._get_focus_state",
+        new=AsyncMock(return_value={"focused": [], "defocused": []}),
+    ), patch(
+        "oracle.get_active_focus_area", new=AsyncMock(return_value=None)
+    ), patch(
+        "oracle.generate_text", new=AsyncMock(return_value="Focus summary")
+    ):
+        result = _run(oracle_focus())
+
+    assert result["active_focus"] is None

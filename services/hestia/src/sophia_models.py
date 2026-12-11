@@ -714,6 +714,7 @@ class OracleFocusResponse(BaseModel):
     recent_decisions: list[OracleDecision] = []
     focused: list[str] = []
     defocused: list[str] = []
+    active_focus: str | None = None
 
 
 class OracleFocusChatRequest(BaseModel):
