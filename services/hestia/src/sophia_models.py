@@ -95,12 +95,23 @@ class StorySpecs(BaseModel):
     acceptance_criteria: str = ""
     test_notes: str = ""
     copilot_prompt: str = ""
+    blocked_by: list[str] = []
+
+    @field_validator("blocked_by", mode="before")
+    @classmethod
+    def parse_blocked_by(cls, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
 
 
 class StorySpecsRequest(BaseModel):
     acceptance_criteria: str = ""
     test_notes: str = ""
     copilot_prompt: str = ""
+    blocked_by: list[str] = []
 
 
 class SuggestFocusResponse(BaseModel):

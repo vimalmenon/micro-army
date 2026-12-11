@@ -89,6 +89,7 @@ from po import (
     enhance_story,
     get_focus,
     get_story_specs,
+    list_story_specs,
     pending_oracle_approvals,
     pick_story,
     set_focus,
@@ -454,6 +455,17 @@ async def po_get_story_specs(identifier: str):
     return StorySpecs(**(await get_story_specs(identifier)))
 
 
+@router.get(
+    "/po/specs",
+    response_model=list[StorySpecs],
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_list_story_specs():
+    """Return every story's persisted specs (for dependency flags in the backlog)."""
+    return [StorySpecs(**spec) for spec in await list_story_specs()]
+
+
 @router.post(
     "/po/story/{identifier}/specs",
     response_model=StorySpecs,
@@ -469,6 +481,7 @@ async def po_set_story_specs(identifier: str, body: StorySpecsRequest):
                 body.acceptance_criteria,
                 body.test_notes,
                 body.copilot_prompt,
+                body.blocked_by,
             )
         )
     )
