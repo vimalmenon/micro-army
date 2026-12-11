@@ -3,6 +3,8 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from athena_client import UpstreamError
 from po import (
     _active_stories,
@@ -106,6 +108,34 @@ class TestCreateStory:
             result = asyncio.run(create_story("New feature", "desc", 2, "COM-146"))
 
         assert result["identifier"] == "COM-157"
+
+    def test_state_transitions_after_create(self):
+        with (
+            patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"})),
+            patch(
+                "po.update_state",
+                new=AsyncMock(return_value={"identifier": "COM-157", "state": "In Progress"}),
+            ) as update_mock,
+        ):
+            result = asyncio.run(create_story("New feature", "desc", 2, "COM-146", state="In Progress"))
+
+        assert result["identifier"] == "COM-157"
+        assert result["state"] == "In Progress"
+        update_mock.assert_awaited_once_with("COM-157", "In Progress")
+
+    def test_invalid_state_raises(self):
+        with patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157"})):
+            with pytest.raises(UpstreamError):
+                asyncio.run(create_story("New feature", state="Nonsense"))
+
+    def test_no_state_does_not_transition(self):
+        with (
+            patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157"})),
+            patch("po.update_state", new=AsyncMock()) as update_mock,
+        ):
+            asyncio.run(create_story("New feature"))
+
+        update_mock.assert_not_called()
 
 
 class TestCreateStoryFromInput:

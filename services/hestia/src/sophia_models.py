@@ -186,6 +186,7 @@ class CreateStoryRequest(BaseModel):
     acceptance_criteria: str = ""
     priority: int | None = None
     parent: str | None = None
+    state: str | None = None
 
 
 class CreateStoryResponse(BaseModel):

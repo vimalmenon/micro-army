@@ -285,11 +285,18 @@ async def create_story(
     priority: int | None = None,
     parent_id: str | None = None,
     acceptance_criteria: str = "",
+    state: str | None = None,
 ) -> dict:
     """Create a Linear story from an approved suggestion."""
     if acceptance_criteria:
         description += "\n\n## Acceptance criteria\n" + acceptance_criteria
     created = await create_issue(title, description, priority, parent_id)
+    if state:
+        state = state.strip()
+        if state not in _ACTIVE_STATES:
+            raise UpstreamError(f"unsupported intake state: {state}")
+        await update_state(created["identifier"], state)
+        created["state"] = state
     await _audit("story_create", created["identifier"], title)
     return created
 
