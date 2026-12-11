@@ -42,6 +42,9 @@ from sophia_models import (
     DesignSuggestResponse,
     DigestConfigRequest,
     DigestLatestResponse,
+    FocusAreaActivateRequest,
+    FocusAreaAddRequest,
+    FocusAreasResponse,
     GapItem,
     GapReportResponse,
     Guideline,
@@ -73,6 +76,7 @@ from actions import execute_action, list_action_log, log_action
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
 from design_suggest import generate_suggestions
 from telemetry import get_telemetry, record_event
+from focus_areas import activate_focus_area, add_focus_area, list_focus_areas
 from oracle import (
     answer_question,
     apply_proposal,
@@ -526,6 +530,49 @@ async def oracle_set_focus(body: OracleFocusChatRequest):
     try:
         result = await focus_chat(body.message)
         return OracleFocusChatResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/focus-areas",
+    response_model=FocusAreasResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_list_focus_areas():
+    try:
+        return FocusAreasResponse(**await list_focus_areas())
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/focus-areas",
+    response_model=FocusAreasResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_add_focus_area(body: FocusAreaAddRequest):
+    try:
+        return FocusAreasResponse(**await add_focus_area(body.name))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/focus-areas/activate",
+    response_model=FocusAreasResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_activate_focus_area(body: FocusAreaActivateRequest):
+    try:
+        return FocusAreasResponse(**await activate_focus_area(body.name))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
