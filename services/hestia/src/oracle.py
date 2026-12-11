@@ -9,6 +9,7 @@ from shared.correlation import correlation_headers
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings
+from focus_areas import get_active_focus_area
 from linear_client import get_backlog
 from pythia_client import generate_text
 
@@ -588,6 +589,7 @@ async def oracle_focus() -> dict:
     # Only in-scope decisions (a deferred/out-of-scope question has an empty decision).
     decisions = [d for d in await list_decisions() if d.get("decision")]
     state = await _get_focus_state()
+    active_focus = await get_active_focus_area()
     focused = state["focused"]
     defocused = state["defocused"]
 
@@ -615,6 +617,11 @@ async def oracle_focus() -> dict:
             if focused
             else ""
         )
+        active_focus_line = (
+            f"\n\nThe active focus area (selected on the dashboard) is: {active_focus}."
+            if active_focus
+            else ""
+        )
         system = (
             "You are the Business Oracle for Complete Automate, supporting Vimal "
             "Menon. Summarize your current focus, which is strictly limited to "
@@ -629,6 +636,7 @@ async def oracle_focus() -> dict:
             f"Top guidelines:\n{guideline_context}\n\n"
             f"Recent decisions:\n{decision_context}"
             f"{focus_line}"
+            f"{active_focus_line}"
         )
         focus = await generate_text(prompt, system)
 
@@ -638,6 +646,7 @@ async def oracle_focus() -> dict:
         "recent_decisions": recent_decisions,
         "focused": focused,
         "defocused": defocused,
+        "active_focus": active_focus,
     }
 
 

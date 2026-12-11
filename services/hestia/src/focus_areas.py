@@ -63,3 +63,27 @@ async def activate_focus_area(name: str) -> dict:
         active=canonical_name,
     )
     return {"focuses": state["focuses"], "active": canonical_name}
+
+
+async def get_active_focus_area() -> str | None:
+    """Return the active focus area name, or None if none is set."""
+    return (await list_focus_areas())["active"]
+
+
+async def set_active_focus_area(name: str) -> dict:
+    """Activate a focus area, adding it to the list if not already present (case-insensitive)."""
+    name = name.strip()
+    if not name:
+        raise ValueError("Focus name is required")
+    state = await list_focus_areas()
+    canonical = next(
+        (focus for focus in state["focuses"] if focus.lower() == name.lower()),
+        None,
+    )
+    if canonical is None:
+        canonical = name
+        focuses = [*state["focuses"], name]
+    else:
+        focuses = state["focuses"]
+    await put_item(FOCUS_AREAS_APP, FOCUS_AREAS_ID, focuses=focuses, active=canonical)
+    return {"focuses": focuses, "active": canonical}
