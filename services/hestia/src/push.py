@@ -1,13 +1,16 @@
 """Web push subscription + VAPID key management."""
 
+import asyncio
 import base64
 import hashlib
+import json
 import logging
 from datetime import datetime, timezone
 
 import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from pywebpush import WebPushException, webpush
 from shared.correlation import correlation_headers
 
 from athena_client import UpstreamError
@@ -58,6 +61,63 @@ async def get_vapid_keys() -> dict:
 
 async def get_vapid_public_key() -> str:
     return (await get_vapid_keys())["public_key"]
+
+
+async def send_notification(
+    title: str,
+    body: str,
+    url: str | None = None,
+) -> dict:
+    """Send a web-push notification to every stored subscription."""
+    subscriptions = await query_items("push", id_prefix="sub:")
+
+    if not subscriptions:
+        return {"sent": 0, "failed": 0, "results": []}
+
+    vapid_keys = await get_vapid_keys()
+
+    data = {"title": title, "body": body}
+    if url is not None:
+        data["url"] = url
+
+    results = []
+    for item in subscriptions:
+        endpoint = item["endpoint"]
+        subscription_info = {
+            "endpoint": endpoint,
+            "keys": {
+                "p256dh": item["p256dh"],
+                "auth": item["auth"],
+            },
+        }
+        try:
+            await asyncio.to_thread(
+                webpush,
+                subscription_info=subscription_info,
+                data=json.dumps(data),
+                vapid_private_key=vapid_keys["private_key"],
+                vapid_claims={"sub": settings.vapid_subject},
+                timeout=10,
+            )
+        except WebPushException as exc:
+            results.append({"endpoint": endpoint, "ok": False, "error": str(exc)})
+        else:
+            results.append({"endpoint": endpoint, "ok": True})
+
+    sent = sum(1 for result in results if result["ok"])
+    return {
+        "sent": sent,
+        "failed": len(results) - sent,
+        "results": results,
+    }
+
+
+async def send_test_notification() -> dict:
+    """Send a default test notification to every stored subscription."""
+    return await send_notification(
+        "Complete Automate — Test notification",
+        "This is a test notification from the admin console. You're all set!",
+    )
 
 
 async def save_subscription(
