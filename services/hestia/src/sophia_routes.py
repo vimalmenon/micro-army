@@ -463,7 +463,14 @@ async def po_get_story_specs(identifier: str):
 async def po_set_story_specs(identifier: str, body: StorySpecsRequest):
     """Persist a story's acceptance criteria + test notes."""
     return StorySpecs(
-        **(await set_story_specs(identifier, body.acceptance_criteria, body.test_notes))
+        **(
+            await set_story_specs(
+                identifier,
+                body.acceptance_criteria,
+                body.test_notes,
+                body.copilot_prompt,
+            )
+        )
     )
 
 

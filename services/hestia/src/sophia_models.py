@@ -94,11 +94,13 @@ class StorySpecs(BaseModel):
     identifier: str
     acceptance_criteria: str = ""
     test_notes: str = ""
+    copilot_prompt: str = ""
 
 
 class StorySpecsRequest(BaseModel):
     acceptance_criteria: str = ""
     test_notes: str = ""
+    copilot_prompt: str = ""
 
 
 class SuggestFocusResponse(BaseModel):
