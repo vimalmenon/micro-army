@@ -66,6 +66,8 @@ from sophia_models import (
     TopicSuggestResponse,
     ThreadListResponse,
     ThreadResponse,
+    TransitionRequest,
+    TransitionResponse,
     WikiWriteRequest,
     WikiWriteResponse,
 )
@@ -109,6 +111,7 @@ from po import (
     suggest_story,
     suggest_text,
     sync_roadmap,
+    transition_story,
 )
 from qa_store import answer_question, create_question, list_questions
 from rag import answer
@@ -630,6 +633,22 @@ async def po_complete_story(identifier: str):
         logger.error("story completion failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return CompleteStoryResponse(**result)
+
+
+@router.post(
+    "/po/story/{identifier}/transition",
+    response_model=TransitionResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_transition_story(identifier: str, body: TransitionRequest):
+    """Move a story to a non-terminal workflow state (Pending/Ready/Blocked/...)."""
+    try:
+        result = await transition_story(identifier, body.state)
+    except UpstreamError as exc:
+        logger.error("story transition failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return TransitionResponse(**result)
 
 
 @router.post(
