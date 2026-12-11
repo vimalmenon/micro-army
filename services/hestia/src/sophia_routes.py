@@ -527,12 +527,11 @@ async def po_cancel_story(identifier: str):
     "/po/story/{identifier}/pick",
     response_model=PickStoryResponse,
     tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
 )
-async def po_pick_story(identifier: str):
+async def po_pick_story(identifier: str, claims: CognitoClaims | None = Depends(require_admin)):
     """Mark a backlog story as picked up (Todo)."""
     try:
-        result = await pick_story(identifier)
+        result = await pick_story(identifier, assignee_email=claims.email if claims else None)
     except UpstreamError as exc:
         logger.error("story pick failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
