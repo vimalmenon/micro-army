@@ -494,6 +494,7 @@ async def po_create_story(body: CreateStoryRequest):
             body.priority,
             body.parent,
             body.acceptance_criteria,
+            body.state,
         )
     except UpstreamError as exc:
         logger.error("upstream error creating story: %s", exc)
