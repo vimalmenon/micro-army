@@ -28,6 +28,7 @@ class UserActivityEvent(BaseModel):
     user: EventUser | None = None
     session: str | None = None
     page: str | None = None
+    referrer: str | None = None
     element: str | None = None
     message: str | None = None
     stack: str | None = None
