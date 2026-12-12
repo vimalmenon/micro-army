@@ -85,8 +85,6 @@ from sophia_models import (
     SuggestImprovementsResponse,
     SuggestNextResponse,
     SuggestStoryResponse,
-    SuggestTextRequest,
-    SuggestTextResponse,
     TopicSuggestRequest,
     TopicSuggestResponse,
     ThreadListResponse,
@@ -138,7 +136,6 @@ from po import (
     suggest_improvements,
     suggest_next,
     suggest_story,
-    suggest_text,
     sync_roadmap,
     transition_story,
 )
@@ -553,23 +550,6 @@ async def po_oracle_approvals():
     except UpstreamError as exc:
         logger.error("upstream error listing oracle approvals: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
-
-
-@router.post(
-    "/po/suggest-text",
-    response_model=SuggestTextResponse,
-    tags=["product-owner"],
-)
-async def po_suggest_text(
-    body: SuggestTextRequest, claims: CognitoClaims | None = Depends(require_admin)
-):
-    """Return short AI suggestions for a partial text input."""
-    try:
-        suggestions = await suggest_text(body.text)
-    except UpstreamError as exc:
-        logger.error("upstream error suggesting text: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return SuggestTextResponse(suggestions=suggestions)
 
 
 @router.post(
