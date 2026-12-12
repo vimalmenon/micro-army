@@ -2,8 +2,6 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
-
 import blog_pipeline
 import chat_store
 import script_pipeline
@@ -36,6 +34,7 @@ from design_review_store import (
     list_reviews,
     update_review,
 )
+from fastapi import APIRouter, Depends, HTTPException
 from linear_client import get_backlog
 from log_rag import answer_logs
 from phases import is_valid_phase
@@ -86,6 +85,7 @@ from qa_store import answer_question, create_question, list_questions
 from rag import answer
 from script_writer import suggest_topics
 from service_advisor import (
+    accept_decomposition_candidate,
     accept_service_proposal,
     dismiss_service_proposal,
     list_decomposition_reports,
@@ -1574,3 +1574,19 @@ async def code_decomposition():
 async def code_list_decomposition():
     result = await list_decomposition_reports()
     return {"items": result}
+
+
+@router.post(
+    "/api/v1/code/decomposition/{report_id}/candidates/{index}/accept",
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_accept_decomposition_candidate(report_id: str, index: int):
+    """Create a Linear story from one decomposition candidate."""
+    try:
+        return await accept_decomposition_candidate(report_id, index)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except UpstreamError as exc:
+        logger.error("decomposition candidate accept failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))

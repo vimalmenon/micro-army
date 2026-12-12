@@ -293,3 +293,54 @@ async def list_decomposition_reports() -> list[dict]:
         key=lambda item: str(item.get("created_at") or ""),
         reverse=True,
     )
+
+
+async def accept_decomposition_candidate(report_id: str, candidate_index: int) -> dict:
+    """Create a Linear story from one decomposition candidate and stamp the report."""
+    report = await get_item(DECOMPOSITION_APP, report_id)
+    if report is None:
+        raise ValueError("decomposition report not found")
+
+    candidates = report.get("candidates") or []
+    if candidate_index < 0 or candidate_index >= len(candidates):
+        raise ValueError("candidate index out of range")
+
+    candidate = candidates[candidate_index]
+    name = candidate.get("name") or "Untitled service"
+    split_from = candidate.get("split_from") or ""
+    title = f"Extract {name} microservice" + (
+        f" (from {split_from})" if split_from else ""
+    )
+
+    description = (
+        f"{candidate.get('why') or ''}\n\n"
+        f"Principle: {candidate.get('principle') or 'n/a'}\n"
+        f"Effort: {candidate.get('effort') or 'M'} · Risk: "
+        f"{candidate.get('risk') or 'medium'}\n\n"
+        f"Migration sketch:\n{candidate.get('migration_sketch') or ''}\n\n"
+        "Proposed by Apollo (decomposition advisor)."
+    )
+
+    from po import create_story
+
+    created = await create_story(title, description, 3)
+
+    created_map = dict(report.get("created_stories") or {})
+    created_map[str(candidate_index)] = created.get("identifier") or ""
+    updated = {
+        **report,
+        "created_stories": created_map,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await put_item(
+        DECOMPOSITION_APP,
+        report_id,
+        **{key: value for key, value in updated.items() if key not in {"app", "id"}},
+    )
+
+    return {
+        "identifier": created.get("identifier"),
+        "url": created.get("url"),
+        "report_id": report_id,
+        "candidate_index": candidate_index,
+    }
