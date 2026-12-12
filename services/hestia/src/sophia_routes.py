@@ -8,7 +8,7 @@ import blog_pipeline
 import chat_store
 import script_pipeline
 from anomaly_scan import run_scan
-from athena_client import UpstreamError
+from athena_client import UpstreamError, get_article
 from auth.cognito import CognitoClaims
 from auth.dependencies import require_admin
 from blog_writer import suggest_blog_topics
@@ -169,6 +169,7 @@ from sophia_models import (
     TransitionRequest,
     TransitionResponse,
     VapidPublicKeyResponse,
+    WikiArticleResponse,
     WikiWriteRequest,
     WikiWriteResponse,
     WorkflowStep,
@@ -611,6 +612,26 @@ async def po_wiki(body: WikiWriteRequest):
         logger.error("upstream error writing wiki: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return WikiWriteResponse(id=body.id, title=body.title)
+
+
+@router.get(
+    "/wiki/{article_id}",
+    response_model=WikiArticleResponse,
+    tags=["wiki"],
+    dependencies=[Depends(require_admin)],
+    name="wiki_get_article",
+)
+async def wiki_get_article(article_id: str):
+    try:
+        item = await get_article(article_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return WikiArticleResponse(
+        id=article_id,
+        title=item.get("title", ""),
+        content=item.get("content", ""),
+        tags=item.get("tags", []) or [],
+    )
 
 
 @router.post(

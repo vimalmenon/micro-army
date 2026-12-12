@@ -295,6 +295,13 @@ class WikiWriteResponse(BaseModel):
     updated: bool = True
 
 
+class WikiArticleResponse(BaseModel):
+    id: str
+    title: str = ""
+    content: str = ""
+    tags: list[str] = []
+
+
 class NextSuggestion(BaseModel):
     identifier: str
     title: str
