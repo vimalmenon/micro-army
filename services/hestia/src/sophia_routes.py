@@ -4,113 +4,15 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from athena_client import UpstreamError
-from auth.dependencies import require_admin
-from auth.cognito import CognitoClaims
-from clio_client import put_wiki_article
-from linear_client import get_backlog
-from log_rag import answer_logs
-from config import settings
-from push import (
-    delete_notification,
-    delete_subscription,
-    get_vapid_public_key,
-    list_notifications,
-    list_subscriptions,
-    record_notification,
-    save_subscription,
-    send_notification,
-    send_test_notification,
-)
-import chat_store
-from sophia_models import (
-    AnomalyFeedResponse,
-    ArchiveResponse,
-    AskLogsRequest,
-    AskRequest,
-    AskResponse,
-    BackRequest,
-    BacklogItem,
-    BacklogResponse,
-    BurndownResponse,
-    CancelStoryResponse,
-    ContentItem,
-    ContentItemListResponse,
-    ContentPatchRequest,
-    CodeAnalysis,
-    CodeAnalysisListResponse,
-    CodeAnalysisResponse,
-    CodeAnalyzeRequest,
-    CodeSuggestRequest,
-    CodeSuggestion,
-    CodeSuggestionAcceptResponse,
-    CodeSuggestionListResponse,
-    CompleteStoryResponse,
-    CreateStoryRequest,
-    CreateStoryResponse,
-    CustomNotificationRequest,
-    CustomNotificationResponse,
-    CreateStoryFromInputRequest,
-    CreateStoryFromInputResponse,
-    DecisionRequest,
-    DecisionResponse,
-    DeleteStoryResponse,
-    DigestResponse,
-    DriftResponse,
-    EnhanceRequest,
-    EnhanceStoryRequest,
-    EnhanceStoryResponse,
-    FocusRequest,
-    FocusResponse,
-    IdeaRequest,
-    PushDeleteResponse,
-    PushSubscriptionListResponse,
-    PushSubscriptionRequest,
-    PushSubscriptionResponse,
-    PushTestRequest,
-    PushTestResponse,
-    VapidPublicKeyResponse,
-    NextDecisionRequest,
-    NextSuggestion,
-    NotificationListResponse,
-    NotificationRecord,
-    PickStoryResponse,
-    PriorityRequest,
-    PriorityResponse,
-    Proposal,
-    ProposalListResponse,
-    QAAnswerRequest,
-    QACreateRequest,
-    QAListResponse,
-    QAQuestion,
-    ReadinessResponse,
-    RoadmapResponse,
-    ReviseRequest,
-    StatusMigrationReport,
-    StorySpecs,
-    StorySpecsRequest,
-    SuggestFocusResponse,
-    SuggestImprovementsResponse,
-    SuggestNextResponse,
-    SuggestStoryResponse,
-    TopicSuggestRequest,
-    TopicSuggestResponse,
-    ThreadListResponse,
-    ThreadResponse,
-    TransitionRequest,
-    TransitionResponse,
-    TraceabilityResponse,
-    WikiWriteRequest,
-    WikiWriteResponse,
-    WorkflowStep,
-    WorkflowStepCreateRequest,
-    WorkflowStepListResponse,
-    WorkflowStepUpdateRequest,
-)
 import blog_pipeline
+import chat_store
 import script_pipeline
 from anomaly_scan import run_scan
+from athena_client import UpstreamError
+from auth.cognito import CognitoClaims
+from auth.dependencies import require_admin
 from blog_writer import suggest_blog_topics
+from clio_client import put_wiki_article
 from code_analysis import (
     accept_suggestion,
     analyze_story,
@@ -120,13 +22,22 @@ from code_analysis import (
     list_suggestions,
     suggest_improvement_stories,
 )
-from content_store import (
-    create_item as store_create_item,
-    delete_item as store_delete_item,
-    get_item as store_get_item,
-    list_items as store_list_items,
-    update_item as store_update_item,
+from config import settings
+from content_store import create_item as store_create_item
+from content_store import delete_item as store_delete_item
+from content_store import get_item as store_get_item
+from content_store import list_items as store_list_items
+from content_store import update_item as store_update_item
+from design_review_store import (
+    create_review,
+    delete_review,
+    get_history,
+    get_review,
+    list_reviews,
+    update_review,
 )
+from linear_client import get_backlog
+from log_rag import answer_logs
 from phases import is_valid_phase
 from po import (
     archive_story,
@@ -160,16 +71,113 @@ from po import (
     sync_roadmap,
     transition_story,
 )
+from push import (
+    delete_notification,
+    delete_subscription,
+    get_vapid_public_key,
+    list_notifications,
+    list_subscriptions,
+    record_notification,
+    save_subscription,
+    send_notification,
+    send_test_notification,
+)
 from qa_store import answer_question, create_question, list_questions
 from rag import answer
 from script_writer import suggest_topics
-from step_store import (
-    create_step,
-    delete_step,
-    get_step,
-    list_steps,
-    update_step,
+from sophia_models import (
+    AnomalyFeedResponse,
+    ArchiveResponse,
+    AskLogsRequest,
+    AskRequest,
+    AskResponse,
+    BacklogItem,
+    BacklogResponse,
+    BackRequest,
+    BurndownResponse,
+    CancelStoryResponse,
+    CodeAnalysis,
+    CodeAnalysisListResponse,
+    CodeAnalysisResponse,
+    CodeAnalyzeRequest,
+    CodeSuggestion,
+    CodeSuggestionAcceptResponse,
+    CodeSuggestionListResponse,
+    CodeSuggestRequest,
+    CompleteStoryResponse,
+    ContentItem,
+    ContentItemListResponse,
+    ContentPatchRequest,
+    CreateStoryFromInputRequest,
+    CreateStoryFromInputResponse,
+    CreateStoryRequest,
+    CreateStoryResponse,
+    CustomNotificationRequest,
+    CustomNotificationResponse,
+    DecisionRequest,
+    DecisionResponse,
+    DeleteStoryResponse,
+    DesignReview,
+    DesignReviewCreateRequest,
+    DesignReviewHistoryResponse,
+    DesignReviewListResponse,
+    DesignReviewUpdateRequest,
+    DesignReviewVersion,
+    DesignSuggestResponse,
+    DigestResponse,
+    DriftResponse,
+    EnhanceRequest,
+    EnhanceStoryRequest,
+    EnhanceStoryResponse,
+    FocusRequest,
+    FocusResponse,
+    IdeaRequest,
+    NextDecisionRequest,
+    NextSuggestion,
+    NotificationListResponse,
+    NotificationRecord,
+    PickStoryResponse,
+    PriorityRequest,
+    PriorityResponse,
+    Proposal,
+    ProposalListResponse,
+    PushDeleteResponse,
+    PushSubscriptionListResponse,
+    PushSubscriptionRequest,
+    PushSubscriptionResponse,
+    PushTestRequest,
+    PushTestResponse,
+    QAAnswerRequest,
+    QACreateRequest,
+    QAListResponse,
+    QAQuestion,
+    ReadinessResponse,
+    ReviseRequest,
+    RoadmapResponse,
+    StatusMigrationReport,
+    StorySpecs,
+    StorySpecsRequest,
+    SuggestFocusResponse,
+    SuggestImprovementsResponse,
+    SuggestNextResponse,
+    SuggestStoryResponse,
+    ThreadListResponse,
+    ThreadResponse,
+    TopicSuggestRequest,
+    TopicSuggestResponse,
+    TraceabilityResponse,
+    TransitionRequest,
+    TransitionResponse,
+    VapidPublicKeyResponse,
+    WikiWriteRequest,
+    WikiWriteResponse,
+    WorkflowStep,
+    WorkflowStepCreateRequest,
+    WorkflowStepListResponse,
+    WorkflowStepUpdateRequest,
 )
+from step_store import create_step, delete_step, get_step, list_steps, update_step
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -199,7 +207,9 @@ async def qa_list():
     response_model=QAQuestion,
     tags=["qa"],
 )
-async def qa_create(body: QACreateRequest, claims: CognitoClaims | None = Depends(require_admin)):
+async def qa_create(
+    body: QACreateRequest, claims: CognitoClaims | None = Depends(require_admin)
+):
     """Post a new question to the PO, Oracle, or UX Designer."""
     try:
         author = claims.email if claims and claims.email else "admin"
@@ -233,7 +243,12 @@ async def qa_answer(
 # ─── Ask ────────────────────────────────────────
 
 
-@router.post("/ask", response_model=AskResponse, tags=["ask"], dependencies=[Depends(require_admin)])
+@router.post(
+    "/ask",
+    response_model=AskResponse,
+    tags=["ask"],
+    dependencies=[Depends(require_admin)],
+)
 async def ask(body: AskRequest):
     """Answer a question using RAG over the Athena wiki."""
     try:
@@ -410,7 +425,9 @@ async def po_get_focus(claims: CognitoClaims | None = Depends(require_admin)):
     response_model=FocusResponse,
     tags=["product-owner"],
 )
-async def po_set_focus(body: FocusRequest, claims: CognitoClaims | None = Depends(require_admin)):
+async def po_set_focus(
+    body: FocusRequest, claims: CognitoClaims | None = Depends(require_admin)
+):
     """Set the current user's PO focus area."""
     result = await set_focus(claims.sub if claims else "default", body.focus)
     return FocusResponse(**result)
@@ -619,7 +636,9 @@ async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin))
     response_model=SuggestImprovementsResponse,
     tags=["product-owner"],
 )
-async def po_suggest_improvements(claims: CognitoClaims | None = Depends(require_admin)):
+async def po_suggest_improvements(
+    claims: CognitoClaims | None = Depends(require_admin),
+):
     """Propose improvements (propose-only — nothing is auto-created)."""
     try:
         result = await suggest_improvements(user_id=claims.sub if claims else "default")
@@ -708,7 +727,9 @@ async def po_create_story_from_input(body: CreateStoryFromInputRequest):
 async def po_decision(body: DecisionRequest):
     """Apply a product-owner decision (approved/denied/postponed) and log it to the wiki."""
     try:
-        result = await decide(body.title, body.description, body.priority, body.decision)
+        result = await decide(
+            body.title, body.description, body.priority, body.decision
+        )
     except UpstreamError as exc:
         logger.error("upstream error recording decision: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -811,10 +832,14 @@ async def po_cancel_story(identifier: str):
     response_model=PickStoryResponse,
     tags=["product-owner"],
 )
-async def po_pick_story(identifier: str, claims: CognitoClaims | None = Depends(require_admin)):
+async def po_pick_story(
+    identifier: str, claims: CognitoClaims | None = Depends(require_admin)
+):
     """Mark a backlog story as picked up (Todo)."""
     try:
-        result = await pick_story(identifier, assignee_email=claims.email if claims else None)
+        result = await pick_story(
+            identifier, assignee_email=claims.email if claims else None
+        )
     except UpstreamError as exc:
         logger.error("story pick failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -1025,6 +1050,123 @@ async def workflow_step_delete(step_id: str):
     try:
         if not await delete_step(step_id):
             raise HTTPException(status_code=404, detail="step not found")
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post(
+    "/design-reviews",
+    response_model=DesignReview,
+    tags=["design-reviews"],
+    dependencies=[Depends(require_admin)],
+    name="design_review_create",
+)
+async def design_review_create(body: DesignReviewCreateRequest):
+    try:
+        item = await create_review(
+            title=body.title,
+            target=body.target,
+            decision=body.decision,
+            rationale=body.rationale,
+            author=body.author,
+        )
+        return DesignReview(**item)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get(
+    "/design-reviews",
+    response_model=DesignReviewListResponse,
+    tags=["design-reviews"],
+    dependencies=[Depends(require_admin)],
+    name="design_review_list",
+)
+async def design_review_list():
+    try:
+        items = await list_reviews()
+        return DesignReviewListResponse(items=[DesignReview(**item) for item in items])
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get(
+    "/design-reviews/{review_id}",
+    response_model=DesignReview,
+    tags=["design-reviews"],
+    dependencies=[Depends(require_admin)],
+    name="design_review_get",
+)
+async def design_review_get(review_id: str):
+    try:
+        item = await get_review(review_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="review not found")
+        return DesignReview(**item)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get(
+    "/design-reviews/{review_id}/history",
+    response_model=DesignReviewHistoryResponse,
+    tags=["design-reviews"],
+    dependencies=[Depends(require_admin)],
+    name="design_review_history",
+)
+async def design_review_history(review_id: str):
+    try:
+        history = await get_history(review_id)
+        if history is None:
+            raise HTTPException(status_code=404, detail="review not found")
+        return DesignReviewHistoryResponse(
+            id=review_id,
+            versions=[DesignReviewVersion(**version) for version in history],
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.patch(
+    "/design-reviews/{review_id}",
+    response_model=DesignReview,
+    tags=["design-reviews"],
+    dependencies=[Depends(require_admin)],
+    name="design_review_update",
+)
+async def design_review_update(
+    review_id: str,
+    body: DesignReviewUpdateRequest,
+):
+    try:
+        item = await get_review(review_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="review not found")
+        updated = await update_review(
+            review_id,
+            **body.model_dump(exclude_unset=True),
+        )
+        return DesignReview(**updated)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.delete(
+    "/design-reviews/{review_id}",
+    status_code=204,
+    tags=["design-reviews"],
+    dependencies=[Depends(require_admin)],
+    name="design_review_delete",
+)
+async def design_review_delete(review_id: str):
+    try:
+        deleted = await delete_review(review_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="review not found")
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
