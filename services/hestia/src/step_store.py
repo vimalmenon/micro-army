@@ -67,6 +67,22 @@ def validate_param(param: dict) -> list[str]:
             errors.append("enum param requires a non-empty list of string values")
     if not isinstance(param.get("required", True), bool):
         errors.append("param required must be a boolean")
+    default = param.get("default")
+    if default is not None:
+        if param_type == "integer" and (
+            isinstance(default, bool) or not isinstance(default, int)
+        ):
+            errors.append("param default must be an integer")
+        elif param_type == "boolean" and not isinstance(default, bool):
+            errors.append("param default must be a boolean")
+        elif param_type == "string" and not isinstance(default, str):
+            errors.append("param default must be a string")
+        elif param_type == "enum" and (
+            not isinstance(default, str)
+            or not isinstance(param.get("enum"), list)
+            or default not in param["enum"]
+        ):
+            errors.append("enum param default must be one of the enum values")
     return errors
 
 
