@@ -130,6 +130,24 @@ class Settings:
     z_threshold: float = field(
         default_factory=lambda: float(os.getenv("Z_THRESHOLD", "3.5"))
     )
+    # Admin dashboard self-monitoring (COM-246/247)
+    self_monitor_enabled: bool = field(
+        default_factory=lambda: os.getenv("SELF_MONITOR_ENABLED", "true")
+        .strip()
+        .lower()
+        in ("1", "true", "yes", "on")
+    )
+    self_monitor_state_id: str = field(
+        default_factory=lambda: os.getenv(
+            "SELF_MONITOR_STATE_ID", "self-health-degraded"
+        )
+    )
+    self_monitor_notify_recovered: bool = field(
+        default_factory=lambda: os.getenv("SELF_MONITOR_NOTIFY_RECOVERED", "true")
+        .strip()
+        .lower()
+        in ("1", "true", "yes", "on")
+    )
     service_port: int = field(
         default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000"))
     )

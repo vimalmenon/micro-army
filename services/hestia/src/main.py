@@ -25,6 +25,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from focus_areas import activate_focus_area, add_focus_area, list_focus_areas
+from health_alerts import check_self_health_and_notify
 from log_explorer import search_logs
 from loki_client import list_app_labels
 from metrics_dashboard import get_service_metrics
@@ -214,6 +215,14 @@ async def services_status():
 async def self_health():
     """Report hestia's own process health + dependency reachability."""
     return await get_self_health()
+
+
+@app.post(
+    "/api/v1/self-health/check", tags=["system"], dependencies=[Depends(require_admin)]
+)
+async def self_health_check():
+    """Run the admin dashboard self-monitoring check and notify on degradation."""
+    return await check_self_health_and_notify()
 
 
 @app.get(
