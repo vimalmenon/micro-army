@@ -932,3 +932,39 @@ class CodeSuggestionAcceptResponse(BaseModel):
     identifier: str
     url: str | None = None
     suggestion_id: str
+
+
+class WorkflowStep(BaseModel):
+    id: str
+    name: str
+    purpose: str = ""
+    outputs: list[str] = []
+    research_only: bool = False
+    order: int = 0
+    created_at: str = ""
+    updated_at: str = ""
+
+    @field_validator("outputs", mode="before")
+    @classmethod
+    def coerce_none_outputs(cls, value):
+        return [] if value is None else value
+
+
+class WorkflowStepCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    purpose: str = ""
+    outputs: list[str] = []
+    research_only: bool = False
+    order: int = 0
+
+
+class WorkflowStepUpdateRequest(BaseModel):
+    name: str | None = None
+    purpose: str | None = None
+    outputs: list[str] | None = None
+    research_only: bool | None = None
+    order: int | None = None
+
+
+class WorkflowStepListResponse(BaseModel):
+    items: list[WorkflowStep]
