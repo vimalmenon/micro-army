@@ -1662,7 +1662,7 @@ async def code_accept_decomposition_candidate(report_id: str, index: int):
     dependencies=[Depends(require_admin)],
 )
 async def code_scan_markers():
-    """Scan the repos for TODO/FIXME/HACK markers (read-only preview)."""
+    """Scan the repos for tech-debt comment markers (read-only preview)."""
     markers = scan_markers()
     return MarkerScanResponse(
         items=[MarkerItem(**marker) for marker in markers],
@@ -1677,7 +1677,7 @@ async def code_scan_markers():
     dependencies=[Depends(require_admin)],
 )
 async def code_emit_marker_stories(limit: int = 10):
-    """Turn deduplicated TODO/FIXME markers into tracked backlog stories (COM-785)."""
+    """Turn deduplicated tech-debt comment markers into tracked backlog stories (COM-785)."""
     try:
         backlog = await get_backlog()
     except Exception as exc:  # noqa: BLE001 — dedupe is best-effort; still emit
