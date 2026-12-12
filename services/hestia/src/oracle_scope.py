@@ -67,8 +67,16 @@ def _coerce(item: dict | None) -> dict:
         if isinstance(value, list):
             scope[key] = [entry for entry in value if isinstance(entry, str)]
 
-    if isinstance(item.get("version"), int) and item["version"] >= 0:
-        scope["version"] = item["version"]
+    version = item.get("version")
+    if isinstance(version, bool):
+        version = None
+    elif isinstance(version, str):
+        try:
+            version = int(version)
+        except ValueError:
+            version = None
+    if isinstance(version, int) and version >= 0:
+        scope["version"] = version
 
     if isinstance(item.get("updated_at"), str) or item.get("updated_at") is None:
         scope["updated_at"] = item.get("updated_at")
