@@ -20,12 +20,12 @@ CODE_ANALYSIS_APP = "code-analysis"
 AGENT_NAME = "Apollo"
 
 SYSTEM_PROMPT = (
-    'You are Apollo, the Complete Automate code-analysis agent. Given a story and grep '
-    'results from the real repositories, return a STRICT JSON object with exactly these '
+    "You are Apollo, the Complete Automate code-analysis agent. Given a story and grep "
+    "results from the real repositories, return a STRICT JSON object with exactly these "
     'keys: {"affected_files": [...], "risk": "low|medium|high", "effort": "S|M|L", '
     '"notes": "...", "standards": [...]}. Standards is a list of short strings naming '
-    'the code conventions detected in the affected files (empty list when none detected). '
-    'Ground every field in the code shown. Return only the JSON object, '
+    "the code conventions detected in the affected files (empty list when none detected). "
+    "Ground every field in the code shown. Return only the JSON object, "
     "no prose, no markdown fences."
 )
 
@@ -74,8 +74,7 @@ def _keywords(text: str) -> list[str]:
     tokens: list[str] = []
     for token in text.split():
         cleaned = "".join(
-            char.lower() if char.isalnum() or char in "_-" else " "
-            for char in token
+            char.lower() if char.isalnum() or char in "_-" else " " for char in token
         )
         for word in cleaned.split():
             if len(word) > 2 and word not in _STOPWORDS and word not in tokens:
@@ -169,18 +168,24 @@ async def analyze_story(identifier: str, repo_context: str | None = None) -> dic
         hits = _grep_repos(settings.code_analysis_repo_root, _keywords(text))
         code_evidence = "\n".join(hits)
         code_inspected = bool(hits)
-        if (
-            not settings.code_analysis_repo_root
-            or not os.path.isdir(settings.code_analysis_repo_root)
+        if not settings.code_analysis_repo_root or not os.path.isdir(
+            settings.code_analysis_repo_root
         ):
             code_evidence = (
-                "(no local repo checkout available; "
-                "set CODE_ANALYSIS_REPO_ROOT)"
+                "(no local repo checkout available; " "set CODE_ANALYSIS_REPO_ROOT)"
             )
+
+    try:
+        topology_article = await get_article("homelab-topology")
+        topology = (topology_article.get("content") or "")[:4000]
+    except Exception:  # noqa: BLE001 — fail-soft on missing wiki
+        topology = ""
 
     prompt = (
         "Story:\n"
         f"{text[:4000]}\n\n"
+        "Cluster / architecture context (where services run, roles, dependencies):\n"
+        f"{topology or '(topology unavailable)'}\n\n"
         "Code evidence from the real repositories:\n"
         f"{code_evidence[:8000]}\n\n"
         "Return the requested strict JSON analysis."
@@ -313,9 +318,10 @@ def _is_duplicate(title: str, backlog: list[dict]) -> bool:
             for word in backlog_title.split()
             if len(word) > 2 and word not in _STOPWORDS
         }
-        if candidate_words and len(candidate_words & backlog_words) / len(
+        if (
             candidate_words
-        ) >= 0.6:
+            and len(candidate_words & backlog_words) / len(candidate_words) >= 0.6
+        ):
             return True
 
     return False
@@ -403,6 +409,12 @@ async def suggest_improvement_stories(
     except Exception:  # noqa: BLE001 — fail-soft on missing wiki
         standards = ""
 
+    try:
+        topology_article = await get_article("homelab-topology")
+        topology = (topology_article.get("content") or "")[:3000]
+    except Exception:  # noqa: BLE001 — fail-soft on missing wiki
+        topology = ""
+
     signals = await _gather_code_signals(settings.code_analysis_repo_root)
 
     try:
@@ -419,6 +431,7 @@ async def suggest_improvement_stories(
         "grounded proposals, which may be an empty array.\n\n"
         f"{focus}"
         f"Coding standards:\n{standards or '(none available)'}\n\n"
+        f"Cluster / service topology:\n{topology or '(none available)'}\n\n"
         f"Real code signals:\n{signals or '(none available)'}\n\n"
         "Return a STRICT JSON array using exactly the keys required by the system "
         "prompt."
