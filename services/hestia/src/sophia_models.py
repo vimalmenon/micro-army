@@ -917,6 +917,38 @@ class CodeSuggestRequest(BaseModel):
     limit: int = 5
 
 
+class ServiceProposalRequest(BaseModel):
+    service: str
+    focus: str = ""
+
+
+class ServiceProposal(BaseModel):
+    id: str
+    title: str = ""
+    target_service: str = ""
+    kind: str = "k8s"
+    files: list[str] = []
+    change_summary: str = ""
+    diff_sketch: str = ""
+    rationale: str = ""
+    risk: str = "medium"
+    effort: str = "M"
+    test_plan: str = ""
+    status: str = "pending"
+    created_at: str = ""
+    created_identifier: str | None = None
+
+
+class ServiceProposalListResponse(BaseModel):
+    items: list[ServiceProposal] = []
+
+
+class ServiceProposalAcceptResponse(BaseModel):
+    identifier: str | None = None
+    url: str | None = None
+    proposal_id: str
+
+
 class CodeSuggestion(BaseModel):
     id: str
     title: str

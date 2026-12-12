@@ -85,6 +85,14 @@ from push import (
 from qa_store import answer_question, create_question, list_questions
 from rag import answer
 from script_writer import suggest_topics
+from service_advisor import (
+    accept_service_proposal,
+    dismiss_service_proposal,
+    list_decomposition_reports,
+    list_service_proposals,
+    propose_service_changes,
+    suggest_decomposition,
+)
 from sophia_models import (
     AnomalyFeedResponse,
     ArchiveResponse,
@@ -154,6 +162,10 @@ from sophia_models import (
     ReadinessResponse,
     ReviseRequest,
     RoadmapResponse,
+    ServiceProposal,
+    ServiceProposalAcceptResponse,
+    ServiceProposalListResponse,
+    ServiceProposalRequest,
     StatusMigrationReport,
     StorySpecs,
     StorySpecsRequest,
@@ -1473,3 +1485,92 @@ async def code_dismiss_suggestion(suggestion_id: str):
     except UpstreamError as exc:
         logger.error("code suggestion dismissal failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post(
+    "/api/v1/code/service-proposals",
+    response_model=ServiceProposalListResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_service_proposals(body: ServiceProposalRequest):
+    try:
+        result = await propose_service_changes(body.service, body.focus)
+        return ServiceProposalListResponse(
+            items=[ServiceProposal(**proposal) for proposal in result]
+        )
+    except UpstreamError as exc:
+        logger.error("service proposal generation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get(
+    "/api/v1/code/service-proposals",
+    response_model=ServiceProposalListResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_list_service_proposals():
+    try:
+        result = await list_service_proposals(status="pending")
+        return ServiceProposalListResponse(
+            items=[ServiceProposal(**proposal) for proposal in result]
+        )
+    except UpstreamError as exc:
+        logger.error("service proposal listing failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post(
+    "/api/v1/code/service-proposals/{proposal_id}/accept",
+    response_model=ServiceProposalAcceptResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_accept_service_proposal(proposal_id: str):
+    try:
+        result = await accept_service_proposal(proposal_id)
+        return ServiceProposalAcceptResponse(**result)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except UpstreamError as exc:
+        logger.error("service proposal acceptance failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post(
+    "/api/v1/code/service-proposals/{proposal_id}/dismiss",
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_dismiss_service_proposal(proposal_id: str):
+    try:
+        return await dismiss_service_proposal(proposal_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except UpstreamError as exc:
+        logger.error("service proposal dismissal failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post(
+    "/api/v1/code/decomposition",
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_decomposition():
+    try:
+        return await suggest_decomposition()
+    except UpstreamError as exc:
+        logger.error("decomposition suggestion failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get(
+    "/api/v1/code/decomposition",
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_list_decomposition():
+    result = await list_decomposition_reports()
+    return {"items": result}
