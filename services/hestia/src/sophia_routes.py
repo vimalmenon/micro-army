@@ -37,6 +37,7 @@ from design_review_store import (
 from fastapi import APIRouter, Depends, HTTPException
 from linear_client import get_backlog
 from log_rag import answer_logs
+from marker_scan import emit_marker_stories, scan_markers
 from phases import is_valid_phase
 from po import (
     archive_story,
@@ -144,6 +145,9 @@ from sophia_models import (
     FocusRequest,
     FocusResponse,
     IdeaRequest,
+    MarkerEmitResponse,
+    MarkerItem,
+    MarkerScanResponse,
     NextDecisionRequest,
     NextSuggestion,
     NotificationListResponse,
@@ -1649,3 +1653,39 @@ async def code_accept_decomposition_candidate(report_id: str, index: int):
     except UpstreamError as exc:
         logger.error("decomposition candidate accept failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get(
+    "/api/v1/code/markers",
+    response_model=MarkerScanResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_scan_markers():
+    """Scan the repos for TODO/FIXME/HACK markers (read-only preview)."""
+    markers = scan_markers()
+    return MarkerScanResponse(
+        items=[MarkerItem(**marker) for marker in markers],
+        count=len(markers),
+    )
+
+
+@router.post(
+    "/api/v1/code/markers/emit",
+    response_model=MarkerEmitResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_emit_marker_stories(limit: int = 10):
+    """Turn deduplicated TODO/FIXME markers into tracked backlog stories (COM-785)."""
+    try:
+        backlog = await get_backlog()
+    except Exception as exc:  # noqa: BLE001 — dedupe is best-effort; still emit
+        logger.warning("markers: failed to load backlog for dedupe: %s", exc)
+        backlog = []
+    try:
+        result = await emit_marker_stories(backlog, limit=limit)
+    except UpstreamError as exc:
+        logger.error("marker story emit failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return MarkerEmitResponse(**result)

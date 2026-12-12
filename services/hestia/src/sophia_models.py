@@ -1025,6 +1025,25 @@ class CodeSuggestionListResponse(BaseModel):
     items: list[CodeSuggestion] = []
 
 
+class MarkerItem(BaseModel):
+    repo: str
+    file: str
+    line: int
+    marker: str
+    text: str
+
+
+class MarkerScanResponse(BaseModel):
+    items: list[MarkerItem] = []
+    count: int = 0
+
+
+class MarkerEmitResponse(BaseModel):
+    scanned: int = 0
+    created: list[dict] = []
+    skipped_existing: int = 0
+
+
 class CodeSuggestionAcceptResponse(BaseModel):
     identifier: str
     url: str | None = None
