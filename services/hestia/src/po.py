@@ -11,6 +11,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from athena_client import UpstreamError, get_article, search_articles
+from code_analysis import analysis_for_story, analysis_line
 from clio_client import get_item, put_item, put_wiki_article, query_items
 from config import settings
 from focus_areas import get_active_focus_area, set_active_focus_area
@@ -131,6 +132,16 @@ async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
             "oracle_focus": "",
         }
 
+    analyses: dict[str, dict | None] = {}
+    for s in active:
+        analyses[s["identifier"]] = await analysis_for_story(s)
+
+    analysis_block = "\n".join(
+        f"- {s.get('identifier')}: "
+        f"{analysis_line(analyses.get(s.get('identifier'))) or '(no code analysis)'}"
+        for s in active
+    )
+
     try:
         _focus = await oracle_focus()
         oracle_focus_text = _focus.get("focus", "")
@@ -148,8 +159,11 @@ async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
         f"{oracle_line}"
         " Here are the highest-priority unstarted stories in the backlog:\n\n"
         f"{_backlog_text(active)}\n\n"
+        "Code-analysis signal per story (affected files / risk / effort):\n\n"
+        f"{analysis_block}\n\n"
         "Recommend which story to pick up next and why, in 2-3 sentences. Consider "
-        "priority, dependencies, build sequencing, and alignment with the focus area. "
+        "priority, dependencies, build sequencing, and alignment with the focus area; "
+        "prefer stories with a smaller blast radius (fewer affected files) and lower risk. "
         "Reference story identifiers."
     )
     recommendation = await generate_text(prompt)
@@ -160,6 +174,8 @@ async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
             "title": s.get("title"),
             "priority": s.get("priority"),
             "epic": s.get("parent"),
+            "analysis": analyses.get(s.get("identifier")),
+            "analysis_summary": analysis_line(analyses.get(s.get("identifier"))),
         }
         for s in active
     ]

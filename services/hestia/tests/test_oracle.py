@@ -7,6 +7,7 @@ from oracle import (
     digest_po_updates,
     flag_decision,
     focus_chat,
+    gap_report,
     list_decisions,
     list_guidelines,
     list_questions,
@@ -392,3 +393,28 @@ def test_oracle_focus_no_active_focus_is_none():
         result = _run(oracle_focus())
 
     assert result["active_focus"] is None
+
+
+def test_gap_report_includes_code_cost():
+    with (
+        patch("oracle.get_backlog", new=AsyncMock(return_value=[
+            {"identifier": "COM-1", "title": "Story", "priority": 2, "state": "Todo"},
+        ])),
+        patch("oracle.list_guidelines", new=AsyncMock(return_value=[])),
+        patch(
+            "code_analysis.analysis_for_story",
+            new=AsyncMock(return_value={
+                "affected_files": ["x.py"], "risk": "high", "effort": "L",
+            }),
+        ),
+        patch(
+            "oracle.generate_text",
+            new=AsyncMock(
+                return_value='[{"title":"Gap","description":"d","severity":"high","priority":1}]'
+            ),
+        ) as generate,
+    ):
+        result = _run(gap_report())
+
+    assert "code_cost" in generate.await_args.args[0]
+    assert len(result["gaps"]) == 1

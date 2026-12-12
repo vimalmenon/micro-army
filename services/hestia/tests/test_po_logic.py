@@ -57,12 +57,31 @@ class TestSuggestNext:
         with (
             patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
             patch("po.generate_text", new=AsyncMock(return_value="Pick COM-149 next because...")),
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
         ):
             result = asyncio.run(suggest_next())
 
         assert result["recommendation"] == "Pick COM-149 next because..."
         assert result["backlog"][0]["identifier"] == "COM-149"
         assert result["backlog"][0]["epic"] == "COM-146"
+        assert result["backlog"][0]["analysis"] is None
+        assert result["backlog"][0]["analysis_summary"] == ""
+
+    def test_returns_analysis_per_story(self):
+        backlog = [
+            {"identifier": "COM-149", "title": "S1.1", "parent": "COM-146", "state": "Backlog", "priority": 2},
+            {"identifier": "COM-152", "title": "S2.1", "parent": "COM-147", "state": "Backlog", "priority": 2},
+        ]
+        analysis = {"affected_files": ["a.py"], "risk": "low", "effort": "S"}
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.generate_text", new=AsyncMock(return_value="Pick COM-149 next because...")),
+            patch("po.analysis_for_story", new=AsyncMock(side_effect=[analysis, None])),
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert result["backlog"][0]["analysis_summary"] == "1 files / low risk / S effort"
+        assert result["backlog"][0]["analysis"]["risk"] == "low"
 
     def test_empty_backlog_returns_graceful(self):
         with patch("po.get_backlog", new=AsyncMock(return_value=[])):

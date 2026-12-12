@@ -222,3 +222,34 @@ async def list_analyses() -> list[dict]:
         for item in items
         if isinstance(item.get("analysis"), dict)
     ]
+
+
+def analysis_line(analysis: dict | None) -> str:
+    """One-line code-cost summary for prompt injection; empty when unavailable."""
+    if not analysis:
+        return ""
+    files = len(analysis.get("affected_files") or [])
+    risk = analysis.get("risk") or "unknown"
+    effort = analysis.get("effort") or "unknown"
+    return f"{files} files / {risk} risk / {effort} effort"
+
+
+async def analysis_for_story(story: dict, refresh: bool = False) -> dict | None:
+    """Return a story's Apollo analysis, reusing the cached result (fail-soft).
+
+    Reads the cached Clio record first; only re-runs the (grep + LLM) analysis
+    when no cache exists or `refresh` is True. Never raises — a missing/failed
+    analysis returns None so the PO/Oracle keep working.
+    """
+    identifier = story.get("identifier")
+    if not identifier:
+        return None
+    try:
+        if not refresh:
+            cached = await get_analysis(identifier)
+            if cached:
+                return cached
+        return await analyze_story(identifier)
+    except Exception as exc:  # noqa: BLE001 — fail-soft by design
+        logger.warning("Apollo analysis unavailable for %s: %s", identifier, exc)
+        return None
