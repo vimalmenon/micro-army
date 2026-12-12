@@ -24,6 +24,7 @@ class EventUser(BaseModel):
 
 class UserActivityEvent(BaseModel):
     type: EventType
+    outcome: str | None = None
     user: EventUser | None = None
     session: str | None = None
     page: str | None = None

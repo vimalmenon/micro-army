@@ -45,6 +45,23 @@ def test_unknown_event_type_raises_validation_error():
         UserActivityEvent(type="unknown")
 
 
+def test_auth_event_carries_outcome():
+    event = UserActivityEvent(
+        type="auth_login",
+        user={"id": "user-123"},
+        outcome="success",
+    )
+
+    assert event.outcome == "success"
+    assert event.user.id == "user-123"
+
+
+def test_event_outcome_defaults_to_none():
+    event = UserActivityEvent(type="page_view")
+
+    assert event.outcome is None
+
+
 def test_error_event_carries_message_and_stack():
     event = UserActivityEvent(
         type=EventType.ERROR,
