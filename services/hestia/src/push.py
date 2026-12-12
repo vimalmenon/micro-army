@@ -179,6 +179,28 @@ async def delete_subscription(sub_id: str) -> bool:
     return True
 
 
+async def delete_notification(notification_id: str) -> bool:
+    """Delete a recorded notification by id. Returns True on 200, False on 404."""
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/notifications"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.delete(
+            url,
+            params={"id": notification_id},
+            headers=correlation_headers(),
+        )
+
+    if resp.status_code == 404:
+        return False
+    if resp.status_code != 200:
+        logger.error(
+            "clio delete notification returned %s: %s",
+            resp.status_code,
+            resp.text[:300],
+        )
+        raise UpstreamError(f"clio delete notification returned {resp.status_code}")
+    return True
+
+
 async def record_notification(title: str, body: str, sender: str) -> dict:
     """Record a sent custom notification in the Clio notification history."""
     created_at = datetime.now(timezone.utc).isoformat()

@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from push import (
+    delete_notification,
     delete_subscription,
     generate_vapid_keys,
     get_vapid_keys,
@@ -141,6 +142,20 @@ def test_delete_subscription():
 
         mock_resp.status_code = 404
         assert asyncio.run(delete_subscription("sub:x")) is False
+
+
+def test_delete_notification():
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+
+    with patch("push.httpx.AsyncClient") as mock_client:
+        mock_client.return_value.__aenter__.return_value.delete = AsyncMock(
+            return_value=mock_resp
+        )
+        assert asyncio.run(delete_notification("ntf:x")) is True
+
+        mock_resp.status_code = 404
+        assert asyncio.run(delete_notification("ntf:x")) is False
 
 
 def test_send_notification_sends_to_all_subscriptions():
