@@ -1,10 +1,12 @@
 """Detect service health transitions and notify subscribed browsers."""
 
-from datetime import datetime, timezone
 import logging
+from datetime import datetime, timezone
 
 from clio_client import get_item, put_item
+from config import settings
 from push import send_notification
+from self_health import get_self_health
 from service_health import check_all_services
 
 APP_PARTITION = "health-alerts"
@@ -78,3 +80,70 @@ async def check_and_notify() -> dict:
         "pushed": pushed,
         "checked_at": _now(),
     }
+
+
+async def check_self_health_and_notify() -> dict:
+    """Check hestia's own self-health metrics and notify on degradation (COM-246).
+
+    Gated by settings.self_monitor_enabled (COM-247 feature flag). Tracks
+    warning/critical self-health metrics in Clio (separate state item) and pushes
+    a notification on each new degradation (and, optionally, recovery). Never
+    raises — monitoring must not crash the app.
+    """
+    try:
+        if not settings.self_monitor_enabled:
+            return {"enabled": False, "checked_at": _now()}
+
+        health = await get_self_health()
+        current_states: dict[str, str] = {
+            m["key"]: m["status"]
+            for m in health.get("metrics", [])
+            if m.get("status") in ("warning", "critical")
+        }
+
+        item = await get_item(APP_PARTITION, settings.self_monitor_state_id)
+        previous: dict[str, str] = dict(item.get("states") or {}) if item else {}
+
+        new = {
+            key for key, status in current_states.items() if previous.get(key) != status
+        }
+        recovered = set(previous) - set(current_states)
+        pushed = 0
+
+        for key in sorted(new):
+            if await _push(
+                f"⚠️ Hestia self-health: {key} is {current_states[key]}",
+                f"Admin dashboard self-metric '{key}' is {current_states[key]}. "
+                "Check /api/v1/self-health.",
+            ):
+                pushed += 1
+
+        if settings.self_monitor_notify_recovered:
+            for key in sorted(recovered):
+                if await _push(
+                    f"✅ Hestia self-health: {key} recovered",
+                    f"Admin dashboard self-metric '{key}' has recovered. "
+                    "Check /api/v1/self-health.",
+                ):
+                    pushed += 1
+
+        if current_states != previous:
+            await put_item(
+                APP_PARTITION,
+                settings.self_monitor_state_id,
+                states=current_states,
+                updated_at=_now(),
+            )
+
+        return {
+            "enabled": True,
+            "status": health.get("status"),
+            "degraded_metrics": sorted(current_states),
+            "new": sorted(new),
+            "recovered": sorted(recovered),
+            "pushed": pushed,
+            "checked_at": _now(),
+        }
+    except Exception as exc:
+        logger.warning("Self-health alert check failed: %s", exc, exc_info=True)
+        return {"enabled": True, "error": str(exc), "checked_at": _now()}
