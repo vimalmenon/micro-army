@@ -1157,6 +1157,46 @@ class CodeSuggestionAcceptResponse(BaseModel):
     suggestion_id: str
 
 
+class RunbookParam(BaseModel):
+    name: str
+    type: str = "string"
+    description: str = ""
+    required: bool = True
+    default: str | int | bool | None = None
+    enum: list[str] = []
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_param_name(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("param name must be a non-empty string")
+        return value.strip()
+
+    @field_validator("enum", mode="before")
+    @classmethod
+    def coerce_none_enum(cls, value):
+        return [] if value is None else value
+
+
+class RunbookRollbackStep(BaseModel):
+    name: str
+    purpose: str = ""
+    outputs: list[str] = []
+    order: int = 0
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_rollback_name(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("rollback step name must be a non-empty string")
+        return value.strip()
+
+    @field_validator("outputs", mode="before")
+    @classmethod
+    def coerce_none_rollback_outputs(cls, value):
+        return [] if value is None else value
+
+
 class WorkflowStep(BaseModel):
     id: str
     name: str
@@ -1164,11 +1204,13 @@ class WorkflowStep(BaseModel):
     outputs: list[str] = []
     research_only: bool = False
     order: int = 0
+    params: list[RunbookParam] = []
+    rollback: list[RunbookRollbackStep] = []
     schema_version: int = 1
     created_at: str = ""
     updated_at: str = ""
 
-    @field_validator("outputs", mode="before")
+    @field_validator("outputs", "params", "rollback", mode="before")
     @classmethod
     def coerce_none_outputs(cls, value):
         return [] if value is None else value
@@ -1180,6 +1222,13 @@ class WorkflowStepCreateRequest(BaseModel):
     outputs: list[str] = []
     research_only: bool = False
     order: int = 0
+    params: list[RunbookParam] = []
+    rollback: list[RunbookRollbackStep] = []
+
+    @field_validator("params", "rollback", mode="before")
+    @classmethod
+    def coerce_none_runbook_lists(cls, value):
+        return [] if value is None else value
 
     @field_validator("name", "purpose", mode="before")
     @classmethod
@@ -1211,6 +1260,8 @@ class WorkflowStepUpdateRequest(BaseModel):
     outputs: list[str] | None = None
     research_only: bool | None = None
     order: int | None = None
+    params: list[RunbookParam] | None = None
+    rollback: list[RunbookRollbackStep] | None = None
 
     @field_validator("name", "purpose", mode="before")
     @classmethod

@@ -2,6 +2,8 @@
 
 import logging
 
+from fastapi import APIRouter, Depends, HTTPException
+
 import blog_pipeline
 import chat_store
 import script_pipeline
@@ -34,7 +36,6 @@ from design_review_store import (
     list_reviews,
     update_review,
 )
-from fastapi import APIRouter, Depends, HTTPException
 from linear_client import get_backlog
 from log_rag import answer_logs
 from marker_scan import emit_marker_stories, scan_markers
@@ -1071,6 +1072,8 @@ async def workflow_step_create(body: WorkflowStepCreateRequest):
             outputs=body.outputs,
             research_only=body.research_only,
             order=body.order,
+            params=[p.model_dump() for p in body.params],
+            rollback=[r.model_dump() for r in body.rollback],
         )
         return WorkflowStep(**item)
     except ValueError as exc:

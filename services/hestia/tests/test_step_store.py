@@ -4,10 +4,19 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from sophia_models import WorkflowStep
-from step_store import (APP_PARTITION, STEP_SCHEMA_VERSION, _migrate_step,
-                        create_step, delete_step, get_step, list_steps,
-                        update_step, validate_ordering, validate_step,
-                        validate_steps)
+from step_store import (
+    APP_PARTITION,
+    STEP_SCHEMA_VERSION,
+    _migrate_step,
+    create_step,
+    delete_step,
+    get_step,
+    list_steps,
+    update_step,
+    validate_ordering,
+    validate_step,
+    validate_steps,
+)
 
 
 class _Resp:
@@ -144,6 +153,56 @@ class TestUpdateStep:
 
 
 class TestValidation:
+    def test_validate_step_accepts_params(self):
+        assert (
+            validate_step(
+                _step(
+                    "Research",
+                    params=[
+                        {"name": "env", "type": "string"},
+                        {"name": "force", "type": "boolean"},
+                    ],
+                )
+            )
+            == []
+        )
+
+    def test_validate_step_flags_bad_param_type(self):
+        assert (
+            "param type must be one of boolean, enum, integer, string"
+            in validate_step(_step("Research", params=[{"name": "env", "type": "bad"}]))
+        )
+
+    def test_validate_step_flags_empty_enum(self):
+        assert "enum param requires a non-empty list of string values" in validate_step(
+            _step("Research", params=[{"name": "env", "type": "enum", "enum": []}])
+        )
+
+    def test_validate_step_flags_non_list_params(self):
+        assert "params must be a list" in validate_step(_step("Research", params="env"))
+
+    def test_validate_step_accepts_rollback(self):
+        assert (
+            validate_step(_step("Research", rollback=[{"name": "Undo", "order": 0}]))
+            == []
+        )
+
+    def test_validate_step_flags_missing_rollback_name(self):
+        assert "rollback step name is required" in validate_step(
+            _step("Research", rollback=[{"order": 0}])
+        )
+
+    def test_validate_step_flags_duplicate_rollback_order(self):
+        assert "duplicate rollback order 0: Undo, Undo again" in validate_step(
+            _step(
+                "Research",
+                rollback=[
+                    {"name": "Undo", "order": 0},
+                    {"name": "Undo again", "order": 0},
+                ],
+            )
+        )
+
     def test_validate_step(self):
         assert (
             validate_step(
@@ -309,6 +368,20 @@ class TestSchemaVersioning:
             item = asyncio.run(create_step("R", purpose="p"))
 
         assert item["schema_version"] == STEP_SCHEMA_VERSION
+
+    def test_create_step_persists_params_and_rollback(self):
+        params = [{"name": "env", "type": "string"}]
+        rollback = [{"name": "Undo", "order": 0}]
+
+        with patch("step_store._put", new=AsyncMock()):
+            item = asyncio.run(
+                create_step("R", purpose="p", params=params, rollback=rollback)
+            )
+
+        assert item["params"] == params
+        assert item["rollback"] == rollback
+        assert WorkflowStep(**item).params[0].name == "env"
+        assert WorkflowStep(**item).rollback[0].name == "Undo"
 
     def test_get_step_migrates(self):
         mock_get = AsyncMock(
