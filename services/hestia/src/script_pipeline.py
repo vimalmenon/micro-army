@@ -5,7 +5,6 @@ import logging
 from athena_client import UpstreamError
 from content_store import update_item
 from phases import next_phase
-from step_store import list_steps, validate_steps
 from script_writer import (
     generate_enhancement,
     generate_metadata,
@@ -15,6 +14,7 @@ from script_writer import (
     research_brief,
 )
 from search_client import search
+from step_store import list_steps, validate_ordering, validate_steps
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,9 @@ async def advance(item: dict) -> dict:
     if current == "idea":
         sources = await search(item["topic"])
         brief = await research_brief(item["topic"], item.get("angle", ""), sources)
-        return await update_item(item["id"], phase="research", brief=brief, sources=sources)
+        return await update_item(
+            item["id"], phase="research", brief=brief, sources=sources
+        )
     if current == "research":
         try:
             steps = await list_steps()
@@ -42,6 +44,8 @@ async def advance(item: dict) -> dict:
                 step.get("name", step.get("id", "<unknown>")),
                 "; ".join(step["errors"]),
             )
+        for ordering_error in validate_ordering(steps):
+            logger.warning("workflow step ordering issue: %s", ordering_error)
         outline = await generate_outline(
             item["topic"], [], item.get("sources", []), item.get("brief"), steps=steps
         )
@@ -58,6 +62,8 @@ async def advance(item: dict) -> dict:
                 step.get("name", step.get("id", "<unknown>")),
                 "; ".join(step["errors"]),
             )
+        for ordering_error in validate_ordering(steps):
+            logger.warning("workflow step ordering issue: %s", ordering_error)
         draft = await generate_script_text(
             item["topic"],
             [],
