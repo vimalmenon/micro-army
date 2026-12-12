@@ -10,6 +10,7 @@ from script_writer import (
     _audience_guidance,
     _focus_line,
     _research_context,
+    _steps_context,
     generate_enhancement,
     generate_metadata,
     generate_outline,
@@ -33,6 +34,25 @@ class TestHelpers:
     def test_focus_line_lists_points(self):
         assert "cost" in _focus_line(["cost", "security"])
 
+    def test_steps_context_marks_research_only(self):
+        ctx = _steps_context(
+            [
+                {
+                    "name": "Research",
+                    "purpose": "find sources",
+                    "outputs": ["sources"],
+                    "research_only": True,
+                }
+            ]
+        )
+        assert "Research" in ctx
+        assert "research-only" in ctx
+        assert (
+            "Research-only steps gather inputs and must NOT be narrated as script sections."
+            in ctx
+        )
+        assert _steps_context([]) == ""
+
     def test_focus_line_balanced(self):
         assert "balanced" in _focus_line([])
 
@@ -48,12 +68,38 @@ class TestGenerateOutline:
             with pytest.raises(UpstreamError):
                 asyncio.run(generate_outline("t", [], SOURCES))
 
+    def test_includes_workflow_steps(self):
+        steps = [{"name": "Write", "purpose": "", "outputs": [], "research_only": False}]
+        with patch(
+            "script_writer.generate_text", new=AsyncMock(return_value='[{"title":"S"}]')
+        ) as gen:
+            result = asyncio.run(generate_outline("t", [], SOURCES, steps=steps))
+        assert result == [{"title": "S"}]
+        prompt = gen.call_args[0][0]
+        assert "Workflow steps:" in prompt
+        assert "Write" in prompt
+        assert (
+            "Research-only steps gather inputs and must NOT be narrated as script sections."
+            in prompt
+        )
+
 
 class TestGenerateScriptText:
     def test_returns_text(self):
         with patch("script_writer.generate_text", new=AsyncMock(return_value="the script")):
             result = asyncio.run(generate_script_text("t", ["f"], [{"title": "S"}], SOURCES))
         assert result == "the script"
+
+    def test_includes_workflow_steps(self):
+        steps = [{"name": "Write", "purpose": "", "outputs": [], "research_only": False}]
+        with patch(
+            "script_writer.generate_text", new=AsyncMock(return_value="the script")
+        ) as gen:
+            result = asyncio.run(
+                generate_script_text("t", [], [{"title": "S"}], SOURCES, steps=steps)
+            )
+        assert result == "the script"
+        assert "Workflow steps:" in gen.call_args[0][0]
 
 
 class TestGenerateMetadata:

@@ -3,6 +3,7 @@
 from athena_client import UpstreamError
 from content_store import update_item
 from phases import next_phase
+from step_store import list_steps
 from script_writer import (
     generate_enhancement,
     generate_metadata,
@@ -26,11 +27,19 @@ async def advance(item: dict) -> dict:
         brief = await research_brief(item["topic"], item.get("angle", ""), sources)
         return await update_item(item["id"], phase="research", brief=brief, sources=sources)
     if current == "research":
+        try:
+            steps = await list_steps()
+        except Exception:
+            steps = []
         outline = await generate_outline(
-            item["topic"], [], item.get("sources", []), item.get("brief")
+            item["topic"], [], item.get("sources", []), item.get("brief"), steps=steps
         )
         return await update_item(item["id"], phase="outline", outline=outline)
     if current == "outline":
+        try:
+            steps = await list_steps()
+        except Exception:
+            steps = []
         draft = await generate_script_text(
             item["topic"],
             [],
@@ -40,6 +49,7 @@ async def advance(item: dict) -> dict:
             length=item.get("length") or "8-10 minutes",
             tone=item.get("tone", "professional"),
             brief=item.get("brief"),
+            steps=steps,
         )
         return await update_item(item["id"], phase="draft", draft=draft)
     if current == "draft":

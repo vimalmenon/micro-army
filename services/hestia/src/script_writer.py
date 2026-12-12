@@ -51,6 +51,24 @@ def _brief_text(brief: dict | None) -> str:
     return "\n".join(parts)
 
 
+def _steps_context(steps: list[dict]) -> str:
+    if not steps:
+        return ""
+    lines = ["Workflow steps:"]
+    for step in steps:
+        line = (
+            f"- {step.get('name', '')} — {step.get('purpose', '')} "
+            f"(outputs: {', '.join(step.get('outputs', []))})"
+        )
+        if step.get("research_only"):
+            line += " [research-only]"
+        lines.append(line)
+    lines.append(
+        "Research-only steps gather inputs and must NOT be narrated as script sections."
+    )
+    return "\n".join(lines)
+
+
 # Richer prompt directives for audiences that need a specific framing.
 _AUDIENCE_GUIDANCE = {
     "product managers": (
@@ -96,14 +114,30 @@ async def research_brief(topic: str, angle: str, sources: list[dict]) -> dict:
 
 
 async def generate_outline(
-    topic: str, focus_points: list[str], sources: list[dict], brief: dict | None = None
+    topic: str,
+    focus_points: list[str],
+    sources: list[dict],
+    brief: dict | None = None,
+    steps: list[dict] | None = None,
 ) -> list[dict]:
+    steps_ctx = _steps_context(steps or [])
+    section_instruction = (
+        "Produce a JSON array of 4-6 outline sections. Each object: "
+        '{"title": str, "summary": str, "focus_points": [str], "weight": int 0-10}.'
+    )
+    if steps_ctx:
+        section_instruction += (
+            " Produce outline sections ONLY for the non-research-only steps "
+            "(the actionable script steps); do NOT add a section for research-only steps."
+        )
     prompt = (
         f"Topic: {topic}\n{_focus_line(focus_points)}\n\nBrief:\n{_brief_text(brief)}\n\n"
-        "Research:\n" + _research_context(sources) + "\n\n"
-        "Produce a JSON array of 4-6 outline sections. Each object: "
-        '{"title": str, "summary": str, "focus_points": [str], "weight": int 0-10}. '
-        "Return ONLY the JSON array."
+        + (steps_ctx + "\n\n" if steps_ctx else "")
+        + "Research:\n"
+        + _research_context(sources)
+        + "\n\n"
+        + section_instruction
+        + " Return ONLY the JSON array."
     )
     raw = await generate_text(prompt, SYSTEM)
     try:
@@ -123,17 +157,31 @@ async def generate_script_text(
     length: str = "8-10 minutes",
     tone: str = "professional",
     brief: dict | None = None,
+    steps: list[dict] | None = None,
 ) -> str:
-    prompt = (
-        f"Topic: {topic}\nAudience: {audience}\n{_audience_guidance(audience)}\n"
-        f"Target length: {length}\nTone: {tone}\n"
-        f"{_focus_line(focus_points)}\n\nBrief:\n{_brief_text(brief)}\n\n"
-        "Outline:\n" + json.dumps(outline, indent=2) + "\n\n"
-        "Research:\n" + _research_context(sources) + "\n\n"
+    steps_ctx = _steps_context(steps or [])
+    narration_instruction = (
         "Write the complete word-for-word narration: hook (15-30s) -> intro -> body "
         "(one pass per outline section, weighted by the section weight) -> outro -> CTA. "
         "Prefix each body section with a '## ' header matching its outline title. "
         "Cite sources inline with [n]."
+    )
+    if steps_ctx:
+        narration_instruction += (
+            " Do not narrate research-only steps; only the actionable steps are spoken."
+        )
+    prompt = (
+        f"Topic: {topic}\nAudience: {audience}\n{_audience_guidance(audience)}\n"
+        f"Target length: {length}\nTone: {tone}\n"
+        f"{_focus_line(focus_points)}\n\nBrief:\n{_brief_text(brief)}\n\n"
+        "Outline:\n"
+        + json.dumps(outline, indent=2)
+        + "\n\n"
+        + (steps_ctx + "\n\n" if steps_ctx else "")
+        + "Research:\n"
+        + _research_context(sources)
+        + "\n\n"
+        + narration_instruction
     )
     return await generate_text(prompt, SYSTEM)
 

@@ -54,6 +54,51 @@ class TestAdvance:
             result = asyncio.run(advance(_item("research", brief={"key_facts": "f"})))
         assert result["phase"] == "outline"
 
+    def test_research_passes_workflow_steps(self):
+        steps = [{"name": "Research", "research_only": True}]
+        with (
+            patch("script_pipeline.list_steps", new=AsyncMock(return_value=steps)),
+            patch("script_pipeline.search", new=AsyncMock(return_value=[])),
+            patch(
+                "script_pipeline.research_brief",
+                new=AsyncMock(return_value={"key_facts": "f"}),
+            ),
+            patch(
+                "script_pipeline.update_item",
+                new=AsyncMock(side_effect=_updater("outline", outline=[{"title": "S"}])),
+            ),
+            patch(
+                "script_pipeline.generate_outline",
+                new=AsyncMock(return_value=[{"title": "S"}]),
+            ) as gen,
+        ):
+            asyncio.run(advance(_item("research", brief={"key_facts": "f"})))
+        assert gen.call_args.kwargs["steps"] == steps
+
+    def test_research_steps_failure_falls_back_to_empty(self):
+        with (
+            patch(
+                "script_pipeline.list_steps",
+                new=AsyncMock(side_effect=Exception("boom")),
+            ),
+            patch("script_pipeline.search", new=AsyncMock(return_value=[])),
+            patch(
+                "script_pipeline.research_brief",
+                new=AsyncMock(return_value={"key_facts": "f"}),
+            ),
+            patch(
+                "script_pipeline.update_item",
+                new=AsyncMock(side_effect=_updater("outline", outline=[{"title": "S"}])),
+            ),
+            patch(
+                "script_pipeline.generate_outline",
+                new=AsyncMock(return_value=[{"title": "S"}]),
+            ) as gen,
+        ):
+            result = asyncio.run(advance(_item("research", brief={"key_facts": "f"})))
+        assert result["phase"] == "outline"
+        assert gen.call_args.kwargs["steps"] == []
+
     def test_outline_runs_draft(self):
         with (
             patch("script_pipeline.generate_script_text", new=AsyncMock(return_value="draft")),
@@ -61,6 +106,19 @@ class TestAdvance:
         ):
             result = asyncio.run(advance(_item("outline", outline=[{"title": "S"}])))
         assert result["phase"] == "draft"
+
+    def test_outline_passes_workflow_steps(self):
+        steps = [{"name": "Write"}]
+        with (
+            patch("script_pipeline.list_steps", new=AsyncMock(return_value=steps)),
+            patch("script_pipeline.generate_script_text", new=AsyncMock(return_value="draft")) as gen,
+            patch(
+                "script_pipeline.update_item",
+                new=AsyncMock(side_effect=_updater("draft", draft="draft")),
+            ),
+        ):
+            asyncio.run(advance(_item("outline", outline=[{"title": "S"}])))
+        assert gen.call_args.kwargs["steps"] == steps
 
     def test_outline_uses_default_length_when_unset(self):
         with (
