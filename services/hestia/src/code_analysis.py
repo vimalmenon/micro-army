@@ -178,7 +178,11 @@ async def analyze_story(identifier: str, repo_context: str | None = None) -> dic
     try:
         topology_article = await get_article("homelab-topology")
         topology = (topology_article.get("content") or "")[:4000]
-    except Exception:  # noqa: BLE001 — fail-soft on missing wiki
+    except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
+        logger.error(
+            "code_analysis: failed to load homelab-topology wiki (analyze), using empty: %s",
+            exc,
+        )
         topology = ""
 
     prompt = (
@@ -293,7 +297,11 @@ def _parse_suggestions(raw: str) -> list[dict]:
 
         parsed = json.loads(candidate)
         return [item for item in parsed if isinstance(item, dict)]
-    except Exception:  # noqa: BLE001 — degrade to empty on malformed LLM output
+    except Exception as exc:  # noqa: BLE001 — degrade to empty on malformed LLM output
+        logger.error(
+            "code_analysis: failed to parse LLM suggestion JSON, returning empty: %s",
+            exc,
+        )
         return []
 
 
@@ -406,20 +414,28 @@ async def suggest_improvement_stories(
     try:
         article = await get_article("coding-standards")
         standards = (article.get("content") or "")[:3000]
-    except Exception:  # noqa: BLE001 — fail-soft on missing wiki
+    except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
+        logger.error(
+            "code_analysis: failed to load coding-standards wiki, using empty: %s", exc
+        )
         standards = ""
 
     try:
         topology_article = await get_article("homelab-topology")
         topology = (topology_article.get("content") or "")[:3000]
-    except Exception:  # noqa: BLE001 — fail-soft on missing wiki
+    except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
+        logger.error(
+            "code_analysis: failed to load homelab-topology wiki (suggest_stories), using empty: %s",
+            exc,
+        )
         topology = ""
 
     signals = await _gather_code_signals(settings.code_analysis_repo_root)
 
     try:
         backlog = await linear_client.get_backlog()
-    except Exception:  # noqa: BLE001 — fail-soft so suggestions still work
+    except Exception as exc:  # noqa: BLE001 — fail-soft so suggestions still work
+        logger.error("code_analysis: failed to load backlog for suggestions, using empty: %s", exc)
         backlog = []
 
     limit = max(0, limit)

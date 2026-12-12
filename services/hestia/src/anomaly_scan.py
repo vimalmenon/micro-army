@@ -3,14 +3,14 @@
 import logging
 from datetime import datetime, timezone
 
-from athena_client import UpstreamError
 from anomalies import CHECK_DEFS, is_anomalous, service_from_labels
 from anomaly_explainer import explain, grafana_explore_url, loki_explore_url
+from athena_client import UpstreamError
 from baseline import summarize
 from config import settings
 from loki_client import query_logs
-from sophia_models import Anomaly
 from prometheus_api import query, query_range
+from sophia_models import Anomaly
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,9 @@ async def run_scan() -> list[Anomaly]:
 
 async def _scan_check(check: dict) -> list[Anomaly]:
     promql = check["promql"]
-    history = await query_range(promql, settings.baseline_lookback, settings.baseline_step)
+    history = await query_range(
+        promql, settings.baseline_lookback, settings.baseline_step
+    )
     current = await query(promql)
 
     # Baseline per series (keyed by full label set) over the lookback window.
@@ -68,7 +70,11 @@ async def _scan_check(check: dict) -> list[Anomaly]:
             continue
         if not is_anomalous(value, mean, stddev, settings.z_threshold):
             continue
-        out.append(await _build_anomaly(check, service_from_labels(metric), value, mean, stddev, promql))
+        out.append(
+            await _build_anomaly(
+                check, service_from_labels(metric), value, mean, stddev, promql
+            )
+        )
     return out
 
 
@@ -80,11 +86,22 @@ async def _build_anomaly(
     logql = _service_logql(service)
     try:
         log_lines = await query_logs(logql, 20)
-    except Exception:  # noqa: BLE001 — logs are optional enrichment; fail-soft
+    except Exception as exc:  # noqa: BLE001 — logs are optional enrichment; fail-soft
+        logger.error(
+            "anomaly_scan: query_logs failed for %s, skipping logs: %s", service, exc
+        )
         log_lines = []
     try:
-        cause = await explain(service, check["name"], value_str, baseline_str, log_lines)
-    except Exception:  # noqa: BLE001 — cause is optional enrichment; fail-soft
+        cause = await explain(
+            service, check["name"], value_str, baseline_str, log_lines
+        )
+    except Exception as exc:  # noqa: BLE001 — cause is optional enrichment; fail-soft
+        logger.error(
+            "anomaly_scan: explain failed for %s/%s, using placeholder cause: %s",
+            service,
+            check["name"],
+            exc,
+        )
         cause = "Could not generate a probable cause (LLM unavailable)."
     return Anomaly(
         service=service,
