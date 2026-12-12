@@ -1,15 +1,18 @@
-"""Clio-backed persistence for workflow step configurations."""
+"""Clio-backed persistence for workflow step configurations.
+
+COM-731 adds validation for workflow step ordering.
+"""
 
 import logging
 import uuid
 from datetime import datetime, timezone
 
 import httpx
-from shared.correlation import correlation_headers
-
 from athena_client import UpstreamError
 from config import settings
 from sophia_models import WorkflowStep
+
+from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +39,34 @@ def validate_step(step: dict) -> list[str]:
     )
     if not isinstance(research_only, bool):
         errors.append("research_only must be a boolean")
+    order = step.get("order", 0)
+    if order is None:
+        order = 0
+    if isinstance(order, bool) or not isinstance(order, int) or order < 0:
+        errors.append("order must be a non-negative integer")
     return errors
+
+
+def validate_ordering(steps: list[dict]) -> list[str]:
+    """Return ordering errors across a set of workflow steps.
+
+    The pipeline runs steps in ``order`` sequence; ambiguous or non-deterministic
+    ordering (duplicate ``order`` values among otherwise-valid steps) is flagged
+    so misconfigured pipelines are caught before script generation.
+    """
+    orders: dict[int, list[str]] = {}
+    for step in steps:
+        if validate_step(step):
+            continue
+        order = step.get("order", 0)
+        order = 0 if order is None else int(order)
+        orders.setdefault(order, []).append(step.get("name", "<unknown>"))
+
+    return [
+        f"duplicate order {order}: {', '.join(sorted(names))}"
+        for order, names in sorted(orders.items())
+        if len(names) > 1
+    ]
 
 
 def validate_steps(steps: list[dict]) -> tuple[list[dict], list[dict]]:

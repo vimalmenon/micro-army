@@ -11,6 +11,7 @@ from step_store import (
     get_step,
     list_steps,
     update_step,
+    validate_ordering,
     validate_step,
     validate_steps,
 )
@@ -151,46 +152,59 @@ class TestUpdateStep:
 
 class TestValidation:
     def test_validate_step(self):
-        assert validate_step({
-            "name": "Research",
-            "purpose": "Find sources",
-            "outputs": ["sources"],
-            "research_only": False,
-        }) == []
-        assert "purpose is required" in validate_step({
-            "name": "Research",
-            "purpose": " ",
-            "outputs": [],
-            "research_only": False,
-        })
-        assert "outputs entries must be non-empty strings" in validate_step({
-            "name": "Research",
-            "purpose": "Find sources",
-            "outputs": [" "],
-            "research_only": False,
-        })
-        assert "research_only must be a boolean" in validate_step({
-            "name": "Research",
-            "purpose": "Find sources",
-            "outputs": [],
-            "research_only": "false",
-        })
-
-    def test_validate_steps_splits_valid_and_invalid(self):
-        valid, invalid = validate_steps([
+        assert (
+            validate_step(
+                {
+                    "name": "Research",
+                    "purpose": "Find sources",
+                    "outputs": ["sources"],
+                    "research_only": False,
+                }
+            )
+            == []
+        )
+        assert "purpose is required" in validate_step(
+            {
+                "name": "Research",
+                "purpose": " ",
+                "outputs": [],
+                "research_only": False,
+            }
+        )
+        assert "outputs entries must be non-empty strings" in validate_step(
+            {
+                "name": "Research",
+                "purpose": "Find sources",
+                "outputs": [" "],
+                "research_only": False,
+            }
+        )
+        assert "research_only must be a boolean" in validate_step(
             {
                 "name": "Research",
                 "purpose": "Find sources",
                 "outputs": [],
-                "research_only": False,
-            },
-            {
-                "name": "Write",
-                "purpose": "",
-                "outputs": [],
-                "research_only": False,
-            },
-        ])
+                "research_only": "false",
+            }
+        )
+
+    def test_validate_steps_splits_valid_and_invalid(self):
+        valid, invalid = validate_steps(
+            [
+                {
+                    "name": "Research",
+                    "purpose": "Find sources",
+                    "outputs": [],
+                    "research_only": False,
+                },
+                {
+                    "name": "Write",
+                    "purpose": "",
+                    "outputs": [],
+                    "research_only": False,
+                },
+            ]
+        )
         assert [step["name"] for step in valid] == ["Research"]
         assert [step["name"] for step in invalid] == ["Write"]
         assert invalid[0]["errors"] == ["purpose is required"]
@@ -208,3 +222,75 @@ class TestDeleteStep:
         with patch("step_store.httpx.AsyncClient") as cls:
             cls.return_value.__aenter__.return_value.delete = mock_delete
             assert asyncio.run(delete_step("abc")) is False
+
+
+def _step(
+    name, order: object = 0, purpose="p", outputs=None, research_only=False, **extra
+):
+    d = {
+        "name": name,
+        "purpose": purpose,
+        "outputs": outputs if outputs is not None else [],
+        "research_only": research_only,
+        "order": order,
+    }
+    d.update(extra)
+    return d
+
+
+class TestOrderingValidation:
+    def test_valid_order_passes(self):
+        for order in [0, 1, 5]:
+            assert validate_step(_step("A", order=order)) == []
+
+    def test_missing_order_defaults_zero_valid(self):
+        step = _step("A")
+        step.pop("order")
+        assert validate_step(step) == []
+
+    def test_negative_order_rejected(self):
+        assert "order must be a non-negative integer" in validate_step(
+            _step("A", order=-1)
+        )
+
+    def test_nonint_order_rejected(self):
+        assert "order must be a non-negative integer" in validate_step(
+            _step("A", order="2")
+        )
+        assert "order must be a non-negative integer" in validate_step(
+            _step("A", order=2.5)
+        )
+
+    def test_bool_order_rejected(self):
+        assert "order must be a non-negative integer" in validate_step(
+            _step("A", order=True)
+        )
+
+    def test_validate_ordering_no_duplicates(self):
+        assert validate_ordering([_step("A", 0), _step("B", 1), _step("C", 5)]) == []
+
+    def test_validate_ordering_detects_duplicate(self):
+        assert validate_ordering([_step("A", 1), _step("B", 1), _step("C", 0)]) == [
+            "duplicate order 1: A, B"
+        ]
+
+    def test_validate_ordering_multiple_duplicates_sorted(self):
+        assert validate_ordering(
+            [
+                _step("A", 0),
+                _step("B", 0),
+                _step("C", 2),
+                _step("D", 2),
+                _step("E", 1),
+            ]
+        ) == ["duplicate order 0: A, B", "duplicate order 2: C, D"]
+
+    def test_validate_ordering_skips_invalid_steps(self):
+        assert validate_ordering([_step("A", 0), _step("B", 0, purpose="")]) == []
+
+    def test_validate_ordering_default_missing_order(self):
+        x = _step("X")
+        y = _step("Y")
+        x.pop("order")
+        y.pop("order")
+        assert validate_ordering([x, y]) == ["duplicate order 0: X, Y"]
