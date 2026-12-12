@@ -894,6 +894,7 @@ class CodeAnalysis(BaseModel):
     effort: str = "M"
     notes: str = ""
     code_inspected: bool = False
+    standards: list[str] = []
 
 
 class CodeAnalysisResponse(CodeAnalysis):
