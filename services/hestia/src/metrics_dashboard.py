@@ -1,11 +1,16 @@
 """Prometheus-backed metrics for the admin dashboard."""
 
 import logging
+import time
 
 from prometheus_api import query_range
 from service_history import _CONTAINER_NAME
 
 logger = logging.getLogger(__name__)
+
+TELEMETRY_FRESH = "fresh"
+TELEMETRY_STALE = "stale"
+TELEMETRY_NO_DATA = "no_data"
 
 
 def _merge_series(series: list[dict]) -> list[dict]:
@@ -26,9 +31,42 @@ def _merge_series(series: list[dict]) -> list[dict]:
     return [{"ts": ts, "value": points[ts]} for ts in sorted(points)]
 
 
-async def get_service_metrics(name: str, lookback: str = "1h", step: str = "1m") -> dict:
-    """Return dashboard metric timeseries for one service."""
+def classify_telemetry(values, now_ts, stale_after_s):
+    """Classify a series' telemetry as 'no_data', 'stale', or 'fresh'.
+
+    Distinguishes an absent/stale feed from a genuinely-healthy one:
+    - 'no_data' -> no samples in the window (collector/scrape gap)
+    - 'stale' -> samples exist but the latest is older than stale_after_s
+    - 'fresh' -> latest sample is within stale_after_s
+    """
+    if not values:
+        return TELEMETRY_NO_DATA, None
+
+    last_ts = max(value["ts"] for value in values)
+    if now_ts - last_ts > stale_after_s:
+        return TELEMETRY_STALE, last_ts
+    return TELEMETRY_FRESH, last_ts
+
+
+async def get_service_metrics(
+    name: str, lookback: str = "1h", step: str = "1m"
+) -> dict:
+    """Return dashboard metric timeseries for one service.
+
+    A query failure yields 'no_data' telemetry for that metric.
+    """
+
+    def _step_seconds(step_value: str) -> int:
+        units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+        return (
+            int(step_value[:-1]) * units.get(step_value[-1], 60)
+            if step_value[:-1].isdigit()
+            else 60
+        )
+
     container = _CONTAINER_NAME.get(name, name)
+    stale_after_s = max(_step_seconds(step) * 5, 300)
+    now_ts = int(time.time())
     metrics = [
         (
             "cpu",
@@ -63,6 +101,8 @@ async def get_service_metrics(name: str, lookback: str = "1h", step: str = "1m")
     ]
 
     result = []
+    series_states = {}
+    last_sample_ts = None
     for key, label, unit, promql in metrics:
         try:
             series = await query_range(promql, lookback=lookback, step=step)
@@ -71,6 +111,42 @@ async def get_service_metrics(name: str, lookback: str = "1h", step: str = "1m")
             logger.warning("metric query failed for %s/%s: %s", name, key, exc)
             values = []
 
-        result.append({"key": key, "label": label, "unit": unit, "values": values})
+        state, last_ts = classify_telemetry(values, now_ts, stale_after_s)
+        series_states[key] = state
+        if last_ts is not None:
+            last_sample_ts = max(last_sample_ts or last_ts, last_ts)
 
-    return {"name": name, "metrics": result}
+        result.append(
+            {
+                "key": key,
+                "label": label,
+                "unit": unit,
+                "values": values,
+                "point_count": len(values),
+                "last_ts": last_ts,
+                "state": state,
+            }
+        )
+
+    _RANK = {
+        TELEMETRY_FRESH: 0,
+        TELEMETRY_STALE: 1,
+        TELEMETRY_NO_DATA: 2,
+    }
+    service_state = max(
+        series_states.values(),
+        key=_RANK.get,
+        default=TELEMETRY_NO_DATA,
+    )
+
+    return {
+        "name": name,
+        "metrics": result,
+        "telemetry": {
+            "state": service_state,
+            "stale_after_s": stale_after_s,
+            "last_sample_ts": last_sample_ts,
+            "now_ts": now_ts,
+            "series": series_states,
+        },
+    }
