@@ -27,12 +27,17 @@ def scan_markers(repo_root: str | None = None) -> list[dict]:
                 result = subprocess.run(
                     [
                         "grep",
-                        "-rniF",
+                        "-rnwF",
                         "--include=*.py",
                         "--include=*.ts",
                         "--include=*.tsx",
                         "-m",
                         "10",
+                        "--exclude=marker_scan.py",
+                        "--exclude=code_analysis.py",
+                        "--exclude=test_*.py",
+                        "--exclude=*.test.ts",
+                        "--exclude=*.test.tsx",
                         "--",
                         marker,
                         path,
