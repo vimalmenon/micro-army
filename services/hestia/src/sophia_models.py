@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ChatTurn(BaseModel):
@@ -805,6 +805,49 @@ class OracleScopeUpdateRequest(BaseModel):
     scope_text: str = Field(..., min_length=1)
     in_scope: list[str] | None = None
     out_of_scope: list[str] | None = None
+
+
+# ─── Oracle scope versioning & audit (COM-784) ───
+
+
+class OracleScopeVersion(BaseModel):
+    """A single point-in-time snapshot of the Oracle scope."""
+
+    version: int
+    scope_text: str
+    in_scope: list[str] = []
+    out_of_scope: list[str] = []
+    updated_by: str = ""
+    updated_at: str | None = None
+    is_current: bool = False
+
+
+class OracleScopeVersionListResponse(BaseModel):
+    """List of Oracle scope versions (history + current)."""
+
+    items: list[OracleScopeVersion] = []
+
+
+class OracleScopeDiff(BaseModel):
+    """Diff between two Oracle scope versions."""
+
+    from_version: int = Field(..., alias="from")
+    to_version: int = Field(..., alias="to")
+    scope_text_changed: bool = False
+    scope_text_unified: str = ""
+    in_scope_added: list[str] = []
+    in_scope_removed: list[str] = []
+    out_of_scope_added: list[str] = []
+    out_of_scope_removed: list[str] = []
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class OracleScopeRollbackRequest(BaseModel):
+    """Request to roll the Oracle scope back to a previous version."""
+
+    version: int
+    updated_by: str = "admin"
 
 
 class OracleFocusChatRequest(BaseModel):

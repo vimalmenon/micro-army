@@ -1,5 +1,6 @@
 """Editable, versioned scope for the Business Oracle."""
 
+import difflib
 import logging
 from datetime import datetime, timezone
 
@@ -85,7 +86,45 @@ def _coerce(item: dict | None) -> dict:
         scope["updated_by"] = item["updated_by"]
 
     if isinstance(item.get("history"), list):
-        scope["history"] = list(item["history"])
+        history = []
+        for entry in item["history"]:
+            if not isinstance(entry, dict):
+                continue
+
+            entry_version = entry.get("version")
+            if isinstance(entry_version, str):
+                try:
+                    entry_version = int(entry_version)
+                except ValueError:
+                    pass
+
+            history.append(
+                {
+                    "version": entry_version,
+                    "scope_text": entry.get("scope_text", ""),
+                    "in_scope": (
+                        [
+                            value
+                            for value in entry.get("in_scope", [])
+                            if isinstance(value, str)
+                        ]
+                        if isinstance(entry.get("in_scope"), list)
+                        else []
+                    ),
+                    "out_of_scope": (
+                        [
+                            value
+                            for value in entry.get("out_of_scope", [])
+                            if isinstance(value, str)
+                        ]
+                        if isinstance(entry.get("out_of_scope"), list)
+                        else []
+                    ),
+                    "updated_by": entry.get("updated_by", ""),
+                    "updated_at": entry.get("updated_at"),
+                }
+            )
+        scope["history"] = history
 
     return scope
 
@@ -116,8 +155,10 @@ async def set_scope(
     history = list(current["history"])
     history.append(
         {
-            "scope_text": current["scope_text"],
             "version": current["version"],
+            "scope_text": current["scope_text"],
+            "in_scope": list(current["in_scope"]),
+            "out_of_scope": list(current["out_of_scope"]),
             "updated_by": current["updated_by"],
             "updated_at": current["updated_at"],
         }
@@ -137,3 +178,109 @@ async def set_scope(
         history=history[-20:],
     )
     return _coerce(persisted)
+
+
+async def list_versions() -> list[dict]:
+    """Return all available Oracle scope versions in ascending order."""
+    current = await get_scope()
+    versions = {}
+
+    for entry in current["history"]:
+        version = entry.get("version")
+        if not isinstance(version, int) or isinstance(version, bool):
+            continue
+        versions[version] = {
+            "version": version,
+            "scope_text": entry.get("scope_text", ""),
+            "in_scope": list(entry.get("in_scope", [])),
+            "out_of_scope": list(entry.get("out_of_scope", [])),
+            "updated_by": entry.get("updated_by", ""),
+            "updated_at": entry.get("updated_at"),
+            "is_current": False,
+        }
+
+    current_version = current["version"]
+    versions[current_version] = {
+        "version": current_version,
+        "scope_text": current["scope_text"],
+        "in_scope": list(current["in_scope"]),
+        "out_of_scope": list(current["out_of_scope"]),
+        "updated_by": current["updated_by"],
+        "updated_at": current["updated_at"],
+        "is_current": True,
+    }
+
+    return [versions[version] for version in sorted(versions)]
+
+
+async def get_version(version: int) -> dict | None:
+    """Return a single Oracle scope version."""
+    for snapshot in await list_versions():
+        if snapshot["version"] == version:
+            return snapshot
+    return None
+
+
+async def diff_versions(a: int, b: int) -> dict | None:
+    """Return the differences between two Oracle scope versions."""
+    from_version = await get_version(a)
+    to_version = await get_version(b)
+    if from_version is None or to_version is None:
+        return None
+
+    from_text = from_version["scope_text"]
+    to_text = to_version["scope_text"]
+    diff = difflib.unified_diff(
+        from_text.splitlines(),
+        to_text.splitlines(),
+        fromfile=f"v{a}",
+        tofile=f"v{b}",
+        lineterm="",
+    )
+
+    return {
+        "from": a,
+        "to": b,
+        "scope_text": {
+            "changed": from_text != to_text,
+            "unified": "\n".join(diff),
+        },
+        "in_scope": {
+            "added": [
+                item
+                for item in to_version["in_scope"]
+                if item not in from_version["in_scope"]
+            ],
+            "removed": [
+                item
+                for item in from_version["in_scope"]
+                if item not in to_version["in_scope"]
+            ],
+        },
+        "out_of_scope": {
+            "added": [
+                item
+                for item in to_version["out_of_scope"]
+                if item not in from_version["out_of_scope"]
+            ],
+            "removed": [
+                item
+                for item in from_version["out_of_scope"]
+                if item not in to_version["out_of_scope"]
+            ],
+        },
+    }
+
+
+async def rollback_scope(version: int, updated_by: str = "admin") -> dict:
+    """Create a new Oracle scope version from an existing version."""
+    target = await get_version(version)
+    if target is None:
+        raise ValueError(f"version {version} not found")
+
+    return await set_scope(
+        target["scope_text"],
+        target["in_scope"],
+        target["out_of_scope"],
+        updated_by=updated_by,
+    )
