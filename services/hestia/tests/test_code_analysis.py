@@ -34,6 +34,7 @@ def test_parse_analysis_strips_json_fences():
         "risk": "low",
         "effort": "S",
         "notes": "small",
+        "standards": [],
     }
 
 
@@ -45,6 +46,7 @@ def test_parse_analysis_defaults_on_non_json():
         "risk": "medium",
         "effort": "M",
         "notes": raw,
+        "standards": [],
     }
 
 

@@ -21,7 +21,9 @@ SYSTEM_PROMPT = (
     'You are Apollo, the Complete Automate code-analysis agent. Given a story and grep '
     'results from the real repositories, return a STRICT JSON object with exactly these '
     'keys: {"affected_files": [...], "risk": "low|medium|high", "effort": "S|M|L", '
-    '"notes": "..."}. Ground every field in the code shown. Return only the JSON object, '
+    '"notes": "...", "standards": [...]}. Standards is a list of short strings naming '
+    'the code conventions detected in the affected files (empty list when none detected). '
+    'Ground every field in the code shown. Return only the JSON object, '
     "no prose, no markdown fences."
 )
 
@@ -141,6 +143,7 @@ def _parse_analysis(raw: str) -> dict:
             "risk": payload["risk"],
             "effort": payload["effort"],
             "notes": payload["notes"],
+            "standards": [str(item) for item in (payload.get("standards") or [])],
         }
     except (ValueError, json.JSONDecodeError, KeyError, TypeError):
         return {
@@ -148,6 +151,7 @@ def _parse_analysis(raw: str) -> dict:
             "risk": "medium",
             "effort": "M",
             "notes": raw,
+            "standards": [],
         }
 
 
