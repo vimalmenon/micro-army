@@ -688,6 +688,16 @@ class AlertActionRequest(BaseModel):
     minutes: int = 60
 
 
+class AlertRoutingUpdateRequest(BaseModel):
+    """Patch one severity tier's alert routing config (all fields optional)."""
+
+    channels: list[str] | None = None
+    ack_minutes: int | None = None
+    escalate_to: str | None = None
+    business_hours_only: bool | None = None
+    enabled: bool | None = None
+
+
 class DigestConfigRequest(BaseModel):
     topics: list[str] = []
 

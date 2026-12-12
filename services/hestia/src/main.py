@@ -12,13 +12,22 @@ from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
+from actions import execute_action, list_action_log, log_action
+from alert_center import acknowledge, get_alerts, mute, snooze
+from alert_routing import get_all_routing, update_routing
+from athena_client import UpstreamError
+from auth.dependencies import require_admin
+from cluster_nodes import get_cluster_nodes
+from config import settings
+from daily_digest import get_config, get_latest, run_digest, set_config
+from design_suggest import generate_suggestions
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-
-from athena_client import UpstreamError
-from auth.dependencies import require_admin
-from config import settings
+from focus_areas import activate_focus_area, add_focus_area, list_focus_areas
+from log_explorer import search_logs
+from loki_client import list_app_labels
+from metrics_dashboard import get_service_metrics
 from models import (
     HealthResponse,
     MessageDeleteResponse,
@@ -27,56 +36,6 @@ from models import (
     MessageUpdateResponse,
     PortfolioResponse,
 )
-from service_health import check_all_services, ServiceStatus
-from self_health import get_self_health
-from service_history import get_service_history
-from metrics_dashboard import get_service_metrics
-from release_notes import get_release_notes
-from log_explorer import search_logs
-from loki_client import list_app_labels
-from alert_center import acknowledge, get_alerts, mute, snooze
-from daily_digest import get_config, get_latest, run_digest, set_config
-from sophia_models import (
-    ActionRunRequest,
-    AlertActionRequest,
-    DesignSuggestResponse,
-    DigestConfigRequest,
-    DigestLatestResponse,
-    FocusAreaActivateRequest,
-    FocusAreaAddRequest,
-    FocusAreasResponse,
-    GapItem,
-    GapReportResponse,
-    Guideline,
-    GuidelineListResponse,
-    GuidelineUpsertRequest,
-    LogQueryRequest,
-    OracleAnswerRequest,
-    OracleDecision,
-    OracleDecisionResponse,
-    OracleDigestResponse,
-    OracleFocusChatRequest,
-    OracleFocusChatResponse,
-    OracleFocusResponse,
-    OracleKnowledgeResponse,
-    OracleQuestion,
-    OracleQuestionListResponse,
-    OracleQuestionRequest,
-    OracleQueryRequest,
-    Proposal,
-    ProposalListResponse,
-    ScreenshotListResponse,
-    ScreenshotRecord,
-    ScreenshotUploadRequest,
-    TelemetryCountsResponse,
-    TelemetryEventRequest,
-    TelemetryRecordResponse,
-)
-from actions import execute_action, list_action_log, log_action
-from screenshot_client import add_screenshot, get_screenshot, list_screenshots
-from design_suggest import generate_suggestions
-from telemetry import get_telemetry, record_event
-from focus_areas import activate_focus_area, add_focus_area, list_focus_areas
 from oracle import (
     answer_question,
     apply_proposal,
@@ -97,12 +56,55 @@ from oracle import (
     query_oracle,
     upsert_guideline,
 )
-from cluster_nodes import get_cluster_nodes
 from portfolio import get_portfolio
+from release_notes import get_release_notes
+from screenshot_client import add_screenshot, get_screenshot, list_screenshots
+from self_health import get_self_health
+from service_health import ServiceStatus, check_all_services
+from service_history import get_service_history
+from sophia_models import (
+    ActionRunRequest,
+    AlertActionRequest,
+    AlertRoutingUpdateRequest,
+    DesignSuggestResponse,
+    DigestConfigRequest,
+    DigestLatestResponse,
+    FocusAreaActivateRequest,
+    FocusAreaAddRequest,
+    FocusAreasResponse,
+    GapItem,
+    GapReportResponse,
+    Guideline,
+    GuidelineListResponse,
+    GuidelineUpsertRequest,
+    LogQueryRequest,
+    OracleAnswerRequest,
+    OracleDecision,
+    OracleDecisionResponse,
+    OracleDigestResponse,
+    OracleFocusChatRequest,
+    OracleFocusChatResponse,
+    OracleFocusResponse,
+    OracleKnowledgeResponse,
+    OracleQueryRequest,
+    OracleQuestion,
+    OracleQuestionListResponse,
+    OracleQuestionRequest,
+    Proposal,
+    ProposalListResponse,
+    ScreenshotListResponse,
+    ScreenshotRecord,
+    ScreenshotUploadRequest,
+    TelemetryCountsResponse,
+    TelemetryEventRequest,
+    TelemetryRecordResponse,
+)
+from sophia_routes import router as sophia_router
+from telemetry import get_telemetry, record_event
+
+from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from shared.correlation import CorrelationIdMiddleware
-from sophia_routes import router as sophia_router
 
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
@@ -271,6 +273,30 @@ async def mute_alert(alert_id: str, request: AlertActionRequest):
 async def snooze_alert(alert_id: str, request: AlertActionRequest):
     """Snooze an alert for the requested duration."""
     return await snooze(alert_id, request.minutes)
+
+
+@app.get(
+    "/api/v1/alerts/routing",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_alert_routing():
+    """Return alert routing config for all severity tiers."""
+    return {"tiers": await get_all_routing()}
+
+
+@app.put(
+    "/api/v1/alerts/routing/{tier}",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def update_alert_routing(tier: str, request: AlertRoutingUpdateRequest):
+    """Update routing config for one severity tier (critical|warning|info)."""
+    data = request.model_dump(exclude_none=True)
+    try:
+        return await update_routing(tier, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post(
