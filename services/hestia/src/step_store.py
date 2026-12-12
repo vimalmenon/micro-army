@@ -1,22 +1,47 @@
 """Clio-backed persistence for workflow step configurations.
 
 COM-731 adds validation for workflow step ordering.
+COM-713 adds schema_version + migration.
 """
 
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 import httpx
+from shared.correlation import correlation_headers
+
 from athena_client import UpstreamError
 from config import settings
 from sophia_models import WorkflowStep
 
-from shared.correlation import correlation_headers
-
 logger = logging.getLogger(__name__)
 
 APP_PARTITION = "workflow-steps"
+STEP_SCHEMA_VERSION = 1
+_STEP_MIGRATIONS: dict[int, Callable[[dict], dict]] = {}
+
+
+def _migrate_step(item: dict) -> dict:
+    """Upgrade a stored step document to the current schema_version (COM-713).
+
+    Backfills schema_version and applies any registered migrations across schema
+    versions. Tolerant of old documents that predate versioning (no schema_version
+    key => treated as version 1 baseline). Returns a new dict; does not mutate input.
+    """
+    if not isinstance(item, dict):
+        return item
+    migrated = dict(item)
+    try:
+        version = int(migrated.get("schema_version") or 1)
+    except (TypeError, ValueError):
+        version = 1
+    while version < STEP_SCHEMA_VERSION and version in _STEP_MIGRATIONS:
+        migrated = _STEP_MIGRATIONS[version](migrated)
+        version += 1
+    migrated["schema_version"] = version
+    return migrated
 
 
 def _now() -> str:
@@ -111,6 +136,7 @@ async def create_step(
         "outputs": outputs if outputs is not None else [],
         "research_only": research_only,
         "order": order,
+        "schema_version": STEP_SCHEMA_VERSION,
         "created_at": now,
         "updated_at": now,
     }
@@ -139,7 +165,8 @@ async def get_step(step_id: str) -> dict | None:
             resp.text[:300],
         )
         raise UpstreamError(f"clio get workflow step returned {resp.status_code}")
-    return resp.json().get("item")
+    item = resp.json().get("item")
+    return _migrate_step(item) if item else item
 
 
 async def list_steps() -> list[dict]:
@@ -163,6 +190,7 @@ async def list_steps() -> list[dict]:
         )
         raise UpstreamError(f"clio scan workflow steps returned {resp.status_code}")
     items = resp.json().get("items", [])
+    items = [_migrate_step(item) for item in items]
     items.sort(key=lambda item: (item.get("order", 0), item.get("name", "")))
     return items
 

@@ -4,17 +4,10 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from sophia_models import WorkflowStep
-from step_store import (
-    APP_PARTITION,
-    create_step,
-    delete_step,
-    get_step,
-    list_steps,
-    update_step,
-    validate_ordering,
-    validate_step,
-    validate_steps,
-)
+from step_store import (APP_PARTITION, STEP_SCHEMA_VERSION, _migrate_step,
+                        create_step, delete_step, get_step, list_steps,
+                        update_step, validate_ordering, validate_step,
+                        validate_steps)
 
 
 class _Resp:
@@ -294,3 +287,56 @@ class TestOrderingValidation:
         x.pop("order")
         y.pop("order")
         assert validate_ordering([x, y]) == ["duplicate order 0: X, Y"]
+
+
+class TestSchemaVersioning:
+    def test_migrate_step_backfills_version(self):
+        assert _migrate_step({"name": "A"})["schema_version"] == 1
+
+    def test_migrate_step_preserves_existing_version(self):
+        assert _migrate_step({"name": "A", "schema_version": 1})["schema_version"] == 1
+
+    def test_migrate_step_coerces_bad_version(self):
+        assert _migrate_step({"schema_version": "x"})["schema_version"] == 1
+        assert _migrate_step({"schema_version": None})["schema_version"] == 1
+
+    def test_migrate_step_non_dict(self):
+        assert _migrate_step(None) is None
+        assert _migrate_step("x") == "x"
+
+    def test_create_step_sets_schema_version(self):
+        with patch("step_store._put", new=AsyncMock()):
+            item = asyncio.run(create_step("R", purpose="p"))
+
+        assert item["schema_version"] == STEP_SCHEMA_VERSION
+
+    def test_get_step_migrates(self):
+        mock_get = AsyncMock(
+            return_value=_Resp(
+                200,
+                {"item": {"id": "a", "name": "R", "purpose": "p"}},
+            )
+        )
+        with patch("step_store.httpx.AsyncClient") as cls:
+            cls.return_value.__aenter__.return_value.get = mock_get
+            item = asyncio.run(get_step("a"))
+
+        assert item["schema_version"] == 1
+
+    def test_list_steps_migrates(self):
+        mock_post = AsyncMock(
+            return_value=_Resp(
+                200,
+                {
+                    "items": [
+                        {"id": "a", "name": "R"},
+                        {"id": "b", "name": "W"},
+                    ]
+                },
+            )
+        )
+        with patch("step_store.httpx.AsyncClient") as cls:
+            cls.return_value.__aenter__.return_value.post = mock_post
+            items = asyncio.run(list_steps())
+
+        assert all(item["schema_version"] == 1 for item in items)
