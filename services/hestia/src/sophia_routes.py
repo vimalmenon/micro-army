@@ -37,6 +37,10 @@ from sophia_models import (
     ContentItem,
     ContentItemListResponse,
     ContentPatchRequest,
+    CodeAnalysis,
+    CodeAnalysisListResponse,
+    CodeAnalysisResponse,
+    CodeAnalyzeRequest,
     CompleteStoryResponse,
     CreateStoryRequest,
     CreateStoryResponse,
@@ -99,6 +103,7 @@ import blog_pipeline
 import script_pipeline
 from anomaly_scan import run_scan
 from blog_writer import suggest_blog_topics
+from code_analysis import analyze_story, get_analysis, list_analyses
 from content_store import (
     create_item as store_create_item,
     delete_item as store_delete_item,
@@ -1077,3 +1082,48 @@ _register_content_routes(router, "script", script_pipeline, suggest_topics)
 async def anomalies():
     """Flag cluster anomalies with a probable cause, deep-linked to logs/metrics."""
     return AnomalyFeedResponse(anomalies=await run_scan())
+
+
+# ─── Code-analysis agent (Apollo) ─────────────────
+
+
+@router.post(
+    "/api/v1/code/analyze",
+    response_model=CodeAnalysisResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_analyze(body: CodeAnalyzeRequest):
+    """Analyze a story against the real repos (Apollo)."""
+    try:
+        result = await analyze_story(body.identifier, repo_context=body.repo_context)
+        return CodeAnalysisResponse(**result)
+    except UpstreamError as exc:
+        logger.error("code analysis failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get(
+    "/api/v1/code/analyses",
+    response_model=CodeAnalysisListResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_analyses():
+    """List stored Apollo code analyses (newest first is handled by the store)."""
+    items = await list_analyses()
+    return CodeAnalysisListResponse(items=[CodeAnalysis(**item) for item in items])
+
+
+@router.get(
+    "/api/v1/code/analyze/{identifier}",
+    response_model=CodeAnalysisResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_get_analysis(identifier: str):
+    """Read a stored Apollo analysis for a story identifier."""
+    result = await get_analysis(identifier)
+    if result is None:
+        raise HTTPException(status_code=404, detail="analysis not found")
+    return CodeAnalysisResponse(**result)

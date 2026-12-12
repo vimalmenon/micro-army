@@ -879,3 +879,26 @@ class QACreateRequest(BaseModel):
 
 class QAAnswerRequest(BaseModel):
     answer: str
+
+
+class CodeAnalyzeRequest(BaseModel):
+    identifier: str
+    repo_context: str | None = None
+
+
+class CodeAnalysis(BaseModel):
+    identifier: str
+    title: str = ""
+    affected_files: list[str] = []
+    risk: str = "medium"
+    effort: str = "M"
+    notes: str = ""
+    code_inspected: bool = False
+
+
+class CodeAnalysisResponse(CodeAnalysis):
+    pass
+
+
+class CodeAnalysisListResponse(BaseModel):
+    items: list[CodeAnalysis] = []
