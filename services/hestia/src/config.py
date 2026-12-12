@@ -19,7 +19,19 @@ class Settings:
             "ATHENA_SVC_URL", "http://athena.microservices.svc.cluster.local:8000"
         )
     )
-    max_articles: int = field(default_factory=lambda: int(os.getenv("MAX_ARTICLES", "3")))
+    max_articles: int = field(
+        default_factory=lambda: int(os.getenv("MAX_ARTICLES", "3"))
+    )
+    # History truncation limits for Sophia conversation context.
+    history_max_turns: int = field(
+        default_factory=lambda: int(os.getenv("HISTORY_MAX_TURNS", "8"))
+    )
+    history_max_chars: int = field(
+        default_factory=lambda: int(os.getenv("HISTORY_MAX_CHARS", "8000"))
+    )
+    history_max_chars_per_turn: int = field(
+        default_factory=lambda: int(os.getenv("HISTORY_MAX_CHARS_PER_TURN", "2000"))
+    )
     loki_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "LOKI_SVC_URL", "http://loki.loki.svc.cluster.local:3100"
@@ -29,18 +41,26 @@ class Settings:
     log_limit: int = field(default_factory=lambda: int(os.getenv("LOG_LIMIT", "50")))
     linear_api_key: str = field(default_factory=lambda: os.getenv("LINEAR_API_KEY", ""))
     story_default_assignee_email: str = field(
-        default_factory=lambda: os.getenv("STORY_DEFAULT_ASSIGNEE_EMAIL", "vimal.webs@gmail.com")
+        default_factory=lambda: os.getenv(
+            "STORY_DEFAULT_ASSIGNEE_EMAIL", "vimal.webs@gmail.com"
+        )
     )
     clio_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "CLIO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
         )
     )
-    code_analysis_repo_root: str = field(default_factory=lambda: os.getenv("CODE_ANALYSIS_REPO_ROOT", ""))
-    vapid_subject: str = field(
-        default_factory=lambda: os.getenv("VAPID_SUBJECT", "mailto:vimal.webs@gmail.com")
+    code_analysis_repo_root: str = field(
+        default_factory=lambda: os.getenv("CODE_ANALYSIS_REPO_ROOT", "")
     )
-    deepseek_api_key: str = field(default_factory=lambda: os.getenv("DEEPSEEK_API_KEY", ""))
+    vapid_subject: str = field(
+        default_factory=lambda: os.getenv(
+            "VAPID_SUBJECT", "mailto:vimal.webs@gmail.com"
+        )
+    )
+    deepseek_api_key: str = field(
+        default_factory=lambda: os.getenv("DEEPSEEK_API_KEY", "")
+    )
     deepseek_search_base_url: str = field(
         default_factory=lambda: os.getenv(
             "DEEPSEEK_SEARCH_BASE_URL", "https://api.deepseek.com/v1/tools/search"
@@ -62,10 +82,13 @@ class Settings:
             "ARGUS_SVC_URL", "http://argus.microservices.svc.cluster.local:8000"
         )
     )
-    dashscope_api_key: str = field(default_factory=lambda: os.getenv("DASHSCOPE_API_KEY", ""))
+    dashscope_api_key: str = field(
+        default_factory=lambda: os.getenv("DASHSCOPE_API_KEY", "")
+    )
     dashscope_base_url: str = field(
         default_factory=lambda: os.getenv(
-            "DASHSCOPE_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+            "DASHSCOPE_BASE_URL",
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         )
     )
     dashscope_vision_model: str = field(
@@ -76,34 +99,54 @@ class Settings:
             "GRAFANA_SVC_URL", "http://prometheus-grafana.monitoring.svc.cluster.local"
         )
     )
-    baseline_lookback: str = field(default_factory=lambda: os.getenv("BASELINE_LOOKBACK", "24h"))
+    baseline_lookback: str = field(
+        default_factory=lambda: os.getenv("BASELINE_LOOKBACK", "24h")
+    )
     baseline_step: str = field(default_factory=lambda: os.getenv("BASELINE_STEP", "5m"))
     self_health_error_rate_critical: float = field(
-        default_factory=lambda: float(os.getenv("SELF_HEALTH_ERROR_RATE_CRITICAL", "0.5"))
+        default_factory=lambda: float(
+            os.getenv("SELF_HEALTH_ERROR_RATE_CRITICAL", "0.5")
+        )
     )
     self_health_error_rate_warn: float = field(
         default_factory=lambda: float(os.getenv("SELF_HEALTH_ERROR_RATE_WARN", "0.25"))
     )
     self_health_latency_critical_ms: float = field(
-        default_factory=lambda: float(os.getenv("SELF_HEALTH_LATENCY_CRITICAL_MS", "2000"))
+        default_factory=lambda: float(
+            os.getenv("SELF_HEALTH_LATENCY_CRITICAL_MS", "2000")
+        )
     )
     self_health_latency_warn_ms: float = field(
         default_factory=lambda: float(os.getenv("SELF_HEALTH_LATENCY_WARN_MS", "500"))
     )
     self_health_uptime_critical_seconds: int = field(
-        default_factory=lambda: int(os.getenv("SELF_HEALTH_UPTIME_CRITICAL_SECONDS", "30"))
+        default_factory=lambda: int(
+            os.getenv("SELF_HEALTH_UPTIME_CRITICAL_SECONDS", "30")
+        )
     )
     self_health_uptime_warn_seconds: int = field(
         default_factory=lambda: int(os.getenv("SELF_HEALTH_UPTIME_WARN_SECONDS", "300"))
     )
-    z_threshold: float = field(default_factory=lambda: float(os.getenv("Z_THRESHOLD", "3.5")))
-    service_port: int = field(default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000")))
+    z_threshold: float = field(
+        default_factory=lambda: float(os.getenv("Z_THRESHOLD", "3.5"))
+    )
+    service_port: int = field(
+        default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000"))
+    )
     api_key: str = field(default_factory=lambda: os.getenv("API_KEY", ""))
     # --- Cognito Auth (Google sign-in, admin group gate) ---
-    cognito_user_pool_id: str = field(default_factory=lambda: os.getenv("COGNITO_USER_POOL_ID", ""))
-    cognito_app_client_id: str = field(default_factory=lambda: os.getenv("COGNITO_APP_CLIENT_ID", ""))
-    cognito_region: str = field(default_factory=lambda: os.getenv("COGNITO_REGION", "us-east-1"))
-    cognito_admin_group_name: str = field(default_factory=lambda: os.getenv("COGNITO_ADMIN_GROUP_NAME", "Admin"))
+    cognito_user_pool_id: str = field(
+        default_factory=lambda: os.getenv("COGNITO_USER_POOL_ID", "")
+    )
+    cognito_app_client_id: str = field(
+        default_factory=lambda: os.getenv("COGNITO_APP_CLIENT_ID", "")
+    )
+    cognito_region: str = field(
+        default_factory=lambda: os.getenv("COGNITO_REGION", "us-east-1")
+    )
+    cognito_admin_group_name: str = field(
+        default_factory=lambda: os.getenv("COGNITO_ADMIN_GROUP_NAME", "Admin")
+    )
 
 
 settings = Settings()
