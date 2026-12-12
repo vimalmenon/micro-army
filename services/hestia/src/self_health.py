@@ -4,12 +4,14 @@ import asyncio
 import os
 import resource
 import time
+from dataclasses import asdict
 from datetime import datetime, timezone
 
 import httpx
 from shared.correlation import correlation_headers
 
 from config import settings
+from health_metrics import build_health_metrics
 from service_health import get_deployment_images
 
 _START_TIME = time.monotonic()
@@ -104,5 +106,11 @@ async def get_self_health() -> dict:
         "version": images.get("hestia", ""),
         **process_health,
         "dependencies": dependencies,
+        "metrics": [
+            asdict(metric)
+            for metric in build_health_metrics(
+                dependencies, process_health["uptime_seconds"]
+            )
+        ],
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }

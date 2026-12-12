@@ -77,6 +77,24 @@ class Settings:
     )
     baseline_lookback: str = field(default_factory=lambda: os.getenv("BASELINE_LOOKBACK", "24h"))
     baseline_step: str = field(default_factory=lambda: os.getenv("BASELINE_STEP", "5m"))
+    self_health_error_rate_critical: float = field(
+        default_factory=lambda: float(os.getenv("SELF_HEALTH_ERROR_RATE_CRITICAL", "0.5"))
+    )
+    self_health_error_rate_warn: float = field(
+        default_factory=lambda: float(os.getenv("SELF_HEALTH_ERROR_RATE_WARN", "0.25"))
+    )
+    self_health_latency_critical_ms: float = field(
+        default_factory=lambda: float(os.getenv("SELF_HEALTH_LATENCY_CRITICAL_MS", "2000"))
+    )
+    self_health_latency_warn_ms: float = field(
+        default_factory=lambda: float(os.getenv("SELF_HEALTH_LATENCY_WARN_MS", "500"))
+    )
+    self_health_uptime_critical_seconds: int = field(
+        default_factory=lambda: int(os.getenv("SELF_HEALTH_UPTIME_CRITICAL_SECONDS", "30"))
+    )
+    self_health_uptime_warn_seconds: int = field(
+        default_factory=lambda: int(os.getenv("SELF_HEALTH_UPTIME_WARN_SECONDS", "300"))
+    )
     z_threshold: float = field(default_factory=lambda: float(os.getenv("Z_THRESHOLD", "3.5")))
     service_port: int = field(default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000")))
     api_key: str = field(default_factory=lambda: os.getenv("API_KEY", ""))
