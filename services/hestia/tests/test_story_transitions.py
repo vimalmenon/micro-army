@@ -1,11 +1,9 @@
 """Tests for story state transitions."""
 
 import asyncio
-
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from athena_client import UpstreamError
 from po import transition_story
 
@@ -32,6 +30,19 @@ def test_transition_story_moves_to_blocked():
 
     assert result == {"identifier": "COM-1", "state": "Blocked"}
     update_state.assert_awaited_once_with("COM-1", "Blocked")
+
+
+def test_transition_story_moves_to_todo():
+    """The 'pick up now' flow lands stories in Todo."""
+    with (
+        patch("po._ensure_editable", new=AsyncMock()),
+        patch("po.update_state", new=AsyncMock()) as update_state,
+        patch("po._audit", new=AsyncMock()),
+    ):
+        result = asyncio.run(transition_story("COM-1", "Todo"))
+
+    assert result == {"identifier": "COM-1", "state": "Todo"}
+    update_state.assert_awaited_once_with("COM-1", "Todo")
 
 
 def test_transition_story_rejects_unknown_state():

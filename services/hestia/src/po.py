@@ -583,7 +583,7 @@ async def decide_next(identifier: str, title: str, decision: str = "pick") -> di
         try:
             await update_state(identifier, "In Progress")
         except UpstreamError as exc:
-            logger.warning("failed to move %s to Todo: %s", identifier, exc)
+            logger.warning("failed to move %s to In Progress: %s", identifier, exc)
     await record_decision(label, decision, "next-story suggestion")
     return {"decision": decision, "title": label, "identifier": identifier}
 
