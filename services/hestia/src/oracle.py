@@ -825,6 +825,8 @@ async def focus_chat(message: str) -> dict:
 
 
 async def gap_report() -> dict:
+    from code_analysis import analysis_for_story, analysis_line
+
     guidelines = await list_guidelines()
     backlog = await get_backlog()
 
@@ -845,17 +847,17 @@ async def gap_report() -> dict:
         ],
         ensure_ascii=False,
     )
-    backlog_context = json.dumps(
-        [
+    backlog_items = []
+    for story in active_backlog[:25]:
+        backlog_items.append(
             {
                 "identifier": story.get("identifier"),
                 "title": story.get("title"),
                 "priority": story.get("priority"),
+                "code_cost": analysis_line(await analysis_for_story(story)) or None,
             }
-            for story in active_backlog
-        ],
-        ensure_ascii=False,
-    )
+        )
+    backlog_context = json.dumps(backlog_items, ensure_ascii=False)
     system = (
         "You are the Business Oracle for Complete Automate. Identify gaps between "
         "the desired baseline and the current backlog."

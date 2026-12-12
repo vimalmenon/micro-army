@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, patch
 from code_analysis import (
     _keywords,
     _parse_analysis,
+    analysis_for_story,
+    analysis_line,
     analyze_story,
     get_analysis,
     list_analyses,
@@ -129,3 +131,38 @@ def test_list_analyses_maps_stored_items():
             {"identifier": "COM-1", "risk": "low"},
             {"identifier": "COM-2", "risk": "high"},
         ]
+
+
+def test_analysis_line_empty_when_unavailable():
+    assert analysis_line(None) == ""
+
+
+def test_analysis_line_summarizes_code_cost():
+    assert analysis_line(
+        {"affected_files": ["a.py", "b.py"], "risk": "low", "effort": "S"}
+    ) == "2 files / low risk / S effort"
+
+
+def test_analysis_for_story_uses_cached_analysis():
+    cached = {"affected_files": ["a.py"], "risk": "low", "effort": "S"}
+    with patch("code_analysis.get_analysis", new=AsyncMock(return_value=cached)), patch(
+        "code_analysis.analyze_story", new=AsyncMock()
+    ) as analyze:
+        assert asyncio.run(analysis_for_story({"identifier": "COM-1"})) == cached
+    analyze.assert_not_awaited()
+
+
+def test_analysis_for_story_analyzes_when_cache_missing():
+    result = {"affected_files": ["a.py"], "risk": "low", "effort": "S"}
+    with patch("code_analysis.get_analysis", new=AsyncMock(return_value=None)), patch(
+        "code_analysis.analyze_story", new=AsyncMock(return_value=result)
+    ):
+        assert asyncio.run(analysis_for_story({"identifier": "COM-1"})) == result
+
+
+def test_analysis_for_story_fails_soft():
+    with patch(
+        "code_analysis.get_analysis",
+        new=AsyncMock(side_effect=Exception("boom")),
+    ):
+        assert asyncio.run(analysis_for_story({"identifier": "COM-1"})) is None
