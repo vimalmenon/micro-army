@@ -56,6 +56,7 @@ from oracle import (
     query_oracle,
     upsert_guideline,
 )
+from oracle_scope import get_scope, set_scope
 from portfolio import get_portfolio
 from release_notes import get_release_notes
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
@@ -87,6 +88,8 @@ from sophia_models import (
     OracleFocusResponse,
     OracleKnowledgeResponse,
     OracleQueryRequest,
+    OracleScope,
+    OracleScopeUpdateRequest,
     OracleQuestion,
     OracleQuestionListResponse,
     OracleQuestionRequest,
@@ -783,6 +786,42 @@ async def oracle_digest():
 async def oracle_get_knowledge():
     try:
         return OracleKnowledgeResponse(**await get_knowledge())
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/scope",
+    response_model=OracleScope,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_get_scope():
+    """Return the current (editable, versioned) Oracle scope."""
+    try:
+        return OracleScope(**await get_scope())
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.put(
+    "/api/v1/oracle/scope",
+    response_model=OracleScope,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_update_scope(body: OracleScopeUpdateRequest):
+    """Update the Oracle scope (creates a new version)."""
+    try:
+        return OracleScope(
+            **await set_scope(
+                body.scope_text,
+                body.in_scope,
+                body.out_of_scope,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 

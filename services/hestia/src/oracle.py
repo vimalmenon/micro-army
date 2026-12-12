@@ -4,14 +4,15 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
-from shared.correlation import correlation_headers
-
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings
 from focus_areas import get_active_focus_area
 from linear_client import get_backlog
+from oracle_scope import get_scope_text
 from pythia_client import generate_text
+
+from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -206,12 +207,13 @@ async def query_oracle(question: str) -> dict:
             f"{guideline.get('content', '')}"
             for guideline in guidelines
         )
+        scope_text = await get_scope_text()
         system = (
             "You are the Business Oracle for Complete Automate, supporting Vimal "
-            "Menon. Your scope is STRICTLY limited to maturing the admin product "
-            "(admin.completeautomate.com). You make decisions grounded ONLY in the "
-            "provided guidelines. If the question is outside this scope (e.g. offices, "
-            "expenses, pricing, hiring), flag it as out of scope and defer rather than "
+            f"Menon. Your scope is: {scope_text} "
+            "You make decisions grounded ONLY in the "
+            "provided guidelines. If the question is outside this scope, flag it "
+            "as out of scope and defer rather than "
             "deciding. If the guidelines do not cover the question, say so and "
             "recommend adding a guideline."
         )
@@ -371,11 +373,11 @@ async def propose_improvements() -> list[dict]:
         )
         for decision in decisions
     )
+    scope_text = await get_scope_text()
     system = (
         "You are the Business Oracle for Complete Automate, supporting Vimal Menon. "
-        "You continuously improve your own operating guidelines. Your scope is "
-        "STRICTLY limited to maturing the admin product (admin.completeautomate.com); "
-        "propose only guidelines within that scope."
+        "You continuously improve your own operating guidelines. Your scope is: "
+        f"{scope_text} propose only guidelines within that scope."
     )
     prompt = (
         "Review the current guidelines and recent decisions below. Identify useful "
@@ -622,17 +624,18 @@ async def oracle_focus() -> dict:
             if active_focus
             else ""
         )
+        scope_text = await get_scope_text()
         system = (
             "You are the Business Oracle for Complete Automate, supporting Vimal "
-            "Menon. Summarize your current focus, which is strictly limited to "
-            "maturing the admin product (admin.completeautomate.com)."
+            "Menon. Summarize your current focus, which is "
+            f"within this scope: {scope_text}"
         )
         prompt = (
             "Summarize in 2-3 specific sentences what the Business Oracle is "
             "currently focused on and why, based on the top-priority guidelines "
             "and recent decisions below. Do not invent guidelines. Describe ONLY "
-            "the in-scope focus (maturing the admin product). Do NOT mention any "
-            "out-of-scope topics such as offices, expenses, pricing, or hiring.\n\n"
+            "the in-scope focus. Do NOT mention any "
+            "out-of-scope topics.\n\n"
             f"Top guidelines:\n{guideline_context}\n\n"
             f"Recent decisions:\n{decision_context}"
             f"{focus_line}"
@@ -739,12 +742,12 @@ async def focus_chat(message: str) -> dict:
         or "(no active stories)"
     )
 
+    scope_text = await get_scope_text()
     system = (
         "You are the Business Oracle for Complete Automate. The Product Owner "
         "sends you a short chat message telling you which story or feature to "
         "focus on next, or which to defocus/deprioritize. Map the message to a "
-        "known story or feature from the active backlog. Your scope is STRICTLY "
-        "limited to maturing the admin product (admin.completeautomate.com); "
+        f"known story or feature from the active backlog. Your scope is: {scope_text} "
         "flag out-of-scope requests as defer/out-of-scope rather than acting on them."
     )
     prompt = (
@@ -757,7 +760,7 @@ async def focus_chat(message: str) -> dict:
         "If it clearly names one to defocus/deprioritize, set action to "
         '"defocus". '
         "If the message is ambiguous, names no recognizable story/feature from the "
-        "active backlog, or names something outside the admin product scope, set "
+        "active backlog, or names something outside the Oracle scope, set "
         'action to "clarify", target to an empty string, and clarifying_question '
         "to a specific question that disambiguates. "
         "Do not wrap the JSON in markdown.\n\n"
@@ -1069,17 +1072,18 @@ async def digest_po_updates() -> dict:
         )
         or "(no active stories)"
     )
+    scope_text = await get_scope_text()
     system = (
         "You are the Business Oracle for Complete Automate, supporting Vimal Menon. "
         "Summarize the product owner's current backlog into a concise knowledge "
-        "update for the Oracle's knowledge base. Scope is STRICTLY limited to "
-        "maturing the admin product (admin.completeautomate.com)."
+        "update for the Oracle's knowledge base. Scope is: "
+        f"{scope_text}"
     )
     prompt = (
         "Summarize the product owner's current active backlog below into a concise "
         "2-4 sentence knowledge update. Focus on what is being worked on, the "
         "highest-priority items, and any notable gaps. Do not invent stories. Do "
-        "not mention out-of-scope topics (offices, expenses, pricing, hiring).\n\n"
+        "not mention out-of-scope topics.\n\n"
         "Active backlog:\n" + story_context
     )
     summary = (await generate_text(prompt, system)).strip()

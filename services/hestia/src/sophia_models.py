@@ -759,6 +759,26 @@ class OracleFocusResponse(BaseModel):
     active_focus: str | None = None
 
 
+class OracleScope(BaseModel):
+    """Editable, versioned Oracle scope config."""
+
+    scope_text: str
+    in_scope: list[str] = []
+    out_of_scope: list[str] = []
+    version: int = 0
+    updated_at: str | None = None
+    updated_by: str = "system-default"
+    history: list[dict] = []
+
+
+class OracleScopeUpdateRequest(BaseModel):
+    """Update the Oracle scope (scope_text required; lists optional)."""
+
+    scope_text: str = Field(..., min_length=1)
+    in_scope: list[str] | None = None
+    out_of_scope: list[str] | None = None
+
+
 class OracleFocusChatRequest(BaseModel):
     message: str
 
