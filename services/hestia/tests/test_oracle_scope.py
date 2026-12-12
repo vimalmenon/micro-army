@@ -135,3 +135,27 @@ def test_set_scope_caps_history_to_20():
 
     hist = put_item.call_args.kwargs["history"]
     assert len(hist) == 20
+
+
+def test_coerce_version_from_string():
+    """Clio returns numeric fields as strings; version must still parse."""
+    from unittest.mock import AsyncMock, patch
+
+    with patch.object(
+        oracle_scope,
+        "get_item",
+        new=AsyncMock(
+            return_value={
+                "app": "oracle-scope",
+                "id": "current",
+                "scope_text": "X",
+                "in_scope": ["a"],
+                "out_of_scope": ["b"],
+                "version": "7",
+                "updated_by": "vimal",
+                "history": [],
+            }
+        ),
+    ):
+        s = asyncio.run(oracle_scope.get_scope())
+    assert s["version"] == 7
