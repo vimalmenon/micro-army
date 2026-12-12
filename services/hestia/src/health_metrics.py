@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import ceil
 
 from config import settings
 
@@ -45,39 +44,15 @@ def classify(
     return HEALTHY
 
 
-def _fraction_down(dependencies: list[dict]) -> float:
-    if not dependencies:
-        return 0.0
-    return sum(dependency["status"] != "up" for dependency in dependencies) / len(
-        dependencies
-    )
-
-
-def _p95_latency(dependencies: list[dict]) -> float | None:
-    latencies = sorted(
-        dependency["latency_ms"]
-        for dependency in dependencies
-        if dependency["latency_ms"] is not None
-    )
-    if not latencies:
-        return None
-    return latencies[ceil(0.95 * len(latencies)) - 1]
-
-
 def build_health_metrics(
-    dependencies: list[dict], uptime_seconds: int
+    uptime_seconds: int, error_rate: float | None, latency_ms: float | None
 ) -> list[HealthMetric]:
-    uptime_value = float(uptime_seconds)
-    error_rate_value = round(_fraction_down(dependencies), 3)
-    latency = _p95_latency(dependencies)
-    latency_value = round(latency, 1) if latency is not None else None
-
     metrics = [
         (
             "uptime",
             "Uptime",
             "s",
-            uptime_value,
+            float(uptime_seconds),
             settings.self_health_uptime_warn_seconds,
             settings.self_health_uptime_critical_seconds,
             "lower_is_worse",
@@ -86,7 +61,7 @@ def build_health_metrics(
             "error_rate",
             "Error rate",
             "ratio",
-            error_rate_value,
+            error_rate,
             settings.self_health_error_rate_warn,
             settings.self_health_error_rate_critical,
             "higher_is_worse",
@@ -95,7 +70,7 @@ def build_health_metrics(
             "latency",
             "Latency (p95)",
             "ms",
-            latency_value,
+            latency_ms,
             settings.self_health_latency_warn_ms,
             settings.self_health_latency_critical_ms,
             "higher_is_worse",

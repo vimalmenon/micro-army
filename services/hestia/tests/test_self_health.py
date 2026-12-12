@@ -4,7 +4,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 
-from self_health import check_dependencies, get_process_health, get_self_health
+from self_health import (
+    _collect_error_rate,
+    _collect_latency_ms,
+    check_dependencies,
+    get_process_health,
+    get_self_health,
+)
 
 
 def _mock_client():
@@ -67,6 +73,8 @@ def test_get_self_health_aggregates_status():
     with (
         patch("self_health.httpx.AsyncClient", return_value=mock_client),
         patch("self_health.get_deployment_images", return_value={"hestia": "abc1234"}),
+        patch("self_health._collect_error_rate", new=AsyncMock(return_value=0.0)),
+        patch("self_health._collect_latency_ms", new=AsyncMock(return_value=100.0)),
     ):
         result = asyncio.run(get_self_health())
 
@@ -74,8 +82,57 @@ def test_get_self_health_aggregates_status():
     assert result["version"] == "abc1234"
     assert result["service"] == "hestia"
     assert len(result["dependencies"]) == 6
+    assert {metric["key"] for metric in result["metrics"]} == {
+        "uptime",
+        "error_rate",
+        "latency",
+    }
     assert isinstance(result["checked_at"], str)
     assert result["checked_at"]
+
+
+def test_collect_error_rate_returns_zero_without_errors():
+    async def query_result(promql):
+        if "5.." in promql:
+            return []
+        return [{"metric": {}, "value": [1, "1.0"]}]
+
+    with patch("self_health.query", new=AsyncMock(side_effect=query_result)):
+        assert asyncio.run(_collect_error_rate()) == 0.0
+
+
+def test_collect_error_rate_computes_ratio():
+    async def query_result(promql):
+        if "5.." in promql:
+            return [{"metric": {}, "value": [1, "0.25"]}]
+        return [{"metric": {}, "value": [1, "1.0"]}]
+
+    with patch("self_health.query", new=AsyncMock(side_effect=query_result)):
+        assert asyncio.run(_collect_error_rate()) == 0.25
+
+
+def test_collect_error_rate_returns_none_on_query_error():
+    with patch(
+        "self_health.query",
+        new=AsyncMock(side_effect=RuntimeError("query failed")),
+    ):
+        assert asyncio.run(_collect_error_rate()) is None
+
+
+def test_collect_latency_ms_converts_seconds():
+    with patch(
+        "self_health.query",
+        new=AsyncMock(return_value=[{"metric": {}, "value": [1, "0.5"]}]),
+    ):
+        assert asyncio.run(_collect_latency_ms()) == 500.0
+
+
+def test_collect_latency_ms_returns_none_on_query_error():
+    with patch(
+        "self_health.query",
+        new=AsyncMock(side_effect=RuntimeError("query failed")),
+    ):
+        assert asyncio.run(_collect_latency_ms()) is None
 
 
 def test_self_health_endpoint_requires_admin(client, admin_headers, _cognito_configured):

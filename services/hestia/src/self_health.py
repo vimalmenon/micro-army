@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
 import os
 import resource
 import time
@@ -12,7 +14,10 @@ from shared.correlation import correlation_headers
 
 from config import settings
 from health_metrics import build_health_metrics
+from prometheus_api import query
 from service_health import get_deployment_images
+
+logger = logging.getLogger(__name__)
 
 _START_TIME = time.monotonic()
 
@@ -25,6 +30,56 @@ def get_process_health() -> dict:
         ),
         "pid": os.getpid(),
     }
+
+
+def _scalar(result: list[dict]) -> float | None:
+    if not isinstance(result, list) or not result:
+        return None
+
+    value = result[0].get("value")
+    if not isinstance(value, list) or len(value) < 2:
+        return None
+
+    try:
+        scalar = float(value[1])
+    except (TypeError, ValueError):
+        return None
+
+    return scalar if math.isfinite(scalar) else None
+
+
+async def _collect_error_rate() -> float | None:
+    try:
+        errors_result = await query(
+            'sum(rate(http_requests_total{namespace="microservices", service="hestia", status=~"5.."}[5m]))'
+        )
+        total_result = await query(
+            'sum(rate(http_requests_total{namespace="microservices", service="hestia"}[5m]))'
+        )
+    except Exception:
+        logger.warning("Failed to collect hestia HTTP error rate", exc_info=True)
+        return None
+
+    errors = _scalar(errors_result)
+    total = _scalar(total_result)
+
+    if errors is None or total is None or total == 0:
+        return 0.0
+
+    return round(errors / total, 3)
+
+
+async def _collect_latency_ms() -> float | None:
+    try:
+        result = await query(
+            'histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{namespace="microservices", service="hestia"}[5m])) by (le))'
+        )
+    except Exception:
+        logger.warning("Failed to collect hestia HTTP latency", exc_info=True)
+        return None
+
+    seconds = _scalar(result)
+    return round(seconds * 1000, 1) if seconds is not None else None
 
 
 def _dependencies() -> list[dict[str, str]]:
@@ -92,6 +147,8 @@ async def check_dependencies() -> list[dict]:
 async def get_self_health() -> dict:
     process_health = get_process_health()
     dependencies = await check_dependencies()
+    error_rate = await _collect_error_rate()
+    latency_ms = await _collect_latency_ms()
     images = await asyncio.get_running_loop().run_in_executor(
         None, get_deployment_images
     )
@@ -109,7 +166,7 @@ async def get_self_health() -> dict:
         "metrics": [
             asdict(metric)
             for metric in build_health_metrics(
-                dependencies, process_health["uptime_seconds"]
+                process_health["uptime_seconds"], error_rate, latency_ms
             )
         ],
         "checked_at": datetime.now(timezone.utc).isoformat(),
