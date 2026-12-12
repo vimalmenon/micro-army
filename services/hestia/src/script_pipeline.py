@@ -1,9 +1,11 @@
 """YouTube script pipeline — phased advance + revise/enhance orchestration."""
 
+import logging
+
 from athena_client import UpstreamError
 from content_store import update_item
 from phases import next_phase
-from step_store import list_steps
+from step_store import list_steps, validate_steps
 from script_writer import (
     generate_enhancement,
     generate_metadata,
@@ -13,6 +15,8 @@ from script_writer import (
     research_brief,
 )
 from search_client import search
+
+logger = logging.getLogger(__name__)
 
 
 async def advance(item: dict) -> dict:
@@ -31,6 +35,13 @@ async def advance(item: dict) -> dict:
             steps = await list_steps()
         except Exception:
             steps = []
+        steps, invalid_steps = validate_steps(steps)
+        for step in invalid_steps:
+            logger.warning(
+                "dropping invalid workflow step %s: %s",
+                step.get("name", step.get("id", "<unknown>")),
+                "; ".join(step["errors"]),
+            )
         outline = await generate_outline(
             item["topic"], [], item.get("sources", []), item.get("brief"), steps=steps
         )
@@ -40,6 +51,13 @@ async def advance(item: dict) -> dict:
             steps = await list_steps()
         except Exception:
             steps = []
+        steps, invalid_steps = validate_steps(steps)
+        for step in invalid_steps:
+            logger.warning(
+                "dropping invalid workflow step %s: %s",
+                step.get("name", step.get("id", "<unknown>")),
+                "; ".join(step["errors"]),
+            )
         draft = await generate_script_text(
             item["topic"],
             [],

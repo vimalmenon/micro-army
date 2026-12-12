@@ -55,7 +55,7 @@ class TestAdvance:
         assert result["phase"] == "outline"
 
     def test_research_passes_workflow_steps(self):
-        steps = [{"name": "Research", "research_only": True}]
+        steps = [{"name": "Research", "purpose": "Find sources", "outputs": [], "research_only": True}]
         with (
             patch("script_pipeline.list_steps", new=AsyncMock(return_value=steps)),
             patch("script_pipeline.search", new=AsyncMock(return_value=[])),
@@ -108,7 +108,7 @@ class TestAdvance:
         assert result["phase"] == "draft"
 
     def test_outline_passes_workflow_steps(self):
-        steps = [{"name": "Write"}]
+        steps = [{"name": "Write", "purpose": "Draft the script", "outputs": ["draft"]}]
         with (
             patch("script_pipeline.list_steps", new=AsyncMock(return_value=steps)),
             patch("script_pipeline.generate_script_text", new=AsyncMock(return_value="draft")) as gen,

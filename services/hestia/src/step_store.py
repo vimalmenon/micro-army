@@ -20,6 +20,37 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def validate_step(step: dict) -> list[str]:
+    errors = []
+    if not isinstance(step.get("name"), str) or not step["name"].strip():
+        errors.append("name is required")
+    if not isinstance(step.get("purpose"), str) or not step["purpose"].strip():
+        errors.append("purpose is required")
+    outputs = step.get("outputs") if step.get("outputs") is not None else []
+    if not isinstance(outputs, list):
+        errors.append("outputs must be a list")
+    elif any(not isinstance(output, str) or not output.strip() for output in outputs):
+        errors.append("outputs entries must be non-empty strings")
+    research_only = (
+        step.get("research_only") if step.get("research_only") is not None else False
+    )
+    if not isinstance(research_only, bool):
+        errors.append("research_only must be a boolean")
+    return errors
+
+
+def validate_steps(steps: list[dict]) -> tuple[list[dict], list[dict]]:
+    valid_steps = []
+    invalid_steps = []
+    for step in steps:
+        errors = validate_step(step)
+        if errors:
+            invalid_steps.append({**step, "errors": errors})
+        else:
+            valid_steps.append(step)
+    return valid_steps, invalid_steps
+
+
 async def _put(item: dict) -> dict:
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
     async with httpx.AsyncClient(timeout=10.0) as client:
@@ -53,6 +84,9 @@ async def create_step(
         "created_at": now,
         "updated_at": now,
     }
+    errors = validate_step(item)
+    if errors:
+        raise ValueError("; ".join(errors))
     WorkflowStep(**item)
     await _put(item)
     return item
@@ -109,6 +143,9 @@ async def update_step(step_id: str, **fields) -> dict:
         raise UpstreamError(f"workflow step {step_id} not found")
     item.update(fields)
     item["updated_at"] = _now()
+    errors = validate_step(item)
+    if errors:
+        raise ValueError("; ".join(errors))
     WorkflowStep(**item)
     await _put(item)
     return item

@@ -48,7 +48,10 @@ def test_create_step_route(client):
         "updated_at": "",
     }
     with patch("sophia_routes.create_step", new=AsyncMock(return_value=item)):
-        response = client.post("/workflow-steps", json={"name": "Research"})
+        response = client.post(
+            "/workflow-steps",
+            json={"name": "Research", "purpose": "Find sources"},
+        )
 
     assert response.status_code == 200
     assert response.json()["name"] == "Research"
