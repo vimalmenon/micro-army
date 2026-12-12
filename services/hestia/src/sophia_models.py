@@ -860,6 +860,60 @@ class OracleScopeRollbackRequest(BaseModel):
     updated_by: str = "admin"
 
 
+# ─── Oracle scope change requests (COM-779) ───
+
+
+class ScopeChangeDiffPart(BaseModel):
+    """Part of a scope change diff preview."""
+
+    changed: bool = False
+    unified: str = ""
+    added: list[str] = []
+    removed: list[str] = []
+
+
+class ScopeChangeRequest(BaseModel):
+    """A governed Oracle scope change request."""
+
+    id: str
+    status: str
+    requested_by: str = ""
+    requested_at: str | None = None
+    note: str = ""
+    base_version: int = 0
+    proposed_scope_text: str = ""
+    proposed_in_scope: list[str] = []
+    proposed_out_of_scope: list[str] = []
+    diff: dict = {}
+    reviewer: str | None = None
+    reviewed_at: str | None = None
+    review_note: str | None = None
+    applied_version: int | None = None
+
+
+class ScopeChangeRequestListResponse(BaseModel):
+    """List of Oracle scope change requests."""
+
+    items: list[ScopeChangeRequest] = []
+
+
+class ScopeChangeRequestCreate(BaseModel):
+    """Payload to create a scope change request."""
+
+    proposed_scope_text: str = Field(..., min_length=1)
+    in_scope: list[str] | None = None
+    out_of_scope: list[str] | None = None
+    requested_by: str = "admin"
+    note: str = ""
+
+
+class ScopeChangeRequestReview(BaseModel):
+    """Payload to approve or reject a scope change request."""
+
+    reviewer: str = "admin"
+    note: str | None = None
+
+
 class OracleFocusChatRequest(BaseModel):
     message: str
 
