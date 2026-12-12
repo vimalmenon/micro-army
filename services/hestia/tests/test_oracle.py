@@ -515,3 +515,61 @@ def test_get_knowledge_context_fail_soft():
         new=AsyncMock(side_effect=Exception("boom")),
     ):
         assert asyncio.run(oracle.get_knowledge_context()) == ""
+
+
+def test_oracle_focus_includes_knowledge_context():
+    """The Oracle knowledge log now feeds the focus summary prompt."""
+    import oracle
+
+    with (
+        patch(
+            "oracle.list_guidelines",
+            new=AsyncMock(return_value=[{"id": "g1", "title": "t", "content": "c"}]),
+        ),
+        patch(
+            "oracle.list_decisions",
+            new=AsyncMock(return_value=[{"decision": "do X", "question": "q"}]),
+        ),
+        patch(
+            "oracle._get_focus_state",
+            new=AsyncMock(return_value={"focused": [], "defocused": []}),
+        ),
+        patch("oracle.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch(
+            "oracle.get_knowledge",
+            new=AsyncMock(return_value={"content": "UNIQUE_KNOWLEDGE_MARKER"}),
+        ),
+        patch(
+            "oracle.generate_text", new=AsyncMock(return_value="Focus summary")
+        ) as gen,
+    ):
+        _run(oracle.oracle_focus())
+
+    assert "UNIQUE_KNOWLEDGE_MARKER" in gen.await_args.args[0]
+
+
+def test_focus_chat_includes_knowledge_context():
+    """The Oracle knowledge log now feeds the focus-chat classifier prompt."""
+    import oracle
+
+    with (
+        patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle._get_focus_state",
+            new=AsyncMock(return_value={"focused": [], "defocused": []}),
+        ),
+        patch("oracle._save_focus_state", new=AsyncMock(return_value=None)),
+        patch(
+            "oracle.get_knowledge",
+            new=AsyncMock(return_value={"content": "UNIQUE_KNOWLEDGE_MARKER"}),
+        ),
+        patch(
+            "oracle.generate_text",
+            new=AsyncMock(
+                return_value='{"action": "clarify", "target": "", "clarifying_question": "?"}'
+            ),
+        ) as gen,
+    ):
+        _run(oracle.focus_chat("do something"))
+
+    assert "UNIQUE_KNOWLEDGE_MARKER" in gen.await_args.args[0]

@@ -639,6 +639,12 @@ async def oracle_focus() -> dict:
             else ""
         )
         scope_text = await get_scope_text()
+        knowledge_context = await get_knowledge_context()
+        knowledge_block = (
+            f"\n\nRecent Oracle knowledge (digests/notes):\n{knowledge_context}"
+            if knowledge_context
+            else ""
+        )
         system = (
             "You are the Business Oracle for Complete Automate, supporting Vimal "
             "Menon. Summarize your current focus, which is "
@@ -654,6 +660,7 @@ async def oracle_focus() -> dict:
             f"Recent decisions:\n{decision_context}"
             f"{focus_line}"
             f"{active_focus_line}"
+            f"{knowledge_block}"
         )
         focus = await generate_text(prompt, system)
 
@@ -757,12 +764,18 @@ async def focus_chat(message: str) -> dict:
     )
 
     scope_text = await get_scope_text()
+    knowledge_context = await get_knowledge_context()
     system = (
         "You are the Business Oracle for Complete Automate. The Product Owner "
         "sends you a short chat message telling you which story or feature to "
         "focus on next, or which to defocus/deprioritize. Map the message to a "
         f"known story or feature from the active backlog. Your scope is: {scope_text} "
         "flag out-of-scope requests as defer/out-of-scope rather than acting on them."
+    )
+    knowledge_block = (
+        f"\n\nRecent Oracle knowledge (digests/notes, for feature context):\n{knowledge_context}"
+        if knowledge_context
+        else ""
     )
     prompt = (
         "Classify the following message into one of three intents and return "
@@ -780,6 +793,7 @@ async def focus_chat(message: str) -> dict:
         "Do not wrap the JSON in markdown.\n\n"
         f"Active backlog stories:\n{story_context}\n\n"
         f"Message: {message}"
+        f"{knowledge_block}"
     )
     raw_text = await generate_text(prompt, system)
     cleaned = raw_text.strip()
