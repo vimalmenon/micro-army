@@ -116,6 +116,10 @@ from sophia_models import (
     ContentItem,
     ContentItemListResponse,
     ContentPatchRequest,
+    ConversationListResponse,
+    ConversationResponse,
+    ConversationSummary,
+    ConversationTurn,
     CreateStoryFromInputRequest,
     CreateStoryFromInputResponse,
     CreateStoryRequest,
@@ -263,21 +267,45 @@ async def qa_answer(
     dependencies=[Depends(require_admin)],
 )
 async def ask(body: AskRequest):
-    """Answer a question using RAG over the Athena wiki."""
+    """Answer a question using RAG over the Athena wiki (multi-turn aware)."""
+    # If a conversation is referenced, auto-load its prior turns as history so
+    # follow-ups stay coherent without the client resending them (COM-271/272/273).
+    history = [turn.model_dump() for turn in body.history]
+    if body.conversation_id:
+        try:
+            prior = await chat_store.get_conversation(body.conversation_id)
+            if prior and not history:
+                history = [
+                    {
+                        "question": turn.get("question", ""),
+                        "answer": turn.get("answer", ""),
+                    }
+                    for turn in prior
+                ]
+        except (
+            Exception
+        ) as exc:  # noqa: BLE001 — history load must not block the answer
+            logger.warning("failed to load conversation history: %s", exc)
+
     try:
-        result = await answer(
-            body.question, history=[turn.model_dump() for turn in body.history]
-        )
+        result = await answer(body.question, history=history)
     except UpstreamError as exc:
         logger.error("upstream error while answering: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
 
+    conversation_id = body.conversation_id
     try:
-        await chat_store.save_thread(body.question, result["answer"], result["sources"])
+        stored = await chat_store.append_turn(
+            body.question,
+            result["answer"],
+            result["sources"],
+            conversation_id=body.conversation_id,
+        )
+        conversation_id = stored.get("conversation_id")
     except Exception as exc:  # noqa: BLE001 — persistence must not block the answer
-        logger.warning("failed to persist ask thread: %s", exc)
+        logger.warning("failed to persist ask turn: %s", exc)
 
-    return AskResponse(**result)
+    return AskResponse(conversation_id=conversation_id, **result)
 
 
 @router.get(
@@ -303,6 +331,37 @@ async def ask_thread(thread_id: str):
     if thread is None:
         raise HTTPException(status_code=404, detail="thread not found")
     return ThreadResponse(thread=thread)
+
+
+@router.get(
+    "/ask/conversations",
+    response_model=ConversationListResponse,
+    tags=["ask"],
+    dependencies=[Depends(require_admin)],
+)
+async def ask_conversations():
+    """List Sophia conversations (grouped multi-turn threads), newest first."""
+    conversations = await chat_store.list_conversations()
+    return ConversationListResponse(
+        conversations=[ConversationSummary(**item) for item in conversations]
+    )
+
+
+@router.get(
+    "/ask/conversations/{conversation_id}",
+    response_model=ConversationResponse,
+    tags=["ask"],
+    dependencies=[Depends(require_admin)],
+)
+async def ask_conversation(conversation_id: str):
+    """Return all turns of one Sophia conversation, oldest first."""
+    turns = await chat_store.get_conversation(conversation_id)
+    if not turns:
+        raise HTTPException(status_code=404, detail="conversation not found")
+    return ConversationResponse(
+        conversation_id=conversation_id,
+        turns=[ConversationTurn(**turn) for turn in turns],
+    )
 
 
 # ─── Ask Logs ───────────────────────────────────
