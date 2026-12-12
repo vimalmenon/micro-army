@@ -1164,6 +1164,7 @@ class WorkflowStep(BaseModel):
     outputs: list[str] = []
     research_only: bool = False
     order: int = 0
+    schema_version: int = 1
     created_at: str = ""
     updated_at: str = ""
 
