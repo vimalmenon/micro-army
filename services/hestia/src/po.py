@@ -11,8 +11,8 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from athena_client import UpstreamError, get_article, search_articles
-from code_analysis import analysis_for_story, analysis_line
 from clio_client import get_item, put_item, put_wiki_article, query_items
+from code_analysis import analysis_for_story, analysis_line
 from config import settings
 from focus_areas import get_active_focus_area, set_active_focus_area
 from linear_client import (
@@ -74,7 +74,9 @@ async def _audit(action_type: str, identifier: str, detail: str = "") -> None:
             created_at=datetime.now(timezone.utc).isoformat(),
         )
     except Exception as exc:
-        logger.warning("failed to audit story action %s for %s: %s", action_type, identifier, exc)
+        logger.warning(
+            "failed to audit story action %s for %s: %s", action_type, identifier, exc
+        )
 
 
 async def _ensure_editable(identifier: str) -> dict:
@@ -107,7 +109,9 @@ def _backlog_text(items: list[dict]) -> str:
         pri = s.get("priority")
         label = _PRIORITY_LABELS.get(pri if isinstance(pri, int) else -1, "?")
         epic = s.get("parent") or "—"
-        lines.append(f"- [{label}] {s.get('identifier')} — {s.get('title')} (epic {epic})")
+        lines.append(
+            f"- [{label}] {s.get('identifier')} — {s.get('title')} (epic {epic})"
+        )
     return "\n".join(lines)
 
 
@@ -116,7 +120,9 @@ async def _story_template_text() -> str:
     try:
         article = await get_article("pm-story-template")
         return article.get("content", "")
-    except Exception as exc:  # noqa: BLE001 — story creation must work without the template
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 — story creation must work without the template
         logger.warning("failed to fetch product management story template: %s", exc)
         return ""
 
@@ -145,7 +151,10 @@ async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
     try:
         _focus = await oracle_focus()
         oracle_focus_text = _focus.get("focus", "")
-    except Exception:  # fail-soft: the PO still works if the Oracle is unreachable
+    except (
+        Exception
+    ) as exc:  # fail-soft: the PO still works if the Oracle is unreachable
+        logger.error("po: oracle_focus failed, using empty focus: %s", exc)
         oracle_focus_text = ""
 
     oracle_line = (
@@ -188,7 +197,11 @@ async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
 
 async def pending_oracle_approvals() -> list[dict]:
     """Return Oracle proposals awaiting approval."""
-    return [proposal for proposal in await list_proposals() if proposal.get("status") == "pending"]
+    return [
+        proposal
+        for proposal in await list_proposals()
+        if proposal.get("status") == "pending"
+    ]
 
 
 async def suggest_improvements(user_id: str = "default") -> dict:
@@ -204,8 +217,8 @@ async def suggest_improvements(user_id: str = "default") -> dict:
         f"{_backlog_text(active[:20])}\n\n"
         "Propose 3-5 concrete improvements: new features, fixes, or documentation gaps "
         "aligned with the focus area. "
-        "Respond with ONLY a JSON array of objects, each with \"title\" (short), "
-        "\"description\" (1-2 sentences), and \"priority\" (2=High, 3=Medium, 4=Low). Example:\n"
+        'Respond with ONLY a JSON array of objects, each with "title" (short), '
+        '"description" (1-2 sentences), and "priority" (2=High, 3=Medium, 4=Low). Example:\n'
         '[{"title":"Add data freshness indicators","description":"Show per-widget timestamps so stale metrics are distinguishable from outages.","priority":3}]'
     )
     text = await generate_text(prompt)
@@ -233,9 +246,9 @@ async def suggest_story(user_id: str = "default") -> dict:
         f"{_backlog_text(active[:20])}\n\n"
         f"{template_line}"
         "Propose ONE new roadmap story aligned with the focus area — a feature or fix that fills a gap in the "
-        "backlog. Return ONLY a JSON object with \"title\" (short and imperative), "
-        "\"description\" (2-4 sentences including acceptance criteria), and "
-        "\"priority\" (1=Urgent, 2=High, 3=Medium, 4=Low)."
+        'backlog. Return ONLY a JSON object with "title" (short and imperative), '
+        '"description" (2-4 sentences including acceptance criteria), and '
+        '"priority" (1=Urgent, 2=High, 3=Medium, 4=Low).'
     )
     raw = await generate_text(prompt)
     data = _parse_json_object(raw)
@@ -273,7 +286,9 @@ def _format_improvements(items: list[dict]) -> str:
     for i, item in enumerate(items, 1):
         pri_val = item.get("priority")
         pri = _PRIORITY_LABELS.get(pri_val if isinstance(pri_val, int) else -1, "?")
-        lines.append(f"{i}. **{item.get('title')}** ({pri}) — {item.get('description', '')}")
+        lines.append(
+            f"{i}. **{item.get('title')}** ({pri}) — {item.get('description', '')}"
+        )
     return "\n".join(lines) if lines else "(no improvements proposed)"
 
 
@@ -350,7 +365,9 @@ async def _auto_assign_story(identifier: str, assignee_email: str | None) -> Non
         email = assignee_email or settings.story_default_assignee_email
         user = await find_user_by_email(email)
         if not user.get("id"):
-            logger.warning("no Linear user found for story %s assignee email %s", identifier, email)
+            logger.warning(
+                "no Linear user found for story %s assignee email %s", identifier, email
+            )
             return
         await update_assignee(identifier, user["id"])
         logger.info("assigned story %s to %s", identifier, user.get("name") or email)
@@ -372,7 +389,9 @@ async def complete_story(identifier: str) -> dict:
     """Move a backlog story to Done and record its completion date."""
     await _ensure_editable(identifier)
     await update_state(identifier, "Done")
-    await _record_story_dates(identifier, completed_at=_now_iso(), start_if_missing=True)
+    await _record_story_dates(
+        identifier, completed_at=_now_iso(), start_if_missing=True
+    )
     await _audit("story_complete", identifier)
     return {"identifier": identifier, "state": "Done"}
 
@@ -526,9 +545,18 @@ async def record_decision(title: str, decision: str, description: str = "") -> N
     line = f"- [{now}] **{decision.upper()}** — {title}"
     if description:
         line += f": {description}"
-    new_content = (content.rstrip() + "\n" + line) if content else f"# Product Owner Decisions\n\n{line}"
+    new_content = (
+        (content.rstrip() + "\n" + line)
+        if content
+        else f"# Product Owner Decisions\n\n{line}"
+    )
 
-    await put_wiki_article(article_id, "Product Owner Decisions", new_content, ["product-owner", "decisions"])
+    await put_wiki_article(
+        article_id,
+        "Product Owner Decisions",
+        new_content,
+        ["product-owner", "decisions"],
+    )
 
 
 async def decide(
@@ -570,7 +598,7 @@ async def enhance_story(identifier: str, instruction: str) -> dict:
         f"Current description: {story.get('description') or '(none)'}\n\n"
         f"Enhancement instruction: {instruction}\n\n"
         "Rewrite the story so it is clearer and more actionable, following the "
-        "instruction. Return ONLY a JSON object: {\"title\": str, \"description\": str}."
+        'instruction. Return ONLY a JSON object: {"title": str, "description": str}.'
     )
     raw = await generate_text(prompt)
     data = _parse_json_object(raw)
@@ -579,7 +607,11 @@ async def enhance_story(identifier: str, instruction: str) -> dict:
     new_description = data.get("description") or story.get("description") or ""
 
     await update_issue(identifier, new_title, new_description)
-    return {"identifier": identifier, "title": new_title, "description": new_description}
+    return {
+        "identifier": identifier,
+        "title": new_title,
+        "description": new_description,
+    }
 
 
 async def digest() -> dict:
@@ -782,7 +814,9 @@ async def backlog_readiness() -> dict:
     """Build backlog-health readiness from template completeness and epic linkage."""
     backlog = await get_backlog()
     parent_ids = {item.get("parent") for item in backlog if item.get("parent")}
-    state_by_id = {item.get("identifier"): (item.get("state") or "") for item in backlog}
+    state_by_id = {
+        item.get("identifier"): (item.get("state") or "") for item in backlog
+    }
     stories: list[dict] = []
 
     for item in backlog:
@@ -860,9 +894,9 @@ async def burn_down() -> dict:
         scope.append(
             {
                 "start": start_at,
-                "completed": completed_at
-                if item.get("state") in _DONE_STATES
-                else None,
+                "completed": (
+                    completed_at if item.get("state") in _DONE_STATES else None
+                ),
             }
         )
 
@@ -938,7 +972,9 @@ def _render_roadmap_markdown(roadmap: dict) -> str:
     for epic in roadmap["epics"]:
         lines.append(f"## {epic['title']} ({epic['identifier']})")
         for s in epic["stories"]:
-            pri = _PRIORITY_LABELS.get(s["priority"] if isinstance(s["priority"], int) else -1, "?")
+            pri = _PRIORITY_LABELS.get(
+                s["priority"] if isinstance(s["priority"], int) else -1, "?"
+            )
             state = s.get("state") or "no state"
             lines.append(f"- [{pri}] {s['identifier']} — {s['title']} ({state})")
         if not epic["stories"]:
@@ -947,7 +983,9 @@ def _render_roadmap_markdown(roadmap: dict) -> str:
     if roadmap["orphans"]:
         lines.append("## Unparented")
         for s in roadmap["orphans"]:
-            pri = _PRIORITY_LABELS.get(s["priority"] if isinstance(s["priority"], int) else -1, "?")
+            pri = _PRIORITY_LABELS.get(
+                s["priority"] if isinstance(s["priority"], int) else -1, "?"
+            )
             state = s.get("state") or "no state"
             lines.append(f"- [{pri}] {s['identifier']} — {s['title']} ({state})")
     return "\n".join(lines)
@@ -957,7 +995,9 @@ async def sync_roadmap() -> dict:
     """Build the roadmap and persist it to the product-roadmap wiki article."""
     roadmap = await build_roadmap()
     markdown = _render_roadmap_markdown(roadmap)
-    await put_wiki_article("product-roadmap", "Product Roadmap", markdown, ["product", "roadmap"])
+    await put_wiki_article(
+        "product-roadmap", "Product Roadmap", markdown, ["product", "roadmap"]
+    )
     return roadmap
 
 
@@ -1072,8 +1112,8 @@ async def suggest_focus() -> dict:
         f"{_backlog_text(active[:20])}\n\n"
         "Analyze the backlog and propose the SINGLE most valuable app or feature to focus "
         "on next. Consider highest-priority stories, clusters of related stories, and "
-        "business value. Return ONLY a JSON object with \"focus\" (a short label like "
-        "\"Backup hardening\" or \"Admin PWA\") and \"reasoning\" (2-3 sentences)."
+        'business value. Return ONLY a JSON object with "focus" (a short label like '
+        '"Backup hardening" or "Admin PWA") and "reasoning" (2-3 sentences).'
     )
     raw = await generate_text(prompt)
     data = _parse_json_object(raw)
