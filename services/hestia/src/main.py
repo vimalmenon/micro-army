@@ -68,6 +68,13 @@ from oracle_scope import (
 )
 from portfolio import get_portfolio
 from release_notes import get_release_notes
+from scope_change_request import (
+    approve_change_request,
+    create_change_request,
+    get_change_request,
+    list_change_requests,
+    reject_change_request,
+)
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
 from self_health import get_self_health
 from service_health import ServiceStatus, check_all_services
@@ -109,6 +116,10 @@ from sophia_models import (
     OracleScopeVersionListResponse,
     Proposal,
     ProposalListResponse,
+    ScopeChangeRequest,
+    ScopeChangeRequestCreate,
+    ScopeChangeRequestListResponse,
+    ScopeChangeRequestReview,
     ScreenshotListResponse,
     ScreenshotRecord,
     ScreenshotUploadRequest,
@@ -959,6 +970,125 @@ async def rollback_oracle_scope(
         raise HTTPException(status_code=404, detail=str(exc))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+# ─── Oracle scope change requests (COM-779) ───
+
+
+@app.post(
+    "/api/v1/oracle/scope/change-requests",
+    response_model=ScopeChangeRequest,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def create_oracle_scope_change_request(
+    body: ScopeChangeRequestCreate,
+) -> ScopeChangeRequest:
+    """Create an Oracle scope change request."""
+    try:
+        result = await create_change_request(
+            body.proposed_scope_text,
+            body.in_scope,
+            body.out_of_scope,
+            body.requested_by,
+            body.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeChangeRequest(**result)
+
+
+@app.get(
+    "/api/v1/oracle/scope/change-requests",
+    response_model=ScopeChangeRequestListResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def list_oracle_scope_change_requests(
+    status: str | None = Query(None),
+) -> ScopeChangeRequestListResponse:
+    """List Oracle scope change requests."""
+    try:
+        items = await list_change_requests(status)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeChangeRequestListResponse(
+        items=[ScopeChangeRequest(**item) for item in items]
+    )
+
+
+@app.get(
+    "/api/v1/oracle/scope/change-requests/{request_id}",
+    response_model=ScopeChangeRequest,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def get_oracle_scope_change_request(
+    request_id: str,
+) -> ScopeChangeRequest:
+    """Get an Oracle scope change request."""
+    try:
+        result = await get_change_request(request_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="change request not found",
+        )
+    return ScopeChangeRequest(**result)
+
+
+@app.post(
+    "/api/v1/oracle/scope/change-requests/{request_id}/approve",
+    response_model=ScopeChangeRequest,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def approve_oracle_scope_change_request(
+    request_id: str,
+    body: ScopeChangeRequestReview,
+) -> ScopeChangeRequest:
+    """Approve an Oracle scope change request."""
+    try:
+        result = await approve_change_request(
+            request_id,
+            body.reviewer,
+            body.note,
+        )
+    except ScopeVersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return ScopeChangeRequest(**result)
+
+
+@app.post(
+    "/api/v1/oracle/scope/change-requests/{request_id}/reject",
+    response_model=ScopeChangeRequest,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def reject_oracle_scope_change_request(
+    request_id: str,
+    body: ScopeChangeRequestReview,
+) -> ScopeChangeRequest:
+    """Reject an Oracle scope change request."""
+    try:
+        result = await reject_change_request(
+            request_id,
+            body.reviewer,
+            body.note,
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ScopeChangeRequest(**result)
 
 
 # ─── Portfolio (admin only) ────────
