@@ -36,6 +36,7 @@ class Settings:
             "CLIO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
         )
     )
+    code_analysis_repo_root: str = field(default_factory=lambda: os.getenv("CODE_ANALYSIS_REPO_ROOT", ""))
     vapid_subject: str = field(
         default_factory=lambda: os.getenv("VAPID_SUBJECT", "mailto:vimal.webs@gmail.com")
     )
