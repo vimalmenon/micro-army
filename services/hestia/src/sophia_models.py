@@ -1020,3 +1020,56 @@ class WorkflowStepUpdateRequest(BaseModel):
 
 class WorkflowStepListResponse(BaseModel):
     items: list[WorkflowStep]
+
+
+class DesignReviewVersion(BaseModel):
+    version: int
+    decision: str
+    rationale: str = ""
+    author: str = ""
+    created_at: str = ""
+
+
+class DesignReview(BaseModel):
+    id: str
+    title: str
+    target: str = ""
+    status: str = "proposed"
+    decision: str = ""
+    rationale: str = ""
+    author: str = ""
+    version: int = 1
+    versions: list[DesignReviewVersion] = []
+    created_at: str = ""
+    updated_at: str = ""
+
+    @field_validator("versions", mode="before")
+    @classmethod
+    def coerce_none_versions(cls, value):
+        return [] if value is None else value
+
+
+class DesignReviewCreateRequest(BaseModel):
+    title: str
+    target: str = ""
+    decision: str = ""
+    rationale: str = ""
+    author: str = ""
+
+
+class DesignReviewUpdateRequest(BaseModel):
+    title: str | None = None
+    target: str | None = None
+    status: str | None = None
+    decision: str | None = None
+    rationale: str | None = None
+    author: str | None = None
+
+
+class DesignReviewListResponse(BaseModel):
+    items: list[DesignReview]
+
+
+class DesignReviewHistoryResponse(BaseModel):
+    id: str
+    versions: list[DesignReviewVersion]
