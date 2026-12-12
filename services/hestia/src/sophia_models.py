@@ -952,10 +952,33 @@ class WorkflowStep(BaseModel):
 
 class WorkflowStepCreateRequest(BaseModel):
     name: str = Field(..., min_length=1)
-    purpose: str = ""
+    purpose: str = Field(..., min_length=1)
     outputs: list[str] = []
     research_only: bool = False
     order: int = 0
+
+    @field_validator("name", "purpose", mode="before")
+    @classmethod
+    def strip_required_text(cls, value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("must be a non-empty string")
+        return value.strip()
+
+    @field_validator("outputs", mode="before")
+    @classmethod
+    def validate_outputs(cls, value):
+        if not isinstance(value, list):
+            raise ValueError("outputs must be a list")
+        if any(not isinstance(output, str) or not output.strip() for output in value):
+            raise ValueError("outputs entries must be non-empty strings")
+        return [output.strip() for output in value]
+
+    @field_validator("research_only", mode="before")
+    @classmethod
+    def validate_research_only(cls, value):
+        if not isinstance(value, bool):
+            raise ValueError("research_only must be a boolean")
+        return value
 
 
 class WorkflowStepUpdateRequest(BaseModel):
@@ -964,6 +987,35 @@ class WorkflowStepUpdateRequest(BaseModel):
     outputs: list[str] | None = None
     research_only: bool | None = None
     order: int | None = None
+
+    @field_validator("name", "purpose", mode="before")
+    @classmethod
+    def strip_optional_text(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("must be a non-empty string")
+        return value.strip()
+
+    @field_validator("outputs", mode="before")
+    @classmethod
+    def validate_optional_outputs(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise ValueError("outputs must be a list")
+        if any(not isinstance(output, str) or not output.strip() for output in value):
+            raise ValueError("outputs entries must be non-empty strings")
+        return [output.strip() for output in value]
+
+    @field_validator("research_only", mode="before")
+    @classmethod
+    def validate_optional_research_only(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, bool):
+            raise ValueError("research_only must be a boolean")
+        return value
 
 
 class WorkflowStepListResponse(BaseModel):

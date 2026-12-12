@@ -11,6 +11,8 @@ from step_store import (
     get_step,
     list_steps,
     update_step,
+    validate_step,
+    validate_steps,
 )
 
 
@@ -52,9 +54,19 @@ class TestCreateStep:
         mock_post = AsyncMock(return_value=_Resp(200))
         with patch("step_store.httpx.AsyncClient") as cls:
             cls.return_value.__aenter__.return_value.post = mock_post
-            item = asyncio.run(create_step("Research"))
+            item = asyncio.run(create_step("Research", purpose="Find sources"))
 
         assert WorkflowStep(**item).outputs == []
+
+    def test_rejects_invalid_step(self):
+        with patch("step_store._put", new=AsyncMock()) as mock_put:
+            try:
+                asyncio.run(create_step("Research"))
+            except ValueError as exc:
+                assert str(exc) == "purpose is required"
+            else:
+                assert False
+            mock_put.assert_not_awaited()
 
 
 class TestGetStep:
@@ -97,7 +109,7 @@ class TestUpdateStep:
             "app": APP_PARTITION,
             "id": "abc",
             "name": "Research",
-            "purpose": "",
+            "purpose": "Find sources",
             "outputs": [],
             "research_only": False,
             "order": 1,
@@ -113,10 +125,75 @@ class TestUpdateStep:
             item = asyncio.run(update_step("abc", name="Write", order=2))
 
         assert item["name"] == "Write"
-        assert item["purpose"] == ""
+        assert item["purpose"] == "Find sources"
         assert item["order"] == 2
         assert item["updated_at"] != old_timestamp
         assert mock_post.call_args.kwargs["json"]["name"] == "Write"
+
+    def test_rejects_invalid_merged_step(self):
+        existing = {
+            "app": APP_PARTITION,
+            "id": "abc",
+            "name": "Research",
+            "purpose": "Find sources",
+            "outputs": [],
+            "research_only": False,
+            "order": 1,
+        }
+        with patch("step_store.get_step", new=AsyncMock(return_value=existing)):
+            try:
+                asyncio.run(update_step("abc", purpose=" "))
+            except ValueError as exc:
+                assert str(exc) == "purpose is required"
+            else:
+                assert False
+
+
+class TestValidation:
+    def test_validate_step(self):
+        assert validate_step({
+            "name": "Research",
+            "purpose": "Find sources",
+            "outputs": ["sources"],
+            "research_only": False,
+        }) == []
+        assert "purpose is required" in validate_step({
+            "name": "Research",
+            "purpose": " ",
+            "outputs": [],
+            "research_only": False,
+        })
+        assert "outputs entries must be non-empty strings" in validate_step({
+            "name": "Research",
+            "purpose": "Find sources",
+            "outputs": [" "],
+            "research_only": False,
+        })
+        assert "research_only must be a boolean" in validate_step({
+            "name": "Research",
+            "purpose": "Find sources",
+            "outputs": [],
+            "research_only": "false",
+        })
+
+    def test_validate_steps_splits_valid_and_invalid(self):
+        valid, invalid = validate_steps([
+            {
+                "name": "Research",
+                "purpose": "Find sources",
+                "outputs": [],
+                "research_only": False,
+            },
+            {
+                "name": "Write",
+                "purpose": "",
+                "outputs": [],
+                "research_only": False,
+            },
+        ])
+        assert [step["name"] for step in valid] == ["Research"]
+        assert [step["name"] for step in invalid] == ["Write"]
+        assert invalid[0]["errors"] == ["purpose is required"]
 
 
 class TestDeleteStep:

@@ -952,6 +952,8 @@ async def workflow_step_create(body: WorkflowStepCreateRequest):
             order=body.order,
         )
         return WorkflowStep(**item)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -1006,6 +1008,8 @@ async def workflow_step_update(step_id: str, body: WorkflowStepUpdateRequest):
     try:
         updated = await update_step(step_id, **updates)
         return WorkflowStep(**updated)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
