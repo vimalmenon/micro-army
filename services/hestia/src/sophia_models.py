@@ -9,6 +9,7 @@ class ChatTurn(BaseModel):
 class AskRequest(BaseModel):
     question: str
     history: list[ChatTurn] = []
+    conversation_id: str | None = None
 
 
 class AskLogsRequest(BaseModel):
@@ -34,6 +35,33 @@ class AskResponse(BaseModel):
     answer: str
     sources: list[Source]
     actions: list[Action] = []
+    conversation_id: str | None = None
+
+
+class ConversationTurn(BaseModel):
+    id: str
+    conversation_id: str
+    question: str
+    answer: str
+    sources: list[Source]
+    created_at: str
+
+
+class ConversationSummary(BaseModel):
+    conversation_id: str
+    title: str
+    turn_count: int
+    created_at: str
+    updated_at: str
+
+
+class ConversationListResponse(BaseModel):
+    conversations: list[ConversationSummary]
+
+
+class ConversationResponse(BaseModel):
+    conversation_id: str
+    turns: list[ConversationTurn]
 
 
 class Thread(BaseModel):
