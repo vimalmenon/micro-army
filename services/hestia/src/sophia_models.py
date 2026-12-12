@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ChatTurn(BaseModel):
@@ -1157,6 +1157,9 @@ class CodeSuggestionAcceptResponse(BaseModel):
     suggestion_id: str
 
 
+RUNBOOK_PARAM_TYPES = frozenset({"string", "integer", "boolean", "enum"})
+
+
 class RunbookParam(BaseModel):
     name: str
     type: str = "string"
@@ -1176,6 +1179,36 @@ class RunbookParam(BaseModel):
     @classmethod
     def coerce_none_enum(cls, value):
         return [] if value is None else value
+
+    @field_validator("type")
+    @classmethod
+    def validate_param_type(cls, value):
+        if value not in RUNBOOK_PARAM_TYPES:
+            raise ValueError("type must be one of boolean, enum, integer, string")
+        return value
+
+    @model_validator(mode="after")
+    def validate_default(self):
+        if self.type == "enum" and (
+            not self.enum
+            or any(not isinstance(value, str) or not value for value in self.enum)
+        ):
+            raise ValueError("enum param requires a non-empty list of string values")
+        if self.default is None:
+            return self
+        if self.type == "integer" and (
+            isinstance(self.default, bool) or not isinstance(self.default, int)
+        ):
+            raise ValueError("param default must be an integer")
+        if self.type == "boolean" and not isinstance(self.default, bool):
+            raise ValueError("param default must be a boolean")
+        if self.type == "string" and not isinstance(self.default, str):
+            raise ValueError("param default must be a string")
+        if self.type == "enum" and (
+            not isinstance(self.default, str) or self.default not in self.enum
+        ):
+            raise ValueError("enum param default must be one of the enum values")
+        return self
 
 
 class RunbookRollbackStep(BaseModel):

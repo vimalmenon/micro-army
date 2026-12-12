@@ -3,7 +3,10 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from sophia_models import WorkflowStep
+import pytest
+from pydantic import ValidationError
+
+from sophia_models import RunbookParam, WorkflowStep
 from step_store import (
     APP_PARTITION,
     STEP_SCHEMA_VERSION,
@@ -260,6 +263,70 @@ class TestValidation:
         assert [step["name"] for step in valid] == ["Research"]
         assert [step["name"] for step in invalid] == ["Write"]
         assert invalid[0]["errors"] == ["purpose is required"]
+
+
+class TestParamTypeConstraints:
+    def test_runbook_param_rejects_unknown_type(self):
+        with pytest.raises(ValidationError):
+            RunbookParam(name="x", type="banana")
+
+    def test_runbook_param_rejects_invalid_integer_default(self):
+        with pytest.raises(ValidationError):
+            RunbookParam(name="x", type="integer", default="abc")
+
+    def test_runbook_param_rejects_invalid_boolean_default(self):
+        with pytest.raises(ValidationError):
+            RunbookParam(name="x", type="boolean", default="yes")
+
+    def test_runbook_param_rejects_invalid_string_default(self):
+        with pytest.raises(ValidationError):
+            RunbookParam(name="x", type="string", default=123)
+
+    def test_runbook_param_rejects_invalid_enum_default(self):
+        with pytest.raises(ValidationError):
+            RunbookParam(name="x", type="enum", enum=["a", "b"], default="c")
+
+    def test_runbook_param_rejects_empty_enum(self):
+        with pytest.raises(ValidationError):
+            RunbookParam(name="x", type="enum", enum=[])
+
+    def test_runbook_param_accepts_valid_defaults(self):
+        assert RunbookParam(name="x", type="integer", default=3).default == 3
+        assert RunbookParam(name="x", type="boolean", default=True).default is True
+        assert (
+            RunbookParam(name="x", type="enum", enum=["a"], default="a").default == "a"
+        )
+
+    def test_validate_step_rejects_invalid_integer_default(self):
+        assert "param default must be an integer" in validate_step(
+            _step("R", params=[{"name": "count", "type": "integer", "default": "abc"}])
+        )
+
+    def test_validate_step_rejects_invalid_boolean_default(self):
+        assert "param default must be a boolean" in validate_step(
+            _step("R", params=[{"name": "flag", "type": "boolean", "default": "yes"}])
+        )
+
+    def test_validate_step_rejects_invalid_string_default(self):
+        assert "param default must be a string" in validate_step(
+            _step("R", params=[{"name": "t", "type": "string", "default": 123}])
+        )
+
+    def test_validate_step_rejects_invalid_enum_default(self):
+        assert "enum param default must be one of the enum values" in validate_step(
+            _step(
+                "R",
+                params=[{"name": "e", "type": "enum", "enum": ["a"], "default": "b"}],
+            )
+        )
+
+    def test_validate_step_accepts_valid_integer_default(self):
+        assert (
+            validate_step(
+                _step("R", params=[{"name": "count", "type": "integer", "default": 3}])
+            )
+            == []
+        )
 
 
 class TestDeleteStep:
