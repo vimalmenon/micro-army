@@ -102,6 +102,10 @@ from sophia_models import (
     TraceabilityResponse,
     WikiWriteRequest,
     WikiWriteResponse,
+    WorkflowStep,
+    WorkflowStepCreateRequest,
+    WorkflowStepListResponse,
+    WorkflowStepUpdateRequest,
 )
 import blog_pipeline
 import script_pipeline
@@ -159,6 +163,13 @@ from po import (
 from qa_store import answer_question, create_question, list_questions
 from rag import answer
 from script_writer import suggest_topics
+from step_store import (
+    create_step,
+    delete_step,
+    get_step,
+    list_steps,
+    update_step,
+)
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -922,6 +933,96 @@ async def po_digest():
         logger.error("upstream error building digest: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return DigestResponse(**result)
+
+
+@router.post(
+    "/workflow-steps",
+    response_model=WorkflowStep,
+    tags=["workflow-steps"],
+    dependencies=[Depends(require_admin)],
+    name="workflow_step_create",
+)
+async def workflow_step_create(body: WorkflowStepCreateRequest):
+    try:
+        item = await create_step(
+            name=body.name,
+            purpose=body.purpose,
+            outputs=body.outputs,
+            research_only=body.research_only,
+            order=body.order,
+        )
+        return WorkflowStep(**item)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get(
+    "/workflow-steps",
+    response_model=WorkflowStepListResponse,
+    tags=["workflow-steps"],
+    dependencies=[Depends(require_admin)],
+    name="workflow_step_list",
+)
+async def workflow_step_list():
+    try:
+        items = await list_steps()
+        return WorkflowStepListResponse(items=[WorkflowStep(**i) for i in items])
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get(
+    "/workflow-steps/{step_id}",
+    response_model=WorkflowStep,
+    tags=["workflow-steps"],
+    dependencies=[Depends(require_admin)],
+    name="workflow_step_get",
+)
+async def workflow_step_get(step_id: str):
+    try:
+        item = await get_step(step_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    if item is None:
+        raise HTTPException(status_code=404, detail="step not found")
+    return WorkflowStep(**item)
+
+
+@router.patch(
+    "/workflow-steps/{step_id}",
+    response_model=WorkflowStep,
+    tags=["workflow-steps"],
+    dependencies=[Depends(require_admin)],
+    name="workflow_step_update",
+)
+async def workflow_step_update(step_id: str, body: WorkflowStepUpdateRequest):
+    try:
+        item = await get_step(step_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    if item is None:
+        raise HTTPException(status_code=404, detail="step not found")
+    updates = body.model_dump(exclude_unset=True)
+    try:
+        updated = await update_step(step_id, **updates)
+        return WorkflowStep(**updated)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.delete(
+    "/workflow-steps/{step_id}",
+    status_code=204,
+    tags=["workflow-steps"],
+    dependencies=[Depends(require_admin)],
+    name="workflow_step_delete",
+)
+async def workflow_step_delete(step_id: str):
+    try:
+        if not await delete_step(step_id):
+            raise HTTPException(status_code=404, detail="step not found")
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 # ─── Phased content routes (blog + script) ─────
