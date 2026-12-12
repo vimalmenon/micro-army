@@ -12,6 +12,31 @@ logger = logging.getLogger(__name__)
 
 NO_RESULTS_ANSWER = "I couldn't find any relevant articles to answer that question."
 
+_PERSONA_IDENTITY = (
+    "I'm Sophia — your operations companion here in the Complete Automate admin "
+    "console. I live in your admin console and know the wiki, the services, the "
+    "backlog, and the logs. Ask me anything about Complete Automate and I'll "
+    "point you to the answer."
+)
+
+_PERSONA_CAPABILITIES = (
+    "Here's what I can help with:\n"
+    "- Wiki & docs — how services work and how things connect.\n"
+    "- Logs — ask \"why is X erroring?\".\n"
+    "- Backlog & Product Owner — priorities, suggestions, status.\n"
+    "- Content — blog post and script authoring.\n"
+    "- Anomalies & health — what's degraded, what changed.\n"
+    "And if something's outside my reach, I'll tell you straight instead of "
+    "making it up."
+)
+
+_PERSONA_GREETING = (
+    "Hey there! I'm Sophia, your operations companion. What can I help you "
+    "with in Complete Automate today?"
+)
+
+_PERSONA_THANKS = "You're welcome! Anything else I can help with?"
+
 # Tokens that carry no retrieval signal for this corpus: question words, articles,
 # prepositions, and the near-universal "connected/connects" relationship words that
 # appear in every architecture article (so they can't discriminate between pages).
@@ -28,6 +53,26 @@ _STOPWORDS = {
     "service", "services", "all", "any", "every", "list", "lists", "listing",
 }
 
+_IDENTITY_PHRASES = (
+    "who are you", "who're you", "who is sophia", "who's sophia",
+    "what are you", "what's your name", "what is your name", "your name",
+    "introduce yourself", "tell me about yourself", "tell me about you",
+    "tell me who you are",
+)
+_CAPABILITY_PHRASES = (
+    "what can you do", "what do you do", "what can you help",
+    "how can you help", "what can i ask", "what are you able to do",
+    "what are your capabilities", "what can you help me with",
+)
+_GREETINGS = (
+    "hello", "hi", "hey", "hiya", "howdy", "good morning",
+    "good afternoon", "good evening", "how are you", "how's it going",
+)
+_THANKS = (
+    "thanks", "thank you", "thank u", "thx", "cheers", "appreciate it",
+    "thanks a lot",
+)
+
 
 def _keywords(question: str) -> list[str]:
     """Extract lowercased content keywords, dropping stopwords and short tokens."""
@@ -38,6 +83,40 @@ def _keywords(question: str) -> list[str]:
             continue
         seen.append(w)
     return seen
+
+
+def _persona_intent(question: str) -> str | None:
+    """Return 'identity' | 'capabilities' | 'greeting' | 'thanks' for a
+    persona/meta question, else None (falls through to RAG)."""
+    q = re.sub(r"[^a-z0-9\s]", " ", question.lower())
+    q = " ".join(q.split())
+    if any(p in q for p in _IDENTITY_PHRASES):
+        return "identity"
+    if any(p in q for p in _CAPABILITY_PHRASES):
+        return "capabilities"
+    # greeting/thanks fire only when the question is essentially JUST that,
+    # so a "hello how do I ..." technical question still reaches RAG.
+    for phrases, key in ((_GREETINGS, "greeting"), (_THANKS, "thanks")):
+        for phrase in sorted(phrases, key=len, reverse=True):
+            if q == phrase:
+                return key
+            if q.startswith(phrase + " "):
+                rest = q[len(phrase):].strip()
+                if not rest or not _keywords(rest):
+                    return key
+    return None
+
+
+def _persona_reply(intent: str) -> dict:
+    if intent == "identity":
+        text = _PERSONA_IDENTITY
+    elif intent == "capabilities":
+        text = _PERSONA_CAPABILITIES
+    elif intent == "greeting":
+        text = _PERSONA_GREETING
+    else:
+        text = _PERSONA_THANKS
+    return {"answer": text, "sources": [], "actions": []}
 
 
 async def _search_keywords(keywords: list[str]) -> list[dict]:
@@ -65,6 +144,10 @@ async def answer(question: str, history: list[dict] | None = None) -> dict:
     gives the answer conversational context (follow-up questions).
     Returns {"answer": str, "sources": [{"id": ..., "title": ...}, ...]}.
     """
+    intent = _persona_intent(question)
+    if intent:
+        return _persona_reply(intent)
+
     keywords = _keywords(question)
     if not keywords:
         return {"answer": NO_RESULTS_ANSWER, "sources": [], "actions": []}
