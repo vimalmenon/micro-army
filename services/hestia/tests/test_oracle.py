@@ -66,8 +66,9 @@ def test_query_oracle_no_guidelines():
     empty = MagicMock()
     empty.status_code = 200
     empty.json.return_value = {"items": []}
-    with patch("oracle.httpx.AsyncClient") as mc, patch(
-        "oracle._append_decision_to_wiki", new=AsyncMock()
+    with (
+        patch("oracle.httpx.AsyncClient") as mc,
+        patch("oracle._append_decision_to_wiki", new=AsyncMock()),
     ):
         mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=empty)
         result = _run(query_oracle("what now?"))
@@ -81,9 +82,11 @@ def test_query_oracle_parses_json():
         "items": [{"id": "g1", "title": "T", "content": "C", "priority": 1}]
     }
     raw = '{"decision": "go", "rationale": "because", "guideline_ids": ["g1"]}'
-    with patch("oracle.httpx.AsyncClient") as mc, patch(
-        "oracle.generate_text", new=AsyncMock(return_value=raw)
-    ), patch("oracle._append_decision_to_wiki", new=AsyncMock()):
+    with (
+        patch("oracle.httpx.AsyncClient") as mc,
+        patch("oracle.generate_text", new=AsyncMock(return_value=raw)),
+        patch("oracle._append_decision_to_wiki", new=AsyncMock()),
+    ):
         mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=scan)
         result = _run(query_oracle("q"))
     assert result["decision"] == "go"
@@ -115,18 +118,20 @@ def test_flag_decision_sets_correct():
 
 
 def test_focus_chat_focus():
-    with patch(
-        "oracle.generate_text",
-        new=AsyncMock(
-            return_value='{"action": "focus", "target": "COM-608", "clarifying_question": ""}'
+    with (
+        patch(
+            "oracle.generate_text",
+            new=AsyncMock(
+                return_value='{"action": "focus", "target": "COM-608", "clarifying_question": ""}'
+            ),
         ),
-    ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
-        "oracle._get_focus_state",
-        new=AsyncMock(return_value={"focused": [], "defocused": []}),
-    ), patch(
-        "oracle._save_focus_state", new=AsyncMock()
-    ) as save_state, patch(
-        "oracle._append_focus_to_wiki", new=AsyncMock()
+        patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle._get_focus_state",
+            new=AsyncMock(return_value={"focused": [], "defocused": []}),
+        ),
+        patch("oracle._save_focus_state", new=AsyncMock()) as save_state,
+        patch("oracle._append_focus_to_wiki", new=AsyncMock()),
     ):
         result = _run(focus_chat("Focus on COM-608"))
 
@@ -137,20 +142,22 @@ def test_focus_chat_focus():
 
 
 def test_focus_chat_defocus_removes_from_focused():
-    with patch(
-        "oracle.generate_text",
-        new=AsyncMock(
-            return_value='{"action": "defocus", "target": "COM-608", "clarifying_question": ""}'
+    with (
+        patch(
+            "oracle.generate_text",
+            new=AsyncMock(
+                return_value='{"action": "defocus", "target": "COM-608", "clarifying_question": ""}'
+            ),
         ),
-    ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
-        "oracle._get_focus_state",
-        new=AsyncMock(
-            return_value={"focused": ["COM-608", "COM-170"], "defocused": []}
+        patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle._get_focus_state",
+            new=AsyncMock(
+                return_value={"focused": ["COM-608", "COM-170"], "defocused": []}
+            ),
         ),
-    ), patch(
-        "oracle._save_focus_state", new=AsyncMock()
-    ), patch(
-        "oracle._append_focus_to_wiki", new=AsyncMock()
+        patch("oracle._save_focus_state", new=AsyncMock()),
+        patch("oracle._append_focus_to_wiki", new=AsyncMock()),
     ):
         result = _run(focus_chat("Defocus COM-608"))
 
@@ -159,18 +166,20 @@ def test_focus_chat_defocus_removes_from_focused():
 
 
 def test_focus_chat_clarify_no_persist():
-    with patch(
-        "oracle.generate_text",
-        new=AsyncMock(
-            return_value='{"action": "clarify", "target": "", "clarifying_question": "Which story do you mean?"}'
+    with (
+        patch(
+            "oracle.generate_text",
+            new=AsyncMock(
+                return_value='{"action": "clarify", "target": "", "clarifying_question": "Which story do you mean?"}'
+            ),
         ),
-    ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
-        "oracle._get_focus_state",
-        new=AsyncMock(return_value={"focused": [], "defocused": []}),
-    ), patch(
-        "oracle._save_focus_state", new=AsyncMock()
-    ) as save_state, patch(
-        "oracle._append_focus_to_wiki", new=AsyncMock()
+        patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle._get_focus_state",
+            new=AsyncMock(return_value={"focused": [], "defocused": []}),
+        ),
+        patch("oracle._save_focus_state", new=AsyncMock()) as save_state,
+        patch("oracle._append_focus_to_wiki", new=AsyncMock()),
     ):
         result = _run(focus_chat("Focus on that one"))
 
@@ -180,16 +189,18 @@ def test_focus_chat_clarify_no_persist():
 
 
 def test_focus_chat_malformed_json_falls_back_to_clarify():
-    with patch(
-        "oracle.generate_text",
-        new=AsyncMock(return_value="not json"),
-    ), patch("oracle.get_backlog", new=AsyncMock(return_value=[])), patch(
-        "oracle._get_focus_state",
-        new=AsyncMock(return_value={"focused": [], "defocused": []}),
-    ), patch(
-        "oracle._save_focus_state", new=AsyncMock()
-    ), patch(
-        "oracle._append_focus_to_wiki", new=AsyncMock()
+    with (
+        patch(
+            "oracle.generate_text",
+            new=AsyncMock(return_value="not json"),
+        ),
+        patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle._get_focus_state",
+            new=AsyncMock(return_value={"focused": [], "defocused": []}),
+        ),
+        patch("oracle._save_focus_state", new=AsyncMock()),
+        patch("oracle._append_focus_to_wiki", new=AsyncMock()),
     ):
         result = _run(focus_chat("Focus somewhere"))
 
@@ -271,10 +282,13 @@ def test_answer_question_updates_and_appends():
             "answered_at": "2026-02-01",
         }
     }
-    with patch("oracle.httpx.AsyncClient") as mc, patch(
-        "oracle._append_knowledge",
-        new=AsyncMock(),
-    ) as append_knowledge:
+    with (
+        patch("oracle.httpx.AsyncClient") as mc,
+        patch(
+            "oracle._append_knowledge",
+            new=AsyncMock(),
+        ) as append_knowledge,
+    ):
         mc.return_value.__aenter__.return_value.get = AsyncMock(
             return_value=get_response
         )
@@ -297,24 +311,28 @@ def test_answer_question_not_found_returns_none():
 
 
 def test_digest_po_updates_no_new_info():
-    with patch(
-        "oracle.get_backlog",
-        new=AsyncMock(
-            return_value=[
-                {"identifier": "COM-1", "state": "Todo", "title": "Story"},
-            ]
+    with (
+        patch(
+            "oracle.get_backlog",
+            new=AsyncMock(
+                return_value=[
+                    {"identifier": "COM-1", "state": "Todo", "title": "Story"},
+                ]
+            ),
         ),
-    ), patch(
-        "oracle._get_digest_state",
-        new=AsyncMock(
-            return_value={
-                "fingerprint": "<same>",
-                "last_digest_at": "x",
-            }
+        patch(
+            "oracle._get_digest_state",
+            new=AsyncMock(
+                return_value={
+                    "fingerprint": "<same>",
+                    "last_digest_at": "x",
+                }
+            ),
         ),
-    ), patch(
-        "oracle._fingerprint",
-        new=AsyncMock(return_value="<same>"),
+        patch(
+            "oracle._fingerprint",
+            new=AsyncMock(return_value="<same>"),
+        ),
     ):
         result = _run(digest_po_updates())
 
@@ -323,29 +341,36 @@ def test_digest_po_updates_no_new_info():
 
 
 def test_digest_po_updates_refreshes():
-    with patch(
-        "oracle.get_backlog",
-        new=AsyncMock(
-            return_value=[
-                {"identifier": "COM-1", "state": "Todo", "title": "Story"},
-            ]
+    with (
+        patch(
+            "oracle.get_backlog",
+            new=AsyncMock(
+                return_value=[
+                    {"identifier": "COM-1", "state": "Todo", "title": "Story"},
+                ]
+            ),
         ),
-    ), patch(
-        "oracle._fingerprint",
-        new=AsyncMock(return_value="new"),
-    ), patch(
-        "oracle._get_digest_state",
-        new=AsyncMock(return_value={"fingerprint": "old"}),
-    ), patch(
-        "oracle.generate_text",
-        new=AsyncMock(return_value="A concise summary."),
-    ), patch(
-        "oracle._append_knowledge",
-        new=AsyncMock(),
-    ) as append_knowledge, patch(
-        "oracle._save_digest_state",
-        new=AsyncMock(),
-    ) as save_digest_state:
+        patch(
+            "oracle._fingerprint",
+            new=AsyncMock(return_value="new"),
+        ),
+        patch(
+            "oracle._get_digest_state",
+            new=AsyncMock(return_value={"fingerprint": "old"}),
+        ),
+        patch(
+            "oracle.generate_text",
+            new=AsyncMock(return_value="A concise summary."),
+        ),
+        patch(
+            "oracle._append_knowledge",
+            new=AsyncMock(),
+        ) as append_knowledge,
+        patch(
+            "oracle._save_digest_state",
+            new=AsyncMock(),
+        ) as save_digest_state,
+    ):
         result = _run(digest_po_updates())
 
     assert result["updated"] is True
@@ -355,20 +380,24 @@ def test_digest_po_updates_refreshes():
 
 
 def test_oracle_focus_includes_active_focus():
-    with patch(
-        "oracle.list_guidelines",
-        new=AsyncMock(return_value=[{"id": "g1", "title": "t", "content": "c"}]),
-    ), patch(
-        "oracle.list_decisions",
-        new=AsyncMock(return_value=[{"decision": "do X", "question": "q"}]),
-    ), patch(
-        "oracle._get_focus_state",
-        new=AsyncMock(return_value={"focused": [], "defocused": []}),
-    ), patch(
-        "oracle.get_active_focus_area", new=AsyncMock(return_value="Growth")
-    ), patch(
-        "oracle.generate_text", new=AsyncMock(return_value="Focus summary")
-    ) as gen:
+    with (
+        patch(
+            "oracle.list_guidelines",
+            new=AsyncMock(return_value=[{"id": "g1", "title": "t", "content": "c"}]),
+        ),
+        patch(
+            "oracle.list_decisions",
+            new=AsyncMock(return_value=[{"decision": "do X", "question": "q"}]),
+        ),
+        patch(
+            "oracle._get_focus_state",
+            new=AsyncMock(return_value={"focused": [], "defocused": []}),
+        ),
+        patch("oracle.get_active_focus_area", new=AsyncMock(return_value="Growth")),
+        patch(
+            "oracle.generate_text", new=AsyncMock(return_value="Focus summary")
+        ) as gen,
+    ):
         result = _run(oracle_focus())
 
     assert result["active_focus"] == "Growth"
@@ -376,19 +405,21 @@ def test_oracle_focus_includes_active_focus():
 
 
 def test_oracle_focus_no_active_focus_is_none():
-    with patch(
-        "oracle.list_guidelines",
-        new=AsyncMock(return_value=[{"id": "g1", "title": "t", "content": "c"}]),
-    ), patch(
-        "oracle.list_decisions",
-        new=AsyncMock(return_value=[{"decision": "do X", "question": "q"}]),
-    ), patch(
-        "oracle._get_focus_state",
-        new=AsyncMock(return_value={"focused": [], "defocused": []}),
-    ), patch(
-        "oracle.get_active_focus_area", new=AsyncMock(return_value=None)
-    ), patch(
-        "oracle.generate_text", new=AsyncMock(return_value="Focus summary")
+    with (
+        patch(
+            "oracle.list_guidelines",
+            new=AsyncMock(return_value=[{"id": "g1", "title": "t", "content": "c"}]),
+        ),
+        patch(
+            "oracle.list_decisions",
+            new=AsyncMock(return_value=[{"decision": "do X", "question": "q"}]),
+        ),
+        patch(
+            "oracle._get_focus_state",
+            new=AsyncMock(return_value={"focused": [], "defocused": []}),
+        ),
+        patch("oracle.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch("oracle.generate_text", new=AsyncMock(return_value="Focus summary")),
     ):
         result = _run(oracle_focus())
 
@@ -397,15 +428,29 @@ def test_oracle_focus_no_active_focus_is_none():
 
 def test_gap_report_includes_code_cost():
     with (
-        patch("oracle.get_backlog", new=AsyncMock(return_value=[
-            {"identifier": "COM-1", "title": "Story", "priority": 2, "state": "Todo"},
-        ])),
+        patch(
+            "oracle.get_backlog",
+            new=AsyncMock(
+                return_value=[
+                    {
+                        "identifier": "COM-1",
+                        "title": "Story",
+                        "priority": 2,
+                        "state": "Todo",
+                    },
+                ]
+            ),
+        ),
         patch("oracle.list_guidelines", new=AsyncMock(return_value=[])),
         patch(
             "code_analysis.analysis_for_story",
-            new=AsyncMock(return_value={
-                "affected_files": ["x.py"], "risk": "high", "effort": "L",
-            }),
+            new=AsyncMock(
+                return_value={
+                    "affected_files": ["x.py"],
+                    "risk": "high",
+                    "effort": "L",
+                }
+            ),
         ),
         patch(
             "oracle.generate_text",
@@ -418,3 +463,55 @@ def test_gap_report_includes_code_cost():
 
     assert "code_cost" in generate.await_args.args[0]
     assert len(result["gaps"]) == 1
+
+
+def test_get_knowledge_context_empty():
+    import oracle
+
+    with patch.object(
+        oracle, "get_knowledge", new=AsyncMock(return_value={"content": ""})
+    ):
+        assert asyncio.run(oracle.get_knowledge_context()) == ""
+
+
+def test_get_knowledge_context_whitespace():
+    import oracle
+
+    with patch.object(
+        oracle, "get_knowledge", new=AsyncMock(return_value={"content": "   \n  "})
+    ):
+        assert asyncio.run(oracle.get_knowledge_context()) == ""
+
+
+def test_get_knowledge_context_short():
+    import oracle
+
+    with patch.object(
+        oracle,
+        "get_knowledge",
+        new=AsyncMock(return_value={"content": "short knowledge"}),
+    ):
+        assert asyncio.run(oracle.get_knowledge_context()) == "short knowledge"
+
+
+def test_get_knowledge_context_truncates():
+    import oracle
+
+    content = "\n".join(f"line{i}" for i in range(500))
+    with patch.object(
+        oracle, "get_knowledge", new=AsyncMock(return_value={"content": content})
+    ):
+        result = asyncio.run(oracle.get_knowledge_context(max_chars=50))
+        assert len(result) <= 50
+        assert "line499" in result
+
+
+def test_get_knowledge_context_fail_soft():
+    import oracle
+
+    with patch.object(
+        oracle,
+        "get_knowledge",
+        new=AsyncMock(side_effect=Exception("boom")),
+    ):
+        assert asyncio.run(oracle.get_knowledge_context()) == ""

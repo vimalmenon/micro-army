@@ -208,6 +208,13 @@ async def query_oracle(question: str) -> dict:
             for guideline in guidelines
         )
         scope_text = await get_scope_text()
+        knowledge_context = await get_knowledge_context()
+        knowledge_block = (
+            "\n\nRecent Oracle knowledge (digests/notes — may provide background):\n"
+            f"{knowledge_context}"
+            if knowledge_context
+            else ""
+        )
         system = (
             "You are the Business Oracle for Complete Automate, supporting Vimal "
             f"Menon. Your scope is: {scope_text} "
@@ -230,6 +237,7 @@ async def query_oracle(question: str) -> dict:
             "Do not wrap the JSON in markdown.\n\n"
             f"Question: {question}\n\n"
             f"Guidelines:\n{guideline_context}"
+            f"{knowledge_block}"
         )
         raw_text = await generate_text(prompt, system)
         cleaned_text = raw_text.strip()
@@ -374,6 +382,7 @@ async def propose_improvements() -> list[dict]:
         for decision in decisions
     )
     scope_text = await get_scope_text()
+    knowledge_context = await get_knowledge_context()
     system = (
         "You are the Business Oracle for Complete Automate, supporting Vimal Menon. "
         "You continuously improve your own operating guidelines. Your scope is: "
@@ -389,6 +398,11 @@ async def propose_improvements() -> list[dict]:
         "Do not wrap the response in markdown.\n\n"
         f"Current guidelines:\n{guideline_context}\n\n"
         f"Recent decisions:\n{decision_context}"
+        + (
+            f"\n\nRecent Oracle knowledge (digests/notes):\n{knowledge_context}"
+            if knowledge_context
+            else ""
+        )
     )
 
     raw_text = await generate_text(prompt, system)
@@ -967,6 +981,28 @@ async def get_knowledge() -> dict:
         "content": item.get("content", "") if item else "",
         "updated_at": item.get("updated_at") if item else None,
     }
+
+
+KNOWLEDGE_PROMPT_CHARS = 3000
+
+
+async def get_knowledge_context(max_chars: int = KNOWLEDGE_PROMPT_CHARS) -> str:
+    """Return the most recent slice of the Oracle knowledge log for prompt context."""
+    try:
+        content = (await get_knowledge()).get("content") or ""
+    except Exception as exc:  # noqa: BLE001 — knowledge is optional context; fail-soft
+        logger.error("oracle: failed to load knowledge context: %s", exc)
+        return ""
+    content = content.strip()
+    if not content:
+        return ""
+    if len(content) > max_chars:
+        content = content[-max_chars:]
+        # start at the next newline to avoid a partial first line
+        newline = content.find("\n")
+        if newline != -1:
+            content = content[newline + 1 :]
+    return content
 
 
 async def answer_question(question_id: str, answer: str) -> dict | None:
