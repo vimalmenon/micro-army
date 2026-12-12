@@ -4,7 +4,6 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from athena_client import UpstreamError
 from po import (
     _active_stories,
@@ -28,10 +27,34 @@ from po import (
 class TestActiveStories:
     def test_filters_epics_and_done(self):
         items = [
-            {"identifier": "COM-146", "title": "Epic", "parent": None, "state": "Backlog", "priority": None},
-            {"identifier": "COM-149", "title": "S1.1", "parent": "COM-146", "state": "Backlog", "priority": 2},
-            {"identifier": "COM-150", "title": "S1.2", "parent": "COM-146", "state": "Done", "priority": 2},
-            {"identifier": "COM-152", "title": "S2.1", "parent": "COM-147", "state": "Backlog", "priority": 2},
+            {
+                "identifier": "COM-146",
+                "title": "Epic",
+                "parent": None,
+                "state": "Backlog",
+                "priority": None,
+            },
+            {
+                "identifier": "COM-149",
+                "title": "S1.1",
+                "parent": "COM-146",
+                "state": "Backlog",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-150",
+                "title": "S1.2",
+                "parent": "COM-146",
+                "state": "Done",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-152",
+                "title": "S2.1",
+                "parent": "COM-147",
+                "state": "Backlog",
+                "priority": 2,
+            },
         ]
         ids = [a["identifier"] for a in _active_stories(items)]
         assert "COM-146" not in ids  # epic (no parent) filtered out
@@ -40,9 +63,24 @@ class TestActiveStories:
 
     def test_sorts_by_priority(self):
         items = [
-            {"identifier": "COM-155", "parent": "COM-148", "state": "Backlog", "priority": 3},
-            {"identifier": "COM-154", "parent": "COM-148", "state": "Backlog", "priority": 2},
-            {"identifier": "COM-156", "parent": "COM-148", "state": "Backlog", "priority": 3},
+            {
+                "identifier": "COM-155",
+                "parent": "COM-148",
+                "state": "Backlog",
+                "priority": 3,
+            },
+            {
+                "identifier": "COM-154",
+                "parent": "COM-148",
+                "state": "Backlog",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-156",
+                "parent": "COM-148",
+                "state": "Backlog",
+                "priority": 3,
+            },
         ]
         ids = [a["identifier"] for a in _active_stories(items)]
         assert ids == ["COM-154", "COM-155", "COM-156"]
@@ -51,12 +89,27 @@ class TestActiveStories:
 class TestSuggestNext:
     def test_returns_recommendation_and_backlog(self):
         backlog = [
-            {"identifier": "COM-149", "title": "S1.1", "parent": "COM-146", "state": "Backlog", "priority": 2},
-            {"identifier": "COM-152", "title": "S2.1", "parent": "COM-147", "state": "Backlog", "priority": 2},
+            {
+                "identifier": "COM-149",
+                "title": "S1.1",
+                "parent": "COM-146",
+                "state": "Backlog",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-152",
+                "title": "S2.1",
+                "parent": "COM-147",
+                "state": "Backlog",
+                "priority": 2,
+            },
         ]
         with (
             patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
-            patch("po.generate_text", new=AsyncMock(return_value="Pick COM-149 next because...")),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value="Pick COM-149 next because..."),
+            ),
             patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
         ):
             result = asyncio.run(suggest_next())
@@ -69,18 +122,35 @@ class TestSuggestNext:
 
     def test_returns_analysis_per_story(self):
         backlog = [
-            {"identifier": "COM-149", "title": "S1.1", "parent": "COM-146", "state": "Backlog", "priority": 2},
-            {"identifier": "COM-152", "title": "S2.1", "parent": "COM-147", "state": "Backlog", "priority": 2},
+            {
+                "identifier": "COM-149",
+                "title": "S1.1",
+                "parent": "COM-146",
+                "state": "Backlog",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-152",
+                "title": "S2.1",
+                "parent": "COM-147",
+                "state": "Backlog",
+                "priority": 2,
+            },
         ]
         analysis = {"affected_files": ["a.py"], "risk": "low", "effort": "S"}
         with (
             patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
-            patch("po.generate_text", new=AsyncMock(return_value="Pick COM-149 next because...")),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value="Pick COM-149 next because..."),
+            ),
             patch("po.analysis_for_story", new=AsyncMock(side_effect=[analysis, None])),
         ):
             result = asyncio.run(suggest_next())
 
-        assert result["backlog"][0]["analysis_summary"] == "1 files / low risk / S effort"
+        assert (
+            result["backlog"][0]["analysis_summary"] == "1 files / low risk / S effort"
+        )
         assert result["backlog"][0]["analysis"]["risk"] == "low"
 
     def test_empty_backlog_returns_graceful(self):
@@ -94,18 +164,28 @@ class TestSuggestNext:
 class TestSuggestImprovements:
     def test_returns_improvements(self):
         backlog = [
-            {"identifier": "COM-149", "title": "S1.1", "parent": "COM-146", "state": "Backlog", "priority": 2},
+            {
+                "identifier": "COM-149",
+                "title": "S1.1",
+                "parent": "COM-146",
+                "state": "Backlog",
+                "priority": 2,
+            },
         ]
         with (
             patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
             patch(
                 "po.generate_text",
-                new=AsyncMock(return_value='[{"title":"Add X","description":"desc","priority":3}]'),
+                new=AsyncMock(
+                    return_value='[{"title":"Add X","description":"desc","priority":3}]'
+                ),
             ),
         ):
             result = asyncio.run(suggest_improvements())
 
-        assert result["improvements"] == [{"title": "Add X", "description": "desc", "priority": 3}]
+        assert result["improvements"] == [
+            {"title": "Add X", "description": "desc", "priority": 3}
+        ]
 
 
 class TestDetectDrift:
@@ -114,7 +194,10 @@ class TestDetectDrift:
         with (
             patch("po.search_articles", new=AsyncMock(return_value=articles)),
             patch("po.get_backlog", new=AsyncMock(return_value=[])),
-            patch("po.generate_text", new=AsyncMock(return_value="1. overview — stale -> fix")),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value="1. overview — stale -> fix"),
+            ),
         ):
             result = asyncio.run(detect_drift())
 
@@ -123,33 +206,47 @@ class TestDetectDrift:
 
 class TestCreateStory:
     def test_creates_issue(self):
-        with patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"})):
+        with patch(
+            "po.create_issue",
+            new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
+        ):
             result = asyncio.run(create_story("New feature", "desc", 2, "COM-146"))
 
         assert result["identifier"] == "COM-157"
 
     def test_state_transitions_after_create(self):
         with (
-            patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"})),
+            patch(
+                "po.create_issue",
+                new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
+            ),
             patch(
                 "po.update_state",
-                new=AsyncMock(return_value={"identifier": "COM-157", "state": "In Progress"}),
+                new=AsyncMock(
+                    return_value={"identifier": "COM-157", "state": "In Progress"}
+                ),
             ) as update_mock,
         ):
-            result = asyncio.run(create_story("New feature", "desc", 2, "COM-146", state="In Progress"))
+            result = asyncio.run(
+                create_story("New feature", "desc", 2, "COM-146", state="In Progress")
+            )
 
         assert result["identifier"] == "COM-157"
         assert result["state"] == "In Progress"
         update_mock.assert_awaited_once_with("COM-157", "In Progress")
 
     def test_invalid_state_raises(self):
-        with patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157"})):
+        with patch(
+            "po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157"})
+        ):
             with pytest.raises(UpstreamError):
                 asyncio.run(create_story("New feature", state="Nonsense"))
 
     def test_no_state_does_not_transition(self):
         with (
-            patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157"})),
+            patch(
+                "po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157"})
+            ),
             patch("po.update_state", new=AsyncMock()) as update_mock,
         ):
             asyncio.run(create_story("New feature"))
@@ -163,9 +260,14 @@ class TestCreateStoryFromInput:
             patch("po.get_article", new=AsyncMock(return_value={"content": ""})),
             patch(
                 "po.generate_text",
-                new=AsyncMock(return_value='{"title":"Dark mode","description":"Add a toggle","priority":2}'),
+                new=AsyncMock(
+                    return_value='{"title":"Dark mode","description":"Add a toggle","priority":2}'
+                ),
             ),
-            patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-161", "url": "u"})) as create_mock,
+            patch(
+                "po.create_issue",
+                new=AsyncMock(return_value={"identifier": "COM-161", "url": "u"}),
+            ) as create_mock,
         ):
             result = asyncio.run(create_story_from_input("add dark mode to admin"))
 
@@ -178,7 +280,9 @@ class TestCreateStoryFromInput:
         with (
             patch("po.get_article", new=AsyncMock(return_value={"content": ""})),
             patch("po.generate_text", new=AsyncMock(return_value="not json")),
-            patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-162"})) as create_mock,
+            patch(
+                "po.create_issue", new=AsyncMock(return_value={"identifier": "COM-162"})
+            ) as create_mock,
         ):
             result = asyncio.run(create_story_from_input("build a thing"))
 
@@ -190,7 +294,9 @@ class TestCreateStoryFromInput:
 class TestDecide:
     def test_approve_creates_story_and_records(self):
         with (
-            patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-160"})),
+            patch(
+                "po.create_issue", new=AsyncMock(return_value={"identifier": "COM-160"})
+            ),
             patch("po.record_decision", new=AsyncMock()),
         ):
             result = asyncio.run(decide("Title", "desc", 2, "approved"))
@@ -223,7 +329,12 @@ class TestDecide:
 class TestRecordDecision:
     def test_appends_to_existing_article(self):
         with (
-            patch("po.get_article", new=AsyncMock(return_value={"content": "# Product Owner Decisions\n\n- old"})),
+            patch(
+                "po.get_article",
+                new=AsyncMock(
+                    return_value={"content": "# Product Owner Decisions\n\n- old"}
+                ),
+            ),
             patch("po.put_wiki_article", new=AsyncMock()) as put_mock,
         ):
             asyncio.run(record_decision("New idea", "approved", "desc"))
@@ -247,7 +358,12 @@ class TestRecordDecision:
 class TestDecideNext:
     def test_pick_moves_state_and_records(self):
         with (
-            patch("po.update_state", new=AsyncMock(return_value={"identifier": "COM-127", "state": "In Progress"})) as up,
+            patch(
+                "po.update_state",
+                new=AsyncMock(
+                    return_value={"identifier": "COM-127", "state": "In Progress"}
+                ),
+            ) as up,
             patch("po.record_decision", new=AsyncMock()),
         ):
             result = asyncio.run(decide_next("COM-127", "Title", "pick"))
@@ -264,17 +380,41 @@ class TestDecideNext:
         up.assert_not_called()
         assert result["decision"] == "later"
 
+    def test_pick_soft_fails_when_move_errors(self):
+        """A failed state move must not raise — it logs a warning and still records."""
+        from athena_client import UpstreamError
+
+        with (
+            patch(
+                "po.update_state",
+                new=AsyncMock(side_effect=UpstreamError("linear down")),
+            ),
+            patch("po.record_decision", new=AsyncMock()) as rec,
+        ):
+            result = asyncio.run(decide_next("COM-127", "Title", "pick"))
+        # fail-soft: returns normally, decision still recorded
+        assert result["decision"] == "pick"
+        rec.assert_awaited_once()
+
 
 class TestCancelDeleteStory:
     def test_cancel_story(self):
         with (
             patch(
                 "po.get_issue",
-                new=AsyncMock(return_value={"identifier": "COM-127", "title": "X", "state": "Backlog"}),
+                new=AsyncMock(
+                    return_value={
+                        "identifier": "COM-127",
+                        "title": "X",
+                        "state": "Backlog",
+                    }
+                ),
             ),
             patch(
                 "po.update_state",
-                new=AsyncMock(return_value={"identifier": "COM-127", "state": "Canceled"}),
+                new=AsyncMock(
+                    return_value={"identifier": "COM-127", "state": "Canceled"}
+                ),
             ) as up,
         ):
             result = asyncio.run(cancel_story("COM-127"))
@@ -294,11 +434,19 @@ class TestCancelDeleteStory:
         with (
             patch(
                 "po.get_issue",
-                new=AsyncMock(return_value={"identifier": "COM-127", "title": "X", "state": "Backlog"}),
+                new=AsyncMock(
+                    return_value={
+                        "identifier": "COM-127",
+                        "title": "X",
+                        "state": "Backlog",
+                    }
+                ),
             ),
             patch(
                 "po.update_state",
-                new=AsyncMock(return_value={"identifier": "COM-127", "state": "In Progress"}),
+                new=AsyncMock(
+                    return_value={"identifier": "COM-127", "state": "In Progress"}
+                ),
             ) as up,
         ):
             result = asyncio.run(pick_story("COM-127"))
@@ -311,13 +459,23 @@ class TestEnhanceStory:
         with (
             patch(
                 "po.get_issue",
-                new=AsyncMock(return_value={"identifier": "COM-127", "title": "T", "description": "D"}),
+                new=AsyncMock(
+                    return_value={
+                        "identifier": "COM-127",
+                        "title": "T",
+                        "description": "D",
+                    }
+                ),
             ),
             patch(
                 "po.generate_text",
-                new=AsyncMock(return_value='{"title": "Better T", "description": "Better D"}'),
+                new=AsyncMock(
+                    return_value='{"title": "Better T", "description": "Better D"}'
+                ),
             ),
-            patch("po.update_issue", new=AsyncMock(return_value={"identifier": "COM-127"})) as upd,
+            patch(
+                "po.update_issue", new=AsyncMock(return_value={"identifier": "COM-127"})
+            ) as upd,
         ):
             result = asyncio.run(enhance_story("COM-127", "add detail"))
         upd.assert_called_once_with("COM-127", "Better T", "Better D")
@@ -327,7 +485,13 @@ class TestEnhanceStory:
         with (
             patch(
                 "po.get_issue",
-                new=AsyncMock(return_value={"identifier": "COM-127", "title": "T", "description": "D"}),
+                new=AsyncMock(
+                    return_value={
+                        "identifier": "COM-127",
+                        "title": "T",
+                        "description": "D",
+                    }
+                ),
             ),
             patch("po.generate_text", new=AsyncMock(return_value="not json")),
             patch("po.update_issue", new=AsyncMock(return_value={})) as upd,
@@ -340,10 +504,19 @@ class TestEnhanceStory:
 class TestDigest:
     def test_aggregates(self):
         with (
-            patch("po.suggest_next", new=AsyncMock(return_value={"recommendation": "next", "backlog": []})),
+            patch(
+                "po.suggest_next",
+                new=AsyncMock(return_value={"recommendation": "next", "backlog": []}),
+            ),
             patch(
                 "po.suggest_improvements",
-                new=AsyncMock(return_value={"improvements": [{"title": "Add X", "description": "", "priority": 3}]}),
+                new=AsyncMock(
+                    return_value={
+                        "improvements": [
+                            {"title": "Add X", "description": "", "priority": 3}
+                        ]
+                    }
+                ),
             ),
             patch("po.detect_drift", new=AsyncMock(return_value={"findings": "drift"})),
         ):
@@ -357,7 +530,9 @@ class TestDigest:
 class TestParseImprovements:
     def test_parses_json_array(self):
         text = '[{"title":"A","description":"d","priority":3}]'
-        assert _parse_improvements(text) == [{"title": "A", "description": "d", "priority": 3}]
+        assert _parse_improvements(text) == [
+            {"title": "A", "description": "d", "priority": 3}
+        ]
 
     def test_strips_code_fence(self):
         text = '```json\n[{"title":"A"}]\n```'
