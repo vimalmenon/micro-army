@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 APP_PARTITION = "workflow-steps"
 STEP_SCHEMA_VERSION = 1
+_PARAM_TYPES = {"string", "integer", "boolean", "enum"}
 _STEP_MIGRATIONS: dict[int, Callable[[dict], dict]] = {}
 
 
@@ -48,6 +49,62 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def validate_param(param: dict) -> list[str]:
+    errors = []
+    name = param.get("name")
+    if not isinstance(name, str) or not name.strip():
+        errors.append("param name is required")
+    param_type = param.get("type", "string")
+    if not isinstance(param_type, str) or param_type not in _PARAM_TYPES:
+        errors.append("param type must be one of boolean, enum, integer, string")
+    if param_type == "enum":
+        enum = param.get("enum")
+        if (
+            not isinstance(enum, list)
+            or not enum
+            or any(not isinstance(value, str) or not value for value in enum)
+        ):
+            errors.append("enum param requires a non-empty list of string values")
+    if not isinstance(param.get("required", True), bool):
+        errors.append("param required must be a boolean")
+    return errors
+
+
+def validate_rollback_step(step: dict) -> list[str]:
+    errors = []
+    if not isinstance(step.get("name"), str) or not step["name"].strip():
+        errors.append("rollback step name is required")
+    if not isinstance(step.get("purpose", ""), str):
+        errors.append("rollback purpose must be a string")
+    outputs = step.get("outputs") if step.get("outputs") is not None else []
+    if not isinstance(outputs, list):
+        errors.append("rollback outputs must be a list")
+    elif any(not isinstance(output, str) or not output.strip() for output in outputs):
+        errors.append("rollback outputs entries must be non-empty strings")
+    order = step.get("order", 0)
+    if order is None:
+        order = 0
+    if isinstance(order, bool) or not isinstance(order, int) or order < 0:
+        errors.append("rollback order must be a non-negative integer")
+    return errors
+
+
+def validate_rollback_ordering(steps: list[dict]) -> list[str]:
+    orders: dict[int, list[str]] = {}
+    for step in steps:
+        if not isinstance(step, dict) or validate_rollback_step(step):
+            continue
+        order = step.get("order", 0)
+        order = 0 if order is None else int(order)
+        orders.setdefault(order, []).append(step.get("name", "<unknown>"))
+
+    return [
+        f"duplicate rollback order {order}: {', '.join(sorted(names))}"
+        for order, names in sorted(orders.items())
+        if len(names) > 1
+    ]
+
+
 def validate_step(step: dict) -> list[str]:
     errors = []
     if not isinstance(step.get("name"), str) or not step["name"].strip():
@@ -69,6 +126,28 @@ def validate_step(step: dict) -> list[str]:
         order = 0
     if isinstance(order, bool) or not isinstance(order, int) or order < 0:
         errors.append("order must be a non-negative integer")
+
+    params = step.get("params") if step.get("params") is not None else []
+    if not isinstance(params, list):
+        errors.append("params must be a list")
+    else:
+        for param in params:
+            if not isinstance(param, dict):
+                errors.append("params entries must be objects")
+            else:
+                errors.extend(validate_param(param))
+
+    rollback = step.get("rollback") if step.get("rollback") is not None else []
+    if not isinstance(rollback, list):
+        errors.append("rollback must be a list")
+    else:
+        for rollback_step in rollback:
+            if not isinstance(rollback_step, dict):
+                errors.append("rollback entries must be objects")
+            else:
+                errors.extend(validate_rollback_step(rollback_step))
+        errors.extend(validate_rollback_ordering(rollback))
+
     return errors
 
 
@@ -126,6 +205,8 @@ async def create_step(
     outputs: list[str] | None = None,
     research_only: bool = False,
     order: int = 0,
+    params: list[dict] | None = None,
+    rollback: list[dict] | None = None,
 ) -> dict:
     now = _now()
     item = {
@@ -136,6 +217,8 @@ async def create_step(
         "outputs": outputs if outputs is not None else [],
         "research_only": research_only,
         "order": order,
+        "params": params if params is not None else [],
+        "rollback": rollback if rollback is not None else [],
         "schema_version": STEP_SCHEMA_VERSION,
         "created_at": now,
         "updated_at": now,
