@@ -56,7 +56,14 @@ from oracle import (
     query_oracle,
     upsert_guideline,
 )
-from oracle_scope import get_scope, set_scope
+from oracle_scope import (
+    diff_versions,
+    get_scope,
+    get_version,
+    list_versions,
+    rollback_scope,
+    set_scope,
+)
 from portfolio import get_portfolio
 from release_notes import get_release_notes
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
@@ -88,11 +95,15 @@ from sophia_models import (
     OracleFocusResponse,
     OracleKnowledgeResponse,
     OracleQueryRequest,
-    OracleScope,
-    OracleScopeUpdateRequest,
     OracleQuestion,
     OracleQuestionListResponse,
     OracleQuestionRequest,
+    OracleScope,
+    OracleScopeDiff,
+    OracleScopeRollbackRequest,
+    OracleScopeUpdateRequest,
+    OracleScopeVersion,
+    OracleScopeVersionListResponse,
     Proposal,
     ProposalListResponse,
     ScreenshotListResponse,
@@ -822,6 +833,99 @@ async def oracle_update_scope(body: OracleScopeUpdateRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+# ─── Oracle scope versioning & audit (COM-784) ───
+
+
+@app.get(
+    "/api/v1/oracle/scope/versions",
+    response_model=OracleScopeVersionListResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def get_oracle_scope_versions() -> OracleScopeVersionListResponse:
+    """Return the current Oracle scope and its version history."""
+    try:
+        vals = await list_versions()
+        return OracleScopeVersionListResponse(
+            items=[OracleScopeVersion(**v) for v in vals]
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/scope/versions/{version}",
+    response_model=OracleScopeVersion,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def get_oracle_scope_version(version: int) -> OracleScopeVersion:
+    """Return a specific Oracle scope version."""
+    try:
+        v = await get_version(version)
+        if v is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"version {version} not found",
+            )
+        return OracleScopeVersion(**v)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/scope/diff",
+    response_model=OracleScopeDiff,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def diff_oracle_scope_versions(
+    a: int = Query(...),
+    b: int = Query(...),
+) -> OracleScopeDiff:
+    """Return the diff between two Oracle scope versions."""
+    try:
+        d = await diff_versions(a, b)
+        if d is None:
+            raise HTTPException(
+                status_code=404,
+                detail="one or both versions not found",
+            )
+        return OracleScopeDiff.model_validate(
+            {
+                "from": d["from"],
+                "to": d["to"],
+                "scope_text_changed": d["scope_text"]["changed"],
+                "scope_text_unified": d["scope_text"]["unified"],
+                "in_scope_added": d["in_scope"]["added"],
+                "in_scope_removed": d["in_scope"]["removed"],
+                "out_of_scope_added": d["out_of_scope"]["added"],
+                "out_of_scope_removed": d["out_of_scope"]["removed"],
+            }
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/scope/rollback",
+    response_model=OracleScope,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def rollback_oracle_scope(
+    body: OracleScopeRollbackRequest,
+) -> OracleScope:
+    """Rollback the Oracle scope to a previous version."""
+    try:
+        result = await rollback_scope(body.version, body.updated_by)
+        return OracleScope(**result)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
