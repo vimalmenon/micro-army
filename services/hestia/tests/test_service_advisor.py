@@ -3,7 +3,7 @@ import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
+import service_advisor
 from service_advisor import (
     accept_service_proposal,
     dismiss_service_proposal,
@@ -165,3 +165,68 @@ def test_list_decomposition_reports():
         result = asyncio.run(list_decomposition_reports())
 
     assert result[0]["id"] == "dc-1"
+
+
+# Add: import service_advisor
+
+
+def test_accept_decomposition_candidate_creates_story():
+    report = {
+        "app": "decomposition-reports",
+        "id": "dc-1",
+        "candidates": [
+            {
+                "name": "hestia-gateway",
+                "split_from": "Hestia",
+                "why": "gw role",
+                "principle": "SRP",
+                "effort": "M",
+                "migration_sketch": "extract routing",
+                "risk": "medium",
+            }
+        ],
+    }
+    created = {"identifier": "COM-999", "url": "http://x/COM-999"}
+
+    with patch.object(
+        service_advisor, "get_item", new=AsyncMock(return_value=report)
+    ), patch.object(
+        service_advisor, "put_item", new=AsyncMock(return_value={})
+    ) as mock_put, patch(
+        "po.create_story", new=AsyncMock(return_value=created)
+    ) as mock_create:
+        result = asyncio.run(service_advisor.accept_decomposition_candidate("dc-1", 0))
+
+    assert result["identifier"] == "COM-999"
+    assert result["url"] == "http://x/COM-999"
+    assert result["report_id"] == "dc-1"
+    assert result["candidate_index"] == 0
+
+    mock_create.assert_awaited_once()
+    title_arg, description_arg, priority_arg = mock_create.call_args.args
+    assert title_arg == "Extract hestia-gateway microservice (from Hestia)"
+    assert all(
+        value in description_arg
+        for value in ["gw role", "SRP", "M", "medium", "extract routing"]
+    )
+    assert priority_arg == 3
+
+    assert mock_put.await_count == 1
+    put_args = mock_put.call_args
+    assert put_args.args[0] == "decomposition-reports"
+
+
+def test_accept_decomposition_candidate_missing_report_raises():
+    with patch.object(service_advisor, "get_item", new=AsyncMock(return_value=None)):
+        with pytest.raises(ValueError):
+            asyncio.run(service_advisor.accept_decomposition_candidate("dc-x", 0))
+
+
+def test_accept_decomposition_candidate_bad_index_raises():
+    report = {"id": "dc-1", "candidates": [{"name": "a"}]}
+
+    with patch.object(service_advisor, "get_item", new=AsyncMock(return_value=report)):
+        with pytest.raises(ValueError):
+            asyncio.run(service_advisor.accept_decomposition_candidate("dc-1", 5))
+        with pytest.raises(ValueError):
+            asyncio.run(service_advisor.accept_decomposition_candidate("dc-1", -1))
