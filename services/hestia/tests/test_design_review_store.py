@@ -155,6 +155,32 @@ class TestUpdateReview:
         assert item["decision"] == "approve"
         assert item["versions"][-1]["decision"] == "approve"
 
+    def test_decision_handles_string_version_from_clio(self):
+        existing = _review(
+            version="1",
+            versions=[
+                {
+                    "version": "1",
+                    "decision": "orig",
+                    "rationale": "",
+                    "author": "",
+                    "created_at": "x",
+                }
+            ],
+        )
+        mock_get = AsyncMock(return_value=existing)
+        mock_post = AsyncMock(return_value=_Resp(200))
+        with (
+            patch("design_review_store.get_review", new=mock_get),
+            patch("design_review_store.httpx.AsyncClient") as cls,
+        ):
+            cls.return_value.__aenter__.return_value.post = mock_post
+            item = asyncio.run(update_review("abc", decision="new decision"))
+
+        assert item["version"] == 2
+        assert len(item["versions"]) == 2
+        assert item["decision"] == "new decision"
+
     def test_author_only_does_not_create_new_version(self):
         existing = _review()
         mock_get = AsyncMock(return_value=existing)

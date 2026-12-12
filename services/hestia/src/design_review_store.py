@@ -132,7 +132,11 @@ async def update_review(review_id: str, **fields) -> dict:
     has_rationale = "rationale" in fields and fields["rationale"] is not None
     if has_decision or has_rationale:
         now = _now()
-        new_version = item.get("version", 1) + 1
+        try:
+            current_version = int(item.get("version", 1))
+        except (TypeError, ValueError):
+            current_version = 1
+        new_version = current_version + 1
         version = {
             "version": new_version,
             "decision": fields.get("decision", item.get("decision", "")),
