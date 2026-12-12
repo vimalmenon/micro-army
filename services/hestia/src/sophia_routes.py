@@ -12,6 +12,7 @@ from linear_client import get_backlog
 from log_rag import answer_logs
 from config import settings
 from push import (
+    delete_notification,
     delete_subscription,
     get_vapid_public_key,
     list_notifications,
@@ -505,6 +506,21 @@ async def push_list_history():
     return NotificationListResponse(
         items=[NotificationRecord(**item) for item in await list_notifications()]
     )
+
+
+@router.delete(
+    "/push/history/{notification_id}",
+    response_model=PushDeleteResponse,
+    tags=["push-notifications"],
+    dependencies=[Depends(require_admin)],
+)
+async def push_delete_history(notification_id: str):
+    try:
+        deleted = await delete_notification(notification_id)
+    except UpstreamError as exc:
+        logger.error("upstream error deleting notification: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return PushDeleteResponse(deleted=deleted)
 
 
 @router.post(
