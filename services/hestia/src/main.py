@@ -13,6 +13,7 @@ from urllib.parse import quote as url_quote
 
 import httpx
 from actions import execute_action, list_action_log, log_action
+from activity import query_activity
 from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from athena_client import UpstreamError
@@ -84,6 +85,9 @@ from service_health import ServiceStatus, check_all_services
 from service_history import get_service_history
 from sophia_models import (
     ActionRunRequest,
+    ActivityEventItem,
+    ActivityEventUser,
+    ActivityQueryResponse,
     AlertActionRequest,
     AlertRoutingUpdateRequest,
     DesignSuggestResponse,
@@ -276,6 +280,24 @@ async def logs_query(request: LogQueryRequest):
 async def logs_services():
     """List application labels available in Loki."""
     return {"services": await list_app_labels()}
+
+
+@app.get(
+    "/api/v1/activity",
+    response_model=ActivityQueryResponse,
+    response_model_exclude_none=True,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def activity_query(
+    user: str | None = None,
+    event_type: str | None = Query(None, alias="type"),
+    page: str | None = None,
+    since_minutes: int = 1440,
+    limit: int = 200,
+):
+    """Browse frontend user-activity events stored in Loki (admin-only)."""
+    return await query_activity(user, event_type, page, since_minutes, limit)
 
 
 @app.get("/api/v1/alerts", tags=["system"], dependencies=[Depends(require_admin)])

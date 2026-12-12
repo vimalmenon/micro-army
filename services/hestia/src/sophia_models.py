@@ -712,6 +712,32 @@ class LogQueryRequest(BaseModel):
     limit: int = 200
 
 
+class ActivityEventUser(BaseModel):
+    id: str | None = None
+    email: str | None = None
+    username: str | None = None
+
+
+class ActivityEventItem(BaseModel):
+    type: str
+    outcome: str | None = None
+    session: str | None = None
+    page: str | None = None
+    referrer: str | None = None
+    element: str | None = None
+    message: str | None = None
+    stack: str | None = None
+    timestamp: str | None = None
+    user: ActivityEventUser | None = None
+    ts: int | None = None
+
+
+class ActivityQueryResponse(BaseModel):
+    events: list[ActivityEventItem]
+    query: str
+    total: int
+
+
 class AlertActionRequest(BaseModel):
     minutes: int = 60
 
