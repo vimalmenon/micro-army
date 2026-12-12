@@ -4,10 +4,12 @@ import json
 import logging
 import os
 import subprocess
+import uuid
 from datetime import datetime, timezone
 
 import linear_client
 import pythia_client
+from athena_client import UpstreamError, get_article
 from clio_client import get_item, put_item, query_items
 from config import settings
 from oracle import _append_knowledge
@@ -257,3 +259,268 @@ async def analysis_for_story(story: dict, refresh: bool = False) -> dict | None:
     except Exception as exc:  # noqa: BLE001 — fail-soft by design
         logger.warning("Apollo analysis unavailable for %s: %s", identifier, exc)
         return None
+
+
+SUGGESTIONS_APP = "code-suggestions"
+
+_SUGGEST_SYSTEM_PROMPT = (
+    "You are Apollo, the Complete Automate code-analysis agent. Given real code "
+    "evidence and coding standards, propose NEW improvement stories for the admin "
+    "product. Return a STRICT JSON array of story proposals. Each proposal must "
+    'have exactly these keys: {"title": str, "description": str, '
+    '"affected_files": [str], "risk": "low|medium|high", "effort": "S|M|L", '
+    '"rationale": str, "priority_suggestion": int (1-5, 1=Urgent..4=Low, '
+    "5=deferrable)}. Ground every affected_file in a real path present in the "
+    "evidence. Return only the JSON array, no prose, no markdown fences."
+)
+
+
+def _parse_suggestions(raw: str) -> list[dict]:
+    try:
+        candidate = raw.strip()
+        if candidate.startswith("```"):
+            lines = candidate.splitlines()
+            if lines and lines[0].strip().startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            candidate = "\n".join(lines).strip()
+
+        parsed = json.loads(candidate)
+        return [item for item in parsed if isinstance(item, dict)]
+    except Exception:  # noqa: BLE001 — degrade to empty on malformed LLM output
+        return []
+
+
+def _normalize_title(title: str) -> str:
+    cleaned = "".join(char.lower() if char.isalnum() else " " for char in title)
+    return " ".join(cleaned.split())
+
+
+def _is_duplicate(title: str, backlog: list[dict]) -> bool:
+    normalized = _normalize_title(title)
+    candidate_words = {
+        word for word in normalized.split() if len(word) > 2 and word not in _STOPWORDS
+    }
+
+    for item in backlog:
+        backlog_title = _normalize_title(str(item.get("title") or ""))
+        if normalized == backlog_title:
+            return True
+
+        backlog_words = {
+            word
+            for word in backlog_title.split()
+            if len(word) > 2 and word not in _STOPWORDS
+        }
+        if candidate_words and len(candidate_words & backlog_words) / len(
+            candidate_words
+        ) >= 0.6:
+            return True
+
+    return False
+
+
+async def _gather_code_signals(repo_root: str) -> str:
+    if not repo_root or not os.path.isdir(repo_root):
+        return ""
+
+    markers = (
+        "TODO",
+        "FIXME",
+        "HACK",
+        "NotImplemented",
+        "noqa",
+        "ts-ignore",
+        "eslint-disable",
+        "type: ignore",
+    )
+    sections: list[str] = []
+    total_hits = 0
+
+    for repo_name in ("micro-army", "web"):
+        path = os.path.join(repo_root, repo_name)
+        if not os.path.isdir(path):
+            continue
+
+        lines: list[str] = [f"{repo_name}:"]
+        try:
+            result = subprocess.run(
+                ["git", "-C", path, "log", "--oneline", "-10"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            lines.extend(result.stdout.splitlines())
+        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+            pass
+
+        for marker in markers:
+            if total_hits >= 200:
+                break
+            try:
+                result = subprocess.run(
+                    [
+                        "grep",
+                        "-riF",
+                        "--include=*.py",
+                        "--include=*.ts",
+                        "--include=*.tsx",
+                        "-m",
+                        "6",
+                        "--",
+                        marker,
+                        path,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+            except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+                continue
+
+            for line in result.stdout.splitlines():
+                parts = line.split(":", 2)
+                if len(parts) >= 2:
+                    lines.append(f"{parts[0]}:{parts[1]}")
+                    total_hits += 1
+                    if total_hits >= 200:
+                        break
+
+        sections.append("\n".join(lines))
+        if total_hits >= 200:
+            break
+
+    return "\n\n".join(sections) if sections else ""
+
+
+async def suggest_improvement_stories(
+    areas: list[str] | None = None, limit: int = 5
+) -> list[dict]:
+    try:
+        article = await get_article("coding-standards")
+        standards = (article.get("content") or "")[:3000]
+    except Exception:  # noqa: BLE001 — fail-soft on missing wiki
+        standards = ""
+
+    signals = await _gather_code_signals(settings.code_analysis_repo_root)
+
+    try:
+        backlog = await linear_client.get_backlog()
+    except Exception:  # noqa: BLE001 — fail-soft so suggestions still work
+        backlog = []
+
+    limit = max(0, limit)
+    focus = f"Focus areas: {', '.join(areas)}\n\n" if areas else ""
+    prompt = (
+        "Propose exactly "
+        f"{limit} improvement stories grounded in the evidence below. "
+        "If either section is empty, state that it is unavailable and return only "
+        "grounded proposals, which may be an empty array.\n\n"
+        f"{focus}"
+        f"Coding standards:\n{standards or '(none available)'}\n\n"
+        f"Real code signals:\n{signals or '(none available)'}\n\n"
+        "Return a STRICT JSON array using exactly the keys required by the system "
+        "prompt."
+    )
+    raw = await pythia_client.generate_text(prompt, system=_SUGGEST_SYSTEM_PROMPT)
+
+    proposals: list[dict] = []
+    for proposal in _parse_suggestions(raw):
+        title = str(proposal.get("title") or "").strip()
+        if not title or _is_duplicate(title, backlog):
+            continue
+
+        affected_files = proposal.get("affected_files")
+        if isinstance(affected_files, list):
+            affected_files = [str(path) for path in affected_files]
+        elif affected_files:
+            affected_files = [str(affected_files)]
+        else:
+            affected_files = []
+
+        try:
+            priority_suggestion = int(proposal.get("priority_suggestion") or 3)
+        except (TypeError, ValueError):
+            priority_suggestion = 3
+
+        item = {
+            "id": f"cs-{uuid.uuid4().hex[:12]}",
+            "title": title,
+            "description": str(proposal.get("description") or ""),
+            "affected_files": affected_files,
+            "risk": str(proposal.get("risk") or "medium"),
+            "effort": str(proposal.get("effort") or "M"),
+            "rationale": str(proposal.get("rationale") or ""),
+            "priority_suggestion": priority_suggestion,
+            "status": "pending",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_identifier": None,
+        }
+
+        try:
+            await put_item(SUGGESTIONS_APP, item["id"], **item)
+        except Exception as exc:  # noqa: BLE001 — a persist failure must not crash
+            logger.warning("could not store Apollo suggestion %s: %s", item["id"], exc)
+        proposals.append(item)
+
+    return proposals[:limit]
+
+
+async def list_suggestions(status: str | None = None) -> list[dict]:
+    items = await query_items(SUGGESTIONS_APP)
+    suggestions = [
+        {
+            "id": item.get("id"),
+            **{key: value for key, value in item.items() if key not in {"app", "id"}},
+        }
+        for item in items
+    ]
+    if status is not None:
+        suggestions = [item for item in suggestions if item.get("status") == status]
+    return suggestions
+
+
+async def accept_suggestion(suggestion_id: str) -> dict:
+    item = await get_item(SUGGESTIONS_APP, suggestion_id)
+    if item is None:
+        raise UpstreamError("suggestion not found")
+
+    description = (
+        f"{item.get('description') or ''}\n\nSuggested by Apollo (code analysis)"
+    )
+    from po import create_story  # lazy import — po imports code_analysis at load
+
+    priority = max(1, min(4, int(item.get("priority_suggestion") or 3)))
+    created = await create_story(item["title"], description, priority)
+
+    updated = {
+        **item,
+        "status": "accepted",
+        "created_identifier": created.get("identifier"),
+    }
+    await put_item(
+        SUGGESTIONS_APP,
+        suggestion_id,
+        **{key: value for key, value in updated.items() if key not in {"app", "id"}},
+    )
+
+    return {
+        "identifier": created.get("identifier"),
+        "url": created.get("url"),
+        "suggestion_id": suggestion_id,
+    }
+
+
+async def dismiss_suggestion(suggestion_id: str) -> dict:
+    item = await get_item(SUGGESTIONS_APP, suggestion_id)
+    if item is None:
+        raise UpstreamError("suggestion not found")
+
+    updated = {**item, "status": "dismissed"}
+    await put_item(
+        SUGGESTIONS_APP,
+        suggestion_id,
+        **{key: value for key, value in updated.items() if key not in {"app", "id"}},
+    )
+    return {"suggestion_id": suggestion_id, "status": "dismissed"}

@@ -903,3 +903,32 @@ class CodeAnalysisResponse(CodeAnalysis):
 
 class CodeAnalysisListResponse(BaseModel):
     items: list[CodeAnalysis] = []
+
+
+class CodeSuggestRequest(BaseModel):
+    areas: list[str] = []
+    limit: int = 5
+
+
+class CodeSuggestion(BaseModel):
+    id: str
+    title: str
+    description: str = ""
+    affected_files: list[str] = []
+    risk: str = "medium"
+    effort: str = "M"
+    rationale: str = ""
+    priority_suggestion: int = 3
+    status: str = "pending"
+    created_at: str = ""
+    created_identifier: str | None = None
+
+
+class CodeSuggestionListResponse(BaseModel):
+    items: list[CodeSuggestion] = []
+
+
+class CodeSuggestionAcceptResponse(BaseModel):
+    identifier: str
+    url: str | None = None
+    suggestion_id: str

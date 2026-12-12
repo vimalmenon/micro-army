@@ -41,6 +41,10 @@ from sophia_models import (
     CodeAnalysisListResponse,
     CodeAnalysisResponse,
     CodeAnalyzeRequest,
+    CodeSuggestRequest,
+    CodeSuggestion,
+    CodeSuggestionAcceptResponse,
+    CodeSuggestionListResponse,
     CompleteStoryResponse,
     CreateStoryRequest,
     CreateStoryResponse,
@@ -103,7 +107,15 @@ import blog_pipeline
 import script_pipeline
 from anomaly_scan import run_scan
 from blog_writer import suggest_blog_topics
-from code_analysis import analyze_story, get_analysis, list_analyses
+from code_analysis import (
+    accept_suggestion,
+    analyze_story,
+    dismiss_suggestion,
+    get_analysis,
+    list_analyses,
+    list_suggestions,
+    suggest_improvement_stories,
+)
 from content_store import (
     create_item as store_create_item,
     delete_item as store_delete_item,
@@ -1127,3 +1139,69 @@ async def code_get_analysis(identifier: str):
     if result is None:
         raise HTTPException(status_code=404, detail="analysis not found")
     return CodeAnalysisResponse(**result)
+
+
+@router.post(
+    "/api/v1/code/suggest-stories",
+    response_model=CodeSuggestionListResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_suggest_stories(body: CodeSuggestRequest):
+    """Propose new improvement stories grounded in real code (Apollo). Propose-only."""
+    try:
+        result = await suggest_improvement_stories(body.areas or None, body.limit)
+        return CodeSuggestionListResponse(
+            items=[CodeSuggestion(**item) for item in result]
+        )
+    except UpstreamError as exc:
+        logger.error("code suggestions failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get(
+    "/api/v1/code/suggest-stories",
+    response_model=CodeSuggestionListResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_list_suggestions():
+    """List pending Apollo story suggestions (not yet accepted/dismissed)."""
+    try:
+        result = await list_suggestions(status="pending")
+        return CodeSuggestionListResponse(
+            items=[CodeSuggestion(**item) for item in result]
+        )
+    except UpstreamError as exc:
+        logger.error("code suggestions listing failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post(
+    "/api/v1/code/suggest-stories/{suggestion_id}/accept",
+    response_model=CodeSuggestionAcceptResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_accept_suggestion(suggestion_id: str):
+    """Accept an Apollo suggestion, creating a Linear story from it."""
+    try:
+        result = await accept_suggestion(suggestion_id)
+        return CodeSuggestionAcceptResponse(**result)
+    except UpstreamError as exc:
+        logger.error("code suggestion acceptance failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post(
+    "/api/v1/code/suggest-stories/{suggestion_id}/dismiss",
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_dismiss_suggestion(suggestion_id: str):
+    """Dismiss an Apollo suggestion without creating a story."""
+    try:
+        return await dismiss_suggestion(suggestion_id)
+    except UpstreamError as exc:
+        logger.error("code suggestion dismissal failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
