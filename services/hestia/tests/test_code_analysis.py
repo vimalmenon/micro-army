@@ -73,7 +73,9 @@ def test_analyze_story_without_repo_marks_code_uninspected():
                 '"effort": "M", "notes": "review"}'
             )
         ),
-    ), patch("code_analysis.put_item", new=AsyncMock()), patch(
+    ), patch(
+        "code_analysis.put_item", new=AsyncMock()
+    ), patch(
         "code_analysis._append_knowledge", new=AsyncMock()
     ) as append_knowledge:
         result = asyncio.run(analyze_story("COM-1"))
@@ -99,12 +101,12 @@ def test_analyze_story_with_repo_context_marks_code_inspected():
                 '"effort": "M", "notes": "ok"}'
             )
         ),
-    ), patch("code_analysis.put_item", new=AsyncMock()), patch(
+    ), patch(
+        "code_analysis.put_item", new=AsyncMock()
+    ), patch(
         "code_analysis._append_knowledge", new=AsyncMock()
     ):
-        result = asyncio.run(
-            analyze_story("COM-1", repo_context="a.py: def login()")
-        )
+        result = asyncio.run(analyze_story("COM-1", repo_context="a.py: def login()"))
 
     assert result["code_inspected"] is True
 
@@ -145,9 +147,12 @@ def test_analysis_line_empty_when_unavailable():
 
 
 def test_analysis_line_summarizes_code_cost():
-    assert analysis_line(
-        {"affected_files": ["a.py", "b.py"], "risk": "low", "effort": "S"}
-    ) == "2 files / low risk / S effort"
+    assert (
+        analysis_line(
+            {"affected_files": ["a.py", "b.py"], "risk": "low", "effort": "S"}
+        )
+        == "2 files / low risk / S effort"
+    )
 
 
 def test_analysis_for_story_uses_cached_analysis():
@@ -221,7 +226,9 @@ def test_suggest_improvement_stories_returns_persisted_non_duplicates():
         new=AsyncMock(
             return_value=[{"title": "Improve authentication error handling"}]
         ),
-    ), patch("code_analysis.put_item", new=AsyncMock()) as put_item:
+    ), patch(
+        "code_analysis.put_item", new=AsyncMock()
+    ) as put_item:
         result = asyncio.run(suggest_improvement_stories(limit=5))
 
     assert len(result) == 1
@@ -281,3 +288,58 @@ def test_dismiss_suggestion_marks_dismissed():
 
     assert result == {"suggestion_id": "cs-123", "status": "dismissed"}
     assert put_item.await_args.kwargs["status"] == "dismissed"
+
+
+def test_analyze_story_includes_topology_in_prompt():
+    with patch(
+        "code_analysis.get_article",
+        new=AsyncMock(
+            side_effect=lambda article_id: (
+                {"content": "TOPO_SENTINEL three-node k3s"}
+                if article_id == "homelab-topology"
+                else {"content": "std"}
+            )
+        ),
+    ), patch(
+        "code_analysis.linear_client.get_issue",
+        new=AsyncMock(
+            return_value={"title": "Fix login", "description": "login broken"}
+        ),
+    ), patch(
+        "code_analysis.pythia_client.generate_text",
+        new=AsyncMock(
+            return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"ok"}'
+        ),
+    ) as mock_gen, patch(
+        "code_analysis.put_item", new=AsyncMock()
+    ), patch(
+        "code_analysis._append_knowledge", new=AsyncMock()
+    ):
+        result = asyncio.run(analyze_story("COM-1", repo_context="a.py"))
+
+    assert "TOPO_SENTINEL" in mock_gen.await_args.args[0]
+
+
+def test_analyze_story_degrades_when_topology_missing():
+    with patch(
+        "code_analysis.get_article",
+        new=AsyncMock(side_effect=Exception("no wiki")),
+    ), patch(
+        "code_analysis.linear_client.get_issue",
+        new=AsyncMock(
+            return_value={"title": "Fix login", "description": "login broken"}
+        ),
+    ), patch(
+        "code_analysis.pythia_client.generate_text",
+        new=AsyncMock(
+            return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"ok"}'
+        ),
+    ) as mock_gen, patch(
+        "code_analysis.put_item", new=AsyncMock()
+    ), patch(
+        "code_analysis._append_knowledge", new=AsyncMock()
+    ):
+        result = asyncio.run(analyze_story("COM-1", repo_context="a.py"))
+
+    assert result["risk"] == "low"
+    assert "(topology unavailable)" in mock_gen.await_args.args[0]
