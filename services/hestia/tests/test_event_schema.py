@@ -62,6 +62,23 @@ def test_event_outcome_defaults_to_none():
     assert event.outcome is None
 
 
+def test_page_view_event_carries_referrer():
+    event = UserActivityEvent(
+        type=EventType.PAGE_VIEW,
+        page="/dashboard",
+        referrer="/",
+    )
+
+    assert event.referrer == "/"
+    assert event.page == "/dashboard"
+
+
+def test_event_referrer_defaults_to_none():
+    event = UserActivityEvent(type="page_view")
+
+    assert event.referrer is None
+
+
 def test_error_event_carries_message_and_stack():
     event = UserActivityEvent(
         type=EventType.ERROR,
