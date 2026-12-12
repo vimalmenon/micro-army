@@ -21,6 +21,8 @@ from cluster_nodes import get_cluster_nodes
 from config import settings
 from daily_digest import get_config, get_latest, run_digest, set_config
 from design_suggest import generate_suggestions
+from event_schema import EventIngestRequest, EventIngestResponse
+from events_client import push_events
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -462,6 +464,26 @@ async def suggest_screenshot_endpoint(screenshot_id: str):
         return DesignSuggestResponse(**result)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/events",
+    response_model=EventIngestResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def ingest_events_endpoint(request: EventIngestRequest):
+    """Ingest a batch of frontend user-activity events into Loki.
+
+    Fail-soft: Loki errors are reported as rejected events (not a 5xx) so the
+    frontend can clear its outbound queue regardless.
+    """
+    ok = await push_events(request.events)
+    total = len(request.events)
+    return EventIngestResponse(
+        accepted=total if ok else 0,
+        rejected=0 if ok else total,
+    )
 
 
 @app.post(
