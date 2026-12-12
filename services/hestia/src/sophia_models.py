@@ -805,6 +805,16 @@ class OracleScopeUpdateRequest(BaseModel):
     scope_text: str = Field(..., min_length=1)
     in_scope: list[str] | None = None
     out_of_scope: list[str] | None = None
+    expected_version: int | None = None
+
+
+class OracleScopePatchRequest(BaseModel):
+    """Partially update the Oracle scope (all fields optional; merges over current)."""
+
+    scope_text: str | None = None
+    in_scope: list[str] | None = None
+    out_of_scope: list[str] | None = None
+    expected_version: int | None = None
 
 
 # ─── Oracle scope versioning & audit (COM-784) ───

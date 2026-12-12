@@ -140,17 +140,34 @@ async def get_scope_text() -> str:
     return (await get_scope())["scope_text"]
 
 
+class ScopeVersionConflict(ValueError):
+    """Raised when an optimistically-concurrent scope update targets a stale version."""
+
+    def __init__(self, expected: int, actual: int):
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            f"scope version conflict: expected {expected}, current is {actual}"
+        )
+
+
 async def set_scope(
     scope_text: str,
     in_scope: list[str] | None = None,
     out_of_scope: list[str] | None = None,
     updated_by: str = "admin",
+    expected_version: int | None = None,
 ) -> dict:
     """Persist a new Oracle scope version."""
     if not isinstance(scope_text, str) or not scope_text.strip():
         raise ValueError("scope_text is required")
 
     current = await get_scope()
+    if expected_version is not None and int(expected_version) != int(
+        current["version"]
+    ):
+        raise ScopeVersionConflict(int(expected_version), int(current["version"]))
+
     new_version = current["version"] + 1
     history = list(current["history"])
     history.append(
@@ -178,6 +195,31 @@ async def set_scope(
         history=history[-20:],
     )
     return _coerce(persisted)
+
+
+async def patch_scope(
+    scope_text: str | None = None,
+    in_scope: list[str] | None = None,
+    out_of_scope: list[str] | None = None,
+    expected_version: int | None = None,
+    updated_by: str = "admin",
+) -> dict:
+    """Partial update — merges provided fields over current then creates a new version via set_scope."""
+    if scope_text is None and in_scope is None and out_of_scope is None:
+        raise ValueError("no fields to update")
+
+    current = await get_scope()
+    new_text = current["scope_text"] if scope_text is None else scope_text
+    new_in = current["in_scope"] if in_scope is None else in_scope
+    new_out = current["out_of_scope"] if out_of_scope is None else out_of_scope
+
+    return await set_scope(
+        new_text,
+        new_in,
+        new_out,
+        updated_by=updated_by,
+        expected_version=expected_version,
+    )
 
 
 async def list_versions() -> list[dict]:

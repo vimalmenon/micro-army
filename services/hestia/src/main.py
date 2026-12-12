@@ -57,10 +57,12 @@ from oracle import (
     upsert_guideline,
 )
 from oracle_scope import (
+    ScopeVersionConflict,
     diff_versions,
     get_scope,
     get_version,
     list_versions,
+    patch_scope,
     rollback_scope,
     set_scope,
 )
@@ -100,6 +102,7 @@ from sophia_models import (
     OracleQuestionRequest,
     OracleScope,
     OracleScopeDiff,
+    OracleScopePatchRequest,
     OracleScopeRollbackRequest,
     OracleScopeUpdateRequest,
     OracleScopeVersion,
@@ -822,15 +825,43 @@ async def oracle_get_scope():
     dependencies=[Depends(require_admin)],
 )
 async def oracle_update_scope(body: OracleScopeUpdateRequest):
-    """Update the Oracle scope (creates a new version)."""
+    """Update the Oracle scope (creates a new version; optional optimistic concurrency)."""
     try:
         return OracleScope(
             **await set_scope(
                 body.scope_text,
                 body.in_scope,
                 body.out_of_scope,
+                expected_version=body.expected_version,
             )
         )
+    except ScopeVersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.patch(
+    "/api/v1/oracle/scope",
+    response_model=OracleScope,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_patch_scope(body: OracleScopePatchRequest):
+    """Partially update the Oracle scope (merges provided fields; creates a new version)."""
+    try:
+        return OracleScope(
+            **await patch_scope(
+                body.scope_text,
+                body.in_scope,
+                body.out_of_scope,
+                expected_version=body.expected_version,
+            )
+        )
+    except ScopeVersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
