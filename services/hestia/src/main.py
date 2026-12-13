@@ -12,6 +12,13 @@ from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
+
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from alert_center import acknowledge, get_alerts, mute, snooze
@@ -24,15 +31,18 @@ from daily_digest import get_config, get_latest, run_digest, set_config
 from design_suggest import generate_suggestions
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from feature_classifier import (
     classify_backlog,
     list_story_features,
     rollup_story_features,
 )
-from focus_areas import activate_focus_area, add_focus_area, list_focus_areas
+from focus_areas import (
+    activate_focus_area,
+    add_focus_area,
+    clear_active_focus,
+    delete_focus_area,
+    list_focus_areas,
+)
 from health_alerts import check_self_health_and_notify
 from log_explorer import search_logs
 from loki_client import list_app_labels
@@ -100,6 +110,7 @@ from sophia_models import (
     DigestLatestResponse,
     FocusAreaActivateRequest,
     FocusAreaAddRequest,
+    FocusAreaDeleteRequest,
     FocusAreasResponse,
     GapItem,
     GapReportResponse,
@@ -145,10 +156,6 @@ from sophia_models import (
 )
 from sophia_routes import router as sophia_router
 from telemetry import get_telemetry, record_event
-
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
@@ -738,6 +745,34 @@ async def oracle_activate_focus_area(body: FocusAreaActivateRequest):
         return FocusAreasResponse(**await activate_focus_area(body.name))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.delete(
+    "/api/v1/oracle/focus-areas",
+    response_model=FocusAreasResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_delete_focus_area(body: FocusAreaDeleteRequest):
+    try:
+        return FocusAreasResponse(**await delete_focus_area(body.name))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/focus-areas/clear",
+    response_model=FocusAreasResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_clear_active_focus():
+    try:
+        return FocusAreasResponse(**await clear_active_focus())
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
