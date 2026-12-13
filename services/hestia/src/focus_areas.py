@@ -1,16 +1,38 @@
 from clio_client import get_item, put_item
+from feature_classifier import CANONICAL_FEATURES
 
 FOCUS_AREAS_APP = "oracle-focus"
 FOCUS_AREAS_ID = "areas"
 
 
+def _resolve_feature(feature: str | None) -> str | None:
+    if feature is None or not feature.strip():
+        return None
+    for canonical in CANONICAL_FEATURES:
+        if canonical.casefold() == feature.casefold():
+            return canonical
+    raise ValueError(
+        f"Unknown feature '{feature}'; must be one of {CANONICAL_FEATURES}"
+    )
+
+
 async def list_focus_areas() -> dict:
     item = await get_item(FOCUS_AREAS_APP, FOCUS_AREAS_ID)
     if not item:
-        return {"focuses": [], "active": None}
+        return {"focuses": [], "active": None, "features": {}}
 
     focuses = item.get("focuses", [])
     active = item.get("active")
+    stored_features = item.get("features", {})
+    features = (
+        {
+            key: value
+            for key, value in stored_features.items()
+            if isinstance(key, str) and (isinstance(value, str) or value is None)
+        }
+        if isinstance(stored_features, dict)
+        else {}
+    )
     return {
         "focuses": (
             [focus for focus in focuses if isinstance(focus, str)]
@@ -18,15 +40,17 @@ async def list_focus_areas() -> dict:
             else []
         ),
         "active": active if isinstance(active, str) else None,
+        "features": features,
     }
 
 
-async def add_focus_area(name: str) -> dict:
+async def add_focus_area(name: str, feature: str | None = None) -> dict:
     name = name.strip()
     if not name:
         raise ValueError("Focus name is required")
     if len(name) > 80:
         raise ValueError("Focus name is too long")
+    resolved = _resolve_feature(feature)
 
     state = await list_focus_areas()
     if any(focus.lower() == name.lower() for focus in state["focuses"]):
@@ -34,19 +58,22 @@ async def add_focus_area(name: str) -> dict:
 
     focuses = [*state["focuses"], name]
     active = state["active"] or name
+    features = {**state["features"], name: resolved}
     await put_item(
         FOCUS_AREAS_APP,
         FOCUS_AREAS_ID,
         focuses=focuses,
         active=active,
+        features=features,
     )
-    return {"focuses": focuses, "active": active}
+    return {"focuses": focuses, "active": active, "features": features}
 
 
-async def activate_focus_area(name: str) -> dict:
+async def activate_focus_area(name: str, feature: str | None = None) -> dict:
     name = name.strip()
     if not name:
         raise ValueError("Focus name is required")
+    resolved = _resolve_feature(feature)
 
     state = await list_focus_areas()
     canonical_name = next(
@@ -56,13 +83,21 @@ async def activate_focus_area(name: str) -> dict:
     if canonical_name is None:
         raise ValueError(f"Focus '{name}' does not exist")
 
+    features = dict(state["features"])
+    if feature is not None:
+        features[canonical_name] = resolved
     await put_item(
         FOCUS_AREAS_APP,
         FOCUS_AREAS_ID,
         focuses=state["focuses"],
         active=canonical_name,
+        features=features,
     )
-    return {"focuses": state["focuses"], "active": canonical_name}
+    return {
+        "focuses": state["focuses"],
+        "active": canonical_name,
+        "features": features,
+    }
 
 
 async def get_active_focus_area() -> str | None:
@@ -70,11 +105,19 @@ async def get_active_focus_area() -> str | None:
     return (await list_focus_areas())["active"]
 
 
-async def set_active_focus_area(name: str) -> dict:
+async def get_active_focus_feature() -> str | None:
+    """Return the explicit canonical feature for the active focus, or None."""
+    state = await list_focus_areas()
+    return state["features"].get(state["active"]) if state["active"] else None
+
+
+async def set_active_focus_area(name: str, feature: str | None = None) -> dict:
     """Activate a focus area, adding it to the list if not already present (case-insensitive)."""
     name = name.strip()
     if not name:
         raise ValueError("Focus name is required")
+    resolved = _resolve_feature(feature)
+
     state = await list_focus_areas()
     canonical = next(
         (focus for focus in state["focuses"] if focus.lower() == name.lower()),
@@ -85,8 +128,18 @@ async def set_active_focus_area(name: str) -> dict:
         focuses = [*state["focuses"], name]
     else:
         focuses = state["focuses"]
-    await put_item(FOCUS_AREAS_APP, FOCUS_AREAS_ID, focuses=focuses, active=canonical)
-    return {"focuses": focuses, "active": canonical}
+
+    features = dict(state["features"])
+    if feature is not None:
+        features[canonical] = resolved
+    await put_item(
+        FOCUS_AREAS_APP,
+        FOCUS_AREAS_ID,
+        focuses=focuses,
+        active=canonical,
+        features=features,
+    )
+    return {"focuses": focuses, "active": canonical, "features": features}
 
 
 async def delete_focus_area(name: str) -> dict:
@@ -108,13 +161,19 @@ async def delete_focus_area(name: str) -> dict:
         if state["active"] and state["active"].lower() == name.lower()
         else state["active"]
     )
+    features = {
+        focus: feature
+        for focus, feature in state["features"].items()
+        if focus != canonical_name
+    }
     await put_item(
         FOCUS_AREAS_APP,
         FOCUS_AREAS_ID,
         focuses=focuses,
         active=active,
+        features=features,
     )
-    return {"focuses": focuses, "active": active}
+    return {"focuses": focuses, "active": active, "features": features}
 
 
 async def clear_active_focus() -> dict:
@@ -124,5 +183,6 @@ async def clear_active_focus() -> dict:
         FOCUS_AREAS_ID,
         focuses=state["focuses"],
         active=None,
+        features=state["features"],
     )
-    return {"focuses": state["focuses"], "active": None}
+    return {"focuses": state["focuses"], "active": None, "features": state["features"]}

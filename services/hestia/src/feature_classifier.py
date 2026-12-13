@@ -1,6 +1,8 @@
 """Story feature classification for canonical feature areas and progress rollups."""
 
+import asyncio
 import logging
+import re
 from datetime import datetime, timezone
 
 from clio_client import get_item, put_item, query_items
@@ -26,6 +28,13 @@ CANONICAL_FEATURES: list[str] = [
     "Observability",
 ]
 
+FEATURE_ALIASES: dict[str, str] = {
+    "po": "Product Owner",
+    "ux": "UX Designer",
+}
+
+_ON_CREATE_CLASSIFY_TIMEOUT = 15.0
+
 
 def match_feature(text: str | None) -> str | None:
     """Return the longest canonical feature name found in text."""
@@ -36,7 +45,15 @@ def match_feature(text: str | None) -> str | None:
     matches = [
         feature for feature in CANONICAL_FEATURES if feature.casefold() in lowered
     ]
-    return max(matches, key=len) if matches else None
+    if matches:
+        return max(matches, key=len)
+
+    for alias, feature in FEATURE_ALIASES.items():
+        if re.search(rf"\b{re.escape(alias)}\b", lowered):
+            return feature
+
+    logger.info("focus text %r did not map to a canonical feature", text)
+    return None
 
 
 async def classify_story(story: dict) -> str:
@@ -67,6 +84,45 @@ async def classify_story(story: dict) -> str:
 
     matched = match_feature(normalized)
     return matched or "unclassified"
+
+
+async def classify_story_on_create(
+    identifier: str, title: str, description: str = ""
+) -> str | None:
+    """Classify a newly-created story synchronously and persist its feature (fail-soft, bounded).
+
+    Deterministic substring/alias match first (no LLM); fall back to the LLM
+    classify_story bounded by a timeout. Persists to the FEATURES_APP store when a
+    canonical feature resolves. Never raises; returns the persisted feature or None.
+    """
+    try:
+        text = f"{title}\n{description}"
+        feature = match_feature(text)
+        if not feature:
+            feature = await asyncio.wait_for(
+                classify_story(
+                    {
+                        "identifier": identifier,
+                        "title": title,
+                        "description": description,
+                    }
+                ),
+                timeout=_ON_CREATE_CLASSIFY_TIMEOUT,
+            )
+        if feature in CANONICAL_FEATURES:
+            await put_item(
+                FEATURES_APP,
+                identifier,
+                feature=feature,
+                title=title,
+                updated_at=datetime.now(timezone.utc).isoformat(),
+            )
+            return feature
+    except Exception:
+        logger.warning(
+            "failed to classify story %s on create", identifier, exc_info=True
+        )
+    return None
 
 
 async def get_feature_for(story_id: str) -> str | None:

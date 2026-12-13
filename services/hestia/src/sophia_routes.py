@@ -795,6 +795,7 @@ async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin))
     return SuggestNextResponse(
         recommendation=result["recommendation"],
         backlog=[NextSuggestion(**item) for item in result["backlog"]],
+        focus_mapped=result.get("focus_mapped", True),
     )
 
 

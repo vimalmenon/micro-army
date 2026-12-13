@@ -5,8 +5,10 @@ from unittest.mock import AsyncMock, patch
 
 from feature_classifier import (
     CANONICAL_FEATURES,
+    FEATURES_APP,
     classify_backlog,
     classify_story,
+    classify_story_on_create,
     get_feature_for,
     list_story_features,
     match_feature,
@@ -58,6 +60,74 @@ class TestMatchFeature:
     def test_returns_none_for_empty_or_none_text(self):
         assert match_feature("") is None
         assert match_feature(None) is None
+
+    def test_returns_canonical_for_alias(self):
+        assert match_feature("PO") == "Product Owner"
+        assert match_feature("UX") == "UX Designer"
+
+    def test_alias_requires_word_boundary(self):
+        assert match_feature("portfolio") is None
+        assert match_feature("luxury") is None
+
+    def test_alias_matches_within_text(self):
+        assert match_feature("focus the po area") == "Product Owner"
+
+
+class TestClassifyStoryOnCreate:
+    def test_deterministic_match_persists(self):
+        put_item = AsyncMock()
+
+        with patch("feature_classifier.put_item", new=put_item):
+            result = asyncio.run(
+                classify_story_on_create("COM-9", "Product Owner dashboard")
+            )
+
+        assert result == "Product Owner"
+        put_item.assert_awaited_once()
+        assert put_item.await_args is not None
+        assert put_item.await_args.args[0] == FEATURES_APP
+        assert put_item.await_args.args[1] == "COM-9"
+        assert put_item.await_args.kwargs["feature"] == "Product Owner"
+
+    def test_llm_fallback_when_no_substring(self):
+        classify = AsyncMock(return_value="Oracle")
+        put_item = AsyncMock()
+
+        with (
+            patch("feature_classifier.classify_story", new=classify),
+            patch("feature_classifier.put_item", new=put_item),
+        ):
+            result = asyncio.run(classify_story_on_create("COM-9", "ship the thing"))
+
+        assert result == "Oracle"
+        classify.assert_awaited_once()
+        put_item.assert_awaited_once()
+
+    def test_fails_soft_returns_none(self):
+        classify = AsyncMock(side_effect=Exception("boom"))
+        put_item = AsyncMock()
+
+        with (
+            patch("feature_classifier.classify_story", new=classify),
+            patch("feature_classifier.put_item", new=put_item),
+        ):
+            result = asyncio.run(classify_story_on_create("COM-9", "ship the thing"))
+
+        assert result is None
+        put_item.assert_not_awaited()
+
+    def test_unclassified_does_not_persist(self):
+        classify = AsyncMock(return_value="unclassified")
+        put_item = AsyncMock()
+
+        with (
+            patch("feature_classifier.classify_story", new=classify),
+            patch("feature_classifier.put_item", new=put_item),
+        ):
+            result = asyncio.run(classify_story_on_create("COM-9", "ship the thing"))
+
+        assert result is None
+        put_item.assert_not_awaited()
 
 
 class TestClassifyStory:

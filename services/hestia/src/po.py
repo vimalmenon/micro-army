@@ -14,8 +14,16 @@ from athena_client import UpstreamError, get_article, search_articles
 from clio_client import get_item, put_item, put_wiki_article, query_items
 from code_analysis import analysis_for_story, analysis_line, review_story
 from config import settings
-from feature_classifier import list_story_features, match_feature
-from focus_areas import get_active_focus_area, set_active_focus_area
+from feature_classifier import (
+    classify_story_on_create,
+    list_story_features,
+    match_feature,
+)
+from focus_areas import (
+    get_active_focus_area,
+    get_active_focus_feature,
+    set_active_focus_area,
+)
 from linear_client import (
     create_issue,
     delete_issue,
@@ -209,24 +217,39 @@ async def _story_template_text() -> str:
         return ""
 
 
-async def _order_focus_first(active: list[dict]) -> list[dict]:
-    """Reorder so stories matching the active focus feature come first (priority secondary)."""
+async def _order_focus_first(active: list[dict]) -> tuple[list[dict], bool]:
+    """Reorder so stories matching the active focus feature come first (priority secondary).
+
+    Returns (ordered_stories, focus_mapped). focus_mapped is False when an active
+    focus could not be resolved to a canonical feature (explicit feature, then
+    alias/substring match, then fallback to no reordering).
+    """
     try:
         focus = await get_active_focus_area()
     except Exception:
         focus = None
     if not focus:
-        return active
-    feature = match_feature(focus)
+        return active, True
+    feature = None
+    try:
+        feature = await get_active_focus_feature()
+    except Exception:
+        feature = None
     if not feature:
-        return active
+        feature = match_feature(focus)
+    if not feature:
+        logger.warning("active focus %r did not map to a canonical feature", focus)
+        return active, False
     try:
         features = await list_story_features()
     except Exception:
         features = {}
-    return sorted(
-        active,
-        key=lambda s: 0 if features.get(str(s.get("identifier"))) == feature else 1,
+    return (
+        sorted(
+            active,
+            key=lambda s: 0 if features.get(str(s.get("identifier"))) == feature else 1,
+        ),
+        True,
     )
 
 
@@ -239,13 +262,14 @@ def _recommended_identifier(recommendation: str) -> str | None:
 async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
     """Suggest the next story to pick up, with LLM reasoning."""
     backlog = await get_backlog()
-    active = await _order_focus_first(_active_stories(backlog))
+    active, focus_mapped = await _order_focus_first(_active_stories(backlog))
     active = active[:limit]
     if not active:
         return {
             "recommendation": "No unstarted stories in the backlog.",
             "backlog": [],
             "oracle_focus": "",
+            "focus_mapped": focus_mapped,
         }
 
     analyses: dict[str, dict | None] = {}
@@ -308,6 +332,7 @@ async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
         "recommendation": recommendation,
         "backlog": backlog_out,
         "oracle_focus": oracle_focus_text,
+        "focus_mapped": focus_mapped,
     }
 
 
@@ -516,6 +541,7 @@ async def create_story(
     )
     description = refined.get("description") or description
     created = await create_issue(title, description, priority, parent_id)
+    await classify_story_on_create(created["identifier"], title, description)
     if state:
         state = state.strip()
         if state not in _ACTIVE_STATES:
@@ -702,6 +728,7 @@ async def create_story_from_input(input_text: str) -> dict:
     priority = data.get("priority") if isinstance(data.get("priority"), int) else 3
 
     created = await create_issue(title, description, priority)
+    await classify_story_on_create(created["identifier"], title, description)
     return {
         "identifier": created.get("identifier"),
         "url": created.get("url"),
