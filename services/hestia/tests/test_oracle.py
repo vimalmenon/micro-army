@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from oracle import (
@@ -333,6 +334,10 @@ def test_digest_po_updates_no_new_info():
             "oracle._fingerprint",
             new=AsyncMock(return_value="<same>"),
         ),
+        patch(
+            "oracle.rollup_story_features",
+            new=AsyncMock(side_effect=RuntimeError("no rollup")),
+        ),
     ):
         result = _run(digest_po_updates())
 
@@ -353,6 +358,10 @@ def test_digest_po_updates_refreshes():
         patch(
             "oracle._fingerprint",
             new=AsyncMock(return_value="new"),
+        ),
+        patch(
+            "oracle.rollup_story_features",
+            new=AsyncMock(side_effect=RuntimeError("no rollup")),
         ),
         patch(
             "oracle._get_digest_state",
@@ -394,6 +403,11 @@ def test_oracle_focus_includes_active_focus():
             new=AsyncMock(return_value={"focused": [], "defocused": []}),
         ),
         patch("oracle.get_active_focus_area", new=AsyncMock(return_value="Growth")),
+        patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle.rollup_story_features",
+            new=AsyncMock(side_effect=RuntimeError("no rollup")),
+        ),
         patch(
             "oracle.generate_text", new=AsyncMock(return_value="Focus summary")
         ) as gen,
@@ -419,11 +433,192 @@ def test_oracle_focus_no_active_focus_is_none():
             new=AsyncMock(return_value={"focused": [], "defocused": []}),
         ),
         patch("oracle.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle.rollup_story_features",
+            new=AsyncMock(side_effect=RuntimeError("no rollup")),
+        ),
         patch("oracle.generate_text", new=AsyncMock(return_value="Focus summary")),
     ):
         result = _run(oracle_focus())
 
     assert result["active_focus"] is None
+
+
+def test_fingerprint_changes_when_story_completes():
+    import oracle
+
+    base = _run(
+        oracle._fingerprint(
+            [{"identifier": "COM-1", "state": "Todo", "title": "S"}],
+            [("Product Owner", 3)],
+            [("Product Owner", 2)],
+            [],
+        )
+    )
+    bumped = _run(
+        oracle._fingerprint(
+            [{"identifier": "COM-1", "state": "Todo", "title": "S"}],
+            [("Product Owner", 4)],
+            [("Product Owner", 2)],
+            [],
+        )
+    )
+    completed = _run(
+        oracle._fingerprint(
+            [{"identifier": "COM-1", "state": "Todo", "title": "S"}],
+            [("Product Owner", 3)],
+            [("Product Owner", 2)],
+            ["COM-2"],
+        )
+    )
+    assert base != bumped
+    assert base != completed
+
+
+def test_recently_completed_filters_by_window_and_state():
+    import oracle
+
+    now = datetime.now(timezone.utc).isoformat()
+    old = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+    backlog = [
+        {"identifier": "COM-2", "state": "Done", "completed_at": now},
+        {"identifier": "COM-1", "state": "Done", "completed_at": old},
+        {"identifier": "COM-3", "state": "Todo", "completed_at": now},
+    ]
+    result = oracle._recently_completed(backlog)
+    assert [story["identifier"] for story in result] == ["COM-2"]
+
+
+def test_digest_po_updates_includes_progress_and_recently_completed():
+    import oracle
+
+    completed_at = datetime.now(timezone.utc).isoformat()
+    backlog = [
+        {
+            "identifier": "COM-543",
+            "title": "Done story",
+            "state": "Done",
+            "completed_at": completed_at,
+        },
+        {
+            "identifier": "COM-544",
+            "title": "Next story",
+            "state": "Todo",
+            "completed_at": None,
+        },
+    ]
+    with (
+        patch("oracle.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch(
+            "oracle.rollup_story_features",
+            new=AsyncMock(
+                return_value={
+                    "features": [{"feature": "Product Owner", "done": 1, "total": 2}]
+                }
+            ),
+        ),
+        patch("oracle._fingerprint", new=AsyncMock(return_value="new")),
+        patch(
+            "oracle._get_digest_state",
+            new=AsyncMock(return_value={"fingerprint": "old"}),
+        ),
+        patch("oracle.generate_text", new=AsyncMock(return_value="summary")) as gen,
+        patch("oracle._append_knowledge", new=AsyncMock()),
+        patch("oracle._save_digest_state", new=AsyncMock()),
+    ):
+        result = _run(oracle.digest_po_updates())
+
+    prompt = gen.await_args.args[0]
+    assert result["updated"] is True
+    assert "Product Owner" in prompt
+    assert "COM-543" in prompt
+
+
+def test_oracle_focus_derives_from_progress():
+    import oracle
+
+    with (
+        patch("oracle.list_guidelines", new=AsyncMock(return_value=[])),
+        patch("oracle.list_decisions", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle._get_focus_state",
+            new=AsyncMock(return_value={"focused": [], "defocused": []}),
+        ),
+        patch("oracle.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch(
+            "oracle.get_backlog",
+            new=AsyncMock(
+                return_value=[
+                    {
+                        "identifier": "COM-544",
+                        "title": "Done story",
+                        "state": "Done",
+                        "completed_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                ]
+            ),
+        ),
+        patch(
+            "oracle.rollup_story_features",
+            new=AsyncMock(
+                return_value={
+                    "features": [{"feature": "Product Owner", "done": 1, "total": 2}]
+                }
+            ),
+        ),
+        patch("oracle.generate_text", new=AsyncMock(return_value="focus")) as gen,
+    ):
+        result = _run(oracle.oracle_focus())
+
+    prompt = gen.await_args.args[0]
+    assert result["focus"] == "focus"
+    assert "COM-544" in prompt or "Feature progress" in prompt
+    assert "COM-543" not in prompt
+
+
+def test_parse_iso_invalid_and_naive():
+    import oracle
+
+    assert oracle._parse_iso(None) is None
+    assert oracle._parse_iso("") is None
+    assert oracle._parse_iso("not-a-date") is None
+    naive = oracle._parse_iso("2026-12-13T00:00:00")
+    assert naive is not None
+    assert naive.tzinfo is not None
+
+
+def test_progress_context_empty_recently_completed():
+    import oracle
+
+    ctx = oracle._progress_context(
+        {"features": [{"feature": "Product Owner", "done": 1, "total": 2}]},
+        [],
+    )
+    assert "(none)" in ctx
+    assert "Product Owner" in ctx
+
+
+def test_oracle_focus_no_guidelines_or_decisions_or_progress():
+    import oracle
+
+    with (
+        patch("oracle.list_guidelines", new=AsyncMock(return_value=[])),
+        patch("oracle.list_decisions", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle._get_focus_state",
+            new=AsyncMock(return_value={"focused": [], "defocused": []}),
+        ),
+        patch("oracle.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle.rollup_story_features",
+            new=AsyncMock(side_effect=RuntimeError("no rollup")),
+        ),
+    ):
+        result = _run(oracle.oracle_focus())
+
+    assert "No guidelines or decisions yet" in result["focus"]
 
 
 def test_gap_report_includes_code_cost():
@@ -535,6 +730,11 @@ def test_oracle_focus_includes_knowledge_context():
             new=AsyncMock(return_value={"focused": [], "defocused": []}),
         ),
         patch("oracle.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
+        patch(
+            "oracle.rollup_story_features",
+            new=AsyncMock(side_effect=RuntimeError("no rollup")),
+        ),
         patch(
             "oracle.get_knowledge",
             new=AsyncMock(return_value={"content": "UNIQUE_KNOWLEDGE_MARKER"}),

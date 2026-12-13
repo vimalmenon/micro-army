@@ -4,15 +4,16 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
-from shared.correlation import correlation_headers
-
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings
+from feature_classifier import rollup_story_features
 from focus_areas import get_active_focus_area
 from linear_client import get_backlog
 from oracle_scope import get_scope_text
 from pythia_client import generate_text
+
+from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -26,10 +27,61 @@ KNOWLEDGE_APP = "oracle-knowledge"
 KNOWLEDGE_ID = "current"
 DIGEST_STATE_APP = "oracle-digest-state"
 DIGEST_STATE_ID = "current"
+COMPLETED_WINDOW_HOURS = 24
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _recently_completed(
+    backlog: list[dict], window_hours: int = COMPLETED_WINDOW_HOURS
+) -> list[dict]:
+    now = datetime.now(timezone.utc)
+    recent = [
+        story
+        for story in backlog
+        if str(story.get("state", "")).strip().lower() == "done"
+        and (completed_at := _parse_iso(story.get("completed_at")))
+        and (now - completed_at).total_seconds() <= window_hours * 3600
+    ]
+    return sorted(
+        recent,
+        key=lambda story: (
+            story.get("completed_at") or "",
+            story.get("identifier") or "",
+        ),
+    )
+
+
+def _progress_context(rollup: dict, recently_completed: list[dict]) -> str:
+    lines = ["Feature progress (done/total):"]
+    lines.extend(
+        f"- {feature.get('feature', '')}: {feature.get('done', 0)}/"
+        f"{feature.get('total', 0)} done "
+        f"({feature.get('total', 0) - feature.get('done', 0)} pending)"
+        for feature in rollup.get("features", [])
+    )
+    lines.extend(["", "Recently completed (last 24h):"])
+    lines.extend(
+        f"- {story.get('identifier', '')} {story.get('title', '')}"
+        for story in recently_completed
+    )
+    if not recently_completed:
+        lines.append("(none)")
+    return "\n".join(lines)
 
 
 def _without_app(item: dict) -> dict:
@@ -612,7 +664,46 @@ async def oracle_focus() -> dict:
     top_guidelines = guidelines[:5]
     recent_decisions = decisions[:5]
 
-    if not top_guidelines and not recent_decisions:
+    focus_line = (
+        "\n\nExplicit focus targets (the PO asked you to focus on these): "
+        f"{', '.join(focused)}."
+        if focused
+        else ""
+    )
+    active_focus_line = (
+        f"\n\nThe active focus area (selected on the dashboard) is: {active_focus}."
+        if active_focus
+        else ""
+    )
+    progress_ctx = ""
+    try:
+        backlog = await get_backlog()
+        rollup = await rollup_story_features()
+        progress_ctx = _progress_context(rollup, _recently_completed(backlog))
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "oracle: failed to load progress for focus, falling back to "
+            "guidelines/decisions: %s",
+            exc,
+        )
+
+    if progress_ctx:
+        scope_text = await get_scope_text()
+        system = (
+            "You are the Business Oracle for Complete Automate, supporting Vimal "
+            "Menon. Summarize your current focus, which is "
+            f"within this scope: {scope_text}"
+        )
+        prompt = (
+            "Summarize in 2-3 specific sentences what the Business Oracle is "
+            "currently focused on and why, based on the CURRENT product progress "
+            "(feature completion, recently completed stories, and pending work) "
+            "below. Do not invent data. Describe ONLY the in-scope focus. Do NOT "
+            "mention any out-of-scope topics.\n\n"
+            f"{progress_ctx}{focus_line}{active_focus_line}"
+        )
+        focus = await generate_text(prompt, system)
+    elif not top_guidelines and not recent_decisions:
         focus = (
             "No guidelines or decisions yet. Add guidelines to give the Oracle a focus."
         )
@@ -626,17 +717,6 @@ async def oracle_focus() -> dict:
             f"Question: {decision.get('question', '')}\n"
             f"Decision: {decision.get('decision', '')}"
             for decision in recent_decisions
-        )
-        focus_line = (
-            "\n\nExplicit focus targets (the PO asked you to focus on these): "
-            f"{', '.join(focused)}."
-            if focused
-            else ""
-        )
-        active_focus_line = (
-            f"\n\nThe active focus area (selected on the dashboard) is: {active_focus}."
-            if active_focus
-            else ""
         )
         scope_text = await get_scope_text()
         knowledge_context = await get_knowledge_context()
@@ -1070,12 +1150,22 @@ async def answer_question(question_id: str, answer: str) -> dict | None:
     return _without_app(put_response.json().get("item", stored))
 
 
-async def _fingerprint(active: list[dict]) -> str:
+async def _fingerprint(
+    active: list[dict],
+    per_feature_done: list[tuple[str, int]] | None = None,
+    pending_counts: list[tuple[str, int]] | None = None,
+    newly_done_ids: list[str] | None = None,
+) -> str:
     return json.dumps(
-        sorted(
-            (story.get("identifier"), story.get("state"), story.get("title"))
-            for story in active
-        ),
+        {
+            "active": sorted(
+                (story.get("identifier"), story.get("state"), story.get("title"))
+                for story in active
+            ),
+            "per_feature_done": sorted(per_feature_done or []),
+            "pending_counts": sorted(pending_counts or []),
+            "newly_done_ids": sorted(newly_done_ids or []),
+        },
         ensure_ascii=False,
         sort_keys=True,
     )
@@ -1105,7 +1195,35 @@ async def digest_po_updates() -> dict:
         for story in backlog
         if str(story.get("state", "")).strip().lower() not in {"done", "canceled"}
     ]
-    fingerprint = await _fingerprint(active)
+    try:
+        rollup = await rollup_story_features()
+    except Exception as exc:  # noqa: BLE001
+        logger.error("oracle: failed to load progress for digest: %s", exc)
+        rollup = None
+
+    if rollup is None:
+        fingerprint = await _fingerprint(active)
+    else:
+        per_feature_done = sorted(
+            (feature.get("feature"), feature.get("done", 0))
+            for feature in rollup.get("features", [])
+        )
+        pending_counts = sorted(
+            (
+                feature.get("feature"),
+                feature.get("total", 0) - feature.get("done", 0),
+            )
+            for feature in rollup.get("features", [])
+        )
+        recently_completed = _recently_completed(backlog)
+        newly_done_ids = sorted(
+            str(story.get("identifier"))
+            for story in recently_completed
+            if story.get("identifier")
+        )
+        fingerprint = await _fingerprint(
+            active, per_feature_done, pending_counts, newly_done_ids
+        )
     state = await _get_digest_state()
 
     if state.get("fingerprint") == fingerprint:
@@ -1115,27 +1233,36 @@ async def digest_po_updates() -> dict:
             "last_digest_at": state.get("last_digest_at"),
         }
 
-    story_context = (
-        "\n".join(
-            f"- {story.get('identifier')} [{story.get('state')}] {story.get('title')}"
-            for story in active
-        )
-        or "(no active stories)"
-    )
     scope_text = await get_scope_text()
     system = (
         "You are the Business Oracle for Complete Automate, supporting Vimal Menon. "
-        "Summarize the product owner's current backlog into a concise knowledge "
+        "Summarize the product owner's current progress into a concise knowledge "
         "update for the Oracle's knowledge base. Scope is: "
         f"{scope_text}"
     )
-    prompt = (
-        "Summarize the product owner's current active backlog below into a concise "
-        "2-4 sentence knowledge update. Focus on what is being worked on, the "
-        "highest-priority items, and any notable gaps. Do not invent stories. Do "
-        "not mention out-of-scope topics.\n\n"
-        "Active backlog:\n" + story_context
-    )
+    if rollup is None:
+        story_context = (
+            "\n".join(
+                f"- {story.get('identifier')} [{story.get('state')}] {story.get('title')}"
+                for story in active
+            )
+            or "(no active stories)"
+        )
+        prompt = (
+            "Summarize the product owner's current active backlog below into a concise "
+            "2-4 sentence knowledge update. Focus on what is being worked on, the "
+            "highest-priority items, and any notable gaps. Do not invent stories. Do "
+            "not mention out-of-scope topics.\n\n"
+            "Active backlog:\n" + story_context
+        )
+    else:
+        prompt = (
+            "Summarize the product owner's CURRENT PROGRESS below into a concise "
+            "2-4 sentence knowledge update. Include per-feature done/total progress, "
+            "recently completed stories, and what is pending/next. Do not invent "
+            "stories. Do not mention out-of-scope topics.\n\n"
+            + _progress_context(rollup, _recently_completed(backlog))
+        )
     summary = (await generate_text(prompt, system)).strip()
     now = _now()
     await _append_knowledge(f"- [{now}] **Digest:** {summary}")
