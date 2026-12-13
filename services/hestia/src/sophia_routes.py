@@ -2,6 +2,8 @@
 
 import logging
 
+from fastapi import APIRouter, Depends, HTTPException
+
 import blog_pipeline
 import chat_store
 import script_pipeline
@@ -34,10 +36,10 @@ from design_review_store import (
     list_reviews,
     update_review,
 )
-from fastapi import APIRouter, Depends, HTTPException
 from linear_client import get_backlog
 from log_rag import answer_logs
 from marker_scan import emit_marker_stories, scan_markers
+from oracle import sync_oracle_po
 from phases import is_valid_phase
 from po import (
     archive_story,
@@ -181,6 +183,7 @@ from sophia_models import (
     SuggestImprovementsResponse,
     SuggestNextResponse,
     SuggestStoryResponse,
+    SyncResultResponse,
     ThreadListResponse,
     ThreadResponse,
     TopicSuggestRequest,
@@ -1131,6 +1134,22 @@ async def po_digest():
         logger.error("upstream error building digest: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return DigestResponse(**result)
+
+
+@router.post(
+    "/po/sync",
+    response_model=SyncResultResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_sync():
+    """Run one Oracle<->PO sync cycle: refresh Oracle knowledge from the PO backlog, recompute focus, return live scope + focus (COM-825)."""
+    try:
+        result = await sync_oracle_po()
+    except UpstreamError as exc:
+        logger.error("upstream error during oracle<->po sync: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return SyncResultResponse(**result)
 
 
 @router.post(

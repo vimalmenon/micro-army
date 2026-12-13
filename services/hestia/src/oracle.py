@@ -4,6 +4,8 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
+from shared.correlation import correlation_headers
+
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings
@@ -11,8 +13,6 @@ from focus_areas import get_active_focus_area
 from linear_client import get_backlog
 from oracle_scope import get_scope_text
 from pythia_client import generate_text
-
-from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -1141,3 +1141,52 @@ async def digest_po_updates() -> dict:
     await _append_knowledge(f"- [{now}] **Digest:** {summary}")
     await _save_digest_state(fingerprint)
     return {"updated": True, "summary": summary, "last_digest_at": now}
+
+
+async def sync_oracle_po() -> dict:
+    """One Oracle<->PO sync cycle (COM-825).
+
+    Refresh the Oracle's knowledge from the Product Owner's current backlog
+    (fingerprint-gated, so it is a no-op when nothing changed), then recompute
+    the Oracle's focus. Returns the live scope + freshly-computed focus so a
+    scheduled caller (the hourly cron) can surface an up-to-date status.
+
+    Fail-soft per step: a knowledge-refresh or focus error is captured in the
+    result rather than aborting the whole sync.
+    """
+    digest_result: dict = {}
+    try:
+        digest_result = await digest_po_updates()
+    except Exception as exc:  # noqa: BLE001 — sync must not abort on one failed step
+        logging.getLogger(__name__).error(
+            "sync_oracle_po: digest_po_updates failed: %s", exc
+        )
+        digest_result = {
+            "updated": False,
+            "summary": f"(knowledge refresh failed: {exc})",
+        }
+
+    focus_text = ""
+    try:
+        focus_result = await oracle_focus()
+        focus_text = (focus_result.get("focus") or "").strip()
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).error(
+            "sync_oracle_po: oracle_focus failed: %s", exc
+        )
+
+    try:
+        scope_text = (await get_scope_text()).strip()
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).error(
+            "sync_oracle_po: get_scope_text failed: %s", exc
+        )
+        scope_text = ""
+
+    return {
+        "synced_at": _now(),
+        "scope_text": scope_text,
+        "focus": focus_text,
+        "digest_updated": bool(digest_result.get("updated")),
+        "digest_summary": digest_result.get("summary", ""),
+    }
