@@ -92,6 +92,7 @@ from scope_change_request import (
     list_change_requests,
     reject_change_request,
 )
+from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
 from scope_validation import ScopeConflictError
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
 from secrets_browser import list_secrets_browser
@@ -148,6 +149,9 @@ from sophia_models import (
     ScreenshotListResponse,
     ScreenshotRecord,
     ScreenshotUploadRequest,
+    SimulationApplyRequest,
+    SimulationRequest,
+    SimulationResult,
     StoryFeatureClassifyRequest,
     StoryFeatureClassifyResponse,
     StoryFeatureRollupResponse,
@@ -1160,6 +1164,82 @@ async def rollback_oracle_scope(
         raise HTTPException(status_code=404, detail=str(exc))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+# ─── Oracle scope-change simulation sandbox (COM-872) ───
+
+
+@app.post(
+    "/api/v1/oracle/scope/simulate",
+    response_model=SimulationResult,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def simulate_oracle_scope(body: SimulationRequest) -> SimulationResult:
+    """Preview an Oracle scope change without mutating the live scope."""
+    try:
+        return SimulationResult(
+            **await simulate_scope_change(
+                body.scope_text,
+                body.in_scope,
+                body.out_of_scope,
+                body.requested_by,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/oracle/scope/simulate/{sim_id}",
+    response_model=SimulationResult,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_oracle_scope_simulation(sim_id: str) -> SimulationResult:
+    """Return a staged or applied scope-change simulation."""
+    try:
+        result = await get_simulation(sim_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    if result is None:
+        raise HTTPException(status_code=404, detail="simulation not found")
+
+    return SimulationResult(**result)
+
+
+@app.post(
+    "/api/v1/oracle/scope/simulate/{sim_id}/apply",
+    response_model=SimulationResult,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def apply_oracle_scope_simulation(
+    sim_id: str,
+    body: SimulationApplyRequest,
+) -> SimulationResult:
+    """Apply a staged Oracle scope-change simulation via the governed workflow."""
+    try:
+        return SimulationResult(
+            **await apply_simulation(sim_id, body.updated_by)
+        )
+    except ScopeVersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ScopeConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=ScopeValidationError(
+                conflicts=[ScopeConflict(**conflict) for conflict in exc.conflicts],
+                message=exc.message,
+            ).model_dump(),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 # ─── Oracle scope change requests (COM-779) ───

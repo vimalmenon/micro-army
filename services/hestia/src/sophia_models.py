@@ -1001,6 +1001,87 @@ class ScopeChangeRequestReview(BaseModel):
     note: str | None = None
 
 
+# ─── Oracle scope-change simulation sandbox (COM-872) ───
+
+
+class SimulationRequest(BaseModel):
+    """Payload to stage a read-only Oracle scope-change simulation."""
+
+    scope_text: str = Field(..., min_length=1)
+    in_scope: list[str] | None = None
+    out_of_scope: list[str] | None = None
+    requested_by: str = "admin"
+
+
+class SimulationFeatureDiff(BaseModel):
+    """Added/removed features in a simulated scope change."""
+
+    added: list[str] = []
+    removed: list[str] = []
+
+
+class SimulationStoryEffect(BaseModel):
+    """A story reclassified or orphaned by a simulated scope change."""
+
+    identifier: str = ""
+    title: str = ""
+    state: str = ""
+    feature: str = ""
+    effect: str = ""
+
+
+class SimulationFocusEffect(BaseModel):
+    """A focus area defocused by a simulated scope change."""
+
+    name: str = ""
+    feature: str | None = None
+    effect: str = ""
+
+
+class SimulationDiff(BaseModel):
+    """Before/after diff of a simulated scope change (no live mutation)."""
+
+    scope_text_changed: bool = False
+    scope_text_unified: str = ""
+    features: SimulationFeatureDiff = SimulationFeatureDiff()
+    stories: list[SimulationStoryEffect] = []
+    orphaned_count: int = 0
+    reclassified_count: int = 0
+    focus_areas: list[SimulationFocusEffect] = []
+
+
+class SimulationError(BaseModel):
+    """A structured validation error surfaced by a failed simulation."""
+
+    feature: str = ""
+    conflicting_story_ids: list[str] = []
+    message: str = ""
+
+
+class SimulationResult(BaseModel):
+    """A staged, invalid, or applied scope-change simulation."""
+
+    id: str
+    status: str
+    requested_by: str = ""
+    requested_at: str | None = None
+    base_version: int = 0
+    proposed_scope_text: str = ""
+    proposed_in_scope: list[str] = []
+    proposed_out_of_scope: list[str] = []
+    diff: SimulationDiff | None = None
+    errors: list[SimulationError] = []
+    applied_version: int | None = None
+    applied_at: str | None = None
+    audit_ref: str | None = None
+
+
+class SimulationApplyRequest(BaseModel):
+    """Payload to apply a staged scope-change simulation."""
+
+    updated_by: str = "admin"
+
+
 class OracleFocusChatRequest(BaseModel):
     message: str
 
