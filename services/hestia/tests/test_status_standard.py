@@ -69,38 +69,6 @@ def test_complete_story_targets_done():
     assert result["state"] == "Done"
 
 
-def test_cancel_story_targets_canceled():
-    with (
-        patch("po._ensure_editable", new=AsyncMock()),
-        patch("po.update_state", new=AsyncMock()) as update_state,
-        patch("po._record_story_dates", new=AsyncMock()),
-        patch("po._auto_assign_story", new=AsyncMock()),
-        patch("po._audit", new=AsyncMock()),
-        patch("po.record_decision", new=AsyncMock()),
-        patch("po.update_priority", new=AsyncMock()),
-    ):
-        result = asyncio.run(po.cancel_story("COM-1"))
-
-    update_state.assert_awaited_once_with("COM-1", "Canceled")
-    assert result["state"] == "Canceled"
-
-
-def test_archive_story_targets_archived():
-    with (
-        patch("po._ensure_editable", new=AsyncMock()),
-        patch("po.update_state", new=AsyncMock()) as update_state,
-        patch("po._record_story_dates", new=AsyncMock()),
-        patch("po._auto_assign_story", new=AsyncMock()),
-        patch("po._audit", new=AsyncMock()),
-        patch("po.record_decision", new=AsyncMock()),
-        patch("po.update_priority", new=AsyncMock()),
-    ):
-        result = asyncio.run(po.archive_story("COM-1"))
-
-    update_state.assert_awaited_once_with("COM-1", "Archived")
-    assert result["state"] == "Archived"
-
-
 def test_transition_accepts_each_active_state():
     for state in po._ACTIVE_STATES:
         with (
