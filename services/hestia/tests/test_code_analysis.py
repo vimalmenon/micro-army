@@ -17,6 +17,7 @@ from code_analysis import (
     analyze_story,
     dismiss_suggestion,
     get_analysis,
+    has_quantified_planning_benefit,
     list_analyses,
     review_story,
     suggest_improvement_stories,
@@ -494,14 +495,90 @@ def test_review_story_returns_structured_dict():
         )
 
     assert set(result) == {
-        "ui_suggestions",
-        "technical_suggestions",
-        "feasibility",
-        "risk",
         "affected_files",
-        "test_strategy",
+        "feasibility",
         "notes",
+        "planning_benefit_quantified",
+        "planning_benefit_warning",
+        "risk",
+        "technical_suggestions",
+        "test_strategy",
+        "ui_suggestions",
     }
     mock_gen.assert_awaited_once()
     assert "Draft story" in mock_gen.await_args.args[0]
     assert "Add dark mode" in mock_gen.await_args.args[0]
+
+
+def test_has_quantified_planning_benefit_true_for_measured_claim():
+    assert (
+        has_quantified_planning_benefit(
+            "Planning benefit: cuts triage steps from 10 to 5"
+        )
+        is True
+    )
+    assert (
+        has_quantified_planning_benefit("Planning benefit: reduces setup time by 20%")
+        is True
+    )
+
+
+def test_has_quantified_planning_benefit_false_for_vague_or_missing():
+    assert has_quantified_planning_benefit("Planning benefit: faster triage") is False
+    assert has_quantified_planning_benefit("no such line here") is False
+    assert has_quantified_planning_benefit("") is False
+
+
+def test_review_story_flags_missing_quantified_planning_benefit():
+    generated = (
+        '{"ui_suggestions":[],"technical_suggestions":[],'
+        '"feasibility":"high","risk":"low","affected_files":[],'
+        '"test_strategy":"","notes":""}'
+    )
+
+    with patch(
+        "code_analysis._load_review_articles",
+        new=AsyncMock(return_value={"coding-standards": "CS"}),
+    ), patch(
+        "code_analysis._grep_repos",
+        return_value=[],
+    ), patch(
+        "code_analysis.pythia_client.generate_text",
+        new=AsyncMock(return_value=generated),
+    ):
+        result = asyncio.run(
+            review_story({"title": "Improve PM flow", "description": "vague benefit"})
+        )
+
+    assert result["planning_benefit_quantified"] is False
+    assert "Planning benefit not quantified" in result["planning_benefit_warning"]
+
+
+def test_review_story_passes_quantified_planning_benefit():
+    generated = (
+        '{"ui_suggestions":[],"technical_suggestions":[],'
+        '"feasibility":"high","risk":"low","affected_files":[],'
+        '"test_strategy":"","notes":""}'
+    )
+
+    with patch(
+        "code_analysis._load_review_articles",
+        new=AsyncMock(return_value={"coding-standards": "CS"}),
+    ), patch(
+        "code_analysis._grep_repos",
+        return_value=[],
+    ), patch(
+        "code_analysis.pythia_client.generate_text",
+        new=AsyncMock(return_value=generated),
+    ):
+        result = asyncio.run(
+            review_story(
+                {
+                    "title": "Improve PM flow",
+                    "description": "Planning benefit: cuts triage steps from 10 to 5",
+                }
+            )
+        )
+
+    assert result["planning_benefit_quantified"] is True
+    assert result["planning_benefit_warning"] == ""

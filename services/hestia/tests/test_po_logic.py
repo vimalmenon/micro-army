@@ -4,6 +4,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
 from athena_client import UpstreamError
 from po import (
     _active_stories,
@@ -550,6 +551,23 @@ def test_format_review_block_includes_suggestions():
     assert "**Risk:** low" in result
     assert "**Test strategy:** mock" in result
     assert "**Notes:** n" in result
+
+
+def test_format_review_block_flags_missing_planning_benefit():
+    result = _format_review_block(
+        {
+            "ui_suggestions": [],
+            "technical_suggestions": [],
+            "feasibility": "high",
+            "risk": "low",
+            "test_strategy": "",
+            "notes": "",
+            "planning_benefit_quantified": False,
+            "planning_benefit_warning": "Planning benefit not quantified",
+        }
+    )
+
+    assert "**Planning benefit:** Planning benefit not quantified" in result
 
 
 def test_review_and_refine_story_folds_block_into_description():

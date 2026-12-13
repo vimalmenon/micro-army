@@ -434,6 +434,10 @@ def _format_review_block(review: dict) -> str:
         lines.append(f"**Test strategy:** {review['test_strategy']}")
     if review.get("notes"):
         lines.append(f"**Notes:** {review['notes']}")
+    if review.get("planning_benefit_quantified") is False:
+        lines.append(
+            f"**Planning benefit:** {review.get('planning_benefit_warning') or 'not quantified'}"
+        )
     return "\n".join(lines)
 
 
