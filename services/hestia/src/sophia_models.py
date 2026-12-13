@@ -1074,12 +1074,32 @@ class SimulationResult(BaseModel):
     applied_version: int | None = None
     applied_at: str | None = None
     audit_ref: str | None = None
+    diff_hash: str | None = None
+    approver: str | None = None
+    approved_at: str | None = None
+    rejected_by: str | None = None
+    rejected_at: str | None = None
+    rejection_reason: str | None = None
+    audit: dict = {}
 
 
 class SimulationApplyRequest(BaseModel):
     """Payload to apply a staged scope-change simulation."""
 
     updated_by: str = "admin"
+
+
+class ScopeApprovalRequest(BaseModel):
+    """Payload to approve a staged simulation."""
+
+    approver: str = "admin"
+
+
+class ScopeRejectRequest(BaseModel):
+    """Payload to reject a staged simulation with a reason."""
+
+    approver: str = "admin"
+    reason: str = ""
 
 
 class OracleFocusChatRequest(BaseModel):

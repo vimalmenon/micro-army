@@ -85,6 +85,7 @@ from oracle_scope import (
 )
 from portfolio import get_portfolio
 from release_notes import get_release_notes
+from scope_approval import ScopeDriftError, approve_simulation, reject_simulation
 from scope_change_request import (
     approve_change_request,
     create_change_request,
@@ -140,11 +141,13 @@ from sophia_models import (
     OracleScopeVersionListResponse,
     Proposal,
     ProposalListResponse,
+    ScopeApprovalRequest,
     ScopeChangeRequest,
     ScopeChangeRequestCreate,
     ScopeChangeRequestListResponse,
     ScopeChangeRequestReview,
     ScopeConflict,
+    ScopeRejectRequest,
     ScopeValidationError,
     ScreenshotListResponse,
     ScreenshotRecord,
@@ -1223,9 +1226,7 @@ async def apply_oracle_scope_simulation(
 ) -> SimulationResult:
     """Apply a staged Oracle scope-change simulation via the governed workflow."""
     try:
-        return SimulationResult(
-            **await apply_simulation(sim_id, body.updated_by)
-        )
+        return SimulationResult(**await apply_simulation(sim_id, body.updated_by))
     except ScopeVersionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ScopeConflictError as exc:
@@ -1236,6 +1237,58 @@ async def apply_oracle_scope_simulation(
                 message=exc.message,
             ).model_dump(),
         ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/oracle/scope/simulate/{sim_id}/approve",
+    response_model=SimulationResult,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def approve_oracle_scope_simulation(
+    sim_id: str,
+    body: ScopeApprovalRequest,
+) -> SimulationResult:
+    """Approve and apply a staged Oracle scope-change simulation."""
+    try:
+        return SimulationResult(**await approve_simulation(sim_id, body.approver))
+    except ScopeDriftError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ScopeVersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ScopeConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=ScopeValidationError(
+                conflicts=[ScopeConflict(**conflict) for conflict in exc.conflicts],
+                message=exc.message,
+            ).model_dump(),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/oracle/scope/simulate/{sim_id}/reject",
+    response_model=SimulationResult,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def reject_oracle_scope_simulation(
+    sim_id: str,
+    body: ScopeRejectRequest,
+) -> SimulationResult:
+    """Reject a staged Oracle scope-change simulation."""
+    try:
+        return SimulationResult(
+            **await reject_simulation(sim_id, body.approver, body.reason)
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
