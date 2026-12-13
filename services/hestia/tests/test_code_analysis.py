@@ -9,6 +9,7 @@ from code_analysis import (
     _is_duplicate,
     _keywords,
     _parse_analysis,
+    _parse_review,
     _parse_suggestions,
     accept_suggestion,
     analysis_for_story,
@@ -17,6 +18,7 @@ from code_analysis import (
     dismiss_suggestion,
     get_analysis,
     list_analyses,
+    review_story,
     suggest_improvement_stories,
 )
 
@@ -442,3 +444,64 @@ def test_gather_code_signals_collects_markers_from_temp_repo():
 
 def test_gather_code_signals_returns_empty_when_no_repo_root():
     assert asyncio.run(_gather_code_signals("")) == ""
+
+
+def test_parse_review_strips_fences():
+    raw = (
+        '```json\n{"ui_suggestions":["a"],"technical_suggestions":["b"],'
+        '"feasibility":"high","risk":"low","affected_files":["x.py"],'
+        '"test_strategy":"t","notes":"n"}\n```'
+    )
+
+    result = _parse_review(raw)
+
+    assert result["ui_suggestions"] == ["a"]
+    assert result["technical_suggestions"] == ["b"]
+    assert result["feasibility"] == "high"
+    assert result["risk"] == "low"
+    assert result["affected_files"] == ["x.py"]
+    assert result["test_strategy"] == "t"
+    assert result["notes"] == "n"
+
+
+def test_parse_review_defaults_on_non_json():
+    result = _parse_review("not json")
+
+    assert result["notes"] == "not json"
+    assert result["ui_suggestions"] == []
+    assert result["feasibility"] == "medium"
+
+
+def test_review_story_returns_structured_dict():
+    generated = (
+        '{"ui_suggestions":["u"],"technical_suggestions":["t"],'
+        '"feasibility":"high","risk":"low","affected_files":["a.py"],'
+        '"test_strategy":"tests","notes":"ok"}'
+    )
+
+    with patch(
+        "code_analysis._load_review_articles",
+        new=AsyncMock(return_value={"coding-standards": "CS"}),
+    ), patch(
+        "code_analysis._grep_repos",
+        return_value=["a.py:1"],
+    ), patch(
+        "code_analysis.pythia_client.generate_text",
+        new=AsyncMock(return_value=generated),
+    ) as mock_gen:
+        result = asyncio.run(
+            review_story({"title": "Add dark mode", "description": "toggle"})
+        )
+
+    assert set(result) == {
+        "ui_suggestions",
+        "technical_suggestions",
+        "feasibility",
+        "risk",
+        "affected_files",
+        "test_strategy",
+        "notes",
+    }
+    mock_gen.assert_awaited_once()
+    assert "Draft story" in mock_gen.await_args.args[0]
+    assert "Add dark mode" in mock_gen.await_args.args[0]

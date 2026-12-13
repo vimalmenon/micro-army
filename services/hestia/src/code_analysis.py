@@ -287,6 +287,127 @@ async def analysis_for_story(story: dict, refresh: bool = False) -> dict | None:
         return None
 
 
+_REVIEW_SYSTEM_PROMPT = (
+    "You are Apollo, the Complete Automate code-analysis agent. Given a DRAFT story "
+    "(title + description) and the real coding/UI/mobile/design standards plus cluster "
+    "context and code evidence, review the story from BOTH a UI/UX and a technical "
+    "perspective and return a STRICT JSON object with exactly these keys: "
+    '{"ui_suggestions": [str], "technical_suggestions": [str], '
+    '"feasibility": "high|medium|low", "risk": "low|medium|high", '
+    '"affected_files": [str], "test_strategy": str, "notes": str}. '
+    "UI suggestions cover mobile-friendliness (mobile-first at 375px, no horizontal "
+    "scroll), user-friendliness, and design consistency. Technical suggestions cover "
+    "affected services/files, feasibility, risk, dependencies, and test strategy. "
+    "You are REVIEW-ONLY: do NOT create stories and do NOT set priority. Return only "
+    "the JSON object, no prose, no markdown fences."
+)
+
+
+def _parse_review(raw: str) -> dict:
+    defaults = {
+        "ui_suggestions": [],
+        "technical_suggestions": [],
+        "feasibility": "medium",
+        "risk": "medium",
+        "affected_files": [],
+        "test_strategy": "",
+        "notes": "",
+    }
+    try:
+        candidate = raw.strip()
+        if candidate.startswith("```"):
+            candidate = candidate.split("\n", 1)[1] if "\n" in candidate else candidate
+            candidate = candidate.rsplit("```", 1)[0]
+
+        payload = json.loads(
+            candidate[candidate.index("{") : candidate.rindex("}") + 1]
+        )
+        if not isinstance(payload, dict):
+            raise TypeError("review payload is not an object")
+
+        return {
+            "ui_suggestions": [
+                str(item) for item in (payload.get("ui_suggestions") or [])
+            ],
+            "technical_suggestions": [
+                str(item) for item in (payload.get("technical_suggestions") or [])
+            ],
+            "feasibility": (
+                payload.get("feasibility")
+                if isinstance(payload.get("feasibility"), str)
+                else "medium"
+            ),
+            "risk": (
+                payload.get("risk")
+                if isinstance(payload.get("risk"), str)
+                else "medium"
+            ),
+            "affected_files": [
+                str(item) for item in (payload.get("affected_files") or [])
+            ],
+            "test_strategy": (
+                payload.get("test_strategy")
+                if isinstance(payload.get("test_strategy"), str)
+                else ""
+            ),
+            "notes": (
+                payload.get("notes")
+                if isinstance(payload.get("notes"), str)
+                else ""
+            ),
+        }
+    except (ValueError, json.JSONDecodeError, KeyError, TypeError):
+        defaults["notes"] = raw
+        return defaults
+
+
+async def _load_review_articles() -> dict[str, str]:
+    articles: dict[str, str] = {}
+    for article_id in (
+        "coding-standards",
+        "mobile-responsive-standards",
+        "design-standards",
+        "code-analysis-agent",
+    ):
+        try:
+            article = await get_article(article_id)
+            articles[article_id] = (article.get("content") or "")[:6000]
+        except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
+            logger.error(
+                "code_analysis: failed to load %s wiki for review, using empty: %s",
+                article_id,
+                exc,
+            )
+            articles[article_id] = ""
+    return articles
+
+
+async def review_story(draft_story: dict) -> dict:
+    title = (draft_story.get("title") or "").strip()
+    description = (draft_story.get("description") or "").strip()
+    text = f"{title}\n{description}"
+
+    articles = await _load_review_articles()
+    standards_text = "\n\n".join(
+        f"# {article_id}\n{content}" for article_id, content in articles.items()
+    )
+    standards = standards_text or "(standards unavailable)"
+
+    hits = _grep_repos(settings.code_analysis_repo_root, _keywords(text))
+    code_evidence = "\n".join(hits) or "(no code evidence)"
+
+    prompt = (
+        f"Draft story:\n{text[:4000]}\n\n"
+        "Standards (coding, mobile-responsive, design, code-analysis-agent):\n"
+        f"{standards}\n\n"
+        "Code evidence from the real repositories:\n"
+        f"{code_evidence[:8000]}\n\n"
+        "Return the requested strict JSON review."
+    )
+    raw = await pythia_client.generate_text(prompt, system=_REVIEW_SYSTEM_PROMPT)
+    return _parse_review(raw)
+
+
 SUGGESTIONS_APP = "code-suggestions"
 
 _SUGGEST_SYSTEM_PROMPT = (

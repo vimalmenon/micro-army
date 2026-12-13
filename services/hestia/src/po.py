@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import get_item, put_item, put_wiki_article, query_items
-from code_analysis import analysis_for_story, analysis_line
+from code_analysis import analysis_for_story, analysis_line, review_story
 from config import settings
 from feature_classifier import list_story_features, match_feature
 from focus_areas import get_active_focus_area, set_active_focus_area
@@ -341,6 +341,51 @@ async def suggest_improvements(user_id: str = "default") -> dict:
     return {"improvements": deduped}
 
 
+def _format_review_block(review: dict) -> str:
+    if not review:
+        return ""
+
+    lines = ["## Apollo review"]
+    ui_suggestions = review.get("ui_suggestions")
+    if isinstance(ui_suggestions, list) and ui_suggestions:
+        lines.extend(["", "**UI/UX suggestions:**"])
+        lines.extend(f"- {suggestion}" for suggestion in ui_suggestions)
+
+    technical_suggestions = review.get("technical_suggestions")
+    if isinstance(technical_suggestions, list) and technical_suggestions:
+        lines.extend(["", "**Technical suggestions:**"])
+        lines.extend(f"- {suggestion}" for suggestion in technical_suggestions)
+
+    lines.extend(
+        [
+            "",
+            f"**Feasibility:** {review.get('feasibility') or 'medium'}",
+            f"**Risk:** {review.get('risk') or 'medium'}",
+        ]
+    )
+    if review.get("test_strategy"):
+        lines.append(f"**Test strategy:** {review['test_strategy']}")
+    if review.get("notes"):
+        lines.append(f"**Notes:** {review['notes']}")
+    return "\n".join(lines)
+
+
+async def review_and_refine_story(draft: dict) -> dict:
+    title = (draft.get("title") or "").strip()
+    description = (draft.get("description") or "").strip()
+    try:
+        review = await review_story({"title": title, "description": description})
+    except Exception as exc:  # noqa: BLE001 — fail-soft on Apollo review
+        logger.warning("Apollo review unavailable for draft '%s': %s", title, exc)
+        return dict(draft)
+
+    block = _format_review_block(review)
+    refined = dict(draft)
+    if block.strip():
+        refined["description"] = (description + "\n\n" + block).strip()
+    return refined
+
+
 async def suggest_story(user_id: str = "default") -> dict:
     """Propose a new roadmap story derived from the backlog. Propose-only."""
     backlog = await get_backlog()
@@ -374,6 +419,9 @@ async def suggest_story(user_id: str = "default") -> dict:
     data = _parse_json_object(raw)
     title = (data.get("title") or "").strip()
     description = (data.get("description") or "").strip()
+    if title:
+        refined = await review_and_refine_story({"title": title, "description": description})
+        description = refined.get("description") or description
     priority = data.get("priority") if isinstance(data.get("priority"), int) else 3
     duplicate = _is_duplicate_title(title, existing_titles) if title else False
     return {
@@ -449,6 +497,8 @@ async def create_story(
     """Create a Linear story from an approved suggestion."""
     if acceptance_criteria:
         description += "\n\n## Acceptance criteria\n" + acceptance_criteria
+    refined = await review_and_refine_story({"title": title, "description": description})
+    description = refined.get("description") or description
     created = await create_issue(title, description, priority, parent_id)
     if state:
         state = state.strip()
