@@ -25,6 +25,7 @@ from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from athena_client import UpstreamError
 from auth.dependencies import require_admin
+from backup_status import get_backup_status
 from cluster_nodes import get_cluster_nodes
 from config import settings
 from daily_digest import get_config, get_latest, run_digest, set_config
@@ -426,6 +427,14 @@ async def cluster_nodes():
     """List cluster nodes with CPU, memory, storage, and status."""
     nodes = await get_cluster_nodes()
     return {"nodes": nodes}
+
+
+@app.get(
+    "/api/v1/backups/status", tags=["system"], dependencies=[Depends(require_admin)]
+)
+async def backups_status():
+    """List backup CronJob last-run status + restore readiness + failure alerts."""
+    return await get_backup_status()
 
 
 @app.post("/api/v1/actions/run", tags=["system"], dependencies=[Depends(require_admin)])
