@@ -101,9 +101,39 @@ async def _ensure_editable(identifier: str) -> dict:
 
 
 def _active_stories(items: list[dict]) -> list[dict]:
-    """Filter to actionable stories (have a parent = not an epic, not done/blocked) and sort by priority."""
-    stories = [i for i in items if i.get("parent")]
-    stories = [s for s in stories if (s.get("state") or "") not in _UNPICKABLE_STATES]
+    """Filter to actionable stories, excluding only epics and unpickable states.
+
+    An item is an "epic" (a container, not pickable work) only when its
+    identifier is referenced as the ``parent`` of some OTHER item (i.e. it has
+    children). Everything else — children-of-epics AND standalone leaves (no
+    parent, no children) — is actionable and included, unless its state is
+    unpickable (Done/Canceled/Duplicate/Archived/Blocked).
+
+    A fail-soft data-hygiene warning surfaces childless items (no parent, no
+    children) that may actually be empty epic containers, but they are still
+    included (no new state is introduced).
+    """
+    parent_ids = {i.get("parent") for i in items if i.get("parent")}
+    stories = []
+    childless = []
+    for item in items:
+        identifier = item.get("identifier")
+        state = item.get("state") or ""
+        if identifier in parent_ids:
+            continue  # epic (has children) — not a pickable story
+        if state in _UNPICKABLE_STATES:
+            continue
+        if not item.get("parent"):
+            childless.append(identifier)
+        stories.append(item)
+
+    if childless:
+        logger.warning(
+            "%d childless stories surfaced as pickable (no parent and no children — may be empty epics): %s",
+            len(childless),
+            ", ".join(childless),
+        )
+
     stories.sort(
         key=lambda s: (
             s.get("priority") if s.get("priority") is not None else 99,

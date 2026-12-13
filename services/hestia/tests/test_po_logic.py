@@ -4,7 +4,6 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from athena_client import UpstreamError
 from po import (
     _active_stories,
@@ -68,7 +67,7 @@ class TestActiveStories:
             },
         ]
         ids = [a["identifier"] for a in _active_stories(items)]
-        assert "COM-146" not in ids  # epic (no parent) filtered out
+        assert "COM-146" not in ids  # epic (has children) filtered out
         assert "COM-150" not in ids  # done filtered out
         assert ids == ["COM-149", "COM-152"]
 
@@ -901,7 +900,7 @@ class TestActiveStoriesExcludeBlocked:
         ids = [a["identifier"] for a in _active_stories(items)]
         assert ids == ["COM-903", "COM-904"]
 
-    def test_story_without_parent_excluded(self):
+    def test_story_without_parent_is_included(self):
         items = [
             {
                 "identifier": "COM-906",
@@ -911,7 +910,60 @@ class TestActiveStoriesExcludeBlocked:
                 "priority": 2,
             }
         ]
+        assert [story["identifier"] for story in _active_stories(items)] == ["COM-906"]
+
+    def test_parent_of_others_is_excluded(self):
+        items = [
+            {
+                "identifier": "COM-907",
+                "title": "epic",
+                "parent": None,
+                "state": "Backlog",
+                "priority": 1,
+            },
+            {
+                "identifier": "COM-908",
+                "title": "child",
+                "parent": "COM-907",
+                "state": "Todo",
+                "priority": 2,
+            },
+        ]
+        assert "COM-907" not in [
+            story["identifier"] for story in _active_stories(items)
+        ]
+
+    def test_each_unpickable_state_is_excluded(self):
+        items = [
+            {
+                "identifier": f"COM-{index}",
+                "title": state,
+                "parent": None,
+                "state": state,
+                "priority": 2,
+            }
+            for index, state in enumerate(
+                ["Done", "Canceled", "Duplicate", "Blocked"], start=910
+            )
+        ]
         assert _active_stories(items) == []
+
+    def test_childless_story_emits_warning(self):
+        items = [
+            {
+                "identifier": "COM-914",
+                "title": "Possible empty epic",
+                "parent": None,
+                "state": "Todo",
+                "priority": 2,
+            }
+        ]
+        with patch("po.logger.warning") as warn:
+            stories = _active_stories(items)
+
+        assert [story["identifier"] for story in stories] == ["COM-914"]
+        warn.assert_called_once()
+        assert "COM-914" in warn.call_args.args[-1]
 
 
 class TestProposalDedup:
