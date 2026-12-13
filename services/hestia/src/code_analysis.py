@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import subprocess
 import uuid
 from datetime import datetime, timezone
@@ -385,6 +386,29 @@ async def _load_review_articles() -> dict[str, str]:
     return articles
 
 
+_PLANNING_BENEFIT_RE = re.compile(r"planning\s+benefit\s*[:：]", re.IGNORECASE)
+
+
+def has_quantified_planning_benefit(text: str) -> bool:
+    """Return True when `text` carries a quantified 'Planning benefit:' line.
+
+    A quantified claim is one whose value contains a digit or a '%' (e.g.
+    'cuts triage steps from 10 to 5' or 'reduces setup 20%'). A 'Planning
+    benefit:' line with no number and no '%' (vague) returns False, as does
+    text with no such line at all.
+    """
+    if not text:
+        return False
+    for line in text.splitlines():
+        match = _PLANNING_BENEFIT_RE.search(line)
+        if not match:
+            continue
+        value = line[match.end() :]
+        if re.search(r"\d", value) or "%" in value:
+            return True
+    return False
+
+
 async def review_story(draft_story: dict) -> dict:
     title = (draft_story.get("title") or "").strip()
     description = (draft_story.get("description") or "").strip()
@@ -408,7 +432,19 @@ async def review_story(draft_story: dict) -> dict:
         "Return the requested strict JSON review."
     )
     raw = await pythia_client.generate_text(prompt, system=_REVIEW_SYSTEM_PROMPT)
-    return _parse_review(raw)
+    result = _parse_review(raw)
+    result["planning_benefit_quantified"] = has_quantified_planning_benefit(text)
+    if result["planning_benefit_quantified"]:
+        result["planning_benefit_warning"] = ""
+    else:
+        result["planning_benefit_warning"] = (
+            "Planning benefit not quantified — add a 'Planning benefit:' line with a "
+            "measurable outcome (e.g. 'cuts triage steps from 10 to 5' or 'reduces 20%')."
+        )
+        logger.info(
+            "review_story: draft '%s' lacks a quantified Planning benefit", title
+        )
+    return result
 
 
 SUGGESTIONS_APP = "code-suggestions"
