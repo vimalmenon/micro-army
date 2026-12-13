@@ -742,6 +742,12 @@ class LogQueryRequest(BaseModel):
     limit: int = 200
 
 
+class UnifiedSearchRequest(BaseModel):
+    query: str
+    limit: int = 20
+    since_minutes: int = 60
+
+
 class ActivityEventUser(BaseModel):
     id: str | None = None
     email: str | None = None

@@ -156,9 +156,11 @@ from sophia_models import (
     TelemetryCountsResponse,
     TelemetryEventRequest,
     TelemetryRecordResponse,
+    UnifiedSearchRequest,
 )
 from sophia_routes import router as sophia_router
 from telemetry import get_telemetry, record_event
+from unified_search import search_all
 
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
@@ -291,6 +293,12 @@ async def logs_query(request: LogQueryRequest):
         request.since_minutes,
         request.limit,
     )
+
+
+@app.post("/api/v1/search", tags=["system"], dependencies=[Depends(require_admin)])
+async def unified_search(request: UnifiedSearchRequest):
+    """Unified search across wiki, logs, leads, and messages."""
+    return await search_all(request.query, request.limit, request.since_minutes)
 
 
 @app.get(
