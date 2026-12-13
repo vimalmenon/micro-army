@@ -13,13 +13,6 @@ from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
-
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from alert_center import acknowledge, get_alerts, mute, snooze
@@ -33,6 +26,9 @@ from daily_digest import get_config, get_latest, run_digest, set_config
 from design_suggest import generate_suggestions
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from feature_classifier import (
     classify_backlog,
     list_story_features,
@@ -96,6 +92,7 @@ from scope_change_request import (
     list_change_requests,
     reject_change_request,
 )
+from scope_validation import ScopeConflictError
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
 from secrets_browser import list_secrets_browser
 from self_health import get_self_health
@@ -146,6 +143,8 @@ from sophia_models import (
     ScopeChangeRequestCreate,
     ScopeChangeRequestListResponse,
     ScopeChangeRequestReview,
+    ScopeConflict,
+    ScopeValidationError,
     ScreenshotListResponse,
     ScreenshotRecord,
     ScreenshotUploadRequest,
@@ -161,6 +160,10 @@ from sophia_models import (
 from sophia_routes import router as sophia_router
 from telemetry import get_telemetry, record_event
 from unified_search import search_all
+
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
@@ -1019,6 +1022,14 @@ async def oracle_update_scope(body: OracleScopeUpdateRequest):
         )
     except ScopeVersionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    except ScopeConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=ScopeValidationError(
+                conflicts=[ScopeConflict(**c) for c in exc.conflicts],
+                message=exc.message,
+            ).model_dump(),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
@@ -1044,6 +1055,14 @@ async def oracle_patch_scope(body: OracleScopePatchRequest):
         )
     except ScopeVersionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    except ScopeConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=ScopeValidationError(
+                conflicts=[ScopeConflict(**c) for c in exc.conflicts],
+                message=exc.message,
+            ).model_dump(),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
@@ -1231,6 +1250,14 @@ async def approve_oracle_scope_change_request(
         )
     except ScopeVersionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ScopeConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=ScopeValidationError(
+                conflicts=[ScopeConflict(**c) for c in exc.conflicts],
+                message=exc.message,
+            ).model_dump(),
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
