@@ -96,6 +96,52 @@ class TestAPI:
         assert resp.status_code == 200
         assert resp.json()["state"] == "contacted"
 
+    def test_get_lead_score(self):
+        """GET /leads/{id}/score returns the score + factor breakdown."""
+        from fastapi.testclient import TestClient
+        from src.main import app
+        from models import LeadFactor, ScoredLeadResponse
+
+        lead = ScoredLeadResponse(
+            id="abc123",
+            source="reddit",
+            url="https://reddit.com/r/test/123",
+            title="Need automation",
+            company="Acme Corp",
+            score=9,
+            pain_point="Manual invoices",
+            fit_reason="Good fit",
+            angle="Offer automation",
+            urgency="high",
+            state="discovery",
+            seen_at="2025-01-01T00:00:00Z",
+            factors=[
+                LeadFactor(factor="Fit", weight=4.0, rationale="Clear automation need"),
+                LeadFactor(factor="Urgency", weight=5.0, rationale="Needs help now"),
+            ],
+        )
+
+        with patch("src.main.get_lead", return_value=lead):
+            resp = TestClient(app).get("/leads/abc123/score")
+
+        assert resp.status_code == 200
+        assert resp.json()["score"] == 9
+        assert resp.json()["factors"] == [
+            {"factor": "Fit", "weight": 4.0, "rationale": "Clear automation need"},
+            {"factor": "Urgency", "weight": 5.0, "rationale": "Needs help now"},
+        ]
+
+    def test_get_lead_score_not_found(self):
+        """GET /leads/{id}/score returns 404 when the lead is missing."""
+        from fastapi.testclient import TestClient
+        from src.main import app
+
+        with patch("src.main.get_lead", return_value=None):
+            resp = TestClient(app).get("/leads/missing/score")
+
+        assert resp.status_code == 404
+        assert resp.json() == {"error": "Lead not found"}
+
 
 # ── Scorer (mocked LLM API) ───────────────────────────────────────────────────
 
@@ -170,6 +216,46 @@ class TestScorer:
         assert "chat/completions" in call_args[0][0]
         assert call_args[1]["headers"]["Authorization"] == "Bearer sk-test-key"
         assert call_args[1]["json"]["model"] == "test-model"
+
+    async def test_score_item_parses_factors(self, mock_httpx_client):
+        """LLM `factors` list is parsed into LeadFactor objects, skipping malformed entries."""
+        from src.models import RawItem
+        from src.scorer import score_item
+
+        llm_content = json.dumps({
+            "score": 9,
+            "company": "Acme Corp",
+            "pain_point": "Manual invoice processing",
+            "fit_reason": "We automate invoicing",
+            "angle": "Offer invoice automation demo",
+            "urgency": "high",
+            "factors": [
+                {"factor": "Fit", "weight": 4, "rationale": "Strong automation fit"},
+                {"factor": "Urgency", "weight": 5, "rationale": "Needs help immediately"},
+                "malformed",
+                {"factor": "Bad", "weight": "not-a-number"},
+            ],
+        })
+
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "choices": [{"message": {"content": llm_content}}],
+        }
+        mock_httpx_client.post.return_value = mock_response
+
+        lead = await score_item(RawItem(
+            source="reddit",
+            url="https://reddit.com/r/test/factors",
+            title="Need help with invoicing",
+            body="We need automation",
+        ))
+
+        assert lead is not None
+        assert [f.model_dump() for f in lead.factors] == [
+            {"factor": "Fit", "weight": 4.0, "rationale": "Strong automation fit"},
+            {"factor": "Urgency", "weight": 5.0, "rationale": "Needs help immediately"},
+        ]
 
     async def test_score_item_with_markdown_fences(self, mock_httpx_client):
         """LLM response wrapped in ```json ... ``` fences is parsed correctly."""
