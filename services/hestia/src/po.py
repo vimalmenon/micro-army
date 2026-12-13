@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 # States that mean a story is no longer actionable.
 _DONE_STATES = {"Done", "Canceled", "Duplicate", "Archived"}
+_UNPICKABLE_STATES = _DONE_STATES | {"Blocked"}
 
 # Non-terminal workflow states a story can be transitioned between via the UI.
 _ACTIVE_STATES = {"Pending", "Ready", "Blocked", "In Progress", "Todo", "Backlog"}
@@ -91,9 +92,9 @@ async def _ensure_editable(identifier: str) -> dict:
 
 
 def _active_stories(items: list[dict]) -> list[dict]:
-    """Filter to actionable stories (have a parent = not an epic) and sort by priority."""
+    """Filter to actionable stories (have a parent = not an epic, not done/blocked) and sort by priority."""
     stories = [i for i in items if i.get("parent")]
-    stories = [s for s in stories if (s.get("state") or "") not in _DONE_STATES]
+    stories = [s for s in stories if (s.get("state") or "") not in _UNPICKABLE_STATES]
     stories.sort(
         key=lambda s: (
             s.get("priority") if s.get("priority") is not None else 99,

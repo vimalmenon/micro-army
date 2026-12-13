@@ -540,3 +540,76 @@ class TestParseImprovements:
 
     def test_invalid_returns_empty(self):
         assert _parse_improvements("not json") == []
+
+
+class TestActiveStoriesExcludeBlocked:
+    def test_blocked_story_is_excluded(self):
+        items = [
+            {
+                "identifier": "COM-900",
+                "title": "t",
+                "parent": "COM-100",
+                "state": "Blocked",
+                "priority": 2,
+            }
+        ]
+        assert _active_stories(items) == []
+
+    def test_active_story_retained(self):
+        items = [
+            {
+                "identifier": "COM-901",
+                "title": "t",
+                "parent": "COM-100",
+                "state": "Todo",
+                "priority": 2,
+            }
+        ]
+        ids = [a["identifier"] for a in _active_stories(items)]
+        assert ids == ["COM-901"]
+
+    def test_mixed_list_keeps_only_non_blocked(self):
+        items = [
+            {
+                "identifier": "COM-902",
+                "title": "t",
+                "parent": "COM-100",
+                "state": "Blocked",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-903",
+                "title": "t",
+                "parent": "COM-100",
+                "state": "Todo",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-904",
+                "title": "t",
+                "parent": "COM-100",
+                "state": "In Progress",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-905",
+                "title": "t",
+                "parent": "COM-100",
+                "state": "Done",
+                "priority": 2,
+            },
+        ]
+        ids = [a["identifier"] for a in _active_stories(items)]
+        assert ids == ["COM-903", "COM-904"]
+
+    def test_story_without_parent_excluded(self):
+        items = [
+            {
+                "identifier": "COM-906",
+                "title": "t",
+                "parent": None,
+                "state": "Todo",
+                "priority": 2,
+            }
+        ]
+        assert _active_stories(items) == []
