@@ -162,10 +162,12 @@ async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> d
     """
     backlog = await get_backlog()
     mapping = await list_story_features()
+    parent_ids = {story.get("parent") for story in backlog if story.get("parent")}
     leaves = [
         story
         for story in backlog
-        if story.get("parent") and (story.get("state") or "") != "Archived"
+        if story.get("identifier") not in parent_ids
+        and (story.get("state") or "") != "Archived"
     ]
     unmapped = [story for story in leaves if story.get("identifier") not in mapping]
     unmapped.sort(key=lambda story: (story.get("state") or "") in TERMINAL_STATES)

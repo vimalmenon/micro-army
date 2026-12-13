@@ -197,6 +197,55 @@ class TestClassifyBacklog:
             "COM-103",
         ]
 
+    def test_classifies_standalone_leaf_and_child(self):
+        backlog = [
+            {
+                "identifier": "COM-200",
+                "title": "Epic",
+                "parent": None,
+                "state": "Backlog",
+                "priority": 1,
+            },
+            {
+                "identifier": "COM-201",
+                "title": "Child story",
+                "parent": "COM-200",
+                "state": "Todo",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-202",
+                "title": "Standalone story",
+                "parent": None,
+                "state": "Todo",
+                "priority": 3,
+            },
+        ]
+        put_item = AsyncMock()
+
+        with (
+            patch(
+                "feature_classifier.get_backlog",
+                new=AsyncMock(return_value=backlog),
+            ),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value={}),
+            ),
+            patch(
+                "feature_classifier.classify_story",
+                new=AsyncMock(side_effect=["Oracle", "Wiki"]),
+            ),
+            patch("feature_classifier.put_item", new=put_item),
+        ):
+            result = asyncio.run(classify_backlog())
+
+        assert result["classified"] == 2
+        assert {call.args[1] for call in put_item.await_args_list} == {
+            "COM-201",
+            "COM-202",
+        }
+
     def test_batch_cap_classifies_only_one_story(self):
         put_item = AsyncMock()
 
