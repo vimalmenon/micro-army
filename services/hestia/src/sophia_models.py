@@ -423,11 +423,6 @@ class CreateStoryResponse(BaseModel):
     url: str | None = None
 
 
-class ArchiveResponse(BaseModel):
-    identifier: str
-    state: str = "Archived"
-
-
 class CreateStoryFromInputRequest(BaseModel):
     input: str
 
@@ -457,22 +452,6 @@ class NextDecisionRequest(BaseModel):
     identifier: str
     title: str
     decision: str  # pick | later
-
-
-class EnhanceStoryRequest(BaseModel):
-    identifier: str
-    instruction: str
-
-
-class EnhanceStoryResponse(BaseModel):
-    identifier: str
-    title: str
-    description: str
-
-
-class CancelStoryResponse(BaseModel):
-    identifier: str
-    state: str
 
 
 class DeleteStoryResponse(BaseModel):

@@ -12,7 +12,6 @@ from po import (
     _is_duplicate_title,
     _normalize_title_tokens,
     _parse_improvements,
-    cancel_story,
     create_story,
     create_story_from_input,
     decide,
@@ -20,7 +19,6 @@ from po import (
     delete_story,
     detect_drift,
     digest,
-    enhance_story,
     pick_story,
     record_decision,
     review_and_refine_story,
@@ -653,29 +651,6 @@ class TestDecideNext:
 
 
 class TestCancelDeleteStory:
-    def test_cancel_story(self):
-        with (
-            patch(
-                "po.get_issue",
-                new=AsyncMock(
-                    return_value={
-                        "identifier": "COM-127",
-                        "title": "X",
-                        "state": "Backlog",
-                    }
-                ),
-            ),
-            patch(
-                "po.update_state",
-                new=AsyncMock(
-                    return_value={"identifier": "COM-127", "state": "Canceled"}
-                ),
-            ) as up,
-        ):
-            result = asyncio.run(cancel_story("COM-127"))
-        up.assert_called_once_with("COM-127", "Canceled")
-        assert result == {"identifier": "COM-127", "state": "Canceled"}
-
     def test_delete_story(self):
         with patch(
             "po.delete_issue",
@@ -705,53 +680,6 @@ class TestCancelDeleteStory:
             result = asyncio.run(pick_story("COM-127"))
         up.assert_called_once_with("COM-127", "Ready")
         assert result == {"identifier": "COM-127", "state": "Ready"}
-
-
-class TestEnhanceStory:
-    def test_enhances(self):
-        with (
-            patch(
-                "po.get_issue",
-                new=AsyncMock(
-                    return_value={
-                        "identifier": "COM-127",
-                        "title": "T",
-                        "description": "D",
-                    }
-                ),
-            ),
-            patch(
-                "po.generate_text",
-                new=AsyncMock(
-                    return_value='{"title": "Better T", "description": "Better D"}'
-                ),
-            ),
-            patch(
-                "po.update_issue", new=AsyncMock(return_value={"identifier": "COM-127"})
-            ) as upd,
-        ):
-            result = asyncio.run(enhance_story("COM-127", "add detail"))
-        upd.assert_called_once_with("COM-127", "Better T", "Better D")
-        assert result["title"] == "Better T"
-
-    def test_malformed_json_keeps_original(self):
-        with (
-            patch(
-                "po.get_issue",
-                new=AsyncMock(
-                    return_value={
-                        "identifier": "COM-127",
-                        "title": "T",
-                        "description": "D",
-                    }
-                ),
-            ),
-            patch("po.generate_text", new=AsyncMock(return_value="not json")),
-            patch("po.update_issue", new=AsyncMock(return_value={})) as upd,
-        ):
-            result = asyncio.run(enhance_story("COM-127", "add detail"))
-        upd.assert_called_once_with("COM-127", "T", "D")
-        assert result["title"] == "T"
 
 
 class TestDigest:

@@ -42,12 +42,10 @@ from marker_scan import emit_marker_stories, scan_markers
 from oracle import sync_oracle_po
 from phases import is_valid_phase
 from po import (
-    archive_story,
     backlog_readiness,
     build_roadmap,
     build_traceability,
     burn_down,
-    cancel_story,
     complete_story,
     create_story,
     create_story_from_input,
@@ -56,7 +54,6 @@ from po import (
     delete_story,
     detect_drift,
     digest,
-    enhance_story,
     get_focus,
     get_story_specs,
     list_story_specs,
@@ -98,7 +95,6 @@ from service_advisor import (
 )
 from sophia_models import (
     AnomalyFeedResponse,
-    ArchiveResponse,
     AskLogsRequest,
     AskRequest,
     AskResponse,
@@ -106,7 +102,6 @@ from sophia_models import (
     BacklogResponse,
     BackRequest,
     BurndownResponse,
-    CancelStoryResponse,
     CodeAnalysis,
     CodeAnalysisListResponse,
     CodeAnalysisResponse,
@@ -142,8 +137,6 @@ from sophia_models import (
     DigestResponse,
     DriftResponse,
     EnhanceRequest,
-    EnhanceStoryRequest,
-    EnhanceStoryResponse,
     FocusRequest,
     FocusResponse,
     IdeaRequest,
@@ -972,38 +965,6 @@ async def po_set_story_specs(identifier: str, body: StorySpecsRequest):
 
 
 @router.post(
-    "/po/story/enhance",
-    response_model=EnhanceStoryResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_enhance_story(body: EnhanceStoryRequest):
-    """Enhance a backlog story's title/description via the LLM."""
-    try:
-        result = await enhance_story(body.identifier, body.instruction)
-    except UpstreamError as exc:
-        logger.error("story enhancement failed: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return EnhanceStoryResponse(**result)
-
-
-@router.post(
-    "/po/story/{identifier}/cancel",
-    response_model=CancelStoryResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_cancel_story(identifier: str):
-    """Mark a backlog story as no longer required (Canceled)."""
-    try:
-        result = await cancel_story(identifier)
-    except UpstreamError as exc:
-        logger.error("story cancellation failed: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return CancelStoryResponse(**result)
-
-
-@router.post(
     "/po/story/{identifier}/pick",
     response_model=PickStoryResponse,
     tags=["product-owner"],
@@ -1102,22 +1063,6 @@ async def po_delete_story(identifier: str):
         logger.error("story deletion failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return DeleteStoryResponse(**result)
-
-
-@router.post(
-    "/po/story/{identifier}/archive",
-    response_model=ArchiveResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_archive_story(identifier: str):
-    """Soft-archive a backlog story to Linear's Archived state."""
-    try:
-        result = await archive_story(identifier)
-    except UpstreamError as exc:
-        logger.error("story archive failed: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return ArchiveResponse(**result)
 
 
 @router.post(

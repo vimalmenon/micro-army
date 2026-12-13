@@ -526,22 +526,6 @@ async def create_story(
     return created
 
 
-async def cancel_story(identifier: str) -> dict:
-    """Move a backlog story to Linear's Canceled state (no longer required)."""
-    await _ensure_editable(identifier)
-    await update_state(identifier, "Canceled")
-    await _audit("story_cancel", identifier)
-    return {"identifier": identifier, "state": "Canceled"}
-
-
-async def archive_story(identifier: str) -> dict:
-    """Move a backlog story to Linear's Archived state."""
-    await _ensure_editable(identifier)
-    await update_state(identifier, "Archived")
-    await _audit("story_archive", identifier)
-    return {"identifier": identifier, "state": "Archived"}
-
-
 async def delete_story(identifier: str) -> dict:
     """Hard-delete a backlog story from Linear."""
     result = await delete_issue(identifier)
@@ -781,32 +765,6 @@ async def decide_next(identifier: str, title: str, decision: str = "pick") -> di
             logger.warning("failed to move %s to Ready: %s", identifier, exc)
     await record_decision(label, decision, "next-story suggestion")
     return {"decision": decision, "title": label, "identifier": identifier}
-
-
-async def enhance_story(identifier: str, instruction: str) -> dict:
-    """Enhance a backlog story's title/description per an instruction, via the LLM."""
-    story = await _ensure_editable(identifier)
-
-    prompt = (
-        "You are a product owner improving a backlog story.\n\n"
-        f"Story: {story['identifier']} — {story['title']}\n"
-        f"Current description: {story.get('description') or '(none)'}\n\n"
-        f"Enhancement instruction: {instruction}\n\n"
-        "Rewrite the story so it is clearer and more actionable, following the "
-        'instruction. Return ONLY a JSON object: {"title": str, "description": str}.'
-    )
-    raw = await generate_text(prompt)
-    data = _parse_json_object(raw)
-
-    new_title = data.get("title") or story["title"]
-    new_description = data.get("description") or story.get("description") or ""
-
-    await update_issue(identifier, new_title, new_description)
-    return {
-        "identifier": identifier,
-        "title": new_title,
-        "description": new_description,
-    }
 
 
 async def digest() -> dict:

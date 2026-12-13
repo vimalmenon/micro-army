@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from athena_client import UpstreamError
-from po import _ensure_editable, cancel_story, pick_story, set_priority
+from po import _ensure_editable, pick_story, set_priority
 
 
 def test_ensure_editable_raises_when_done():
@@ -52,18 +52,6 @@ def test_pick_story_rejects_done():
     ), patch("po.update_state", new=AsyncMock()) as upd:
         with pytest.raises(UpstreamError):
             asyncio.run(pick_story("COM-1"))
-    upd.assert_not_awaited()
-
-
-def test_cancel_story_rejects_canceled():
-    with patch(
-        "po.get_issue",
-        new=AsyncMock(
-            return_value={"identifier": "COM-1", "title": "X", "state": "Canceled"}
-        ),
-    ), patch("po.update_state", new=AsyncMock()) as upd:
-        with pytest.raises(UpstreamError):
-            asyncio.run(cancel_story("COM-1"))
     upd.assert_not_awaited()
 
 
