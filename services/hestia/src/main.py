@@ -727,7 +727,7 @@ async def oracle_list_focus_areas():
 )
 async def oracle_add_focus_area(body: FocusAreaAddRequest):
     try:
-        return FocusAreasResponse(**await add_focus_area(body.name))
+        return FocusAreasResponse(**await add_focus_area(body.name, body.feature))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
@@ -742,7 +742,7 @@ async def oracle_add_focus_area(body: FocusAreaAddRequest):
 )
 async def oracle_activate_focus_area(body: FocusAreaActivateRequest):
     try:
-        return FocusAreasResponse(**await activate_focus_area(body.name))
+        return FocusAreasResponse(**await activate_focus_area(body.name, body.feature))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:

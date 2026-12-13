@@ -173,10 +173,12 @@ class FocusResponse(BaseModel):
 
 class FocusAreaAddRequest(BaseModel):
     name: str
+    feature: str | None = None
 
 
 class FocusAreaActivateRequest(BaseModel):
     name: str
+    feature: str | None = None
 
 
 class FocusAreaDeleteRequest(BaseModel):
@@ -186,6 +188,7 @@ class FocusAreaDeleteRequest(BaseModel):
 class FocusAreasResponse(BaseModel):
     focuses: list[str] = []
     active: str | None = None
+    features: dict[str, str | None] = {}
 
 
 class TelemetryEventRequest(BaseModel):
@@ -387,6 +390,7 @@ class NextSuggestion(BaseModel):
 class SuggestNextResponse(BaseModel):
     recommendation: str
     backlog: list[NextSuggestion]
+    focus_mapped: bool = True
 
 
 class ImprovementItem(BaseModel):

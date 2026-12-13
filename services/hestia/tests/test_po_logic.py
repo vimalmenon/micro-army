@@ -11,6 +11,7 @@ from po import (
     _format_review_block,
     _is_duplicate_title,
     _normalize_title_tokens,
+    _order_focus_first,
     _parse_improvements,
     create_story,
     create_story_from_input,
@@ -25,6 +26,13 @@ from po import (
     suggest_improvements,
     suggest_next,
 )
+
+
+@pytest.fixture(autouse=True)
+def _mock_on_create_classification():
+    """Prevent the synchronous on-create classification from hitting the LLM in tests."""
+    with patch("po.classify_story_on_create", new=AsyncMock()):
+        yield
 
 
 class TestActiveStories:
@@ -87,6 +95,82 @@ class TestActiveStories:
         ]
         ids = [a["identifier"] for a in _active_stories(items)]
         assert ids == ["COM-154", "COM-155", "COM-156"]
+
+
+class TestOrderFocusFirst:
+    def test_no_focus_returns_unchanged_and_mapped(self):
+        active = [
+            {"identifier": "COM-A"},
+            {"identifier": "COM-B"},
+        ]
+
+        with patch("po.get_active_focus_area", new=AsyncMock(return_value=None)):
+            assert asyncio.run(_order_focus_first(active)) == (active, True)
+
+    def test_explicit_feature_orders_first_and_mapped(self):
+        active = [
+            {"identifier": "COM-B"},
+            {"identifier": "COM-A"},
+        ]
+
+        with (
+            patch("po.get_active_focus_area", new=AsyncMock(return_value="PO area")),
+            patch(
+                "po.get_active_focus_feature",
+                new=AsyncMock(return_value="Product Owner"),
+            ),
+            patch(
+                "po.list_story_features",
+                new=AsyncMock(
+                    return_value={"COM-A": "Product Owner", "COM-B": "Oracle"}
+                ),
+            ),
+        ):
+            result = asyncio.run(_order_focus_first(active))
+
+        assert result[0][0]["identifier"] == "COM-A"
+        assert result[1] is True
+
+    def test_alias_match_orders_first(self):
+        active = [
+            {"identifier": "COM-B"},
+            {"identifier": "COM-A"},
+        ]
+
+        with (
+            patch("po.get_active_focus_area", new=AsyncMock(return_value="PO")),
+            patch("po.get_active_focus_feature", new=AsyncMock(return_value=None)),
+            patch(
+                "po.list_story_features",
+                new=AsyncMock(
+                    return_value={"COM-A": "Product Owner", "COM-B": "Oracle"}
+                ),
+            ),
+        ):
+            result = asyncio.run(_order_focus_first(active))
+
+        assert result[0][0]["identifier"] == "COM-A"
+        assert result[1] is True
+
+    def test_unmapped_focus_returns_false(self):
+        active = [
+            {"identifier": "COM-A"},
+            {"identifier": "COM-B"},
+        ]
+
+        with (
+            patch(
+                "po.get_active_focus_area",
+                new=AsyncMock(return_value="Totally unknown focus"),
+            ),
+            patch("po.get_active_focus_feature", new=AsyncMock(return_value=None)),
+            patch("po.list_story_features", new=AsyncMock()) as list_features,
+        ):
+            result = asyncio.run(_order_focus_first(active))
+
+        assert result[0] == active
+        assert result[1] is False
+        list_features.assert_not_awaited()
 
 
 class TestSuggestNext:
@@ -289,6 +373,40 @@ class TestSuggestNext:
             result = asyncio.run(suggest_next())
 
         assert result["backlog"][0]["identifier"] == "COM-A"
+
+    def test_sets_focus_mapped_false_when_unmapped(self):
+        backlog = [
+            {
+                "identifier": "COM-149",
+                "title": "S1.1",
+                "parent": "COM-146",
+                "state": "Backlog",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-152",
+                "title": "S2.1",
+                "parent": "COM-147",
+                "state": "Backlog",
+                "priority": 2,
+            },
+        ]
+
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch(
+                "po.get_active_focus_area",
+                new=AsyncMock(return_value="Totally unknown focus"),
+            ),
+            patch("po.get_active_focus_feature", new=AsyncMock(return_value=None)),
+            patch("po.generate_text", new=AsyncMock(return_value="Pick COM-149")),
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+            patch("po.oracle_focus", new=AsyncMock(return_value={"focus": ""})),
+            patch("po.get_focus", new=AsyncMock(return_value=None)),
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert result["focus_mapped"] is False
 
 
 class TestSuggestImprovements:
