@@ -6,6 +6,7 @@ Provides admin read/update endpoints for messages (from Clio) and leads (from Py
 decoupling the Helios admin dashboard from Angelos and Pythia.
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -96,6 +97,7 @@ from scope_change_request import (
     reject_change_request,
 )
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
+from secrets_browser import list_secrets_browser
 from self_health import get_self_health
 from service_health import ServiceStatus, check_all_services
 from service_history import get_service_history
@@ -297,6 +299,12 @@ async def logs_query(request: LogQueryRequest):
 async def logs_services():
     """List application labels available in Loki."""
     return {"services": await list_app_labels()}
+
+
+@app.get("/api/v1/secrets", tags=["system"], dependencies=[Depends(require_admin)])
+async def secrets_browser():
+    """List Infisical secrets with masked values + usage metadata (read-only)."""
+    return await asyncio.to_thread(list_secrets_browser)
 
 
 @app.get(
