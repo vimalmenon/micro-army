@@ -230,6 +230,12 @@ async def _order_focus_first(active: list[dict]) -> list[dict]:
     )
 
 
+def _recommended_identifier(recommendation: str) -> str | None:
+    """Extract the first COM-<digits> id from the recommendation text, or None."""
+    match = re.search(r"COM-\d+", recommendation or "")
+    return match.group(0) if match else None
+
+
 async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
     """Suggest the next story to pick up, with LLM reasoning."""
     backlog = await get_backlog()
@@ -292,6 +298,12 @@ async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
         }
         for s in active
     ]
+    recommended_identifier = _recommended_identifier(recommendation)
+    if recommended_identifier:
+        for index, story in enumerate(backlog_out):
+            if story.get("identifier") == recommended_identifier:
+                backlog_out.insert(0, backlog_out.pop(index))
+                break
     return {
         "recommendation": recommendation,
         "backlog": backlog_out,
@@ -420,7 +432,9 @@ async def suggest_story(user_id: str = "default") -> dict:
     title = (data.get("title") or "").strip()
     description = (data.get("description") or "").strip()
     if title:
-        refined = await review_and_refine_story({"title": title, "description": description})
+        refined = await review_and_refine_story(
+            {"title": title, "description": description}
+        )
         description = refined.get("description") or description
     priority = data.get("priority") if isinstance(data.get("priority"), int) else 3
     duplicate = _is_duplicate_title(title, existing_titles) if title else False
@@ -497,7 +511,9 @@ async def create_story(
     """Create a Linear story from an approved suggestion."""
     if acceptance_criteria:
         description += "\n\n## Acceptance criteria\n" + acceptance_criteria
-    refined = await review_and_refine_story({"title": title, "description": description})
+    refined = await review_and_refine_story(
+        {"title": title, "description": description}
+    )
     description = refined.get("description") or description
     created = await create_issue(title, description, priority, parent_id)
     if state:
