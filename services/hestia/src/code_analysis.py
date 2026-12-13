@@ -13,6 +13,7 @@ from athena_client import UpstreamError, get_article
 from clio_client import get_item, put_item, query_items
 from code_markers import MARKERS
 from config import settings
+from fail_soft import fail_soft, fail_soft_call
 from oracle import _append_knowledge
 
 logger = logging.getLogger(__name__)
@@ -180,25 +181,27 @@ async def analyze_story(identifier: str, repo_context: str | None = None) -> dic
                 "(no local repo checkout available; " "set CODE_ANALYSIS_REPO_ROOT)"
             )
 
-    try:
-        topology_article = await get_article("homelab-topology")
-        topology = (topology_article.get("content") or "")[:4000]
-    except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
-        logger.error(
-            "code_analysis: failed to load homelab-topology wiki (analyze), using empty: %s",
-            exc,
-        )
-        topology = ""
+    topology_article = await fail_soft_call(
+        get_article,
+        "homelab-topology",
+        default={},
+        logger=logger,
+        message="code_analysis: failed to load homelab-topology wiki (analyze)",
+    )
+    topology = (
+        (topology_article.get("content") or "")[:4000] if topology_article else ""
+    )
 
-    try:
-        standards_article = await get_article("coding-standards")
-        coding_standards = (standards_article.get("content") or "")[:6000]
-    except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
-        logger.error(
-            "code_analysis: failed to load coding-standards wiki (analyze), using empty: %s",
-            exc,
-        )
-        coding_standards = ""
+    standards_article = await fail_soft_call(
+        get_article,
+        "coding-standards",
+        default={},
+        logger=logger,
+        message="code_analysis: failed to load coding-standards wiki (analyze)",
+    )
+    coding_standards = (
+        (standards_article.get("content") or "")[:6000] if standards_article else ""
+    )
 
     prompt = (
         "Story:\n"
@@ -220,24 +223,26 @@ async def analyze_story(identifier: str, repo_context: str | None = None) -> dic
         "code_inspected": code_inspected,
     }
 
-    try:
-        await put_item(
-            CODE_ANALYSIS_APP,
-            identifier,
-            analysis=result,
-            updated_at=datetime.now(timezone.utc).isoformat(),
-        )
-    except Exception as exc:
-        logger.warning("could not store Apollo analysis for %s: %s", identifier, exc)
+    await fail_soft_call(
+        put_item,
+        CODE_ANALYSIS_APP,
+        identifier,
+        default=None,
+        logger=logger,
+        message=f"could not store Apollo analysis for {identifier}",
+        level=logging.WARNING,
+        analysis=result,
+        updated_at=datetime.now(timezone.utc).isoformat(),
+    )
 
-    try:
-        await _append_knowledge(
-            f"- [apollo] {identifier} — {title}: risk={result['risk']}, "
-            f"effort={result['effort']}, "
-            f"{len(result['affected_files'])} affected files"
-        )
-    except Exception as exc:
-        logger.warning("could not push Apollo analysis for %s: %s", identifier, exc)
+    await fail_soft_call(
+        _append_knowledge,
+        f"- [apollo] {identifier} — {title}: risk={result['risk']}, effort={result['effort']}, {len(result['affected_files'])} affected files",
+        default=None,
+        logger=logger,
+        message=f"could not push Apollo analysis for {identifier}",
+        level=logging.WARNING,
+    )
 
     return result
 
@@ -266,6 +271,12 @@ def analysis_line(analysis: dict | None) -> str:
     return f"{files} files / {risk} risk / {effort} effort"
 
 
+@fail_soft(
+    default=None,
+    logger=logger,
+    message="Apollo analysis unavailable",
+    level=logging.WARNING,
+)
 async def analysis_for_story(story: dict, refresh: bool = False) -> dict | None:
     """Return a story's Apollo analysis, reusing the cached result (fail-soft).
 
@@ -276,15 +287,11 @@ async def analysis_for_story(story: dict, refresh: bool = False) -> dict | None:
     identifier = story.get("identifier")
     if not identifier:
         return None
-    try:
-        if not refresh:
-            cached = await get_analysis(identifier)
-            if cached:
-                return cached
-        return await analyze_story(identifier)
-    except Exception as exc:  # noqa: BLE001 — fail-soft by design
-        logger.warning("Apollo analysis unavailable for %s: %s", identifier, exc)
-        return None
+    if not refresh:
+        cached = await get_analysis(identifier)
+        if cached:
+            return cached
+    return await analyze_story(identifier)
 
 
 _REVIEW_SYSTEM_PROMPT = (
@@ -351,9 +358,7 @@ def _parse_review(raw: str) -> dict:
                 else ""
             ),
             "notes": (
-                payload.get("notes")
-                if isinstance(payload.get("notes"), str)
-                else ""
+                payload.get("notes") if isinstance(payload.get("notes"), str) else ""
             ),
         }
     except (ValueError, json.JSONDecodeError, KeyError, TypeError):
@@ -369,16 +374,14 @@ async def _load_review_articles() -> dict[str, str]:
         "design-standards",
         "code-analysis-agent",
     ):
-        try:
-            article = await get_article(article_id)
-            articles[article_id] = (article.get("content") or "")[:6000]
-        except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
-            logger.error(
-                "code_analysis: failed to load %s wiki for review, using empty: %s",
-                article_id,
-                exc,
-            )
-            articles[article_id] = ""
+        article = await fail_soft_call(
+            get_article,
+            article_id,
+            default={},
+            logger=logger,
+            message=f"code_analysis: failed to load {article_id} wiki for review",
+        )
+        articles[article_id] = (article.get("content") or "")[:6000] if article else ""
     return articles
 
 
@@ -422,25 +425,24 @@ _SUGGEST_SYSTEM_PROMPT = (
 )
 
 
+@fail_soft(
+    default=[],
+    logger=logger,
+    message="failed to parse LLM suggestion JSON",
+    level=logging.ERROR,
+)
 def _parse_suggestions(raw: str) -> list[dict]:
-    try:
-        candidate = raw.strip()
-        if candidate.startswith("```"):
-            lines = candidate.splitlines()
-            if lines and lines[0].strip().startswith("```"):
-                lines = lines[1:]
-            if lines and lines[-1].strip() == "```":
-                lines = lines[:-1]
-            candidate = "\n".join(lines).strip()
+    candidate = raw.strip()
+    if candidate.startswith("```"):
+        lines = candidate.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        candidate = "\n".join(lines).strip()
 
-        parsed = json.loads(candidate)
-        return [item for item in parsed if isinstance(item, dict)]
-    except Exception as exc:  # noqa: BLE001 — degrade to empty on malformed LLM output
-        logger.error(
-            "code_analysis: failed to parse LLM suggestion JSON, returning empty: %s",
-            exc,
-        )
-        return []
+    parsed = json.loads(candidate)
+    return [item for item in parsed if isinstance(item, dict)]
 
 
 def _normalize_title(title: str) -> str:
@@ -545,35 +547,34 @@ async def _gather_code_signals(repo_root: str) -> str:
 async def suggest_improvement_stories(
     areas: list[str] | None = None, limit: int = 5
 ) -> list[dict]:
-    try:
-        article = await get_article("coding-standards")
-        standards = (article.get("content") or "")[:6000]
-    except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
-        logger.error(
-            "code_analysis: failed to load coding-standards wiki, using empty: %s", exc
-        )
-        standards = ""
+    article = await fail_soft_call(
+        get_article,
+        "coding-standards",
+        default={},
+        logger=logger,
+        message="code_analysis: failed to load coding-standards wiki",
+    )
+    standards = (article.get("content") or "")[:6000] if article else ""
 
-    try:
-        topology_article = await get_article("homelab-topology")
-        topology = (topology_article.get("content") or "")[:3000]
-    except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
-        logger.error(
-            "code_analysis: failed to load homelab-topology wiki (suggest_stories), using empty: %s",
-            exc,
-        )
-        topology = ""
+    topology_article = await fail_soft_call(
+        get_article,
+        "homelab-topology",
+        default={},
+        logger=logger,
+        message="code_analysis: failed to load homelab-topology wiki (suggest_stories)",
+    )
+    topology = (
+        (topology_article.get("content") or "")[:3000] if topology_article else ""
+    )
 
     signals = await _gather_code_signals(settings.code_analysis_repo_root)
 
-    try:
-        backlog = await linear_client.get_backlog()
-    except Exception as exc:  # noqa: BLE001 — fail-soft so suggestions still work
-        logger.error(
-            "code_analysis: failed to load backlog for suggestions, using empty: %s",
-            exc,
-        )
-        backlog = []
+    backlog = await fail_soft_call(
+        linear_client.get_backlog,
+        default=[],
+        logger=logger,
+        message="code_analysis: failed to load backlog for suggestions",
+    )
 
     limit = max(0, limit)
     focus = f"Focus areas: {', '.join(areas)}\n\n" if areas else ""
