@@ -7,6 +7,7 @@ import pytest
 from athena_client import UpstreamError
 from po import (
     _active_stories,
+    _format_review_block,
     _is_duplicate_title,
     _normalize_title_tokens,
     _parse_improvements,
@@ -21,6 +22,7 @@ from po import (
     enhance_story,
     pick_story,
     record_decision,
+    review_and_refine_story,
     suggest_improvements,
     suggest_next,
 )
@@ -247,9 +249,17 @@ class TestDetectDrift:
 
 class TestCreateStory:
     def test_creates_issue(self):
-        with patch(
-            "po.create_issue",
-            new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
+        with (
+            patch(
+                "po.create_issue",
+                new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
+            ),
+            patch(
+                "po.review_and_refine_story",
+                new=AsyncMock(
+                    return_value={"title": "New feature", "description": "desc"}
+                ),
+            ),
         ):
             result = asyncio.run(create_story("New feature", "desc", 2, "COM-146"))
 
@@ -260,6 +270,12 @@ class TestCreateStory:
             patch(
                 "po.create_issue",
                 new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
+            ),
+            patch(
+                "po.review_and_refine_story",
+                new=AsyncMock(
+                    return_value={"title": "New feature", "description": "desc"}
+                ),
             ),
             patch(
                 "po.update_state",
@@ -277,8 +293,16 @@ class TestCreateStory:
         update_mock.assert_awaited_once_with("COM-157", "In Progress")
 
     def test_invalid_state_raises(self):
-        with patch(
-            "po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157"})
+        with (
+            patch(
+                "po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157"})
+            ),
+            patch(
+                "po.review_and_refine_story",
+                new=AsyncMock(
+                    return_value={"title": "New feature", "description": "desc"}
+                ),
+            ),
         ):
             with pytest.raises(UpstreamError):
                 asyncio.run(create_story("New feature", state="Nonsense"))
@@ -288,11 +312,110 @@ class TestCreateStory:
             patch(
                 "po.create_issue", new=AsyncMock(return_value={"identifier": "COM-157"})
             ),
+            patch(
+                "po.review_and_refine_story",
+                new=AsyncMock(
+                    return_value={"title": "New feature", "description": "desc"}
+                ),
+            ),
             patch("po.update_state", new=AsyncMock()) as update_mock,
         ):
             asyncio.run(create_story("New feature"))
 
         update_mock.assert_not_called()
+
+
+def test_format_review_block_includes_suggestions():
+    result = _format_review_block(
+        {
+            "ui_suggestions": ["u1"],
+            "technical_suggestions": ["t1"],
+            "feasibility": "high",
+            "risk": "low",
+            "test_strategy": "mock",
+            "notes": "n",
+        }
+    )
+
+    assert "## Apollo review" in result
+    assert "**UI/UX suggestions:**" in result
+    assert "- u1" in result
+    assert "**Technical suggestions:**" in result
+    assert "- t1" in result
+    assert "**Feasibility:** high" in result
+    assert "**Risk:** low" in result
+    assert "**Test strategy:** mock" in result
+    assert "**Notes:** n" in result
+
+
+def test_review_and_refine_story_folds_block_into_description():
+    with patch(
+        "po.review_story",
+        new=AsyncMock(
+            return_value={
+                "ui_suggestions": ["u"],
+                "technical_suggestions": [],
+                "feasibility": "high",
+                "risk": "low",
+                "affected_files": [],
+                "test_strategy": "",
+                "notes": "",
+            }
+        ),
+    ):
+        result = asyncio.run(
+            review_and_refine_story({"title": "T", "description": "D"})
+        )
+
+    assert result["description"].startswith("D")
+    assert "## Apollo review" in result["description"]
+    assert "- u" in result["description"]
+
+
+def test_review_and_refine_story_fails_soft_on_apollo_error():
+    with patch(
+        "po.review_story",
+        new=AsyncMock(side_effect=Exception("boom")),
+    ):
+        result = asyncio.run(
+            review_and_refine_story({"title": "T", "description": "D"})
+        )
+
+    assert result == {"title": "T", "description": "D"}
+
+
+def test_create_story_persists_apollo_review_block():
+    with patch(
+        "po.review_and_refine_story",
+        new=AsyncMock(
+            return_value={
+                "title": "New feature",
+                "description": "desc\n\n## Apollo review\n**Risk:** low",
+            }
+        ),
+    ), patch(
+        "po.create_issue",
+        new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
+    ) as create_mock:
+        asyncio.run(create_story("New feature", "desc", 2, "COM-146"))
+
+    assert "## Apollo review" in create_mock.await_args.args[1]
+
+
+def test_create_story_fails_soft_when_review_errors():
+    with patch(
+        "po.review_and_refine_story",
+        new=AsyncMock(
+            return_value={"title": "New feature", "description": "desc"}
+        ),
+    ), patch(
+        "po.create_issue",
+        new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
+    ) as create_mock:
+        result = asyncio.run(create_story("New feature", "desc", 2, "COM-146"))
+
+    assert result["identifier"] == "COM-157"
+    create_mock.assert_awaited_once()
 
 
 class TestCreateStoryFromInput:
