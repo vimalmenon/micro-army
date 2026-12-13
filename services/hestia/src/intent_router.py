@@ -1,0 +1,230 @@
+"""Natural-language intent classification and dispatch for Sophia."""
+
+from collections.abc import Awaitable, Callable
+
+import pythia_client
+from athena_client import UpstreamError
+from rag import answer as rag_answer
+
+Handler = Callable[[str, list[dict] | None], Awaitable[dict]]
+
+INTENT_CATALOG: list[dict] = [
+    {
+        "key": "service_status",
+        "label": "Service status",
+        "description": "Check whether a service is up or down",
+        "keywords": [
+            "status",
+            "up",
+            "down",
+            "healthy",
+            "health",
+            "running",
+            "degraded",
+            "online",
+            "offline",
+        ],
+        "handled": False,
+    },
+    {
+        "key": "service_history",
+        "label": "Service history",
+        "description": "Uptime and restart history for a service",
+        "keywords": ["history", "uptime", "restart", "restarts", "timeline"],
+        "handled": False,
+    },
+    {
+        "key": "logs",
+        "label": "Log retrieval",
+        "description": "Fetch and explain recent service logs",
+        "keywords": [
+            "log",
+            "logs",
+            "error",
+            "errors",
+            "crash",
+            "crashed",
+            "failed",
+            "exception",
+            "traceback",
+        ],
+        "handled": False,
+    },
+    {
+        "key": "portfolio",
+        "label": "Portfolio",
+        "description": "Stock and precious-metals portfolio value",
+        "keywords": [
+            "portfolio",
+            "stock",
+            "stocks",
+            "holding",
+            "holdings",
+            "position",
+            "positions",
+            "gold",
+            "silver",
+            "societe",
+            "gle",
+        ],
+        "handled": True,
+    },
+    {
+        "key": "backlog",
+        "label": "Backlog",
+        "description": "Linear backlog and what's next",
+        "keywords": [
+            "backlog",
+            "story",
+            "stories",
+            "roadmap",
+            "epic",
+            "ticket",
+            "tickets",
+            "whats next",
+            "what's next",
+        ],
+        "handled": False,
+    },
+    {
+        "key": "oracle",
+        "label": "Business Oracle",
+        "description": "Ask the Business Oracle a decision question",
+        "keywords": [
+            "oracle",
+            "decision",
+            "decide",
+            "guideline",
+            "guidelines",
+            "policy",
+            "policies",
+        ],
+        "handled": False,
+    },
+    {
+        "key": "focus",
+        "label": "Focus area",
+        "description": "The current focus area",
+        "keywords": ["focus", "focusing"],
+        "handled": False,
+    },
+    {
+        "key": "general",
+        "label": "General question",
+        "description": "Anything else (wiki Q&A)",
+        "keywords": [],
+        "handled": False,
+    },
+]
+
+_HANDLERS: dict[str, Handler] = {}
+_INTENT_KEYS = {item["key"] for item in INTENT_CATALOG}
+
+
+def register_intent_handler(intent: str, handler: Handler) -> None:
+    if intent not in _INTENT_KEYS or intent == "general":
+        raise ValueError(f"cannot register handler for intent: {intent}")
+    _HANDLERS[intent] = handler
+
+
+def unregister_intent_handler(intent: str) -> None:
+    _HANDLERS.pop(intent, None)
+
+
+def list_intents() -> list[dict]:
+    return [{**item, "handled": item["key"] in _HANDLERS} for item in INTENT_CATALOG]
+
+
+def _keyword_classify(message: str) -> str | None:
+    lowered = message.lower()
+    best_intent = None
+    best_count = 0
+
+    for item in INTENT_CATALOG:
+        if item["key"] == "general":
+            continue
+
+        count = sum(keyword in lowered for keyword in item["keywords"])
+        if count > best_count:
+            best_intent = item["key"]
+            best_count = count
+
+    return best_intent
+
+
+def _parse_llm_intent(raw: str) -> str:
+    value = raw.strip().strip("`\"'").strip().casefold()
+    if value not in _INTENT_KEYS:
+        raise ValueError(f"invalid intent: {raw}")
+    return value
+
+
+async def classify_intent(message: str) -> dict:
+    keyword_intent = _keyword_classify(message)
+    if keyword_intent:
+        return {"intent": keyword_intent, "method": "keyword"}
+
+    keys = ", ".join(item["key"] for item in INTENT_CATALOG if item["key"] != "general")
+    prompt = (
+        "Classify the message into exactly one intent key. "
+        f"Choose one of: {keys}, general. "
+        "Reply with exactly one key and no explanation.\n\n"
+        f"Message: {message}"
+    )
+
+    try:
+        raw = await pythia_client.generate_text(prompt)
+        return {"intent": _parse_llm_intent(raw), "method": "llm"}
+    except Exception:
+        return {"intent": "general", "method": "fallback"}
+
+
+async def route_message(message: str, history: list[dict] | None = None) -> dict:
+    intent = (await classify_intent(message))["intent"]
+    handler = _HANDLERS.get(intent)
+
+    if handler:
+        result = await handler(message, history)
+        return {
+            "intent": intent,
+            "routed_to": intent,
+            "answer": result["answer"],
+            "sources": result.get("sources", []),
+            "actions": result.get("actions", []),
+        }
+
+    result = await rag_answer(message, history=history)
+    return {
+        "intent": intent,
+        "routed_to": "rag",
+        "answer": result["answer"],
+        "sources": result.get("sources", []),
+        "actions": result.get("actions", []),
+    }
+
+
+async def _portfolio_handler(
+    message: str,
+    history: list[dict] | None = None,
+) -> dict:
+    from portfolio import get_portfolio
+
+    try:
+        result = await get_portfolio()
+    except Exception:
+        return {
+            "answer": "I couldn't fetch the portfolio right now.",
+            "sources": [],
+            "actions": [],
+        }
+
+    lines = [f"Your portfolio is worth {result.total_value}."]
+    lines.extend(
+        f"- {holding.name or holding.ticker}: {holding.total_value}"
+        for holding in result.holdings
+    )
+    return {"answer": "\n".join(lines), "sources": [], "actions": []}
+
+
+if "portfolio" not in _HANDLERS:
+    register_intent_handler("portfolio", _portfolio_handler)

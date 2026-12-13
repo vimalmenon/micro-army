@@ -1480,3 +1480,29 @@ class StoryFeatureRollupResponse(BaseModel):
     done_stories: int = 0
     classified: int = 0
     unclassified_count: int = 0
+
+
+class IntentInfo(BaseModel):
+    key: str
+    label: str
+    description: str = ""
+    handled: bool = False
+
+
+class IntentCatalogResponse(BaseModel):
+    intents: list[IntentInfo]
+
+
+class IntentRouteRequest(BaseModel):
+    message: str
+    history: list[ChatTurn] = []
+    conversation_id: str | None = None
+
+
+class IntentRouteResponse(BaseModel):
+    intent: str
+    routed_to: str
+    answer: str
+    sources: list[Source] = []
+    actions: list[Action] = []
+    conversation_id: str | None = None
