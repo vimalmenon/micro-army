@@ -6,10 +6,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from config import settings
 from llm import generate
-from models import GenerateRequest, GenerateResponse, HealthResponse, LeadStateUpdate
+from models import GenerateRequest, GenerateResponse, HealthResponse, LeadScoreResponse, LeadStateUpdate
 from runner import run_pipeline
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
@@ -87,6 +88,20 @@ async def get_lead_by_id(lead_id: str):
     if not lead:
         return {"error": "Lead not found"}, 404
     return lead
+
+
+@app.get("/leads/{lead_id}/score", response_model=LeadScoreResponse)
+async def get_lead_score(lead_id: str):
+    """Get a lead's score and factor breakdown."""
+    lead = await get_lead(lead_id)
+    if not lead:
+        return JSONResponse(status_code=404, content={"error": "Lead not found"})
+    return LeadScoreResponse(
+        lead_id=lead_id,
+        score=lead.score,
+        factors=lead.factors,
+        has_breakdown=bool(lead.factors),
+    )
 
 
 @app.patch("/leads/{lead_id}")

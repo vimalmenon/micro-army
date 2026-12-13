@@ -1415,6 +1415,17 @@ async def get_lead(lead_id: str):
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
 
 
+@app.get(
+    "/leads/{lead_id}/score", tags=["leads"], dependencies=[Depends(require_admin)]
+)
+async def get_lead_score(lead_id: str):
+    """Get a lead's score and factor breakdown — proxies to Pythia."""
+    pythia_url = settings.pythia_svc_url.rstrip("/")
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(f"{pythia_url}/leads/{lead_id}/score")
+    return JSONResponse(content=resp.json(), status_code=resp.status_code)
+
+
 @app.patch("/leads/{lead_id}", tags=["leads"], dependencies=[Depends(require_admin)])
 async def update_lead_state(lead_id: str, body: dict):
     """Update a lead's state — proxies to Pythia."""

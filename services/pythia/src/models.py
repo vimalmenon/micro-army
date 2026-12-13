@@ -31,6 +31,12 @@ class StateTransition(BaseModel):
     at: str
 
 
+class LeadFactor(BaseModel):
+    factor: str
+    weight: float = 0.0
+    rationale: str = ""
+
+
 class ScoredLead(BaseModel):
     """A lead after LLM scoring and optional enrichment, ready for storage."""
     id: str
@@ -44,6 +50,7 @@ class ScoredLead(BaseModel):
     fit_reason: str = ""
     angle: str = ""
     urgency: str = "low"
+    factors: list[LeadFactor] = []
     state: str = "discovery"
     seen_at: str = ""
 
@@ -76,6 +83,7 @@ class ScoredLeadResponse(BaseModel):
     fit_reason: str
     angle: str
     urgency: str
+    factors: list[LeadFactor] = []
     state: str
     seen_at: str
     website: Optional[str] = None
@@ -90,6 +98,13 @@ class ScoredLeadResponse(BaseModel):
     budget_confidence: Optional[str] = None
     enriched_at: Optional[str] = None
     history: list[StateTransition] = []
+
+
+class LeadScoreResponse(BaseModel):
+    lead_id: str
+    score: int = 0
+    factors: list[LeadFactor] = []
+    has_breakdown: bool = False
 
 
 class LeadStateUpdate(BaseModel):

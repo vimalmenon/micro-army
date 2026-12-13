@@ -9,7 +9,7 @@ from typing import Optional
 
 from config import settings
 from llm import generate
-from models import RawItem, ScoredLead, StateTransition
+from models import LeadFactor, RawItem, ScoredLead, StateTransition
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,14 @@ Return ONLY valid JSON (no markdown, no code fences) with these fields:
   "pain_point": "<what they need automated, be specific>",
   "fit_reason": "<why Complete Automate could help>",
   "angle": "<suggested outreach message angle>",
-  "urgency": "<high|medium|low>"
+  "urgency": "<high|medium|low>",
+  "factors": [
+    {{
+      "factor": "<short signal name, e.g. Budget, Urgency, Fit, Reachability>",
+      "weight": <number — relative contribution; weights should roughly sum to the overall score>,
+      "rationale": "<one-sentence reason>"
+    }}
+  ]
 }}
 
 Post title: {title}
@@ -75,6 +82,16 @@ async def score_item(item: RawItem) -> Optional[ScoredLead]:
     raw = f"{item.source}:{item.url}"
     item_id = hashlib.md5(raw.encode()).hexdigest()
 
+    factors: list[LeadFactor] = []
+    if isinstance(data.get("factors"), list):
+        for factor in data["factors"]:
+            if not isinstance(factor, dict):
+                continue
+            try:
+                factors.append(LeadFactor(**factor))
+            except (TypeError, ValueError):
+                continue
+
     return ScoredLead(
         id=item_id,
         source=item.source,
@@ -87,6 +104,7 @@ async def score_item(item: RawItem) -> Optional[ScoredLead]:
         fit_reason=data.get("fit_reason") or "",
         angle=data.get("angle") or "",
         urgency=data.get("urgency") or "low",
+        factors=factors,
         state=data.get("status", "discovery"),
         seen_at=item.collected_at,
         history=[StateTransition(state=data.get("status", "discovery"), at=item.collected_at or datetime.now(timezone.utc).isoformat())],

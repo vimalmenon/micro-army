@@ -175,6 +175,23 @@ class TestLeads:
             assert resp.status_code == 200
             assert resp.json()["id"] == "lead-1"
 
+    def test_get_lead_score(self, client, headers):
+        with patch("src.main.httpx.AsyncClient") as mock_http:
+            mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.json.return_value = {
+                "lead_id": "lead-1",
+                "score": 9,
+                "factors": [{"factor": "Fit", "weight": 4.0, "rationale": "Clear automation need"}],
+                "has_breakdown": True,
+            }
+            mock_http.return_value.__aenter__.return_value.get = AsyncMock(return_value=mock_resp)
+
+            resp = client.get("/leads/lead-1/score", headers=headers)
+            assert resp.status_code == 200
+            assert resp.json()["score"] == 9
+            assert resp.json()["factors"][0]["factor"] == "Fit"
+
     def test_update_lead_state(self, client, headers):
         with patch("src.main.httpx.AsyncClient") as mock_http:
             mock_resp = MagicMock()
