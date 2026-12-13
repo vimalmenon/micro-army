@@ -3,7 +3,10 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+import po
 from backlog_cleanup import (
+    DELETABLE_STATES,
+    _candidate_stories,
     _token_overlap_ratio,
     find_duplicate_groups,
     plan_cleanup,
@@ -172,3 +175,29 @@ class TestFocusMatchingPrecision:
         )
 
         assert result["reprioritize"] == []
+
+
+def test_non_deletable_states_are_never_candidates():
+    for state in [
+        "In Progress",
+        "Done",
+        "Blocked",
+        "Canceled",
+        "Archived",
+        "Duplicate",
+        "Pending",
+    ]:
+        backlog = [_story(f"COM-{state}", "Story", state=state, parent="COM-1")]
+        assert _candidate_stories(backlog) == []
+
+    for state in ["Backlog", "Todo", "Ready"]:
+        identifier = f"COM-{state}"
+        backlog = [_story(identifier, "Story", state=state, parent="COM-1")]
+        candidates = _candidate_stories(backlog)
+        assert len(candidates) == 1
+        assert candidates[0]["identifier"] == identifier
+
+
+def test_deletable_states_match_shared_status_standard():
+    assert DELETABLE_STATES == {"Backlog", "Todo", "Ready"}
+    assert DELETABLE_STATES <= po._ACTIVE_STATES
