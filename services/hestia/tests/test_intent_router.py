@@ -86,7 +86,7 @@ def test_route_message_falls_back_to_rag_for_unhandled_intent():
             }
         ),
     ) as rag:
-        result = asyncio.run(intent_router.route_message("service status"))
+        result = asyncio.run(intent_router.route_message("backlog"))
 
     assert result["routed_to"] == "rag"
     assert result["answer"] == "from rag"
@@ -113,3 +113,68 @@ def test_portfolio_handler():
 
     assert result["routed_to"] == "portfolio"
     assert "100.00" in result["answer"]
+
+
+def test_service_status_handler_all_services():
+    with patch(
+        "service_health.check_all_services",
+        new=AsyncMock(
+            return_value=[
+                SimpleNamespace(
+                    name="pythia",
+                    status="up",
+                    version="abc1234",
+                    error=None,
+                ),
+                SimpleNamespace(
+                    name="clio",
+                    status="down",
+                    version="",
+                    error="Connection timed out",
+                ),
+            ]
+        ),
+    ):
+        result = asyncio.run(intent_router.route_message("what services are running"))
+
+    assert result["routed_to"] == "service_status"
+    assert "1 of 2 services are up." in result["answer"]
+    assert "pythia" in result["answer"]
+    assert "clio" in result["answer"]
+
+
+def test_service_status_handler_specific_service():
+    with patch(
+        "service_health.check_all_services",
+        new=AsyncMock(
+            return_value=[
+                SimpleNamespace(
+                    name="pythia",
+                    status="up",
+                    version="abc1234",
+                    error=None,
+                ),
+                SimpleNamespace(
+                    name="clio",
+                    status="down",
+                    version="",
+                    error=None,
+                ),
+            ]
+        ),
+    ):
+        result = asyncio.run(intent_router.route_message("is pythia up?"))
+
+    assert result["routed_to"] == "service_status"
+    assert "pythia is up." in result["answer"]
+    assert "clio" not in result["answer"]
+
+
+def test_service_status_handler_fails_soft():
+    with patch(
+        "service_health.check_all_services",
+        new=AsyncMock(side_effect=Exception("boom")),
+    ):
+        result = asyncio.run(intent_router.route_message("service status"))
+
+    assert result["answer"] == "I couldn't fetch service status right now."
