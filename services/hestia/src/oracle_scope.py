@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from athena_client import UpstreamError  # noqa: F401
 from clio_client import get_item, put_item
+from scope_validation import validate_scope_change
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +159,7 @@ async def set_scope(
     updated_by: str = "admin",
     expected_version: int | None = None,
 ) -> dict:
-    """Persist a new Oracle scope version."""
+    """Persist a new Oracle scope version (validated against the Linear backlog)."""
     if not isinstance(scope_text, str) or not scope_text.strip():
         raise ValueError("scope_text is required")
 
@@ -167,6 +168,12 @@ async def set_scope(
         current["version"]
     ):
         raise ScopeVersionConflict(int(expected_version), int(current["version"]))
+
+    proposed_in = current["in_scope"] if in_scope is None else in_scope
+    proposed_out = current["out_of_scope"] if out_of_scope is None else out_of_scope
+    validation = await validate_scope_change(
+        current["in_scope"], proposed_in, proposed_out
+    )
 
     new_version = current["version"] + 1
     history = list(current["history"])
@@ -185,16 +192,17 @@ async def set_scope(
         SCOPE_APP,
         SCOPE_ID,
         scope_text=scope_text,
-        in_scope=current["in_scope"] if in_scope is None else in_scope,
-        out_of_scope=(
-            current["out_of_scope"] if out_of_scope is None else out_of_scope
-        ),
+        in_scope=proposed_in,
+        out_of_scope=proposed_out,
         version=new_version,
         updated_by=updated_by,
         updated_at=_now(),
         history=history[-20:],
     )
-    return _coerce(persisted)
+    result = _coerce(persisted)
+    result["warnings"] = validation["warnings"]
+    result["archived_story_ids"] = validation["archived_story_ids"]
+    return result
 
 
 async def patch_scope(

@@ -849,6 +849,29 @@ class OracleFocusResponse(BaseModel):
     active_focus: str | None = None
 
 
+class ScopeConflict(BaseModel):
+    """A single scope-change conflict: a feature whose removal orphans in-flight stories."""
+
+    feature: str
+    conflicting_story_ids: list[str] = []
+    message: str = ""
+
+
+class ScopeWarning(BaseModel):
+    """A scope-change warning: a removed feature that only has archived stories."""
+
+    feature: str
+    archived_story_ids: list[str] = []
+    message: str = ""
+
+
+class ScopeValidationError(BaseModel):
+    """Structured 409 payload for a rejected Oracle scope change."""
+
+    conflicts: list[ScopeConflict] = []
+    message: str = ""
+
+
 class OracleScope(BaseModel):
     """Editable, versioned Oracle scope config."""
 
@@ -859,6 +882,8 @@ class OracleScope(BaseModel):
     updated_at: str | None = None
     updated_by: str = "system-default"
     history: list[dict] = []
+    warnings: list[ScopeWarning] = []
+    archived_story_ids: list[str] = []
 
 
 class OracleScopeUpdateRequest(BaseModel):
