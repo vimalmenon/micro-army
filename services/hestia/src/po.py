@@ -14,6 +14,7 @@ from athena_client import UpstreamError, get_article, search_articles
 from clio_client import get_item, put_item, put_wiki_article, query_items
 from code_analysis import analysis_for_story, analysis_line
 from config import settings
+from feature_classifier import list_story_features, match_feature
 from focus_areas import get_active_focus_area, set_active_focus_area
 from linear_client import (
     create_issue,
@@ -208,10 +209,32 @@ async def _story_template_text() -> str:
         return ""
 
 
+async def _order_focus_first(active: list[dict]) -> list[dict]:
+    """Reorder so stories matching the active focus feature come first (priority secondary)."""
+    try:
+        focus = await get_active_focus_area()
+    except Exception:
+        focus = None
+    if not focus:
+        return active
+    feature = match_feature(focus)
+    if not feature:
+        return active
+    try:
+        features = await list_story_features()
+    except Exception:
+        features = {}
+    return sorted(
+        active,
+        key=lambda s: 0 if features.get(str(s.get("identifier"))) == feature else 1,
+    )
+
+
 async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
     """Suggest the next story to pick up, with LLM reasoning."""
     backlog = await get_backlog()
-    active = _active_stories(backlog)[:limit]
+    active = await _order_focus_first(_active_stories(backlog))
+    active = active[:limit]
     if not active:
         return {
             "recommendation": "No unstarted stories in the backlog.",

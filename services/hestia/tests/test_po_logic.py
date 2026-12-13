@@ -4,7 +4,6 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from athena_client import UpstreamError
 from po import (
     _active_stories,
@@ -162,6 +161,45 @@ class TestSuggestNext:
 
         assert "No unstarted" in result["recommendation"]
         assert result["backlog"] == []
+
+    def test_orders_focus_feature_first(self):
+        backlog = [
+            {
+                "identifier": "COM-B",
+                "title": "Oracle story",
+                "parent": "COM-EPIC",
+                "state": "Backlog",
+                "priority": 1,
+            },
+            {
+                "identifier": "COM-A",
+                "title": "Product Owner story",
+                "parent": "COM-EPIC",
+                "state": "Backlog",
+                "priority": 4,
+            },
+        ]
+
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.generate_text", new=AsyncMock(return_value="Pick COM-A next")),
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+            patch(
+                "po.get_active_focus_area",
+                new=AsyncMock(return_value="Product Owner progress rollup"),
+            ),
+            patch(
+                "po.list_story_features",
+                new=AsyncMock(
+                    return_value={"COM-A": "Product Owner", "COM-B": "Oracle"}
+                ),
+            ),
+            patch("po.oracle_focus", new=AsyncMock(return_value={"focus": ""})),
+            patch("po.get_focus", new=AsyncMock(return_value=None)),
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert result["backlog"][0]["identifier"] == "COM-A"
 
 
 class TestSuggestImprovements:
