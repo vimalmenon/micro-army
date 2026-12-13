@@ -1,7 +1,6 @@
 """Tests for per-story acceptance criteria, test notes, Copilot prompt, and dependency tracking."""
 
 import asyncio
-
 from unittest.mock import AsyncMock, patch
 
 from po import _parse_blocked_by, get_story_specs, list_story_specs, set_story_specs
@@ -16,6 +15,8 @@ def test_get_story_specs_returns_defaults():
     assert result["test_notes"] == ""
     assert result["copilot_prompt"] == ""
     assert result["blocked_by"] == []
+    assert result["rollback_steps"] == []
+    assert result["failure_handling"] == ""
     g.assert_awaited_once_with("po", "specs:COM-607")
 
 
@@ -67,6 +68,34 @@ def test_get_story_specs_blocked_by_string():
     assert result["blocked_by"] == ["COM-188", "COM-186"]
 
 
+def test_get_story_specs_returns_rollback_steps_and_failure_handling():
+    with patch(
+        "po.get_item",
+        new=AsyncMock(
+            return_value={
+                "rollback_steps": ["restore database", "restart service"],
+                "failure_handling": "Notify the on-call engineer.",
+            }
+        ),
+    ):
+        result = asyncio.run(get_story_specs("COM-607"))
+
+    assert result["rollback_steps"] == ["restore database", "restart service"]
+    assert result["failure_handling"] == "Notify the on-call engineer."
+
+
+def test_get_story_specs_rollback_steps_string():
+    with patch(
+        "po.get_item",
+        new=AsyncMock(
+            return_value={"rollback_steps": "restore database, restart service"}
+        ),
+    ):
+        result = asyncio.run(get_story_specs("COM-607"))
+
+    assert result["rollback_steps"] == ["restore database", "restart service"]
+
+
 def test_parse_blocked_by_none():
     assert _parse_blocked_by(None) == []
 
@@ -110,11 +139,43 @@ def test_list_story_specs():
             "test_notes": "TN",
             "copilot_prompt": "",
             "blocked_by": ["COM-188"],
+            "rollback_steps": [],
+            "failure_handling": "",
             "started_at": None,
             "completed_at": None,
         }
     ]
     q.assert_awaited_once_with("po", id_prefix="specs:")
+
+
+def test_list_story_specs_returns_rollback_steps_and_failure_handling():
+    with patch(
+        "po.query_items",
+        new=AsyncMock(
+            return_value=[
+                {
+                    "id": "specs:COM-607",
+                    "rollback_steps": "restore database, restart service",
+                    "failure_handling": "Notify the on-call engineer.",
+                }
+            ]
+        ),
+    ):
+        result = asyncio.run(list_story_specs())
+
+    assert result == [
+        {
+            "identifier": "COM-607",
+            "acceptance_criteria": "",
+            "test_notes": "",
+            "copilot_prompt": "",
+            "blocked_by": [],
+            "rollback_steps": ["restore database", "restart service"],
+            "failure_handling": "Notify the on-call engineer.",
+            "started_at": None,
+            "completed_at": None,
+        }
+    ]
 
 
 def test_set_story_specs_calls_put_item():
@@ -130,6 +191,8 @@ def test_set_story_specs_calls_put_item():
         "test_notes": "TN",
         "copilot_prompt": "run npm test",
         "blocked_by": [],
+        "rollback_steps": [],
+        "failure_handling": "",
         "started_at": None,
         "completed_at": None,
     }
@@ -140,6 +203,41 @@ def test_set_story_specs_calls_put_item():
         test_notes="TN",
         copilot_prompt="run npm test",
         blocked_by=[],
+        rollback_steps=[],
+        failure_handling="",
+        started_at=None,
+        completed_at=None,
+    )
+
+
+def test_set_story_specs_persists_rollback_steps_and_failure_handling():
+    with (
+        patch("po.get_item", new=AsyncMock(return_value=None)),
+        patch("po.put_item", new=AsyncMock()) as p,
+    ):
+        result = asyncio.run(
+            set_story_specs(
+                "COM-607",
+                "AC",
+                "TN",
+                "run npm test",
+                [],
+                ["restore database", "restart service"],
+                "Notify the on-call engineer.",
+            )
+        )
+
+    assert result["rollback_steps"] == ["restore database", "restart service"]
+    assert result["failure_handling"] == "Notify the on-call engineer."
+    p.assert_awaited_once_with(
+        "po",
+        "specs:COM-607",
+        acceptance_criteria="AC",
+        test_notes="TN",
+        copilot_prompt="run npm test",
+        blocked_by=[],
+        rollback_steps=["restore database", "restart service"],
+        failure_handling="Notify the on-call engineer.",
         started_at=None,
         completed_at=None,
     )
@@ -152,6 +250,8 @@ def test_get_story_specs_route(client):
         "test_notes": "TN",
         "copilot_prompt": "",
         "blocked_by": [],
+        "rollback_steps": [],
+        "failure_handling": "",
         "started_at": None,
         "completed_at": None,
     }
@@ -169,19 +269,33 @@ def test_set_story_specs_route(client):
         "test_notes": "TN",
         "copilot_prompt": "run npm test",
         "blocked_by": [],
+        "rollback_steps": ["restore database"],
+        "failure_handling": "Notify the on-call engineer.",
         "started_at": None,
         "completed_at": None,
     }
-    with patch("sophia_routes.set_story_specs", new=AsyncMock(return_value=result)) as s:
+    with patch(
+        "sophia_routes.set_story_specs", new=AsyncMock(return_value=result)
+    ) as s:
         response = client.post(
             "/po/story/COM-607/specs",
             json={
                 "acceptance_criteria": "AC",
                 "test_notes": "TN",
                 "copilot_prompt": "run npm test",
+                "rollback_steps": ["restore database"],
+                "failure_handling": "Notify the on-call engineer.",
             },
         )
 
     assert response.status_code == 200
     assert response.json() == result
-    s.assert_awaited_once_with("COM-607", "AC", "TN", "run npm test", [])
+    s.assert_awaited_once_with(
+        "COM-607",
+        "AC",
+        "TN",
+        "run npm test",
+        [],
+        ["restore database"],
+        "Notify the on-call engineer.",
+    )
