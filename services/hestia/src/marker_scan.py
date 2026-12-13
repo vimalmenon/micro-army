@@ -2,11 +2,11 @@ import logging
 import os
 import subprocess
 
+from code_markers import MARKERS
 from config import settings
 
 logger = logging.getLogger(__name__)
 
-MARKERS = ("TODO", "FIXME", "HACK", "NotImplemented")
 REPOS = ("micro-army", "web")
 MAX_MARKERS = 100
 
@@ -35,6 +35,7 @@ def scan_markers(repo_root: str | None = None) -> list[dict]:
                         "10",
                         "--exclude=marker_scan.py",
                         "--exclude=code_analysis.py",
+                        "--exclude=code_markers.py",
                         "--exclude=test_*.py",
                         "--exclude=*.test.ts",
                         "--exclude=*.test.tsx",

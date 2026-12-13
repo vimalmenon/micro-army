@@ -11,6 +11,7 @@ import linear_client
 import pythia_client
 from athena_client import UpstreamError, get_article
 from clio_client import get_item, put_item, query_items
+from code_markers import MARKERS
 from config import settings
 from oracle import _append_knowledge
 
@@ -339,11 +340,7 @@ async def _gather_code_signals(repo_root: str) -> str:
     if not repo_root or not os.path.isdir(repo_root):
         return ""
 
-    markers = (
-        "TODO",
-        "FIXME",
-        "HACK",
-        "NotImplemented",
+    markers = MARKERS + (
         "noqa",
         "ts-ignore",
         "eslint-disable",
@@ -435,7 +432,10 @@ async def suggest_improvement_stories(
     try:
         backlog = await linear_client.get_backlog()
     except Exception as exc:  # noqa: BLE001 — fail-soft so suggestions still work
-        logger.error("code_analysis: failed to load backlog for suggestions, using empty: %s", exc)
+        logger.error(
+            "code_analysis: failed to load backlog for suggestions, using empty: %s",
+            exc,
+        )
         backlog = []
 
     limit = max(0, limit)
