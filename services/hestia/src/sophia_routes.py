@@ -2,10 +2,9 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
-
 import blog_pipeline
 import chat_store
+import intent_router
 import script_pipeline
 from anomaly_scan import run_scan
 from athena_client import UpstreamError, get_article, list_articles, search_articles
@@ -36,6 +35,7 @@ from design_review_store import (
     list_reviews,
     update_review,
 )
+from fastapi import APIRouter, Depends, HTTPException
 from linear_client import get_backlog
 from log_rag import answer_logs
 from marker_scan import emit_marker_stories, scan_markers
@@ -140,6 +140,10 @@ from sophia_models import (
     FocusRequest,
     FocusResponse,
     IdeaRequest,
+    IntentCatalogResponse,
+    IntentInfo,
+    IntentRouteRequest,
+    IntentRouteResponse,
     MarkerEmitResponse,
     MarkerItem,
     MarkerScanResponse,
@@ -309,6 +313,63 @@ async def ask(body: AskRequest):
         logger.warning("failed to persist ask turn: %s", exc)
 
     return AskResponse(conversation_id=conversation_id, **result)
+
+
+@router.post(
+    "/chat/route",
+    response_model=IntentRouteResponse,
+    tags=["chat"],
+    dependencies=[Depends(require_admin)],
+)
+async def chat_route(body: IntentRouteRequest):
+    history = [turn.model_dump() for turn in body.history]
+    if body.conversation_id:
+        try:
+            prior = await chat_store.get_conversation(body.conversation_id)
+            if prior and not history:
+                history = [
+                    {
+                        "question": turn.get("question", ""),
+                        "answer": turn.get("answer", ""),
+                    }
+                    for turn in prior
+                ]
+        except Exception as exc:  # noqa: BLE001 — history load must not block routing
+            logger.warning("failed to load conversation history: %s", exc)
+
+    try:
+        result = await intent_router.route_message(
+            body.message,
+            history=history,
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    conversation_id = body.conversation_id
+    try:
+        stored = await chat_store.append_turn(
+            body.message,
+            result["answer"],
+            result["sources"],
+            conversation_id=body.conversation_id,
+        )
+        conversation_id = stored.get("conversation_id")
+    except Exception as exc:  # noqa: BLE001 — persistence must not block routing
+        logger.warning("failed to persist chat route turn: %s", exc)
+
+    return IntentRouteResponse(conversation_id=conversation_id, **result)
+
+
+@router.get(
+    "/chat/intents",
+    response_model=IntentCatalogResponse,
+    tags=["chat"],
+    dependencies=[Depends(require_admin)],
+)
+async def chat_intents():
+    return IntentCatalogResponse(
+        intents=[IntentInfo(**item) for item in intent_router.list_intents()]
+    )
 
 
 @router.get(
