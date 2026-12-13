@@ -1047,6 +1047,16 @@ class OracleDigestResponse(BaseModel):
     last_digest_at: str | None = None
 
 
+class SyncResultResponse(BaseModel):
+    """Result of one Oracle<->PO sync cycle (COM-825)."""
+
+    synced_at: str = ""
+    scope_text: str = ""
+    focus: str = ""
+    digest_updated: bool = False
+    digest_summary: str = ""
+
+
 class OracleKnowledgeResponse(BaseModel):
     content: str = ""
     updated_at: str | None = None
