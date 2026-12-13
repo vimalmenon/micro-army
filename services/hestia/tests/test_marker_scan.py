@@ -1,8 +1,10 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import marker_scan
 import pytest
+
+import marker_scan
+from code_markers import MARKERS
 
 
 def test_scan_returns_empty_when_repo_root_invalid():
@@ -16,25 +18,25 @@ def test_scan_parses_grep_output(tmp_path):
 
     result = marker_scan.scan_markers(str(tmp_path))
 
-    assert any(m["marker"] == "TODO" and m["file"].endswith("a.py") for m in result)
+    assert any(m["marker"] == MARKERS[0] and m["file"].endswith("a.py") for m in result)
     assert all({"repo", "file", "line", "marker", "text"} <= m.keys() for m in result)
 
 
 def test_marker_story_title_format():
-    marker = {"marker": "TODO", "file": "x.py", "line": 5, "text": "t", "repo": "r"}
+    marker = {"marker": MARKERS[0], "file": "x.py", "line": 5, "text": "t", "repo": "r"}
 
-    assert marker_scan.marker_story_title(marker) == "Resolve TODO in x.py:5"
+    assert marker_scan.marker_story_title(marker) == f"Resolve {MARKERS[0]} in x.py:5"
 
 
 def test_dedupe_drops_existing():
-    marker = {"marker": "TODO", "file": "x.py", "line": 5, "text": "t", "repo": "r"}
+    marker = {"marker": MARKERS[0], "file": "x.py", "line": 5, "text": "t", "repo": "r"}
     backlog = [{"title": marker_scan.marker_story_title(marker)}]
 
     assert marker_scan.dedupe_markers([marker], backlog) == []
 
 
 def test_dedupe_normalizes_whitespace_case():
-    marker = {"marker": "TODO", "file": "x.py", "line": 5, "text": "t", "repo": "r"}
+    marker = {"marker": MARKERS[0], "file": "x.py", "line": 5, "text": "t", "repo": "r"}
     title = marker_scan.marker_story_title(marker)
     backlog = [{"title": "  " + title.upper() + "  "}]
 
@@ -42,8 +44,8 @@ def test_dedupe_normalizes_whitespace_case():
 
 
 def test_emit_creates_stories():
-    m1 = {"marker": "TODO", "file": "a.py", "line": 1, "text": "one", "repo": "r"}
-    m2 = {"marker": "FIXME", "file": "b.py", "line": 2, "text": "two", "repo": "r"}
+    m1 = {"marker": MARKERS[0], "file": "a.py", "line": 1, "text": "one", "repo": "r"}
+    m2 = {"marker": MARKERS[1], "file": "b.py", "line": 2, "text": "two", "repo": "r"}
     scan_mock = MagicMock(return_value=[m1, m2])
 
     with (
@@ -60,7 +62,13 @@ def test_emit_creates_stories():
 
 
 def test_emit_skips_existing():
-    marker = {"marker": "TODO", "file": "a.py", "line": 1, "text": "one", "repo": "r"}
+    marker = {
+        "marker": MARKERS[0],
+        "file": "a.py",
+        "line": 1,
+        "text": "one",
+        "repo": "r",
+    }
     backlog = [{"title": marker_scan.marker_story_title(marker)}]
 
     with (
@@ -74,7 +82,13 @@ def test_emit_skips_existing():
 
 
 def test_emit_fail_soft_per_create():
-    marker = {"marker": "TODO", "file": "a.py", "line": 1, "text": "one", "repo": "r"}
+    marker = {
+        "marker": MARKERS[0],
+        "file": "a.py",
+        "line": 1,
+        "text": "one",
+        "repo": "r",
+    }
 
     with (
         patch.object(marker_scan, "scan_markers", return_value=[marker]),
