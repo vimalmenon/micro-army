@@ -1458,3 +1458,18 @@ class DesignReviewListResponse(BaseModel):
 class DesignReviewHistoryResponse(BaseModel):
     id: str
     versions: list[DesignReviewVersion]
+
+
+class StoryFeatureClassifyRequest(BaseModel):
+    dry_run: bool = False
+
+
+class StoryFeatureClassifyResponse(BaseModel):
+    classified: int = 0
+    unclassified: int = 0
+    by_feature: dict[str, int] = {}
+    skipped_done: int = 0
+
+
+class StoryFeaturesResponse(BaseModel):
+    mapping: dict[str, str] = {}

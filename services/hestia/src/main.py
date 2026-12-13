@@ -27,6 +27,7 @@ from events_client import push_events
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from feature_classifier import classify_backlog, list_story_features
 from focus_areas import activate_focus_area, add_focus_area, list_focus_areas
 from health_alerts import check_self_health_and_notify
 from log_explorer import search_logs
@@ -130,6 +131,9 @@ from sophia_models import (
     ScreenshotListResponse,
     ScreenshotRecord,
     ScreenshotUploadRequest,
+    StoryFeatureClassifyRequest,
+    StoryFeatureClassifyResponse,
+    StoryFeaturesResponse,
     TelemetryCountsResponse,
     TelemetryEventRequest,
     TelemetryRecordResponse,
@@ -529,6 +533,40 @@ async def telemetry_record(request: TelemetryEventRequest):
 async def telemetry_counts():
     """Return aggregated PWA telemetry counts."""
     return TelemetryCountsResponse(**await get_telemetry())
+
+
+# ─── Story feature classification ────────
+
+
+@app.post(
+    "/api/v1/story-features/classify",
+    response_model=StoryFeatureClassifyResponse,
+    tags=["story-features"],
+    dependencies=[Depends(require_admin)],
+)
+async def classify_story_features(body: StoryFeatureClassifyRequest | None = None):
+    """Classify active stories into canonical features (optionally dry-run)."""
+    try:
+        dry_run = bool(body and body.dry_run)
+        result = await classify_backlog(dry_run=dry_run)
+        return StoryFeatureClassifyResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/story-features",
+    response_model=StoryFeaturesResponse,
+    tags=["story-features"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_story_features_endpoint():
+    """Return the story->feature mapping."""
+    try:
+        mapping = await list_story_features()
+        return StoryFeaturesResponse(mapping=mapping)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 # ─── Oracle (business decision-maker) ────────
