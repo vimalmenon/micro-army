@@ -27,7 +27,11 @@ from events_client import push_events
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from feature_classifier import classify_backlog, list_story_features
+from feature_classifier import (
+    classify_backlog,
+    list_story_features,
+    rollup_story_features,
+)
 from focus_areas import activate_focus_area, add_focus_area, list_focus_areas
 from health_alerts import check_self_health_and_notify
 from log_explorer import search_logs
@@ -133,6 +137,7 @@ from sophia_models import (
     ScreenshotUploadRequest,
     StoryFeatureClassifyRequest,
     StoryFeatureClassifyResponse,
+    StoryFeatureRollupResponse,
     StoryFeaturesResponse,
     TelemetryCountsResponse,
     TelemetryEventRequest,
@@ -565,6 +570,21 @@ async def list_story_features_endpoint():
     try:
         mapping = await list_story_features()
         return StoryFeaturesResponse(mapping=mapping)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/story-features/rollup",
+    response_model=StoryFeatureRollupResponse,
+    tags=["story-features"],
+    dependencies=[Depends(require_admin)],
+)
+async def story_features_rollup():
+    """Return per-feature done/total from the persisted classifier."""
+    try:
+        result = await rollup_story_features()
+        return StoryFeatureRollupResponse(**result)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
