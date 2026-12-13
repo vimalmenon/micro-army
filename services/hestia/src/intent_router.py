@@ -1,10 +1,13 @@
 """Natural-language intent classification and dispatch for Sophia."""
 
+import logging
 from collections.abc import Awaitable, Callable
 
 import pythia_client
 from athena_client import UpstreamError
 from rag import answer as rag_answer
+
+logger = logging.getLogger(__name__)
 
 Handler = Callable[[str, list[dict] | None], Awaitable[dict]]
 
@@ -226,5 +229,47 @@ async def _portfolio_handler(
     return {"answer": "\n".join(lines), "sources": [], "actions": []}
 
 
+async def _service_status_handler(
+    message: str,
+    history: list[dict] | None = None,
+) -> dict:
+    from service_health import ALL_SERVICES, check_all_services
+
+    logger.info("service status query")
+    try:
+        statuses = await check_all_services()
+    except Exception:
+        logger.error("failed to fetch service status", exc_info=True)
+        return {
+            "answer": "I couldn't fetch service status right now.",
+            "sources": [],
+            "actions": [],
+        }
+
+    lowered = message.lower()
+    service_names = [target.name for target in ALL_SERVICES]
+    matches = [name for name in service_names if name.lower() in lowered]
+    if len(matches) == 1:
+        service = next(status for status in statuses if status.name == matches[0])
+        lines = [f"{service.name} is {service.status}."]
+        if service.version:
+            lines.append(f"Deployed version: {service.version}")
+        if service.error:
+            lines.append(f"Error: {service.error}")
+    else:
+        up_count = sum(status.status == "up" for status in statuses)
+        lines = [f"{up_count} of {len(statuses)} services are up."]
+        lines.extend(
+            f"- {'✓' if status.status == 'up' else '✗'} {status.name}: "
+            f"{status.status}{f' ({status.error})' if status.error else ''}"
+            for status in statuses
+        )
+
+    return {"answer": "\n".join(lines), "sources": [], "actions": []}
+
+
 if "portfolio" not in _HANDLERS:
     register_intent_handler("portfolio", _portfolio_handler)
+
+if "service_status" not in _HANDLERS:
+    register_intent_handler("service_status", _service_status_handler)
