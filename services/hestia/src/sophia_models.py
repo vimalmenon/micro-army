@@ -352,6 +352,25 @@ class WikiArticleResponse(BaseModel):
     tags: list[str] = []
 
 
+class WikiArticleSummary(BaseModel):
+    id: str
+    title: str = ""
+    tags: list[str] = []
+    author: str = "unknown"
+    updated_at: str = ""
+
+
+class WikiArticleListResponse(BaseModel):
+    articles: list[WikiArticleSummary]
+    count: int
+
+
+class WikiArticleUpdateRequest(BaseModel):
+    title: str | None = None
+    content: str | None = None
+    tags: list[str] | None = None
+
+
 class NextSuggestion(BaseModel):
     identifier: str
     title: str

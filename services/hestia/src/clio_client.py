@@ -4,10 +4,10 @@ import logging
 from datetime import datetime, timezone
 
 import httpx
-from shared.correlation import correlation_headers
-
 from athena_client import UpstreamError
 from config import settings
+
+from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +37,39 @@ async def put_wiki_article(
         resp = await client.post(url, json=item, headers=correlation_headers())
 
     if resp.status_code != 200:
-        logger.error("clio put article returned %s: %s", resp.status_code, resp.text[:300])
+        logger.error(
+            "clio put article returned %s: %s", resp.status_code, resp.text[:300]
+        )
         raise UpstreamError(f"clio put article returned {resp.status_code}")
 
     data = resp.json()
     return data.get("item", item)
+
+
+async def update_wiki_article(
+    article_id: str,
+    title: str | None = None,
+    content: str | None = None,
+    tags: list[str] | None = None,
+) -> dict:
+    """Partially update an existing wiki article in Clio."""
+    existing = await get_item("wiki", article_id)
+    if existing is None:
+        raise UpstreamError(f"wiki article {article_id} not found")
+
+    if title is not None:
+        existing["title"] = title.strip()
+    if content is not None:
+        existing["content"] = content.strip()
+    if tags is not None:
+        existing["tags"] = tags
+    existing["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    return await put_item(
+        "wiki",
+        article_id,
+        **{key: value for key, value in existing.items() if key not in ("app", "id")},
+    )
 
 
 async def get_item(app: str, id_: str) -> dict | None:
@@ -49,7 +77,9 @@ async def get_item(app: str, id_: str) -> dict | None:
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{app}"
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(url, params={"id": id_}, headers=correlation_headers())
+            resp = await client.get(
+                url, params={"id": id_}, headers=correlation_headers()
+            )
     except httpx.HTTPError as exc:
         logger.warning("clio get item failed: %s", exc)
         return None
