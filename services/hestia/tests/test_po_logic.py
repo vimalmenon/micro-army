@@ -4,9 +4,12 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
 from athena_client import UpstreamError
 from po import (
     _active_stories,
+    _is_duplicate_title,
+    _normalize_title_tokens,
     _parse_improvements,
     cancel_story,
     create_story,
@@ -613,3 +616,58 @@ class TestActiveStoriesExcludeBlocked:
             }
         ]
         assert _active_stories(items) == []
+
+
+class TestProposalDedup:
+    def test_normalize_tokens_drops_stopwords(self):
+        assert _normalize_title_tokens("Build the scope Update API") == {
+            "scope",
+            "update",
+            "api",
+        }
+
+    def test_duplicate_detected_for_scope_api(self):
+        assert _is_duplicate_title(
+            "Build scope update API with validation",
+            ["Add scope update API endpoints"],
+        )
+
+    def test_duplicate_detected_for_audit_log(self):
+        assert _is_duplicate_title(
+            "Add scope change audit log and diff view",
+            ["Add scope change audit log and notifications"],
+        )
+
+    def test_non_duplicate_for_unrelated(self):
+        assert not _is_duplicate_title(
+            "Add dark mode toggle to settings",
+            ["Add scope update API endpoints"],
+        )
+
+    def test_short_title_not_duplicate(self):
+        assert not _is_duplicate_title("Fix", ["Fix bug in upload"])
+
+    def test_suggest_improvements_filters_duplicates(self):
+        backlog = [
+            {
+                "identifier": "COM-1",
+                "title": "Add scope update API endpoints",
+                "parent": "COM-1",
+                "state": "Backlog",
+                "priority": 2,
+            }
+        ]
+        response = (
+            '[{"title":"Build scope update API with validation","description":"d","priority":3},'
+            '{"title":"Add dark mode toggle","description":"d","priority":3}]'
+        )
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.generate_text", new=AsyncMock(return_value=response)),
+            patch("po.get_focus", new=AsyncMock(return_value=None)),
+        ):
+            result = asyncio.run(suggest_improvements())
+
+        assert result["improvements"] == [
+            {"title": "Add dark mode toggle", "description": "d", "priority": 3}
+        ]

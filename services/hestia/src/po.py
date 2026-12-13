@@ -116,6 +116,86 @@ def _backlog_text(items: list[dict]) -> str:
     return "\n".join(lines)
 
 
+# Common verbs/filler dropped before comparing proposal vs existing titles,
+# so "Build scope update API" and "Add scope update API endpoints" match.
+_TITLE_STOPWORDS = {
+    "a",
+    "an",
+    "the",
+    "add",
+    "build",
+    "create",
+    "implement",
+    "make",
+    "for",
+    "to",
+    "of",
+    "and",
+    "with",
+    "in",
+    "on",
+    "new",
+    "via",
+    "using",
+    "from",
+    "into",
+    "that",
+    "this",
+    "so",
+    "as",
+    "per",
+    "by",
+    "at",
+    "or",
+}
+
+
+def _normalize_title_tokens(title: str) -> set[str]:
+    """Lowercase alphanumeric tokens of a title, minus common filler verbs."""
+    words = re.findall(r"[a-z0-9]+", (title or "").lower())
+    return {w for w in words if w not in _TITLE_STOPWORDS and len(w) > 1}
+
+
+def _is_duplicate_title(
+    title: str, existing_titles: list[str], threshold: float = 0.6
+) -> bool:
+    """True when the title's significant tokens are largely covered by an existing title.
+
+    Overlap = shared tokens / min(|proposed|, |existing|) over the non-stopword tokens.
+    A proposal is a duplicate when >= threshold of the smaller title's tokens match,
+    and at least 2 significant tokens are shared (guards against trivial one-word hits).
+    """
+    proposed = _normalize_title_tokens(title)
+    if len(proposed) < 2:
+        return False
+    for existing in existing_titles:
+        existing_tokens = _normalize_title_tokens(existing)
+        if len(existing_tokens) < 2:
+            continue
+        shared = len(proposed & existing_tokens)
+        if (
+            shared >= 2
+            and shared / min(len(proposed), len(existing_tokens)) >= threshold
+        ):
+            return True
+    return False
+
+
+def _existing_titles(backlog: list[dict]) -> list[str]:
+    """All story titles in the backlog (any state, incl. Done) — for dedup."""
+    return [s.get("title") or "" for s in backlog if s.get("title")]
+
+
+def _existing_titles_text(backlog: list[dict], cap: int = 120) -> str:
+    """Compact one-line-per-story list (all states) to show the LLM what already exists."""
+    rows = [
+        f"- [{s.get('state') or '?'}] {s.get('title')}"
+        for s in backlog
+        if s.get("title")
+    ]
+    return "\n".join(rows[:cap])
+
+
 async def _story_template_text() -> str:
     """Fetch the reusable PM story template from the wiki (fail-soft)."""
     try:
@@ -209,13 +289,18 @@ async def suggest_improvements(user_id: str = "default") -> dict:
     """Propose improvements (features/fixes/doc gaps) from the backlog. Propose-only."""
     backlog = await get_backlog()
     active = _active_stories(backlog)
+    existing_titles = _existing_titles(backlog)
 
     prompt = (
         "You are a product owner for the Complete Automate platform (admin dashboard + "
         "microservices + homelab)."
         f"{_focus_line(await get_focus(user_id))}"
-        " Here is the current backlog:\n\n"
+        " Here is the current active backlog:\n\n"
         f"{_backlog_text(active[:20])}\n\n"
+        "Here are ALL existing stories (any state, including Done) — do NOT propose "
+        "anything that duplicates or closely restates any of these; propose only "
+        "genuinely NEW gaps:\n\n"
+        f"{_existing_titles_text(backlog)}\n\n"
         "Propose 3-5 concrete improvements: new features, fixes, or documentation gaps "
         "aligned with the focus area. "
         'Respond with ONLY a JSON array of objects, each with "title" (short), '
@@ -223,13 +308,21 @@ async def suggest_improvements(user_id: str = "default") -> dict:
         '[{"title":"Add data freshness indicators","description":"Show per-widget timestamps so stale metrics are distinguishable from outages.","priority":3}]'
     )
     text = await generate_text(prompt)
-    return {"improvements": _parse_improvements(text)}
+    proposals = _parse_improvements(text)
+    # Programmatic dedup: drop any proposal that overlaps an existing story title.
+    deduped = [
+        p
+        for p in proposals
+        if not _is_duplicate_title(p.get("title", ""), existing_titles)
+    ]
+    return {"improvements": deduped}
 
 
 async def suggest_story(user_id: str = "default") -> dict:
     """Propose a new roadmap story derived from the backlog. Propose-only."""
     backlog = await get_backlog()
     active = _active_stories(backlog)
+    existing_titles = _existing_titles(backlog)
 
     template_text = await _story_template_text()
     template_line = (
@@ -243,8 +336,11 @@ async def suggest_story(user_id: str = "default") -> dict:
         "You are a product owner for the Complete Automate platform (admin dashboard + "
         "microservices + homelab)."
         f"{_focus_line(await get_focus(user_id))}"
-        " Here is the current backlog:\n\n"
+        " Here is the current active backlog:\n\n"
         f"{_backlog_text(active[:20])}\n\n"
+        "Here are ALL existing stories (any state, including Done) — do NOT propose a "
+        "story that duplicates or closely restates any of these; propose only a genuinely NEW gap:\n\n"
+        f"{_existing_titles_text(backlog)}\n\n"
         f"{template_line}"
         "Propose ONE new roadmap story aligned with the focus area — a feature or fix that fills a gap in the "
         'backlog. Return ONLY a JSON object with "title" (short and imperative), '
@@ -256,7 +352,13 @@ async def suggest_story(user_id: str = "default") -> dict:
     title = (data.get("title") or "").strip()
     description = (data.get("description") or "").strip()
     priority = data.get("priority") if isinstance(data.get("priority"), int) else 3
-    return {"title": title, "description": description, "priority": priority}
+    duplicate = _is_duplicate_title(title, existing_titles) if title else False
+    return {
+        "title": title,
+        "description": description,
+        "priority": priority,
+        "duplicate": duplicate,
+    }
 
 
 def _articles_text(articles: list[dict]) -> str:
