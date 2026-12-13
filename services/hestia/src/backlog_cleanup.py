@@ -31,6 +31,81 @@ def _token_overlap_ratio(a: str, b: str) -> float:
     return len(tokens_a & tokens_b) / max(1, min(len(tokens_a), len(tokens_b)))
 
 
+# Generic words that appear in focus prose but do NOT identify a topic. Stripped
+# before focus-matching so a focus like "Chatbot UI + API … admin.completeautomate.com"
+# matches on "chatbot" — not on "com"/"ui"/"api"/"dashboard".
+_FOCUS_NOISE_TOKENS = {
+    # URL / host fragments
+    "com",
+    "completeautomate",
+    "www",
+    "http",
+    "https",
+    "org",
+    "net",
+    "io",
+    # generic UI / platform nouns
+    "ui",
+    "api",
+    "admin",
+    "dashboard",
+    "app",
+    "apps",
+    "system",
+    "page",
+    "screen",
+    "widget",
+    "widgets",
+    "component",
+    "components",
+    "feature",
+    "features",
+    "view",
+    "panel",
+    "data",
+    "flow",
+    "flows",
+    "section",
+    # filler / meta words from focus prose
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "been",
+    "work",
+    "works",
+    "epic",
+    "story",
+    "stories",
+    "task",
+    "tasks",
+    "focused",
+    "focus",
+    "currently",
+    "driving",
+    "vertical",
+    "slice",
+    "oracle",
+    "business",
+    "product",
+    "maturing",
+    "mature",
+    "platform",
+    "improving",
+    "improve",
+    "build",
+    "building",
+    "workflow",
+    "workflows",
+}
+
+
+def _focus_match_tokens(text: str) -> set[str]:
+    """Significant tokens of focus text minus generic noise, for topic matching."""
+    return _normalize_title_tokens(text) - _FOCUS_NOISE_TOKENS
+
+
 def _candidate_stories(backlog: list[dict]) -> list[dict]:
     """Return active, parented leaf stories eligible for cleanup."""
     return [
@@ -116,10 +191,12 @@ async def plan_cleanup(
         if identifier not in keep_identifiers
     ]
 
-    focus_tokens = _normalize_title_tokens(focus_text)
+    focus_tokens = _focus_match_tokens(focus_text)
     reprioritize: list[dict] = []
     for story in candidates:
-        title_tokens = _normalize_title_tokens(story.get("title") or "")
+        # Match on meaningful (noise-stripped) shared tokens only, so generic
+        # focus words (ui/api/com/dashboard/oracle) never trigger a bump.
+        title_tokens = _focus_match_tokens(story.get("title") or "")
         priority = story.get("priority")
         if len(title_tokens & focus_tokens) >= 2 and priority in {0, 3, 4}:
             reprioritize.append(

@@ -131,3 +131,44 @@ def test_run_cleanup_merges_focus_sources():
 
     assert result["dry_run"] is True
     assert result["focus_used"] == "checkout reliability login security"
+
+
+class TestFocusMatchingPrecision:
+    def test_ui_api_com_do_not_match(self):
+        backlog = [
+            _story("COM-1", "Add empty states across dashboard widgets", priority=3),
+            _story("COM-2", "Display UI/UX suggestions", priority=4),
+        ]
+
+        result = asyncio.run(
+            plan_cleanup(
+                backlog,
+                "Chatbot UI + API vertical slice at admin.completeautomate.com",
+                dry_run=True,
+            )
+        )
+
+        assert result["reprioritize"] == []
+
+    def test_genuine_topic_match_still_bumps(self):
+        story_id = "COM-1"
+        backlog = [
+            _story(story_id, "Build chatbot conversation history panel", priority=3)
+        ]
+
+        result = asyncio.run(
+            plan_cleanup(backlog, "chatbot conversation history", dry_run=True)
+        )
+
+        assert result["reprioritize"] == [
+            {"identifier": story_id, "old": 3, "new": 2, "reason": "matches focus"}
+        ]
+
+    def test_single_meaningful_token_not_enough(self):
+        backlog = [_story("COM-1", "Build chatbot ideas", priority=3)]
+
+        result = asyncio.run(
+            plan_cleanup(backlog, "chatbot conversation history", dry_run=True)
+        )
+
+        assert result["reprioritize"] == []
