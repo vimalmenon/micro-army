@@ -404,3 +404,17 @@ def list_playlists(channel_id: str, max_results: int = 50) -> list[dict[str, Any
     except HttpError as e:
         logger.error("Playlist list error: %s", e)
         raise
+
+
+def publish_video(video_id: str, privacy_status: str = "public") -> bool:
+    youtube = get_youtube_service()
+    try:
+        youtube.videos().update(
+            part="status",
+            body={"id": video_id, "status": {"privacyStatus": privacy_status}},
+        ).execute()
+        logger.info("Video published: video_id=%s privacy=%s", video_id, privacy_status)
+        return True
+    except HttpError as e:
+        logger.error("Publish error: %s", e)
+        raise

@@ -21,8 +21,10 @@ from fastapi import FastAPI, HTTPException
 from config import settings
 from models import (
     CreateVideoRequest,
+    ContentStatusResponse,
     DeleteResponse,
     HealthResponse,
+    PublishVideoRequest,
     ScheduleVideoRequest,
     UpdateVideoRequest,
     UploadResponse,
@@ -52,6 +54,7 @@ from youtube import (
     list_channel_videos,
     list_playlists,
     post_comment,
+    publish_video,
     set_video_thumbnail,
     update_video_metadata,
     upload_video,
@@ -273,6 +276,17 @@ async def list_videos(status: str | None = None):
     return VideoListResponse(videos=videos, count=len(videos))
 
 
+@app.get("/content/status", response_model=ContentStatusResponse, tags=["content"])
+async def content_status():
+    """Return aggregate publish status counts across all videos."""
+    items = await _fetch_all_items()
+    by_status: dict[str, int] = {}
+    for item in items:
+        s = item.get("status", "draft")
+        by_status[s] = by_status.get(s, 0) + 1
+    return ContentStatusResponse(total=len(items), by_status=by_status, statuses=sorted(by_status.keys()))
+
+
 # ─── Get single video ───────────────────────────
 
 
@@ -410,6 +424,32 @@ async def upload_to_youtube(video_id: str):
     except Exception as e:
         logger.error("Upload error for %s: %s", video_id, e)
         raise HTTPException(status_code=502, detail=f"Upload failed: {str(e)[:200]}")
+
+
+@app.post("/videos/{video_id}/publish", response_model=VideoResponse, tags=["content"])
+async def publish_video_endpoint(video_id: str, body: PublishVideoRequest):
+    """Publish an uploaded video to YouTube (set privacy status) and update the local record."""
+    existing = await _fetch_item(APP_PARTITION, video_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Video '{video_id}' not found")
+    if not existing.get("youtube_id"):
+        raise HTTPException(
+            status_code=400,
+            detail="Video not uploaded yet. Upload first via POST /videos/{id}/upload.",
+        )
+    try:
+        publish_video(existing["youtube_id"], body.privacy_status)
+    except Exception as e:
+        logger.error("Publish error for %s: %s", video_id, e)
+        raise HTTPException(status_code=502, detail=f"Publish failed: {str(e)[:200]}")
+    now = _now()
+    existing["privacy_status"] = body.privacy_status
+    existing["status"] = "published"
+    existing["scheduled_at"] = ""
+    existing["updated_at"] = now
+    await _put_item(existing)
+    logger.info("Video published: id=%s privacy=%s", video_id, body.privacy_status)
+    return VideoResponse.from_dynamo(existing)
 
 
 # ═══════════════════════════════════════════════
