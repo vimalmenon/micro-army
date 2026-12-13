@@ -285,6 +285,8 @@ class StorySpecs(BaseModel):
     test_notes: str = ""
     copilot_prompt: str = ""
     blocked_by: list[str] = []
+    rollback_steps: list[str] = []
+    failure_handling: str = ""
     started_at: str | None = None
     completed_at: str | None = None
 
@@ -297,12 +299,32 @@ class StorySpecs(BaseModel):
             return [item.strip() for item in value.split(",") if item.strip()]
         return value
 
+    @field_validator("rollback_steps", mode="before")
+    @classmethod
+    def parse_rollback_steps(cls, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
 
 class StorySpecsRequest(BaseModel):
     acceptance_criteria: str = ""
     test_notes: str = ""
     copilot_prompt: str = ""
     blocked_by: list[str] = []
+    rollback_steps: list[str] = []
+    failure_handling: str = ""
+
+    @field_validator("rollback_steps", mode="before")
+    @classmethod
+    def parse_rollback_steps(cls, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
 
 
 class SuggestFocusResponse(BaseModel):
