@@ -168,6 +168,37 @@ class Settings:
     cognito_admin_group_name: str = field(
         default_factory=lambda: os.getenv("COGNITO_ADMIN_GROUP_NAME", "Admin")
     )
+    infisical_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "INFISICAL_SVC_URL",
+            "http://infisical.secrets.svc.cluster.local",
+        )
+    )
+    infisical_identity_id: str = field(
+        default_factory=lambda: os.getenv(
+            "INFISICAL_IDENTITY_ID",
+            "0aad2048-8669-46fa-803e-80f8b4bfbb77",
+        )
+    )
+    infisical_project_id: str = field(
+        default_factory=lambda: os.getenv(
+            "INFISICAL_PROJECT_ID",
+            "610fb19d-54fa-4bed-80a9-5a644b88f2dd",
+        )
+    )
+    infisical_environment: str = field(
+        default_factory=lambda: os.getenv("INFISICAL_ENVIRONMENT", "prod")
+    )
+    infisical_service_account: str = field(
+        default_factory=lambda: os.getenv(
+            "INFISICAL_SERVICE_ACCOUNT", "infisical-service-account"
+        )
+    )
+    infisical_service_account_namespace: str = field(
+        default_factory=lambda: os.getenv(
+            "INFISICAL_SERVICE_ACCOUNT_NAMESPACE", "microservices"
+        )
+    )
 
 
 settings = Settings()

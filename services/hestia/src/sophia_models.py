@@ -1506,3 +1506,26 @@ class IntentRouteResponse(BaseModel):
     sources: list[Source] = []
     actions: list[Action] = []
     conversation_id: str | None = None
+
+
+class SecretUsage(BaseModel):
+    namespace: str
+    secret: str
+
+
+class SecretItem(BaseModel):
+    key: str
+    path: str
+    type: str
+    version: int
+    updated_at: str = ""
+    comment: str = ""
+    masked_value: str
+    value_length: int
+    used_by: list[SecretUsage] = []
+
+
+class SecretsListResponse(BaseModel):
+    secrets: list[SecretItem] = []
+    count: int = 0
+    by_path: dict[str, int] = {}
