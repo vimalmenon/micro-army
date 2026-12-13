@@ -25,8 +25,12 @@ SYSTEM_PROMPT = (
     'keys: {"affected_files": [...], "risk": "low|medium|high", "effort": "S|M|L", '
     '"notes": "...", "standards": [...]}. Standards is a list of short strings naming '
     "the code conventions detected in the affected files (empty list when none detected). "
-    "Ground every field in the code shown. Return only the JSON object, "
-    "no prose, no markdown fences."
+    "For any change touching the admin frontend (React/TSX), you MUST evaluate UI quality: "
+    "mobile-friendliness (mobile-first at 375px, no horizontal scroll, responsive grid), "
+    "touch targets >= 44px, accessibility (semantic HTML, keyboard, ARIA, AA contrast), and "
+    "shared-component reuse — and list any violation as a standard plus a note; raise risk "
+    "when a UI change ignores these. Ground every field in the code shown. Return only the "
+    "JSON object, no prose, no markdown fences."
 )
 
 _STOPWORDS = {
@@ -185,9 +189,21 @@ async def analyze_story(identifier: str, repo_context: str | None = None) -> dic
         )
         topology = ""
 
+    try:
+        standards_article = await get_article("coding-standards")
+        coding_standards = (standards_article.get("content") or "")[:6000]
+    except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
+        logger.error(
+            "code_analysis: failed to load coding-standards wiki (analyze), using empty: %s",
+            exc,
+        )
+        coding_standards = ""
+
     prompt = (
         "Story:\n"
         f"{text[:4000]}\n\n"
+        "Coding & UI/mobile standards every change must follow:\n"
+        f"{coding_standards or '(standards unavailable)'}\n\n"
         "Cluster / architecture context (where services run, roles, dependencies):\n"
         f"{topology or '(topology unavailable)'}\n\n"
         "Code evidence from the real repositories:\n"
@@ -413,7 +429,7 @@ async def suggest_improvement_stories(
 ) -> list[dict]:
     try:
         article = await get_article("coding-standards")
-        standards = (article.get("content") or "")[:3000]
+        standards = (article.get("content") or "")[:6000]
     except Exception as exc:  # noqa: BLE001 — fail-soft on missing wiki
         logger.error(
             "code_analysis: failed to load coding-standards wiki, using empty: %s", exc
@@ -435,7 +451,10 @@ async def suggest_improvement_stories(
     try:
         backlog = await linear_client.get_backlog()
     except Exception as exc:  # noqa: BLE001 — fail-soft so suggestions still work
-        logger.error("code_analysis: failed to load backlog for suggestions, using empty: %s", exc)
+        logger.error(
+            "code_analysis: failed to load backlog for suggestions, using empty: %s",
+            exc,
+        )
         backlog = []
 
     limit = max(0, limit)

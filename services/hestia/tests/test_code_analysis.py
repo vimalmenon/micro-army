@@ -1,7 +1,11 @@
 import asyncio
+import os
+import tempfile
 from unittest.mock import AsyncMock, patch
 
 from code_analysis import (
+    _gather_code_signals,
+    _grep_repos,
     _is_duplicate,
     _keywords,
     _parse_analysis,
@@ -343,3 +347,98 @@ def test_analyze_story_degrades_when_topology_missing():
 
     assert result["risk"] == "low"
     assert "(topology unavailable)" in mock_gen.await_args.args[0]
+
+
+class TestAnalyzeLoadsStandards:
+    def test_analyze_includes_coding_standards_in_prompt(self):
+        with patch(
+            "code_analysis.get_article",
+            new=AsyncMock(
+                side_effect=lambda article_id: (
+                    {"content": "UI MOBILE RULE XYZ"}
+                    if article_id == "coding-standards"
+                    else {"content": "topo"}
+                )
+            ),
+        ), patch(
+            "code_analysis.linear_client.get_issue",
+            new=AsyncMock(return_value={"title": "t", "description": "d"}),
+        ), patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(
+                return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"","standards":[]}'
+            ),
+        ) as mock_gen, patch(
+            "code_analysis.put_item", new=AsyncMock()
+        ), patch(
+            "code_analysis._append_knowledge", new=AsyncMock()
+        ):
+            asyncio.run(analyze_story("COM-X", repo_context="a.py"))
+
+        assert "UI MOBILE RULE XYZ" in mock_gen.await_args.args[0]
+
+    def test_analyze_fail_soft_when_standards_missing(self):
+        with patch(
+            "code_analysis.get_article",
+            new=AsyncMock(
+                side_effect=lambda article_id: (
+                    _raise("missing")
+                    if article_id == "coding-standards"
+                    else {"content": "topo"}
+                )
+            ),
+        ), patch(
+            "code_analysis.linear_client.get_issue",
+            new=AsyncMock(return_value={"title": "t", "description": "d"}),
+        ), patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(
+                return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"","standards":[]}'
+            ),
+        ), patch(
+            "code_analysis.put_item", new=AsyncMock()
+        ), patch(
+            "code_analysis._append_knowledge", new=AsyncMock()
+        ):
+            result = asyncio.run(analyze_story("COM-X", repo_context=""))
+
+        assert isinstance(result, dict)
+
+
+def _raise(msg):
+    raise RuntimeError(msg)
+
+
+def test_grep_repos_finds_keyword_hits_in_temp_repo():
+    with tempfile.TemporaryDirectory() as root:
+        repo = os.path.join(root, "micro-army")
+        os.makedirs(repo)
+        with open(os.path.join(repo, "sample.py"), "w") as f:
+            f.write("def handle_login():\n    return 'login'\n")
+
+        hits = _grep_repos(root, ["login"])
+
+    assert hits
+    assert any("sample.py" in h for h in hits)
+
+
+def test_grep_repos_returns_empty_when_no_repo_dirs():
+    with tempfile.TemporaryDirectory() as root:
+        assert _grep_repos(root, ["login"]) == []
+
+
+def test_gather_code_signals_collects_markers_from_temp_repo():
+    with tempfile.TemporaryDirectory() as root:
+        repo = os.path.join(root, "micro-army")
+        os.makedirs(repo)
+        with open(os.path.join(repo, "sample.py"), "w") as f:
+            f.write("# TODO: fix this\nx = 1\n")
+
+        signals = asyncio.run(_gather_code_signals(root))
+
+    assert "micro-army:" in signals
+    assert "sample.py" in signals
+
+
+def test_gather_code_signals_returns_empty_when_no_repo_root():
+    assert asyncio.run(_gather_code_signals("")) == ""
