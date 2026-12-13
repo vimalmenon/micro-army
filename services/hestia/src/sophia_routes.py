@@ -2,17 +2,15 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
-
 import blog_pipeline
 import chat_store
 import script_pipeline
 from anomaly_scan import run_scan
-from athena_client import UpstreamError, get_article
+from athena_client import UpstreamError, get_article, list_articles, search_articles
 from auth.cognito import CognitoClaims
 from auth.dependencies import require_admin
 from blog_writer import suggest_blog_topics
-from clio_client import put_wiki_article
+from clio_client import put_wiki_article, update_wiki_article
 from code_analysis import (
     accept_suggestion,
     analyze_story,
@@ -36,6 +34,7 @@ from design_review_store import (
     list_reviews,
     update_review,
 )
+from fastapi import APIRouter, Depends, HTTPException
 from linear_client import get_backlog
 from log_rag import answer_logs
 from marker_scan import emit_marker_stories, scan_markers
@@ -190,7 +189,10 @@ from sophia_models import (
     TransitionRequest,
     TransitionResponse,
     VapidPublicKeyResponse,
+    WikiArticleListResponse,
     WikiArticleResponse,
+    WikiArticleSummary,
+    WikiArticleUpdateRequest,
     WikiWriteRequest,
     WikiWriteResponse,
     WorkflowStep,
@@ -688,6 +690,78 @@ async def po_wiki(body: WikiWriteRequest):
         logger.error("upstream error writing wiki: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return WikiWriteResponse(id=body.id, title=body.title)
+
+
+@router.get(
+    "/wiki",
+    response_model=WikiArticleListResponse,
+    tags=["wiki"],
+    dependencies=[Depends(require_admin)],
+    name="wiki_list_articles",
+)
+async def wiki_list_articles():
+    try:
+        items = await list_articles()
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    articles = [
+        WikiArticleSummary(
+            id=item.get("id", ""),
+            title=item.get("title", ""),
+            tags=item.get("tags", []) or [],
+            author=item.get("author", "unknown"),
+            updated_at=item.get("updated_at", ""),
+        )
+        for item in items
+    ]
+    return WikiArticleListResponse(articles=articles, count=len(articles))
+
+
+@router.get(
+    "/wiki/search/{query}",
+    response_model=WikiArticleListResponse,
+    tags=["wiki"],
+    dependencies=[Depends(require_admin)],
+    name="wiki_search_articles",
+)
+async def wiki_search_articles(query: str):
+    try:
+        items = await search_articles(query, limit=100)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    articles = [
+        WikiArticleSummary(
+            id=item.get("id", ""),
+            title=item.get("title", ""),
+            tags=item.get("tags", []) or [],
+            author=item.get("author", "unknown"),
+            updated_at=item.get("updated_at", ""),
+        )
+        for item in items
+    ]
+    return WikiArticleListResponse(articles=articles, count=len(articles))
+
+
+@router.put(
+    "/wiki/{article_id}",
+    response_model=WikiArticleResponse,
+    tags=["wiki"],
+    dependencies=[Depends(require_admin)],
+    name="wiki_update_article",
+)
+async def wiki_update_article(article_id: str, body: WikiArticleUpdateRequest):
+    try:
+        item = await update_wiki_article(
+            article_id, body.title, body.content, body.tags
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return WikiArticleResponse(
+        id=article_id,
+        title=item.get("title", ""),
+        content=item.get("content", ""),
+        tags=item.get("tags", []) or [],
+    )
 
 
 @router.get(
