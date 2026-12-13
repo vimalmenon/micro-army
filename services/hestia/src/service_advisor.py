@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import pythia_client
 from athena_client import get_article
 from clio_client import get_item, put_item, query_items
+from fail_soft import fail_soft, fail_soft_call
 
 logger = logging.getLogger(__name__)
 
@@ -29,50 +30,58 @@ DECOMPOSITION_PRINCIPLES = (
 )
 
 
+@fail_soft(
+    default="",
+    logger=logger,
+    message="could not load homelab topology",
+    level=logging.WARNING,
+)
 async def _wiki_headings() -> str:
     """Return the cluster topology article content, failing softly."""
-    try:
-        article = await get_article("homelab-topology")
-        return (article.get("content") or "")[:3000]
-    except Exception as exc:  # noqa: BLE001 — topology is advisory context
-        logger.warning("could not load homelab topology: %s", exc)
-        return ""
+    article = await get_article("homelab-topology")
+    return (article.get("content") or "")[:3000]
 
 
+@fail_soft(
+    default=[],
+    logger=logger,
+    message="malformed model output discarded",
+    level=logging.WARNING,
+)
 def _parse_json_array(raw) -> list[dict]:
     """Parse a JSON array from model output."""
-    try:
-        candidate = str(raw).strip()
-        if candidate.startswith("```"):
-            lines = candidate.splitlines()
-            if lines and lines[0].strip().startswith("```"):
-                lines = lines[1:]
-            if lines and lines[-1].strip() == "```":
-                lines = lines[:-1]
-            candidate = "\n".join(lines).strip()
+    candidate = str(raw).strip()
+    if candidate.startswith("```"):
+        lines = candidate.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        candidate = "\n".join(lines).strip()
 
-        parsed = json.loads(candidate)
-        return [item for item in parsed if isinstance(item, dict)]
-    except Exception:  # noqa: BLE001 — malformed model output is discarded
-        return []
+    parsed = json.loads(candidate)
+    return [item for item in parsed if isinstance(item, dict)]
 
 
+@fail_soft(
+    default={},
+    logger=logger,
+    message="malformed model output discarded",
+    level=logging.WARNING,
+)
 def _parse_json_object(raw) -> dict:
     """Parse a JSON object from model output."""
-    try:
-        candidate = str(raw).strip()
-        if candidate.startswith("```"):
-            lines = candidate.splitlines()
-            if lines and lines[0].strip().startswith("```"):
-                lines = lines[1:]
-            if lines and lines[-1].strip() == "```":
-                lines = lines[:-1]
-            candidate = "\n".join(lines).strip()
+    candidate = str(raw).strip()
+    if candidate.startswith("```"):
+        lines = candidate.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        candidate = "\n".join(lines).strip()
 
-        parsed = json.loads(candidate)
-        return parsed if isinstance(parsed, dict) else {}
-    except Exception:  # noqa: BLE001 — malformed model output is discarded
-        return {}
+    parsed = json.loads(candidate)
+    return parsed if isinstance(parsed, dict) else {}
 
 
 async def propose_service_changes(service: str, focus: str = "") -> list[dict]:
@@ -130,10 +139,16 @@ async def propose_service_changes(service: str, focus: str = "") -> list[dict]:
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
 
-        try:
-            await put_item(PROPOSALS_APP, item["id"], **item)
-        except Exception as exc:  # noqa: BLE001 — persistence is fail-soft
-            logger.warning("could not store service proposal %s: %s", item["id"], exc)
+        await fail_soft_call(
+            put_item,
+            PROPOSALS_APP,
+            item["id"],
+            default=None,
+            logger=logger,
+            message=f"could not store service proposal {item['id']}",
+            level=logging.WARNING,
+            **item,
+        )
         proposals.append(item)
 
     return proposals
@@ -201,14 +216,16 @@ async def suggest_decomposition() -> dict:
         "status": "pending",
     }
 
-    try:
-        await put_item(
-            DECOMPOSITION_APP,
-            report["id"],
-            **{key: value for key, value in report.items() if key not in {"id", "app"}},
-        )
-    except Exception as exc:  # noqa: BLE001 — persistence is fail-soft
-        logger.warning("could not store decomposition report %s: %s", report["id"], exc)
+    await fail_soft_call(
+        put_item,
+        DECOMPOSITION_APP,
+        report["id"],
+        default=None,
+        logger=logger,
+        message=f"could not store decomposition report {report['id']}",
+        level=logging.WARNING,
+        **{key: value for key, value in report.items() if key not in {"id", "app"}},
+    )
 
     return report
 

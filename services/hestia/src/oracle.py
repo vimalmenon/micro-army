@@ -4,16 +4,17 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
+from shared.correlation import correlation_headers
+
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings
+from fail_soft import fail_soft_call
 from feature_classifier import rollup_story_features
 from focus_areas import get_active_focus_area
 from linear_client import get_backlog
 from oracle_scope import get_scope_text
 from pythia_client import generate_text
-
-from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -827,10 +828,12 @@ async def focus_chat(message: str) -> dict:
 
     # Fetch active backlog fail-soft (a Linear outage must not break a
     # simple focus command).
-    try:
-        backlog = await get_backlog()
-    except Exception:
-        backlog = []
+    backlog = await fail_soft_call(
+        get_backlog,
+        default=[],
+        logger=logger,
+        message="oracle: failed to load backlog for focus/defocus classification",
+    )
     active = [
         story
         for story in backlog
@@ -1082,11 +1085,13 @@ KNOWLEDGE_PROMPT_CHARS = 3000
 
 async def get_knowledge_context(max_chars: int = KNOWLEDGE_PROMPT_CHARS) -> str:
     """Return the most recent slice of the Oracle knowledge log for prompt context."""
-    try:
-        content = (await get_knowledge()).get("content") or ""
-    except Exception as exc:  # noqa: BLE001 — knowledge is optional context; fail-soft
-        logger.error("oracle: failed to load knowledge context: %s", exc)
-        return ""
+    knowledge = await fail_soft_call(
+        get_knowledge,
+        default={},
+        logger=logger,
+        message="oracle: failed to load knowledge context",
+    )
+    content = (knowledge or {}).get("content") or ""
     content = content.strip()
     if not content:
         return ""
@@ -1195,11 +1200,12 @@ async def digest_po_updates() -> dict:
         for story in backlog
         if str(story.get("state", "")).strip().lower() not in {"done", "canceled"}
     ]
-    try:
-        rollup = await rollup_story_features()
-    except Exception as exc:  # noqa: BLE001
-        logger.error("oracle: failed to load progress for digest: %s", exc)
-        rollup = None
+    rollup = await fail_soft_call(
+        rollup_story_features,
+        default=None,
+        logger=logger,
+        message="oracle: failed to load progress for digest",
+    )
 
     if rollup is None:
         fingerprint = await _fingerprint(active)
