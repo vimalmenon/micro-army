@@ -4,6 +4,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
 from athena_client import UpstreamError
 from po import (
     _active_stories,
@@ -123,6 +124,94 @@ class TestSuggestNext:
         assert result["backlog"][0]["epic"] == "COM-146"
         assert result["backlog"][0]["analysis"] is None
         assert result["backlog"][0]["analysis_summary"] == ""
+
+    def test_reorders_recommended_story_first(self):
+        backlog = [
+            {
+                "identifier": "COM-149",
+                "title": "S1.1",
+                "parent": "COM-146",
+                "state": "Backlog",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-152",
+                "title": "S2.1",
+                "parent": "COM-147",
+                "state": "Backlog",
+                "priority": 2,
+            },
+        ]
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value="Recommend **COM-152** next because..."),
+            ),
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert result["backlog"][0]["identifier"] == "COM-152"
+        assert result["backlog"][1]["identifier"] == "COM-149"
+
+    def test_no_match_leaves_order_unchanged(self):
+        backlog = [
+            {
+                "identifier": "COM-149",
+                "title": "S1.1",
+                "parent": "COM-146",
+                "state": "Backlog",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-152",
+                "title": "S2.1",
+                "parent": "COM-147",
+                "state": "Backlog",
+                "priority": 2,
+            },
+        ]
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value="No clear pick right now."),
+            ),
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert result["backlog"][0]["identifier"] == "COM-149"
+
+    def test_recommended_id_not_in_backlog_leaves_order_unchanged(self):
+        backlog = [
+            {
+                "identifier": "COM-149",
+                "title": "S1.1",
+                "parent": "COM-146",
+                "state": "Backlog",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-152",
+                "title": "S2.1",
+                "parent": "COM-147",
+                "state": "Backlog",
+                "priority": 2,
+            },
+        ]
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value="Recommend COM-999 next"),
+            ),
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert result["backlog"][0]["identifier"] == "COM-149"
 
     def test_returns_analysis_per_story(self):
         backlog = [
@@ -385,33 +474,37 @@ def test_review_and_refine_story_fails_soft_on_apollo_error():
 
 
 def test_create_story_persists_apollo_review_block():
-    with patch(
-        "po.review_and_refine_story",
-        new=AsyncMock(
-            return_value={
-                "title": "New feature",
-                "description": "desc\n\n## Apollo review\n**Risk:** low",
-            }
+    with (
+        patch(
+            "po.review_and_refine_story",
+            new=AsyncMock(
+                return_value={
+                    "title": "New feature",
+                    "description": "desc\n\n## Apollo review\n**Risk:** low",
+                }
+            ),
         ),
-    ), patch(
-        "po.create_issue",
-        new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
-    ) as create_mock:
+        patch(
+            "po.create_issue",
+            new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
+        ) as create_mock,
+    ):
         asyncio.run(create_story("New feature", "desc", 2, "COM-146"))
 
     assert "## Apollo review" in create_mock.await_args.args[1]
 
 
 def test_create_story_fails_soft_when_review_errors():
-    with patch(
-        "po.review_and_refine_story",
-        new=AsyncMock(
-            return_value={"title": "New feature", "description": "desc"}
+    with (
+        patch(
+            "po.review_and_refine_story",
+            new=AsyncMock(return_value={"title": "New feature", "description": "desc"}),
         ),
-    ), patch(
-        "po.create_issue",
-        new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
-    ) as create_mock:
+        patch(
+            "po.create_issue",
+            new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
+        ) as create_mock,
+    ):
         result = asyncio.run(create_story("New feature", "desc", 2, "COM-146"))
 
     assert result["identifier"] == "COM-157"
