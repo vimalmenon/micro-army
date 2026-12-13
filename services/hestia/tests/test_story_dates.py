@@ -1,7 +1,6 @@
 """Tests for story start and completion date tracking."""
 
 import asyncio
-
 from unittest.mock import AsyncMock, patch
 
 from athena_client import UpstreamError
@@ -26,7 +25,7 @@ def test_complete_story_records_completion_date():
     audit.assert_awaited_once_with("story_complete", "COM-1")
 
 
-def test_pick_story_records_start_date():
+def test_pick_story_moves_to_ready_and_does_not_record_date():
     with (
         patch("po._ensure_editable", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()) as update_state,
@@ -35,11 +34,9 @@ def test_pick_story_records_start_date():
     ):
         result = asyncio.run(pick_story("COM-1"))
 
-    assert result == {"identifier": "COM-1", "state": "In Progress"}
-    update_state.assert_awaited_once_with("COM-1", "In Progress")
-    assert record_dates.call_args.args == ("COM-1",)
-    assert record_dates.call_args.kwargs["started_at"]
-    assert record_dates.call_args.kwargs["clear_completed"] is True
+    assert result == {"identifier": "COM-1", "state": "Ready"}
+    update_state.assert_awaited_once_with("COM-1", "Ready")
+    record_dates.assert_not_awaited()
 
 
 def test_record_story_dates_preserves_existing_specs():

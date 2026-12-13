@@ -1,8 +1,9 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-import po
 import pytest
+
+import po
 from athena_client import UpstreamError
 
 CANONICAL_STATES = {
@@ -34,7 +35,7 @@ def test_canonical_set_matches_active_plus_done():
     assert po._ACTIVE_STATES | po._DONE_STATES == CANONICAL_STATES
 
 
-def test_pick_story_targets_in_progress():
+def test_pick_story_targets_ready():
     with (
         patch("po._ensure_editable", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()) as update_state,
@@ -47,8 +48,8 @@ def test_pick_story_targets_in_progress():
     ):
         result = asyncio.run(po.pick_story("COM-1"))
 
-    update_state.assert_awaited_once_with("COM-1", "In Progress")
-    assert result["state"] == "In Progress"
+    update_state.assert_awaited_once_with("COM-1", "Ready")
+    assert result["state"] == "Ready"
 
 
 def test_complete_story_targets_done():
@@ -133,5 +134,5 @@ def test_transition_rejects_done_and_unknown():
 
 
 def test_all_flow_targets_are_in_canonical():
-    flow_targets = {"In Progress", "Done", "Canceled", "Archived"}
+    flow_targets = {"Ready", "Done", "Canceled", "Archived"}
     assert flow_targets <= CANONICAL_STATES
