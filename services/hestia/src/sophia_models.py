@@ -177,6 +177,10 @@ class FocusAreaActivateRequest(BaseModel):
     name: str
 
 
+class FocusAreaDeleteRequest(BaseModel):
+    name: str
+
+
 class FocusAreasResponse(BaseModel):
     focuses: list[str] = []
     active: str | None = None

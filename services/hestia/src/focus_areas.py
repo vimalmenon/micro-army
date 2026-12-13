@@ -87,3 +87,42 @@ async def set_active_focus_area(name: str) -> dict:
         focuses = state["focuses"]
     await put_item(FOCUS_AREAS_APP, FOCUS_AREAS_ID, focuses=focuses, active=canonical)
     return {"focuses": focuses, "active": canonical}
+
+
+async def delete_focus_area(name: str) -> dict:
+    name = name.strip()
+    if not name:
+        raise ValueError("Focus name is required")
+
+    state = await list_focus_areas()
+    canonical_name = next(
+        (focus for focus in state["focuses"] if focus.lower() == name.lower()),
+        None,
+    )
+    if canonical_name is None:
+        raise ValueError(f"Focus '{name}' does not exist")
+
+    focuses = [focus for focus in state["focuses"] if focus.lower() != name.lower()]
+    active = (
+        None
+        if state["active"] and state["active"].lower() == name.lower()
+        else state["active"]
+    )
+    await put_item(
+        FOCUS_AREAS_APP,
+        FOCUS_AREAS_ID,
+        focuses=focuses,
+        active=active,
+    )
+    return {"focuses": focuses, "active": active}
+
+
+async def clear_active_focus() -> dict:
+    state = await list_focus_areas()
+    await put_item(
+        FOCUS_AREAS_APP,
+        FOCUS_AREAS_ID,
+        focuses=state["focuses"],
+        active=None,
+    )
+    return {"focuses": state["focuses"], "active": None}
