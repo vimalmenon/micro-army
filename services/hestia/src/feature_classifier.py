@@ -1,15 +1,17 @@
-"""Story feature classification — assign active stories to canonical feature areas."""
+"""Story feature classification for canonical feature areas and progress rollups."""
 
 import logging
 from datetime import datetime, timezone
 
 from clio_client import get_item, put_item, query_items
+from config import settings
 from linear_client import get_backlog
 from pythia_client import generate_text
 
 logger = logging.getLogger(__name__)
 
 FEATURES_APP = "story-features"
+TERMINAL_STATES = {"Done", "Canceled", "Duplicate"}
 
 CANONICAL_FEATURES: list[str] = [
     "Product Owner",
@@ -91,23 +93,33 @@ async def list_story_features() -> dict[str, str]:
     return result
 
 
-async def classify_backlog(dry_run: bool = False) -> dict:
-    """Classify and optionally persist all active Linear stories.
+async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> dict:
+    """Classify bounded, unmapped Linear story leaves, including terminal stories.
 
-    Idempotent (upsert by story id), fail-soft per story (a classify or persist
-    error is logged and skipped so it is retried next run — never marks a story
-    ``unclassified`` on a transient upstream failure), and never touches
-    Done/Canceled/etc. (filtered out by ``_active_stories``).
+    Idempotent (skips already-persisted stories), fail-soft per story (a
+    classify or persist error is logged and skipped so it is retried next run —
+    never marks a story ``unclassified`` on a transient upstream failure), and
+    bounded by ``CLASSIFY_BATCH`` so a run only does a fixed number of LLM
+    classifications. Active stories sort before terminal (Done/Canceled/
+    Duplicate) stories so the relevant set is classified first; Archived stories
+    and epics are excluded.
     """
-    from po import _active_stories  # lazy import to avoid circular import
-
     backlog = await get_backlog()
-    active = _active_stories(backlog)
+    mapping = await list_story_features()
+    leaves = [
+        story
+        for story in backlog
+        if story.get("parent") and (story.get("state") or "") != "Archived"
+    ]
+    unmapped = [story for story in leaves if story.get("identifier") not in mapping]
+    unmapped.sort(key=lambda story: (story.get("state") or "") in TERMINAL_STATES)
+    limit = batch if batch is not None else settings.classify_batch
+    selected = unmapped[:limit]
     classified = 0
     unclassified = 0
     by_feature: dict[str, int] = {}
 
-    for story in active:
+    for story in selected:
         identifier = story.get("identifier")
         if not identifier:
             continue
@@ -115,7 +127,7 @@ async def classify_backlog(dry_run: bool = False) -> dict:
             feature = await classify_story(story)
         except Exception:
             logger.exception("failed to classify story %s", identifier)
-            continue  # skip on error: retry next run, never persist a guess
+            continue
 
         if feature == "unclassified":
             unclassified += 1
@@ -141,5 +153,53 @@ async def classify_backlog(dry_run: bool = False) -> dict:
         "classified": classified,
         "unclassified": unclassified,
         "by_feature": by_feature,
-        "skipped_done": len(backlog) - len(active),
+        "skipped_mapped": len(leaves) - len(unmapped),
+        "batch_full": len(unmapped) > limit,
+    }
+
+
+async def rollup_story_features() -> dict:
+    """Return deterministic done/total progress from persisted story features."""
+    backlog = await get_backlog()
+    mapping = await list_story_features()
+    done_states = {"Done", "Canceled", "Duplicate"}
+    leaves = [
+        story
+        for story in backlog
+        if story.get("parent") and (story.get("state") or "") != "Archived"
+    ]
+    features: dict[str, dict[str, int]] = {
+        feature: {"done": 0, "total": 0} for feature in CANONICAL_FEATURES
+    }
+    unclassified = {"done": 0, "total": 0}
+    done_stories = 0
+
+    for story in leaves:
+        identifier = story.get("identifier")
+        feature = mapping.get(identifier) if identifier else None
+        is_done = story.get("state") in done_states
+        bucket = features[feature] if feature in features else unclassified
+        bucket["total"] += 1
+        if is_done:
+            bucket["done"] += 1
+            done_stories += 1
+
+    return {
+        "features": [
+            {
+                "feature": feature,
+                "done": features[feature]["done"],
+                "total": features[feature]["total"],
+            }
+            for feature in CANONICAL_FEATURES
+        ],
+        "unclassified": {
+            "feature": "unclassified",
+            "done": unclassified["done"],
+            "total": unclassified["total"],
+        },
+        "total_stories": len(leaves),
+        "done_stories": done_stories,
+        "classified": len(mapping),
+        "unclassified_count": unclassified["total"],
     }

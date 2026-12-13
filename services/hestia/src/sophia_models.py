@@ -1468,8 +1468,26 @@ class StoryFeatureClassifyResponse(BaseModel):
     classified: int = 0
     unclassified: int = 0
     by_feature: dict[str, int] = {}
-    skipped_done: int = 0
+    skipped_mapped: int = 0
+    batch_full: bool = False
 
 
 class StoryFeaturesResponse(BaseModel):
     mapping: dict[str, str] = {}
+
+
+class StoryFeatureRollupItem(BaseModel):
+    feature: str = ""
+    done: int = 0
+    total: int = 0
+
+
+class StoryFeatureRollupResponse(BaseModel):
+    features: list[StoryFeatureRollupItem] = []
+    unclassified: StoryFeatureRollupItem = Field(
+        default_factory=lambda: StoryFeatureRollupItem(feature="unclassified")
+    )
+    total_stories: int = 0
+    done_stories: int = 0
+    classified: int = 0
+    unclassified_count: int = 0

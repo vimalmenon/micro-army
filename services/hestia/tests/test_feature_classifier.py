@@ -4,11 +4,13 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from feature_classifier import (
+    CANONICAL_FEATURES,
     classify_backlog,
     classify_story,
     get_feature_for,
     list_story_features,
     match_feature,
+    rollup_story_features,
 )
 
 
@@ -97,7 +99,7 @@ class TestClassifyStory:
 
 
 class TestClassifyBacklog:
-    def test_classifies_and_persists_only_active_leaves(self):
+    def test_classifies_active_and_terminal_leaves_and_skips_mapped(self):
         put_item = AsyncMock()
 
         with (
@@ -105,21 +107,76 @@ class TestClassifyBacklog:
                 "feature_classifier.get_backlog", new=AsyncMock(return_value=_backlog())
             ),
             patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value={"COM-101": "Product Owner"}),
+            ),
+            patch(
                 "feature_classifier.classify_story",
-                new=AsyncMock(side_effect=["Product Owner", "Oracle"]),
+                new=AsyncMock(side_effect=["Oracle", "Wiki"]),
             ),
             patch("feature_classifier.put_item", new=put_item),
         ):
             result = asyncio.run(classify_backlog())
 
         assert result["classified"] == 2
-        assert result["by_feature"] == {"Product Owner": 1, "Oracle": 1}
-        assert result["skipped_done"] == 2
+        assert result["skipped_mapped"] == 1
+        assert result["batch_full"] is False
         assert put_item.await_count == 2
         assert [call.args[1] for call in put_item.await_args_list] == [
-            "COM-101",
             "COM-102",
+            "COM-103",
         ]
+
+    def test_batch_cap_classifies_only_one_story(self):
+        put_item = AsyncMock()
+
+        with (
+            patch(
+                "feature_classifier.get_backlog", new=AsyncMock(return_value=_backlog())
+            ),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value={}),
+            ),
+            patch(
+                "feature_classifier.classify_story",
+                new=AsyncMock(return_value="Product Owner"),
+            ),
+            patch("feature_classifier.put_item", new=put_item),
+        ):
+            result = asyncio.run(classify_backlog(batch=1))
+
+        assert result["classified"] == 1
+        assert result["batch_full"] is True
+        put_item.assert_awaited_once()
+
+    def test_classify_once_skips_all_mapped_leaves(self):
+        put_item = AsyncMock()
+
+        with (
+            patch(
+                "feature_classifier.get_backlog", new=AsyncMock(return_value=_backlog())
+            ),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(
+                    return_value={
+                        "COM-101": "Product Owner",
+                        "COM-102": "Oracle",
+                        "COM-103": "Wiki",
+                    }
+                ),
+            ),
+            patch("feature_classifier.classify_story", new=AsyncMock()),
+            patch("feature_classifier.put_item", new=put_item),
+        ):
+            result = asyncio.run(classify_backlog())
+
+        assert result["classified"] == 0
+        assert result["unclassified"] == 0
+        assert result["skipped_mapped"] == 3
+        assert result["batch_full"] is False
+        put_item.assert_not_awaited()
 
     def test_skips_story_when_classification_fails(self):
         put_item = AsyncMock()
@@ -129,17 +186,20 @@ class TestClassifyBacklog:
                 "feature_classifier.get_backlog", new=AsyncMock(return_value=_backlog())
             ),
             patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value={}),
+            ),
+            patch(
                 "feature_classifier.classify_story",
-                new=AsyncMock(side_effect=[Exception("boom"), "Oracle"]),
+                new=AsyncMock(side_effect=[Exception("boom"), "Oracle", "Wiki"]),
             ),
             patch("feature_classifier.put_item", new=put_item),
         ):
             result = asyncio.run(classify_backlog())
 
-        assert result["classified"] == 1
-        assert result["by_feature"] == {"Oracle": 1}
-        assert put_item.await_count == 1
-        assert put_item.await_args_list[0].args[1] == "COM-102"
+        assert result["classified"] == 2
+        assert result["by_feature"] == {"Oracle": 1, "Wiki": 1}
+        assert put_item.await_count == 2
 
     def test_dry_run_does_not_persist(self):
         put_item = AsyncMock()
@@ -149,6 +209,10 @@ class TestClassifyBacklog:
                 "feature_classifier.get_backlog", new=AsyncMock(return_value=_backlog())
             ),
             patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value={}),
+            ),
+            patch(
                 "feature_classifier.classify_story",
                 new=AsyncMock(return_value="Product Owner"),
             ),
@@ -156,13 +220,17 @@ class TestClassifyBacklog:
         ):
             result = asyncio.run(classify_backlog(dry_run=True))
 
-        assert result["classified"] == 2
+        assert result["classified"] == 3
         put_item.assert_not_awaited()
 
     def test_counts_unclassified_stories(self):
         with (
             patch(
                 "feature_classifier.get_backlog", new=AsyncMock(return_value=_backlog())
+            ),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value={}),
             ),
             patch(
                 "feature_classifier.classify_story",
@@ -173,7 +241,85 @@ class TestClassifyBacklog:
             result = asyncio.run(classify_backlog())
 
         assert result["classified"] == 0
-        assert result["unclassified"] == 2
+        assert result["unclassified"] == 3
+
+
+class TestRollupStoryFeatures:
+    def test_rolls_up_done_and_total_stories(self):
+        backlog = [
+            {
+                "identifier": "COM-101",
+                "parent": "COM-100",
+                "state": "Todo",
+            },
+            {
+                "identifier": "COM-102",
+                "parent": "COM-100",
+                "state": "Done",
+            },
+            {
+                "identifier": "COM-103",
+                "parent": "COM-100",
+                "state": "Canceled",
+            },
+            {
+                "identifier": "COM-104",
+                "parent": "COM-100",
+                "state": "Backlog",
+            },
+            {
+                "identifier": "COM-100",
+                "parent": None,
+                "state": "Backlog",
+            },
+            {
+                "identifier": "COM-105",
+                "parent": "COM-100",
+                "state": "Archived",
+            },
+        ]
+        mapping = {
+            "COM-101": "Product Owner",
+            "COM-102": "Oracle",
+            "COM-103": "unclassified",
+            "COM-105": "Wiki",
+        }
+
+        with (
+            patch(
+                "feature_classifier.get_backlog",
+                new=AsyncMock(return_value=backlog),
+            ),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value=mapping),
+            ),
+        ):
+            result = asyncio.run(rollup_story_features())
+
+        assert [item["feature"] for item in result["features"]] == CANONICAL_FEATURES
+        assert result["features"][0] == {
+            "feature": "Product Owner",
+            "done": 0,
+            "total": 1,
+        }
+        assert result["features"][1] == {
+            "feature": "Oracle",
+            "done": 1,
+            "total": 1,
+        }
+        assert result["unclassified"] == {
+            "feature": "unclassified",
+            "done": 1,
+            "total": 2,
+        }
+        assert result["total_stories"] == 4
+        assert result["done_stories"] == 2
+        assert result["classified"] == 4
+        assert result["unclassified_count"] == 2
+
+        for item in result["features"] + [result["unclassified"]]:
+            assert item["done"] <= item["total"]
 
 
 class TestGetFeatureFor:
