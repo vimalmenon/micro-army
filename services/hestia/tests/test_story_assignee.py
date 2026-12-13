@@ -1,5 +1,4 @@
 import asyncio
-
 from unittest.mock import AsyncMock, patch
 
 from po import _auto_assign_story, pick_story
@@ -9,9 +8,7 @@ def test_auto_assign_story_assigns_when_unassigned():
     with (
         patch(
             "po.get_issue",
-            new=AsyncMock(
-                return_value={"identifier": "COM-1", "assignee": None}
-            ),
+            new=AsyncMock(return_value={"identifier": "COM-1", "assignee": None}),
         ),
         patch(
             "po.find_user_by_email",
@@ -38,9 +35,7 @@ def test_auto_assign_story_skips_when_assigned():
     with (
         patch(
             "po.get_issue",
-            new=AsyncMock(
-                return_value={"identifier": "COM-1", "assignee": "Someone"}
-            ),
+            new=AsyncMock(return_value={"identifier": "COM-1", "assignee": "Someone"}),
         ),
         patch("po.find_user_by_email", new=AsyncMock()) as find_user_by_email,
         patch("po.update_assignee", new=AsyncMock()) as update_assignee,
@@ -90,4 +85,4 @@ def test_pick_story_triggers_auto_assign():
         result = asyncio.run(pick_story("COM-1", assignee_email="a@b.com"))
 
     auto_assign_story.assert_awaited_once_with("COM-1", "a@b.com")
-    assert result == {"identifier": "COM-1", "state": "In Progress"}
+    assert result == {"identifier": "COM-1", "state": "Ready"}

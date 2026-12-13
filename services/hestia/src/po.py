@@ -479,13 +479,16 @@ async def _auto_assign_story(identifier: str, assignee_email: str | None) -> Non
 
 
 async def pick_story(identifier: str, assignee_email: str | None = None) -> dict:
-    """Move a backlog story to In Progress and record its start date."""
+    """Claim a backlog story into the Ready queue.
+
+    Entering Ready does NOT stamp a start date — Linear's native startedAt is
+    set only when the story is next moved to In Progress (actively worked).
+    """
     await _ensure_editable(identifier)
-    await update_state(identifier, "In Progress")
-    await _record_story_dates(identifier, started_at=_now_iso(), clear_completed=True)
+    await update_state(identifier, "Ready")
     await _auto_assign_story(identifier, assignee_email)
     await _audit("story_pick", identifier)
-    return {"identifier": identifier, "state": "In Progress"}
+    return {"identifier": identifier, "state": "Ready"}
 
 
 async def complete_story(identifier: str) -> dict:
@@ -679,14 +682,14 @@ async def decide(
 
 
 async def decide_next(identifier: str, title: str, decision: str = "pick") -> dict:
-    """Apply a next-story decision: 'pick' moves it to In Progress; all are logged."""
+    """Apply a next-story decision: 'pick' moves it to Ready; all are logged."""
     decision = (decision or "later").lower()
     label = f"{identifier} — {title}"
     if decision == "pick":
         try:
-            await update_state(identifier, "In Progress")
+            await update_state(identifier, "Ready")
         except UpstreamError as exc:
-            logger.warning("failed to move %s to In Progress: %s", identifier, exc)
+            logger.warning("failed to move %s to Ready: %s", identifier, exc)
     await record_decision(label, decision, "next-story suggestion")
     return {"decision": decision, "title": label, "identifier": identifier}
 

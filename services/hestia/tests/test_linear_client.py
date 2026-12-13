@@ -6,7 +6,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from athena_client import UpstreamError
-from linear_client import create_issue, delete_issue, get_backlog, get_issue, update_issue, update_state
+from linear_client import (
+    create_issue,
+    delete_issue,
+    get_backlog,
+    get_issue,
+    update_issue,
+    update_state,
+)
 
 
 class TestGetBacklog:
@@ -21,6 +28,8 @@ class TestGetBacklog:
                         {
                             "identifier": "COM-127",
                             "title": "S1.1 — Linear backlog reader",
+                            "startedAt": "2026-12-10T08:00:00Z",
+                            "completedAt": None,
                             "state": {"name": "Backlog"},
                             "priority": 2,
                             "parent": {"identifier": "COM-122"},
@@ -42,13 +51,21 @@ class TestGetBacklog:
         assert items[0]["state"] == "Backlog"
         assert items[0]["priority"] == 2
         assert items[0]["parent"] == "COM-122"
+        assert items[0]["started_at"] == "2026-12-10T08:00:00Z"
+        assert items[0]["completed_at"] is None
 
     def test_parent_none_when_absent(self, monkeypatch):
         monkeypatch.setattr("linear_client.settings.linear_api_key", "test-key")
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {
-            "data": {"issues": {"nodes": [{"identifier": "COM-146", "title": "Epic", "parent": None}]}}
+            "data": {
+                "issues": {
+                    "nodes": [
+                        {"identifier": "COM-146", "title": "Epic", "parent": None}
+                    ]
+                }
+            }
         }
 
         with patch("linear_client.httpx.AsyncClient") as mock_client:
@@ -123,12 +140,18 @@ class TestUpdateState:
         states_resp = MagicMock()
         states_resp.status_code = 200
         states_resp.json.return_value = {
-            "data": {"workflowStates": {"nodes": [{"id": "sid", "name": "In Progress"}]}}
+            "data": {
+                "workflowStates": {"nodes": [{"id": "sid", "name": "In Progress"}]}
+            }
         }
         upd_resp = MagicMock()
         upd_resp.status_code = 200
         upd_resp.json.return_value = {
-            "data": {"issueUpdate": {"issue": {"identifier": "COM-127", "state": {"name": "In Progress"}}}}
+            "data": {
+                "issueUpdate": {
+                    "issue": {"identifier": "COM-127", "state": {"name": "In Progress"}}
+                }
+            }
         }
 
         with patch("linear_client.httpx.AsyncClient") as mock_client:
@@ -148,7 +171,9 @@ class TestUpdateState:
         }
 
         with patch("linear_client.httpx.AsyncClient") as mock_client:
-            mock_client.return_value.__aenter__.return_value.post = AsyncMock(return_value=states_resp)
+            mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+                return_value=states_resp
+            )
             with pytest.raises(UpstreamError):
                 asyncio.run(update_state("COM-127", "Nope"))
 
@@ -190,7 +215,9 @@ class TestGetIssue:
             }
         }
         with patch("linear_client.httpx.AsyncClient") as mock_client:
-            mock_client.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
+            mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+                return_value=mock_resp
+            )
             result = asyncio.run(get_issue("COM-127"))
         assert result["identifier"] == "COM-127"
         assert result["description"] == "D"
@@ -202,9 +229,13 @@ class TestUpdateIssue:
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {
-            "data": {"issueUpdate": {"issue": {"identifier": "COM-127", "title": "New"}}}
+            "data": {
+                "issueUpdate": {"issue": {"identifier": "COM-127", "title": "New"}}
+            }
         }
         with patch("linear_client.httpx.AsyncClient") as mock_client:
-            mock_client.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
+            mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+                return_value=mock_resp
+            )
             result = asyncio.run(update_issue("COM-127", "New", "New desc"))
         assert result["identifier"] == "COM-127"

@@ -363,14 +363,12 @@ class TestDecideNext:
         with (
             patch(
                 "po.update_state",
-                new=AsyncMock(
-                    return_value={"identifier": "COM-127", "state": "In Progress"}
-                ),
+                new=AsyncMock(return_value={"identifier": "COM-127", "state": "Ready"}),
             ) as up,
             patch("po.record_decision", new=AsyncMock()),
         ):
             result = asyncio.run(decide_next("COM-127", "Title", "pick"))
-        up.assert_called_once_with("COM-127", "In Progress")
+        up.assert_called_once_with("COM-127", "Ready")
         assert result["decision"] == "pick"
         assert result["identifier"] == "COM-127"
 
@@ -447,14 +445,12 @@ class TestCancelDeleteStory:
             ),
             patch(
                 "po.update_state",
-                new=AsyncMock(
-                    return_value={"identifier": "COM-127", "state": "In Progress"}
-                ),
+                new=AsyncMock(return_value={"identifier": "COM-127", "state": "Ready"}),
             ) as up,
         ):
             result = asyncio.run(pick_story("COM-127"))
-        up.assert_called_once_with("COM-127", "In Progress")
-        assert result == {"identifier": "COM-127", "state": "In Progress"}
+        up.assert_called_once_with("COM-127", "Ready")
+        assert result == {"identifier": "COM-127", "state": "Ready"}
 
 
 class TestEnhanceStory:
