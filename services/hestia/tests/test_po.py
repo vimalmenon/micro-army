@@ -27,6 +27,29 @@ class TestPoBacklog:
         assert body["items"][0]["identifier"] == "COM-127"
         assert body["items"][0]["parent"] == "COM-122"
 
+    def test_backlog_serializes_dates(self, client):
+        items = [
+            {
+                "identifier": "COM-128",
+                "title": "S1.2 — Serialize dates",
+                "state": "Done",
+                "priority": 1,
+                "parent": "COM-122",
+                "url": "u",
+                "created_at": "2026-12-01T00:00:00Z",
+                "started_at": "2026-12-05T08:00:00Z",
+                "completed_at": "2026-12-10T09:30:00Z",
+            }
+        ]
+        with patch("sophia_routes.get_backlog", new=AsyncMock(return_value=items)):
+            resp = client.get("/po/backlog")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["items"][0]["created_at"] == "2026-12-01T00:00:00Z"
+        assert body["items"][0]["started_at"] == "2026-12-05T08:00:00Z"
+        assert body["items"][0]["completed_at"] == "2026-12-10T09:30:00Z"
+
     def test_upstream_error_returns_502(self, client):
         with patch("sophia_routes.get_backlog", new=AsyncMock(side_effect=UpstreamError("boom"))):
             resp = client.get("/po/backlog")
