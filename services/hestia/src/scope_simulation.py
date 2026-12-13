@@ -1,6 +1,8 @@
 """Read-only previews for governed Oracle scope changes."""
 
 import difflib
+import hashlib
+import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -19,6 +21,22 @@ logger = logging.getLogger(__name__)
 def _now() -> str:
     """Return the current UTC time as an ISO-8601 string."""
     return datetime.now(timezone.utc).isoformat()
+
+
+def canonical_diff_hash(
+    proposed_scope_text: str,
+    proposed_in_scope: list[str],
+    proposed_out_of_scope: list[str],
+    base_version: int,
+) -> str:
+    payload = {
+        "proposed_scope_text": proposed_scope_text,
+        "proposed_in_scope": sorted(proposed_in_scope),
+        "proposed_out_of_scope": sorted(proposed_out_of_scope),
+        "base_version": int(base_version),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def build_simulation_diff(
@@ -175,6 +193,9 @@ async def simulate_scope_change(
         backlog,
         focus_state.get("features", {}),
     )
+    diff_hash = canonical_diff_hash(
+        scope_text, proposed_in, proposed_out, current["version"]
+    )
 
     sim_id = f"sim-{uuid.uuid4().hex[:12]}"
     requested_at = _now()
@@ -192,6 +213,7 @@ async def simulate_scope_change(
         proposed_out_of_scope=proposed_out,
         diff=diff,
         validation=validation,
+        diff_hash=diff_hash,
         applied_version=None,
         applied_at=None,
         audit_ref=None,
@@ -209,6 +231,7 @@ async def simulate_scope_change(
         "proposed_in_scope": proposed_in,
         "proposed_out_of_scope": proposed_out,
         "diff": diff,
+        "diff_hash": diff_hash,
         "errors": [],
         "applied_version": None,
         "applied_at": None,
