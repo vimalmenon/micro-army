@@ -1,8 +1,12 @@
 """Tests for orpheus FastAPI routes."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi import status
+from googleapiclient.errors import HttpError
+
+import youtube
 
 # Default video item used in mock responses
 DEFAULT_VIDEO_ITEM = {
@@ -326,3 +330,80 @@ class TestYouTubePostComment:
             json={},
         )
         assert resp.status_code == 422
+
+
+class TestContentStatus:
+    def test_empty(self, client, mock_dynamo_transport):
+        mock_dynamo_transport.scan_items = []
+        resp = client.get("/content/status")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] == 0
+        assert data["by_status"] == {}
+
+    def test_counts_by_status(self, client, mock_dynamo_transport):
+        mock_dynamo_transport.scan_items = [
+            {"app": "youtube", "id": "v1", "title": "V1", "description": "",
+             "tags": [], "category_id": "22", "privacy_status": "private",
+             "status": "draft", "youtube_id": "", "s3_key": "", "thumbnail_s3_key": "",
+             "scheduled_at": "", "error_message": "", "created_at": "", "updated_at": ""},
+            {"app": "youtube", "id": "v2", "title": "V2", "description": "",
+             "tags": [], "category_id": "22", "privacy_status": "unlisted",
+             "status": "uploaded", "youtube_id": "abc123", "s3_key": "",
+             "thumbnail_s3_key": "", "scheduled_at": "", "error_message": "",
+             "created_at": "", "updated_at": ""},
+        ]
+        resp = client.get("/content/status")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] == 2
+        assert data["by_status"] == {"draft": 1, "uploaded": 1}
+
+
+class TestPublishVideo:
+    def test_publishes_video(self, client, mock_dynamo_transport):
+        mock_dynamo_transport.item_response = {
+            "item": {**DEFAULT_VIDEO_ITEM, "youtube_id": "abc123"}
+        }
+        with patch("main.publish_video", return_value=True):
+            resp = client.post("/videos/test-video/publish", json={})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "published"
+        assert data["privacy_status"] == "public"
+
+    def test_returns_404(self, client, mock_dynamo_transport):
+        mock_dynamo_transport.item_missing = True
+        resp = client.post("/videos/nonexistent/publish", json={})
+        assert resp.status_code == 404
+
+    def test_requires_upload(self, client, mock_dynamo_transport):
+        resp = client.post("/videos/test-video/publish", json={})
+        assert resp.status_code == 400
+
+    def test_youtube_error(self, client, mock_dynamo_transport):
+        mock_dynamo_transport.item_response = {
+            "item": {**DEFAULT_VIDEO_ITEM, "youtube_id": "abc123"}
+        }
+        with patch("main.publish_video", side_effect=Exception("boom")):
+            resp = client.post("/videos/test-video/publish", json={})
+        assert resp.status_code == 502
+
+
+class TestPublishVideoHelper:
+    def test_publishes_video(self):
+        service = MagicMock()
+        service.videos().update().execute.return_value = {}
+
+        with patch("youtube.get_youtube_service", return_value=service):
+            assert youtube.publish_video("abc123", "public") is True
+
+    def test_raises_http_error(self):
+        service = MagicMock()
+        service.videos().update().execute.side_effect = HttpError(
+            resp=MagicMock(), content=b"err"
+        )
+
+        with patch("youtube.get_youtube_service", return_value=service):
+            with pytest.raises(HttpError):
+                youtube.publish_video("abc123", "public")

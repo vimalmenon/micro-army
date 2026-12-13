@@ -202,3 +202,13 @@ class YouTubeTranscriptEntry(BaseModel):
     text: str
     start: float = 0.0
     duration: float = 0.0
+
+
+class PublishVideoRequest(BaseModel):
+    privacy_status: str = Field("public", pattern=r"^(public|unlisted|private)$")
+
+
+class ContentStatusResponse(BaseModel):
+    total: int = 0
+    by_status: dict[str, int] = {}
+    statuses: list[str] = []
