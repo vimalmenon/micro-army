@@ -8,6 +8,7 @@ import uuid
 from datetime import datetime, timezone
 
 import focus_areas
+import intent_router
 import linear_client
 import oracle_scope
 import scope_validation
@@ -39,6 +40,17 @@ def canonical_diff_hash(
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def _feature_maps_to_intent_route(feature: str) -> bool:
+    """Return True if a feature overlaps a Sophia intent route (re-routed)."""
+    lowered_feature = feature.casefold()
+    return any(
+        route.get("key", "").casefold() in lowered_feature
+        or route.get("label", "").casefold() in lowered_feature
+        for route in intent_router.INTENT_CATALOG
+        if route.get("key") != "general"
+    )
+
+
 def build_simulation_diff(
     current_text: str,
     proposed_text: str,
@@ -56,6 +68,7 @@ def build_simulation_diff(
     stories = []
     orphaned_count = 0
     reclassified_count = 0
+    re_routed_count = 0
 
     for feature in removed_features:
         for story in backlog:
@@ -69,11 +82,14 @@ def build_simulation_diff(
                 for proposed_feature in proposed_in
                 if proposed_feature not in removed_features
             )
-            effect = "reclassified" if reclassified else "orphaned"
-
             if reclassified:
+                effect = "reclassified"
                 reclassified_count += 1
+            elif _feature_maps_to_intent_route(feature):
+                effect = "re-routed"
+                re_routed_count += 1
             else:
+                effect = "orphaned"
                 orphaned_count += 1
 
             stories.append(
@@ -104,6 +120,7 @@ def build_simulation_diff(
         "stories": stories,
         "orphaned_count": orphaned_count,
         "reclassified_count": reclassified_count,
+        "re_routed_count": re_routed_count,
         "focus_areas": [
             {"name": name, "feature": feature, "effect": "defocused"}
             for name, feature in focus_features.items()

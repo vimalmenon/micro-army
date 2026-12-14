@@ -1214,6 +1214,7 @@ class SimulationDiff(BaseModel):
     stories: list[SimulationStoryEffect] = []
     orphaned_count: int = 0
     reclassified_count: int = 0
+    re_routed_count: int = 0
     focus_areas: list[SimulationFocusEffect] = []
 
 
