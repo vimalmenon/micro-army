@@ -59,6 +59,7 @@ from po import (
     find_duplicate_stories,
     get_focus,
     get_story_specs,
+    group_backlog,
     list_story_specs,
     migrate_legacy_states,
     pending_oracle_approvals,
@@ -474,7 +475,12 @@ async def po_backlog():
         logger.error("upstream error reading backlog: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     items = await attach_story_order(items)
-    return BacklogResponse(items=[BacklogItem(**item) for item in items])
+    grouping = group_backlog(items)
+    return BacklogResponse(
+        items=[BacklogItem(**item) for item in items],
+        epics=grouping["epics"],
+        orphans=grouping["orphans"],
+    )
 
 
 @router.get(

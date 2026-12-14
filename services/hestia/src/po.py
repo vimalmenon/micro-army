@@ -1031,6 +1031,38 @@ def _story_dict(item: dict) -> dict:
     }
 
 
+def group_backlog(items: list[dict]) -> dict:
+    """Group backlog items into epic headers, child identifiers, and orphans."""
+    parent_ids = {item.get("parent") for item in items if item.get("parent")}
+    epics: dict[str, dict] = {}
+    for item in items:
+        if item.get("identifier") in parent_ids:
+            epics[item["identifier"]] = {
+                "identifier": item["identifier"],
+                "title": item["title"],
+                "stories": [],
+            }
+
+    orphans: list[str] = []
+    for item in items:
+        identifier = item.get("identifier")
+        if identifier in parent_ids:
+            continue
+        parent = item.get("parent")
+        if parent and parent in epics:
+            epics[parent]["stories"].append(identifier)
+        else:
+            orphans.append(identifier)
+
+    for epic in epics.values():
+        epic["stories"].sort()
+    orphans.sort()
+    return {
+        "epics": sorted(epics.values(), key=lambda epic: epic["identifier"]),
+        "orphans": orphans,
+    }
+
+
 async def build_roadmap() -> dict:
     """Build a structured roadmap: epics → stories, active stories sorted by priority."""
     backlog = await get_backlog()

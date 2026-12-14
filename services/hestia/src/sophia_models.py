@@ -95,8 +95,16 @@ class BacklogItem(BaseModel):
     sort_order: int | None = None
 
 
+class BacklogEpic(BaseModel):
+    identifier: str
+    title: str
+    stories: list[str] = []
+
+
 class BacklogResponse(BaseModel):
     items: list[BacklogItem]
+    epics: list[BacklogEpic] = []
+    orphans: list[str] = []
 
 
 class RoadmapStory(BaseModel):
