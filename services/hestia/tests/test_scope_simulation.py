@@ -39,6 +39,31 @@ def test_build_simulation_diff():
     ]
 
 
+def test_build_simulation_diff_re_routes_intent_feature():
+    diff = scope_simulation.build_simulation_diff(
+        "old scope",
+        "new scope",
+        ["oracle"],
+        [],
+        [],
+        [],
+        [
+            {
+                "identifier": "COM-2",
+                "title": "Ask the oracle for a decision",
+                "state": "Todo",
+                "labels": [],
+            }
+        ],
+        {},
+    )
+
+    assert diff["stories"][0]["effect"] == "re-routed"
+    assert diff["re_routed_count"] == 1
+    assert diff["orphaned_count"] == 0
+    assert diff["reclassified_count"] == 0
+
+
 def test_simulate_requires_scope_text():
     with pytest.raises(ValueError, match="scope_text is required"):
         asyncio.run(scope_simulation.simulate_scope_change(""))
@@ -71,10 +96,10 @@ def test_simulate_conflict_does_not_persist():
         scope_simulation.scope_validation,
         "validate_scope_change",
         new=AsyncMock(side_effect=conflict),
-    ), patch.object(scope_simulation, "put_item", new=put_item):
-        result = asyncio.run(
-            scope_simulation.simulate_scope_change("new", in_scope=[])
-        )
+    ), patch.object(
+        scope_simulation, "put_item", new=put_item
+    ):
+        result = asyncio.run(scope_simulation.simulate_scope_change("new", in_scope=[]))
 
     assert result["status"] == "invalid"
     assert result["errors"]
@@ -118,10 +143,10 @@ def test_simulate_happy_path_persists_only_simulation():
         scope_simulation.focus_areas,
         "list_focus_areas",
         new=AsyncMock(return_value={"features": {}}),
-    ), patch.object(scope_simulation, "put_item", new=put_item):
-        result = asyncio.run(
-            scope_simulation.simulate_scope_change("new", in_scope=[])
-        )
+    ), patch.object(
+        scope_simulation, "put_item", new=put_item
+    ):
+        result = asyncio.run(scope_simulation.simulate_scope_change("new", in_scope=[]))
 
     assert result["status"] == "staged"
     assert result["diff"]["features"]["removed"] == ["payments"]
@@ -160,7 +185,9 @@ def test_apply_happy_path():
         scope_simulation.oracle_scope,
         "set_scope",
         new=set_scope,
-    ), patch.object(scope_simulation, "put_item", new=put_item):
+    ), patch.object(
+        scope_simulation, "put_item", new=put_item
+    ):
         result = asyncio.run(scope_simulation.apply_simulation("sim-1", "vimal"))
 
     set_scope.assert_awaited_once_with(
