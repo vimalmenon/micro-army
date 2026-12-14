@@ -28,7 +28,7 @@ from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from feature_catalog import build_feature_catalog
 from feature_classifier import (
     classify_backlog,
@@ -109,7 +109,13 @@ from scope_profiles import (
 )
 from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
 from scope_validation import ScopeConflictError
-from screenshot_client import add_screenshot, get_screenshot, list_screenshots
+from screenshot_client import (
+    add_screenshot,
+    delete_screenshot,
+    get_screenshot,
+    get_screenshot_image,
+    list_screenshots,
+)
 from secrets_browser import list_secrets_browser
 from self_health import get_self_health
 from service_health import ServiceStatus, check_all_services
@@ -551,6 +557,34 @@ async def get_screenshot_endpoint(screenshot_id: str):
         return ScreenshotRecord(**await get_screenshot(screenshot_id))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.delete(
+    "/api/v1/screenshots/{screenshot_id}",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def delete_screenshot_endpoint(screenshot_id: str):
+    """Delete a screenshot record (and its image)."""
+    try:
+        deleted = await delete_screenshot(screenshot_id)
+        return {"deleted": deleted}
+    except UpstreamError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/screenshots/{screenshot_id}/image",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def screenshot_image_endpoint(screenshot_id: str):
+    """Return the raw screenshot image bytes for viewing in the admin UI."""
+    try:
+        content = await get_screenshot_image(screenshot_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return Response(content=content, media_type="image/png")
 
 
 @app.post(

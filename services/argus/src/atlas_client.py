@@ -43,3 +43,22 @@ def image_url(s3_key: str, key: str | None = None) -> str:
     if key:
         query += f"&key={key}"
     return f"{settings.atlas_svc_url.rstrip('/')}/bytes?{query}"
+
+
+async def delete_image(s3_key: str) -> None:
+    """Best-effort delete of an image from Atlas S3 (fail-soft)."""
+    parts = s3_key.rstrip("/").split("/")
+    name = parts[-1]
+    key = "/".join(parts[1:-1]) if len(parts) > 2 else None
+    params = {"name": name}
+    if key:
+        params["key"] = key
+
+    url = f"{settings.atlas_svc_url.rstrip('/')}/delete"
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.delete(url, params=params, headers=correlation_headers())
+        if resp.status_code != 200:
+            logger.warning("atlas delete returned %s: %s", resp.status_code, resp.text[:300])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("failed to delete atlas image: %s", exc)
