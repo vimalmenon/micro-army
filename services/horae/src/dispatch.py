@@ -1,0 +1,85 @@
+"""Dispatch registered Horae jobs to approved HTTP targets."""
+
+import logging
+import time
+from datetime import datetime, timezone
+
+import httpx
+from config import settings
+from cron_validation import HTTP_TARGET_ALLOWLIST
+from registry import update_job
+
+logger = logging.getLogger(__name__)
+
+SERVICE_COMMAND_ENDPOINTS: dict[str, tuple[str | None, str | None]] = {
+    "classify_story_features": ("POST", "/api/v1/internal/story-features/classify"),
+    "sync_oracle_po_report": (None, None),
+    "scope_drift_report": (None, None),
+    "backlog_cleanup_report": (None, None),
+}
+
+
+def resolve_target(target_type: str, target: str) -> tuple[str, str, dict]:
+    """Resolve a job target to an HTTP method, URL, and headers."""
+    if target_type == "http":
+        if not target.startswith(HTTP_TARGET_ALLOWLIST):
+            raise ValueError(f"unsupported HTTP target: {target}")
+        return "POST", target, {}
+
+    if target_type == "service_command":
+        method, path = SERVICE_COMMAND_ENDPOINTS.get(target, (None, None))
+        if method is None:
+            raise ValueError(f"service command not wired: {target}")
+        headers = (
+            {"X-API-Key": settings.hestia_api_key} if settings.hestia_api_key else {}
+        )
+        return method, f"{settings.hestia_svc_url.rstrip('/')}{path}", headers
+
+    raise ValueError(f"unknown target_type: {target_type}")
+
+
+async def run_dispatch(job: dict) -> dict:
+    """Invoke a job target and return its dispatch result."""
+    method, url, headers = resolve_target(job["target_type"], job["target"])
+    start = time.perf_counter()
+
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.request(method, url, headers=headers)
+
+        duration_ms = int((time.perf_counter() - start) * 1000)
+        if not 200 <= response.status_code < 300:
+            return {
+                "status": "failed",
+                "duration_ms": duration_ms,
+                "body": None,
+                "error": f"target returned {response.status_code}",
+            }
+
+        return {
+            "status": "success",
+            "duration_ms": duration_ms,
+            "body": response.json() if response.content else None,
+            "error": None,
+        }
+    except Exception as exc:
+        duration_ms = int((time.perf_counter() - start) * 1000)
+        logger.warning("dispatch failed for %s: %s", job.get("name"), exc)
+        return {
+            "status": "failed",
+            "duration_ms": duration_ms,
+            "body": None,
+            "error": str(exc),
+        }
+
+
+async def record_run(job_name: str, status: str, duration_ms: int) -> dict | None:
+    """Persist the outcome of a dispatch attempt."""
+    return await update_job(
+        job_name,
+        {
+            "last_run_at": datetime.now(timezone.utc).isoformat(),
+            "last_status": status,
+            "last_duration_ms": duration_ms,
+        },
+    )

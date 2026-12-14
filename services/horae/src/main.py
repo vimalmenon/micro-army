@@ -11,8 +11,11 @@ from models import (
     EnableRequest,
     JobUpdateRequest,
     JobUpdateResponse,
+    DispatchResponse,
 )
+from dispatch import record_run, run_dispatch
 from registry import get_job, list_jobs, seed_registry, set_enabled, update_job
+from reporting import report
 
 from shared.correlation import CorrelationIdMiddleware
 from shared.health import HealthResponse, build_health
@@ -156,3 +159,35 @@ async def enable(
     )
     logger.info("%s cron job %s", "enabled" if body.enabled else "disabled", name)
     return JobUpdateResponse(job=CronJobConfig(**updated))
+
+
+@app.post(
+    "/api/v1/dispatch/{job}",
+    response_model=DispatchResponse,
+    dependencies=[Depends(require_role)],
+    tags=["dispatch"],
+)
+async def dispatch(job: str, request: Request) -> DispatchResponse:
+    """Run a registered job and report its result."""
+    item = await get_job(job)
+    if item is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if not item.get("enabled", True):
+        return DispatchResponse(job=job, status="disabled")
+    try:
+        result = await run_dispatch(item)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    recorded = await record_run(job, result["status"], result["duration_ms"])
+    report_status = await report(
+        job, item["reporting_medium"], item.get("reporting_target"), result
+    )
+    return DispatchResponse(
+        job=job,
+        status=result["status"],
+        last_run_at=recorded.get("last_run_at") if recorded else None,
+        last_duration_ms=result["duration_ms"],
+        report_status=report_status,
+        body=result["body"],
+        error=result["error"],
+    )

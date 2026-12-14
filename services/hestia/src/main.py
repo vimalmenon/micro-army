@@ -18,7 +18,7 @@ from activity import query_activity
 from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from athena_client import UpstreamError
-from auth.dependencies import require_admin
+from auth.dependencies import require_admin, require_internal
 from backup_status import get_backup_status
 from cluster_nodes import get_cluster_nodes
 from config import settings
@@ -656,6 +656,24 @@ async def telemetry_counts():
 )
 async def classify_story_features(body: StoryFeatureClassifyRequest | None = None):
     """Classify active stories into canonical features (optionally dry-run)."""
+    try:
+        dry_run = bool(body and body.dry_run)
+        result = await classify_backlog(dry_run=dry_run)
+        return StoryFeatureClassifyResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/story-features/classify",
+    response_model=StoryFeatureClassifyResponse,
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_classify_story_features(
+    body: StoryFeatureClassifyRequest | None = None,
+):
+    """Service-to-service story classification trigger (used by Horae dispatch)."""
     try:
         dry_run = bool(body and body.dry_run)
         result = await classify_backlog(dry_run=dry_run)

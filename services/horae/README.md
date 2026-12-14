@@ -21,5 +21,18 @@ Endpoints:
 - `GET /api/v1/jobs/{name}`
 - `PUT /api/v1/jobs/{name}`
 - `PATCH /api/v1/jobs/{name}`
+- `POST /api/v1/dispatch/{job}` — run a registered job, record `last_run_at`, `last_status`, and `last_duration_ms`, and report via its configured reporting medium.
 
-Dispatch and reporting execution are deferred to S2.
+## S2 — dispatch + reporting
+
+- Dispatch resolves each job's allowlisted target: an HTTP URL or a fixed `service_command` key. It invokes targets over HTTP, never through a shell. Unknown or unwired targets are rejected with a 4xx response.
+- Reporting mediums:
+  - `telegram` — POST to Hermes `/send-html`
+  - `none` — no report
+  - `email` — POST to Iris `/email`, using `reporting_target` as the recipient
+- Reporting is fail-soft.
+- The seeded `classify_story_features` job is wired to Hestia's internal `POST /api/v1/internal/story-features/classify` endpoint for service-to-service calls using `X-API-Key`.
+
+## Single source of truth
+
+**DECISION:** The Kubernetes CronJob `schedule` is the authoritative time trigger. The registry `cron_expr` is a validated, human-readable mirror for display and validation only. Horae's `/api/v1/dispatch/{job}` endpoint runs whenever it is called and does not re-evaluate `cron_expr`.

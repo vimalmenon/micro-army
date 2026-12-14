@@ -1,3 +1,6 @@
+from unittest.mock import AsyncMock, patch
+
+
 def test_health(client) -> None:
     """Health reports the Horae service as ready."""
     response = client.get("/health")
@@ -133,3 +136,60 @@ def test_disable_requires_api_key(client, monkeypatch) -> None:
         json={"enabled": False},
     )
     assert response.status_code == 401
+
+
+def test_dispatch_job_success(client, monkeypatch) -> None:
+    """A dispatch result is recorded and reported."""
+    monkeypatch.setattr("main.settings.api_key", "test-key")
+    with (
+        patch(
+            "main.run_dispatch",
+            new=AsyncMock(
+                return_value={
+                    "status": "success",
+                    "duration_ms": 1,
+                    "body": {"classified": 1},
+                    "error": None,
+                }
+            ),
+        ),
+        patch(
+            "main.record_run",
+            new=AsyncMock(return_value={"last_run_at": "2026-01-01T00:00:00+00:00"}),
+        ),
+        patch("main.report", new=AsyncMock(return_value="sent")),
+    ):
+        response = client.post(
+            "/api/v1/dispatch/story-classifier", headers={"X-API-Key": "test-key"}
+        )
+    assert response.status_code == 200
+    assert response.json()["status"] == "success"
+    assert response.json()["report_status"] == "sent"
+
+
+def test_dispatch_unknown_job(client, monkeypatch) -> None:
+    """Unknown jobs return not found."""
+    monkeypatch.setattr("main.settings.api_key", "test-key")
+    response = client.post("/api/v1/dispatch/nope", headers={"X-API-Key": "test-key"})
+    assert response.status_code == 404
+
+
+def test_dispatch_requires_api_key(client, monkeypatch) -> None:
+    """Dispatch requires the configured API key."""
+    monkeypatch.setattr("main.settings.api_key", "test-key")
+    response = client.post("/api/v1/dispatch/story-classifier")
+    assert response.status_code == 401
+
+
+def test_dispatch_disabled_job(client, monkeypatch) -> None:
+    """Disabled jobs do not dispatch."""
+    monkeypatch.setattr("main.settings.api_key", "test-key")
+    with patch(
+        "main.get_job",
+        new=AsyncMock(return_value={"name": "story-classifier", "enabled": False}),
+    ):
+        response = client.post(
+            "/api/v1/dispatch/story-classifier", headers={"X-API-Key": "test-key"}
+        )
+    assert response.status_code == 200
+    assert response.json()["status"] == "disabled"
