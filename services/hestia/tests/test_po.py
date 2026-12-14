@@ -138,7 +138,7 @@ class TestPoSuggestImprovements:
             resp = client.post("/po/suggest-improvements")
 
         assert resp.status_code == 200
-        assert resp.json()["improvements"] == [{"title": "Add X", "description": "", "priority": 3}]
+        assert resp.json()["improvements"] == [{"title": "Add X", "description": "", "priority": 3, "planning_benefit": ""}]
 
     def test_upstream_error_502(self, client):
         with patch(

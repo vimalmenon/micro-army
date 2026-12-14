@@ -216,7 +216,8 @@ def test_suggest_improvement_stories_returns_persisted_non_duplicates():
         '"priority_suggestion":3},'
         '{"title":"Build deployment dashboard","description":"Add dashboard",'
         '"affected_files":["dashboard.tsx"],"risk":"medium","effort":"M",'
-        '"rationale":"Improve visibility","priority_suggestion":4}]'
+        '"rationale":"Improve visibility","priority_suggestion":4,'
+        '"planning_benefit":"clearer roadmap visibility"}]'
     )
 
     with patch(
@@ -240,6 +241,7 @@ def test_suggest_improvement_stories_returns_persisted_non_duplicates():
 
     assert len(result) == 1
     assert result[0]["title"] == "Build deployment dashboard"
+    assert result[0]["planning_benefit"] == "clearer roadmap visibility"
     put_item.assert_awaited_once()
     assert put_item.await_args.args[1] == result[0]["id"]
 
@@ -278,6 +280,30 @@ def test_accept_suggestion_creates_story_and_marks_accepted():
     stored = put_item.await_args.kwargs
     assert stored["status"] == "accepted"
     assert stored["created_identifier"] == "COM-42"
+
+
+def test_accept_suggestion_includes_planning_benefit():
+    item = {
+        "app": "code-suggestions",
+        "id": "cs-123",
+        "title": "Improve authentication",
+        "description": "Improve auth flow",
+        "planning_benefit": "cuts triage steps from 10 to 5",
+        "priority_suggestion": 2,
+        "status": "pending",
+    }
+    create_story = AsyncMock(
+        return_value={"identifier": "COM-42", "url": "https://linear/COM-42"}
+    )
+
+    with patch("code_analysis.get_item", new=AsyncMock(return_value=item)), patch(
+        "code_analysis.put_item", new=AsyncMock()
+    ), patch("po.create_story", new=create_story):
+        asyncio.run(accept_suggestion("cs-123"))
+
+    args = create_story.await_args
+    assert args is not None
+    assert "Planning benefit: cuts triage steps from 10 to 5" in args.args[1]
 
 
 def test_dismiss_suggestion_marks_dismissed():

@@ -455,6 +455,7 @@ _SUGGEST_SYSTEM_PROMPT = (
     "evidence and coding standards, propose NEW improvement stories for the admin "
     "product. Return a STRICT JSON array of story proposals. Each proposal must "
     'have exactly these keys: {"title": str, "description": str, '
+    '"planning_benefit": str (a concrete, measurable admin planning benefit), '
     '"affected_files": [str], "risk": "low|medium|high", "effort": "S|M|L", '
     '"rationale": str, "priority_suggestion": int (1-5, 1=Urgent..4=Low, '
     "5=deferrable)}. Ground every affected_file in a real path present in the "
@@ -647,6 +648,7 @@ async def suggest_improvement_stories(
             "id": f"cs-{uuid.uuid4().hex[:12]}",
             "title": title,
             "description": str(proposal.get("description") or ""),
+            "planning_benefit": str(proposal.get("planning_benefit") or ""),
             "affected_files": affected_files,
             "risk": str(proposal.get("risk") or "medium"),
             "effort": str(proposal.get("effort") or "M"),
@@ -685,9 +687,10 @@ async def accept_suggestion(suggestion_id: str) -> dict:
     if item is None:
         raise UpstreamError("suggestion not found")
 
-    description = (
-        f"{item.get('description') or ''}\n\nSuggested by Apollo (code analysis)"
-    )
+    description = f"{item.get('description') or ''}"
+    if item.get("planning_benefit"):
+        description += f"\n\nPlanning benefit: {item['planning_benefit']}"
+    description += "\n\nSuggested by Apollo (code analysis)"
     from po import create_story  # lazy import — po imports code_analysis at load
 
     priority = max(1, min(4, int(item.get("priority_suggestion") or 3)))

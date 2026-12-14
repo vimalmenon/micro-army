@@ -398,6 +398,7 @@ class ImprovementItem(BaseModel):
     title: str
     description: str = ""
     priority: int | None = None
+    planning_benefit: str = ""
 
 
 class SuggestImprovementsResponse(BaseModel):
@@ -1429,6 +1430,7 @@ class CodeSuggestion(BaseModel):
     id: str
     title: str
     description: str = ""
+    planning_benefit: str = ""
     affected_files: list[str] = []
     risk: str = "medium"
     effort: str = "M"
