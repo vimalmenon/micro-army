@@ -145,6 +145,7 @@ async def approve_change_request(
         request["proposed_out_of_scope"],
         updated_by=reviewer,
         expected_version=request["base_version"],
+        reason=request.get("note") or "",
     )
 
     request.update(

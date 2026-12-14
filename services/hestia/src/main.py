@@ -88,6 +88,7 @@ from oracle_scope import (
 from portfolio import get_portfolio
 from release_notes import get_release_notes
 from scope_approval import ScopeDriftError, approve_simulation, reject_simulation
+from scope_audit import list_audit_events
 from scope_change_request import (
     approve_change_request,
     create_change_request,
@@ -156,6 +157,8 @@ from sophia_models import (
     Proposal,
     ProposalListResponse,
     ScopeApprovalRequest,
+    ScopeAuditEvent,
+    ScopeAuditEventListResponse,
     ScopeChangeRequest,
     ScopeChangeRequestCreate,
     ScopeChangeRequestListResponse,
@@ -180,9 +183,9 @@ from sophia_models import (
     StoryFeatureClassifyRequest,
     StoryFeatureClassifyResponse,
     StoryFeatureRollupResponse,
+    StoryFeaturesResponse,
     StoryFeatureStoriesResponse,
     StoryFeatureStory,
-    StoryFeaturesResponse,
     TelemetryCountsResponse,
     TelemetryEventRequest,
     TelemetryRecordResponse,
@@ -1161,6 +1164,25 @@ async def get_oracle_scope_versions() -> OracleScopeVersionListResponse:
         vals = await list_versions()
         return OracleScopeVersionListResponse(
             items=[OracleScopeVersion(**v) for v in vals]
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/scope/audit",
+    response_model=ScopeAuditEventListResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def get_oracle_scope_audit(
+    limit: int = Query(50, ge=1, le=200),
+) -> ScopeAuditEventListResponse:
+    """Return recent applied Oracle scope changes (who/when/why + diff)."""
+    try:
+        events = await list_audit_events(limit)
+        return ScopeAuditEventListResponse(
+            items=[ScopeAuditEvent(**event) for event in events]
         )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))

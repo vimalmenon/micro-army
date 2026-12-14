@@ -958,6 +958,33 @@ class OracleScopeRollbackRequest(BaseModel):
     updated_by: str = "admin"
 
 
+class ScopeAuditListDiff(BaseModel):
+    """Added/removed items in one side of a scope-change audit entry."""
+
+    added: list[str] = []
+    removed: list[str] = []
+
+
+class ScopeAuditEvent(BaseModel):
+    """A single applied Business Oracle scope change, for traceability."""
+
+    id: str
+    actor: str = ""
+    reason: str = ""
+    from_version: int = 0
+    to_version: int = 0
+    changed_at: str | None = None
+    scope_text_changed: bool = False
+    in_scope: ScopeAuditListDiff = ScopeAuditListDiff()
+    out_of_scope: ScopeAuditListDiff = ScopeAuditListDiff()
+
+
+class ScopeAuditEventListResponse(BaseModel):
+    """List of recent scope-change audit events, newest first."""
+
+    items: list[ScopeAuditEvent] = []
+
+
 # ─── Oracle scope profiles (COM-819) ───
 
 
