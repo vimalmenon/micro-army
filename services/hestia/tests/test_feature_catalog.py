@@ -114,3 +114,53 @@ def test_build_matches_wiki():
 
     assert entries[0]["docs_slug"] == "product-owner"
     assert entries[0]["docs_title"] == "Product Owner"
+
+
+def test_build_includes_curated_process_entries():
+    """Curated records outside FEATURE_KEYS surface as manual/process entries."""
+    curated = [
+        {"id": "product-owner", "name": "Product Owner"},
+        {
+            "id": "delivery-standards",
+            "name": "Delivery Standards",
+            "description": "How we build and verify stories.",
+            "status": "live",
+            "owning_agent": "Elara",
+            "docs_slug": "story-definition-of-ready",
+            "routes": [],
+            "api_endpoints": [],
+            "source": "manual",
+        },
+    ]
+    with (
+        patch("feature_catalog.query_items", new=AsyncMock(return_value=curated)),
+        patch("feature_catalog.put_item", new=AsyncMock()),
+        patch(
+            "feature_catalog.rollup_story_features",
+            new=AsyncMock(return_value={"features": []}),
+        ),
+        patch(
+            "feature_catalog.list_articles",
+            new=AsyncMock(
+                return_value=[
+                    {"id": "story-definition-of-ready", "title": "DoR + Delivery Standards"}
+                ]
+            ),
+        ),
+    ):
+        entries = asyncio.run(build_feature_catalog())
+
+    keys = [e["key"] for e in entries]
+    # 10 canonical + 1 extra
+    assert len(entries) == 11
+    assert "delivery-standards" in keys
+    extra = next(e for e in entries if e["key"] == "delivery-standards")
+    assert extra["source"] == "manual"
+    assert extra["done"] == 0 and extra["total"] == 0
+    assert extra["canonical_feature_key"] is None
+    assert extra["docs_slug"] == "story-definition-of-ready"
+    assert extra["docs_title"] == "DoR + Delivery Standards"
+    # extras appended after canonical, sorted
+    assert keys.index("delivery-standards") >= 10
+    # canonical still present and unchanged
+    assert "product-owner" in keys
