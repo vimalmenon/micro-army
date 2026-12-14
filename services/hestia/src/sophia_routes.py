@@ -44,6 +44,7 @@ from phases import is_valid_phase
 from po import (
     attach_story_order,
     backlog_readiness,
+    build_coverage_gaps,
     build_roadmap,
     build_traceability,
     burn_down,
@@ -121,6 +122,7 @@ from sophia_models import (
     ConversationResponse,
     ConversationSummary,
     ConversationTurn,
+    CoverageGapsResponse,
     CreateStoryFromInputRequest,
     CreateStoryFromInputResponse,
     CreateStoryRequest,
@@ -521,6 +523,22 @@ async def po_readiness():
         logger.error("upstream error computing readiness: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return ReadinessResponse(**result)
+
+
+@router.get(
+    "/po/coverage-gaps",
+    response_model=CoverageGapsResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_coverage_gaps():
+    """Return epic-coverage gaps (orphaned stories, empty epics, epics missing AC)."""
+    try:
+        result = await build_coverage_gaps()
+    except UpstreamError as exc:
+        logger.error("upstream error computing coverage gaps: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return CoverageGapsResponse(**result)
 
 
 @router.get(

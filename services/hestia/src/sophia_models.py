@@ -1405,6 +1405,29 @@ class ReadinessResponse(BaseModel):
     summary: ReadinessSummary
 
 
+class CoverageGapItem(BaseModel):
+    identifier: str
+    title: str
+    state: str | None = None
+    priority: int | None = None
+    url: str | None = None
+    detail: str | None = None
+
+
+class CoverageGapsSummary(BaseModel):
+    orphans: int = 0
+    empty_epics: int = 0
+    epics_missing_ac: int = 0
+    total: int = 0
+
+
+class CoverageGapsResponse(BaseModel):
+    orphans: list[CoverageGapItem] = []
+    empty_epics: list[CoverageGapItem] = []
+    epics_missing_ac: list[CoverageGapItem] = []
+    summary: CoverageGapsSummary
+
+
 class BurndownPoint(BaseModel):
     date: str
     remaining: int
