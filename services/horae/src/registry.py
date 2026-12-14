@@ -1,0 +1,116 @@
+import logging
+from datetime import datetime, timezone
+
+from clio_client import get_item, put_item, query_items
+
+logger = logging.getLogger(__name__)
+
+APP = "cron-jobs"
+
+SEED_JOBS: list[dict] = [
+    {
+        "name": "story-classifier",
+        "cron_expr": "0 */12 * * *",
+        "timezone": "Asia/Hong_Kong",
+        "enabled": True,
+        "target_type": "service_command",
+        "target": "classify_story_features",
+        "reporting_medium": "telegram",
+        "reporting_target": None,
+        "last_run_at": None,
+        "last_status": None,
+        "last_duration_ms": None,
+    },
+    {
+        "name": "oracle-po-sync",
+        "cron_expr": "0 * * * *",
+        "timezone": "Asia/Hong_Kong",
+        "enabled": True,
+        "target_type": "service_command",
+        "target": "sync_oracle_po_report",
+        "reporting_medium": "telegram",
+        "reporting_target": None,
+        "last_run_at": None,
+        "last_status": None,
+        "last_duration_ms": None,
+    },
+    {
+        "name": "scope-drift",
+        "cron_expr": "0 6 * * *",
+        "timezone": "Asia/Hong_Kong",
+        "enabled": True,
+        "target_type": "service_command",
+        "target": "scope_drift_report",
+        "reporting_medium": "telegram",
+        "reporting_target": None,
+        "last_run_at": None,
+        "last_status": None,
+        "last_duration_ms": None,
+    },
+    {
+        "name": "backlog-cleanup",
+        "cron_expr": "30 */6 * * *",
+        "timezone": "Asia/Hong_Kong",
+        "enabled": True,
+        "target_type": "service_command",
+        "target": "backlog_cleanup_report",
+        "reporting_medium": "telegram",
+        "reporting_target": None,
+        "last_run_at": None,
+        "last_status": None,
+        "last_duration_ms": None,
+    },
+]
+
+
+def _without_keys(item: dict) -> dict:
+    """Return a registry item without Clio key metadata."""
+    return {key: value for key, value in item.items() if key not in {"app", "id"}}
+
+
+async def seed_registry() -> list[str]:
+    """Create missing seed jobs and return the names created."""
+    created: list[str] = []
+    for seed in SEED_JOBS:
+        try:
+            if await get_item(APP, seed["name"]) is not None:
+                continue
+            now = datetime.now(timezone.utc).isoformat()
+            job = {**seed, "created_at": now, "updated_at": now}
+            await put_item(APP, seed["name"], **job)
+            created.append(seed["name"])
+            logger.info("created seed cron job %s", seed["name"])
+        except Exception as exc:
+            logger.warning("failed to seed cron job %s: %s", seed["name"], exc)
+    return created
+
+
+async def list_jobs() -> list[dict]:
+    """Return all registered jobs sorted by name."""
+    items = [_without_keys(item) for item in await query_items(APP)]
+    return sorted(items, key=lambda item: item.get("name", ""))
+
+
+async def get_job(name: str) -> dict | None:
+    """Return one registered job by name."""
+    item = await get_item(APP, name)
+    return None if item is None else _without_keys(item)
+
+
+async def update_job(name: str, fields: dict) -> dict | None:
+    """Merge fields into an existing registered job."""
+    existing = await get_job(name)
+    if existing is None:
+        return None
+    merged = {
+        **existing,
+        **fields,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await put_item(APP, name, **merged)
+    return merged
+
+
+async def set_enabled(name: str, enabled: bool) -> dict | None:
+    """Set the enabled state of an existing registered job."""
+    return await update_job(name, {"enabled": enabled})
