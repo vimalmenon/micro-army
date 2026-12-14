@@ -75,6 +75,20 @@ def test_create_profile_snapshots_current_scope():
     assert profile["out_of_scope"] == ["finance"]
 
 
+def test_create_profile_with_scope_text_snapshots_lists():
+    get_item, put_item = _store({"profiles": {}, "version": 1})
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.get_scope", new=AsyncMock(return_value=_scope())
+    ), patch("scope_profiles.put_item", new=put_item):
+        profile = asyncio.run(
+            scope_profiles.create_profile("custom", scope_text="Custom text")
+        )
+
+    assert profile["scope_text"] == "Custom text"
+    assert profile["in_scope"] == ["platform"]
+    assert profile["out_of_scope"] == ["finance"]
+
+
 def test_update_profile_updates_fields_and_rejects_unknown():
     stored = {
         "profiles": {

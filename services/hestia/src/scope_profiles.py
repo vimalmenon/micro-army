@@ -160,9 +160,10 @@ async def create_profile(
     if name in collection["profiles"]:
         raise ValueError(f"profile {name} already exists")
 
-    if scope_text is None:
+    if scope_text is None or in_scope is None or out_of_scope is None:
         scope = await get_scope()
-        scope_text = scope["scope_text"]
+        if scope_text is None:
+            scope_text = scope["scope_text"]
         if in_scope is None:
             in_scope = list(scope["in_scope"])
         if out_of_scope is None:
