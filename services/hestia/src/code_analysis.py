@@ -12,7 +12,7 @@ import linear_client
 import pythia_client
 from athena_client import UpstreamError, get_article
 from clio_client import get_item, put_item, query_items
-from code_markers import MARKERS
+from code_markers import CODE_MARKERS, SUPPRESSION_MARKERS
 from config import settings
 from fail_soft import fail_soft, fail_soft_call
 from oracle import _append_knowledge
@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 CODE_ANALYSIS_APP = "code-analysis"
 AGENT_NAME = "Apollo"
+GATHER_MARKERS = CODE_MARKERS + SUPPRESSION_MARKERS
 
 SYSTEM_PROMPT = (
     "You are Apollo, the Complete Automate code-analysis agent. Given a story and grep "
@@ -515,12 +516,7 @@ async def _gather_code_signals(repo_root: str) -> str:
     if not repo_root or not os.path.isdir(repo_root):
         return ""
 
-    markers = MARKERS + (
-        "noqa",
-        "ts-ignore",
-        "eslint-disable",
-        "type: ignore",
-    )
+    markers = GATHER_MARKERS
     sections: list[str] = []
     total_hits = 0
 
