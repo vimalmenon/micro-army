@@ -43,6 +43,9 @@ class Settings:
     classify_batch: int = field(
         default_factory=lambda: int(os.getenv("CLASSIFY_BATCH", "40"))
     )
+    rollup_stale_after_minutes: int = field(
+        default_factory=lambda: int(os.getenv("ROLLUP_STALE_AFTER_MINUTES", "15"))
+    )
     story_default_assignee_email: str = field(
         default_factory=lambda: os.getenv(
             "STORY_DEFAULT_ASSIGNEE_EMAIL", "vimal.webs@gmail.com"

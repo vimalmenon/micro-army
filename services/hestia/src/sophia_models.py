@@ -1747,6 +1747,8 @@ class StoryFeatureRollupResponse(BaseModel):
     done_stories: int = 0
     classified: int = 0
     unclassified_count: int = 0
+    computed_at: str = ""
+    stale_after_minutes: int = 15
 
 
 class StoryFeatureStory(BaseModel):

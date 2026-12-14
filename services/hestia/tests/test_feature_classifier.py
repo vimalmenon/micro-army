@@ -441,6 +441,24 @@ class TestRollupStoryFeatures:
         for item in result["features"] + [result["unclassified"]]:
             assert item["done"] <= item["total"]
 
+    def test_includes_rollup_freshness_fields(self):
+        with (
+            patch(
+                "feature_classifier.get_backlog",
+                new=AsyncMock(return_value=_backlog()),
+            ),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value={}),
+            ),
+        ):
+            result = asyncio.run(rollup_story_features())
+
+        assert isinstance(result["computed_at"], str)
+        assert result["computed_at"].endswith("+00:00")
+        assert isinstance(result["stale_after_minutes"], int)
+        assert result["stale_after_minutes"] == 15
+
 
 class TestGetFeatureFor:
     def test_returns_persisted_feature(self):
