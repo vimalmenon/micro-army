@@ -4,6 +4,7 @@ import difflib
 import logging
 from datetime import datetime, timezone
 
+import scope_audit
 from athena_client import UpstreamError  # noqa: F401
 from clio_client import get_item, put_item
 from scope_validation import validate_scope_change
@@ -158,6 +159,7 @@ async def set_scope(
     out_of_scope: list[str] | None = None,
     updated_by: str = "admin",
     expected_version: int | None = None,
+    reason: str = "",
 ) -> dict:
     """Persist a new Oracle scope version (validated against the Linear backlog)."""
     if not isinstance(scope_text, str) or not scope_text.strip():
@@ -202,6 +204,21 @@ async def set_scope(
     result = _coerce(persisted)
     result["warnings"] = validation["warnings"]
     result["archived_story_ids"] = validation["archived_story_ids"]
+    try:
+        await scope_audit.record_scope_change(
+            actor=updated_by,
+            reason=reason,
+            from_version=current["version"],
+            to_version=new_version,
+            old_scope_text=current["scope_text"],
+            new_scope_text=scope_text,
+            old_in_scope=current["in_scope"],
+            new_in_scope=proposed_in,
+            old_out_of_scope=current["out_of_scope"],
+            new_out_of_scope=proposed_out,
+        )
+    except Exception as exc:  # audit is best-effort; the scope change already persisted
+        logger.error("scope change audit write failed: %s", exc)
     return result
 
 
@@ -211,6 +228,7 @@ async def patch_scope(
     out_of_scope: list[str] | None = None,
     expected_version: int | None = None,
     updated_by: str = "admin",
+    reason: str = "",
 ) -> dict:
     """Partial update — merges provided fields over current then creates a new version via set_scope."""
     if scope_text is None and in_scope is None and out_of_scope is None:
@@ -227,6 +245,7 @@ async def patch_scope(
         new_out,
         updated_by=updated_by,
         expected_version=expected_version,
+        reason=reason,
     )
 
 
@@ -322,7 +341,9 @@ async def diff_versions(a: int, b: int) -> dict | None:
     }
 
 
-async def rollback_scope(version: int, updated_by: str = "admin") -> dict:
+async def rollback_scope(
+    version: int, updated_by: str = "admin", reason: str = ""
+) -> dict:
     """Create a new Oracle scope version from an existing version."""
     target = await get_version(version)
     if target is None:
@@ -333,4 +354,5 @@ async def rollback_scope(version: int, updated_by: str = "admin") -> dict:
         target["in_scope"],
         target["out_of_scope"],
         updated_by=updated_by,
+        reason=reason,
     )

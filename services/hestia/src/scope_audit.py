@@ -1,0 +1,72 @@
+"""Audit log for applied Business Oracle scope changes."""
+
+import logging
+import uuid
+from datetime import datetime, timezone
+
+from clio_client import put_item, query_items
+
+logger = logging.getLogger(__name__)
+
+SCOPE_AUDIT_APP = "scope-audit-log"
+
+
+def _now() -> str:
+    """Return the current UTC time as an ISO-8601 string."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _diff_lists(old: list[str], new: list[str]) -> dict:
+    return {
+        "added": [x for x in new if x not in old],
+        "removed": [x for x in old if x not in new],
+    }
+
+
+async def record_scope_change(
+    *,
+    actor: str,
+    reason: str,
+    from_version: int,
+    to_version: int,
+    old_scope_text: str,
+    new_scope_text: str,
+    old_in_scope: list[str],
+    new_in_scope: list[str],
+    old_out_of_scope: list[str],
+    new_out_of_scope: list[str],
+) -> dict:
+    event_id = f"audit-{uuid.uuid4().hex[:12]}"
+    doc = {
+        "id": event_id,
+        "actor": actor,
+        "reason": reason,
+        "from_version": int(from_version),
+        "to_version": int(to_version),
+        "changed_at": _now(),
+        "scope_text_changed": old_scope_text != new_scope_text,
+        "in_scope": _diff_lists(old_in_scope, new_in_scope),
+        "out_of_scope": _diff_lists(old_out_of_scope, new_out_of_scope),
+    }
+    await put_item(SCOPE_AUDIT_APP, event_id, **doc)
+    logger.info(
+        "scope change audited: %s (v%s -> v%s by %s)",
+        event_id,
+        from_version,
+        to_version,
+        actor,
+    )
+    return doc
+
+
+async def list_audit_events(limit: int = 50) -> list[dict]:
+    items = await query_items(SCOPE_AUDIT_APP)
+    events = [
+        {
+            "id": item.get("id"),
+            **{k: v for k, v in item.items() if k not in {"app", "id"}},
+        }
+        for item in items
+    ]
+    events.sort(key=lambda item: item.get("changed_at") or "", reverse=True)
+    return events[:limit]
