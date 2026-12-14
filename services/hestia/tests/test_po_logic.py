@@ -845,9 +845,14 @@ class TestDigest:
 
 class TestParseImprovements:
     def test_parses_json_array(self):
-        text = '[{"title":"A","description":"d","priority":3}]'
+        text = '[{"title":"A","description":"d","priority":3,"planning_benefit":"faster triage"}]'
         assert _parse_improvements(text) == [
-            {"title": "A", "description": "d", "priority": 3}
+            {
+                "title": "A",
+                "description": "d",
+                "priority": 3,
+                "planning_benefit": "faster triage",
+            }
         ]
 
     def test_strips_code_fence(self):
@@ -1025,7 +1030,8 @@ class TestProposalDedup:
         ]
         response = (
             '[{"title":"Build scope update API with validation","description":"d","priority":3},'
-            '{"title":"Add dark mode toggle","description":"d","priority":3}]'
+            '{"title":"Add dark mode toggle","description":"d","priority":3,'
+            '"planning_benefit":"clearer roadmap visibility"}]'
         )
         with (
             patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
@@ -1035,5 +1041,10 @@ class TestProposalDedup:
             result = asyncio.run(suggest_improvements())
 
         assert result["improvements"] == [
-            {"title": "Add dark mode toggle", "description": "d", "priority": 3}
+            {
+                "title": "Add dark mode toggle",
+                "description": "d",
+                "priority": 3,
+                "planning_benefit": "clearer roadmap visibility",
+            }
         ]

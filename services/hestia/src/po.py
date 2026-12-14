@@ -395,8 +395,11 @@ async def suggest_improvements(user_id: str = "default") -> dict:
         "Propose 3-5 concrete improvements: new features, fixes, or documentation gaps "
         "aligned with the focus area. "
         'Respond with ONLY a JSON array of objects, each with "title" (short), '
-        '"description" (1-2 sentences), and "priority" (2=High, 3=Medium, 4=Low). Example:\n'
-        '[{"title":"Add data freshness indicators","description":"Show per-widget timestamps so stale metrics are distinguishable from outages.","priority":3}]'
+        '"description" (1-2 sentences), "priority" (2=High, 3=Medium, 4=Low), and '
+        '"planning_benefit" (a concrete, measurable admin planning outcome, such as '
+        '"cuts triage steps from 10 to 5", "faster triage", or "clearer roadmap visibility"). '
+        'Example:\n'
+        '[{"title":"Add data freshness indicators","description":"Show per-widget timestamps so stale metrics are distinguishable from outages.","priority":3,"planning_benefit":"cuts triage steps from 10 to 5"}]'
     )
     text = await generate_text(prompt)
     proposals = _parse_improvements(text)
@@ -534,8 +537,10 @@ def _format_improvements(items: list[dict]) -> str:
     for i, item in enumerate(items, 1):
         pri_val = item.get("priority")
         pri = _PRIORITY_LABELS.get(pri_val if isinstance(pri_val, int) else -1, "?")
+        planning_benefit = item.get("planning_benefit")
+        benefit = f" — Planning benefit: {planning_benefit}" if planning_benefit else ""
         lines.append(
-            f"{i}. **{item.get('title')}** ({pri}) — {item.get('description', '')}"
+            f"{i}. **{item.get('title')}** ({pri}) — {item.get('description', '')}{benefit}"
         )
     return "\n".join(lines) if lines else "(no improvements proposed)"
 
