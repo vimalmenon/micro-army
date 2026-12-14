@@ -43,3 +43,13 @@ class JobUpdateResponse(BaseModel):
 
 class ErrorResponse(BaseModel):
     detail: str
+
+
+class DispatchResponse(BaseModel):
+    job: str
+    status: str
+    last_run_at: str | None = None
+    last_duration_ms: int | None = None
+    report_status: str | None = None
+    body: dict | None = None
+    error: str | None = None

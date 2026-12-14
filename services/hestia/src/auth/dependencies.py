@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from auth.cognito import CognitoClaims, verifier
@@ -98,3 +98,14 @@ async def optional_user(
         return await verifier.verify(credentials.credentials)
     except ValueError:
         return None
+
+
+async def require_internal(
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> None:
+    """Require the configured internal API key (service-to-service)."""
+    if not settings.api_key or x_api_key != settings.api_key:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="invalid or missing internal API key",
+        )

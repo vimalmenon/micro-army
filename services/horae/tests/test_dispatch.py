@@ -1,0 +1,90 @@
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+
+import dispatch
+
+
+def _fake_client(response: httpx.Response):
+    transport = httpx.MockTransport(lambda req: response)
+    real = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        kwargs["transport"] = transport
+        return real(*args, **kwargs)
+
+    return factory
+
+
+def test_resolve_target_http_allowlisted() -> None:
+    target = "http://hermes.microservices.svc.cluster.local:8000/send-html"
+    assert dispatch.resolve_target("http", target) == ("POST", target, {})
+
+
+def test_resolve_target_http_rejected() -> None:
+    with pytest.raises(ValueError):
+        dispatch.resolve_target("http", "http://evil.example/x")
+
+
+def test_resolve_target_service_command(monkeypatch) -> None:
+    monkeypatch.setattr("dispatch.settings.hestia_api_key", "secret")
+    assert dispatch.resolve_target("service_command", "classify_story_features") == (
+        "POST",
+        "http://hestia.microservices.svc.cluster.local:8000/api/v1/internal/story-features/classify",
+        {"X-API-Key": "secret"},
+    )
+
+
+def test_resolve_target_service_command_unwired() -> None:
+    with pytest.raises(ValueError):
+        dispatch.resolve_target("service_command", "sync_oracle_po_report")
+
+
+def test_resolve_target_unknown_type() -> None:
+    with pytest.raises(ValueError):
+        dispatch.resolve_target("bogus", "x")
+
+
+def _job() -> dict:
+    return {
+        "target_type": "service_command",
+        "target": "classify_story_features",
+        "name": "story-classifier",
+    }
+
+
+def test_run_dispatch_success() -> None:
+    response = httpx.Response(200, json={"classified": 3})
+    with patch("dispatch.httpx.AsyncClient", side_effect=_fake_client(response)):
+        result = asyncio.run(dispatch.run_dispatch(_job()))
+    assert result["status"] == "success"
+    assert result["body"]["classified"] == 3
+    assert "duration_ms" in result
+    assert result["error"] is None
+
+
+def test_run_dispatch_http_error() -> None:
+    response = httpx.Response(500)
+    with patch("dispatch.httpx.AsyncClient", side_effect=_fake_client(response)):
+        result = asyncio.run(dispatch.run_dispatch(_job()))
+    assert result["status"] == "failed"
+    assert result["body"] is None
+    assert "500" in result["error"]
+
+
+def test_run_dispatch_connect_error() -> None:
+    with patch("dispatch.httpx.AsyncClient", side_effect=httpx.ConnectError("boom")):
+        result = asyncio.run(dispatch.run_dispatch(_job()))
+    assert result["status"] == "failed"
+    assert result["error"] == "boom"
+
+
+def test_record_run() -> None:
+    with patch(
+        "dispatch.update_job", new=AsyncMock(return_value={"last_run_at": "ts"})
+    ) as up:
+        result = asyncio.run(dispatch.record_run("story-classifier", "success", 42))
+    assert result["last_run_at"] == "ts"
+    up.assert_awaited_once()
