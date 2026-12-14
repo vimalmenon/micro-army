@@ -715,6 +715,60 @@ async def _record_story_dates(
         logger.warning("failed to record story dates for %s: %s", identifier, exc)
 
 
+_ORDER_APP = "po"
+_ORDER_ID = "story-order"
+
+
+async def get_story_order() -> dict[str, int]:
+    try:
+        item = await get_item(_ORDER_APP, _ORDER_ID)
+        ids = (item or {}).get("ids") or []
+        if isinstance(ids, str):
+            ids = json.loads(ids)
+        if not isinstance(ids, list):
+            return {}
+        return {str(id_): idx for idx, id_ in enumerate(ids)}
+    except Exception as exc:  # noqa: BLE001 — ordering must not block backlog reads
+        logger.info("failed to read story order: %s", exc)
+        return {}
+
+
+async def attach_story_order(items: list[dict]) -> list[dict]:
+    order = await get_story_order()
+    for item in items:
+        item["sort_order"] = order.get(item.get("identifier") or "")
+    return sorted(
+        items,
+        key=lambda item: (
+            (so := item.get("sort_order")) is None,
+            so if so is not None else 0,
+            item.get("priority") if isinstance(item.get("priority"), int) else 99,
+            item.get("identifier") or "",
+        ),
+    )
+
+
+async def reorder_story(identifier: str, before_identifier: str | None = None) -> dict:
+    items = await get_backlog()
+    ordered = await attach_story_order(items)
+    ids = [it["identifier"] for it in ordered if it.get("identifier")]
+    if identifier not in ids:
+        raise UpstreamError(f"story {identifier} not found in backlog")
+    ids.remove(identifier)
+    if before_identifier is not None:
+        if before_identifier not in ids:
+            raise UpstreamError(
+                f"target story {before_identifier} not found in backlog"
+            )
+        ids.insert(ids.index(before_identifier), identifier)
+    else:
+        ids.append(identifier)
+    now = datetime.now(timezone.utc).isoformat()
+    await put_item(_ORDER_APP, _ORDER_ID, ids=ids, updated_at=now)
+    logger.info("reordered story %s before %s", identifier, before_identifier)
+    return {"identifier": identifier, "sort_order": ids.index(identifier)}
+
+
 async def set_priority(identifier: str, priority: int) -> dict:
     """Set a backlog story's priority (0=None, 1=Urgent, 2=High, 3=Medium, 4=Low)."""
     await _ensure_editable(identifier)

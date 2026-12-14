@@ -42,6 +42,7 @@ from marker_scan import emit_marker_stories, scan_markers
 from oracle import sync_oracle_po
 from phases import is_valid_phase
 from po import (
+    attach_story_order,
     backlog_readiness,
     build_roadmap,
     build_traceability,
@@ -60,6 +61,7 @@ from po import (
     migrate_legacy_states,
     pending_oracle_approvals,
     pick_story,
+    reorder_story,
     set_focus,
     set_priority,
     set_story_specs,
@@ -167,6 +169,8 @@ from sophia_models import (
     QAListResponse,
     QAQuestion,
     ReadinessResponse,
+    ReorderStoryRequest,
+    ReorderStoryResponse,
     ReviseRequest,
     RoadmapResponse,
     ServiceProposal,
@@ -463,6 +467,7 @@ async def po_backlog():
     except UpstreamError as exc:
         logger.error("upstream error reading backlog: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
+    items = await attach_story_order(items)
     return BacklogResponse(items=[BacklogItem(**item) for item in items])
 
 
@@ -1109,6 +1114,22 @@ async def po_set_priority(identifier: str, body: PriorityRequest):
         logger.error("story priority update failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return PriorityResponse(**result)
+
+
+@router.post(
+    "/po/stories/reorder",
+    response_model=ReorderStoryResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_reorder_story(body: ReorderStoryRequest):
+    """Move a story to a new position in the persisted order."""
+    try:
+        result = await reorder_story(body.identifier, body.before_identifier)
+    except UpstreamError as exc:
+        logger.error("story reorder failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return ReorderStoryResponse(**result)
 
 
 @router.delete(
