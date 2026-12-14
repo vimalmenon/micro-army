@@ -1188,6 +1188,13 @@ class CompleteStoryResponse(BaseModel):
     state: str
 
 
+class ReadinessChecklistItem(BaseModel):
+    key: str
+    label: str
+    passed: bool = False
+    reason: str = ""
+
+
 class ReadinessStory(BaseModel):
     identifier: str
     title: str
@@ -1198,6 +1205,7 @@ class ReadinessStory(BaseModel):
     epic_linked: bool = False
     ready: bool = False
     url: str | None = None
+    checklist: list[ReadinessChecklistItem] = []
 
 
 class ReadinessSummary(BaseModel):

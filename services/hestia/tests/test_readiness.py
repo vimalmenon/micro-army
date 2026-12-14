@@ -120,3 +120,18 @@ def test_summary_totals_add_up():
     with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
         result = asyncio.run(backlog_readiness())
     assert result["summary"] == {"total": 3, "ready": 1, "needs_work": 2}
+
+
+def test_stories_include_readiness_checklists():
+    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+        result = asyncio.run(backlog_readiness())
+
+    ready_story = next(
+        story for story in result["stories"] if story["identifier"] == "COM-101"
+    )
+    incomplete_story = next(
+        story for story in result["stories"] if story["identifier"] == "COM-102"
+    )
+    assert len(ready_story["checklist"]) == 4
+    assert ready_story["checklist"]
+    assert any(not item["passed"] for item in incomplete_story["checklist"])

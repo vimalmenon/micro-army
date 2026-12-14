@@ -37,6 +37,7 @@ from linear_client import (
 )
 from oracle import list_proposals, oracle_focus
 from pythia_client import generate_text
+from readiness import readiness_checklist
 
 logger = logging.getLogger(__name__)
 
@@ -1059,6 +1060,7 @@ async def backlog_readiness() -> dict:
                 "parent": parent,
                 "epic_linked": linked,
                 "ready": (not missing) and linked,
+                "checklist": readiness_checklist(item)["items"],
                 "url": item.get("url"),
             }
         )
