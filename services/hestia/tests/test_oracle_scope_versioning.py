@@ -177,6 +177,11 @@ def test_set_scope_snapshots_lists_into_history():
 
     with patch("oracle_scope.get_item", new=AsyncMock(return_value=None)), patch(
         "oracle_scope.put_item", new=put_item
+    ), patch(
+        "oracle_scope.validate_scope_change",
+        new=AsyncMock(
+            return_value={"conflicts": [], "warnings": [], "archived_story_ids": []}
+        ),
     ):
         asyncio.run(
             oracle_scope.set_scope(
