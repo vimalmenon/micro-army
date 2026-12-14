@@ -947,6 +947,23 @@ class OracleScopeRollbackRequest(BaseModel):
     updated_by: str = "admin"
 
 
+class ScopeDriftDormantFeature(BaseModel):
+    feature: str
+
+
+class ScopeDriftStory(BaseModel):
+    identifier: str
+    feature: str
+
+
+class ScopeDriftResponse(BaseModel):
+    scope_version: int | None = None
+    total_classified_stories: int = 0
+    dormant_features: list[ScopeDriftDormantFeature] = []
+    out_of_scope_stories: list[ScopeDriftStory] = []
+    error: str | None = None
+
+
 # ─── Oracle scope change requests (COM-779) ───
 
 
