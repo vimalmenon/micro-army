@@ -943,6 +943,83 @@ async def digest() -> dict:
     }
 
 
+def _gap_item(item: dict, detail: str | None = None) -> dict:
+    return {
+        "identifier": item.get("identifier"),
+        "title": item.get("title"),
+        "state": item.get("state"),
+        "priority": item.get("priority"),
+        "url": item.get("url"),
+        "detail": detail,
+    }
+
+
+async def build_coverage_gaps() -> dict:
+    """Report epic-coverage gaps: orphaned stories, empty epics, epics missing AC."""
+    backlog = await get_backlog()
+    parent_ids = {item.get("parent") for item in backlog if item.get("parent")}
+    epic_ids = {
+        item.get("identifier")
+        for item in backlog
+        if item.get("identifier") in parent_ids
+    }
+
+    def sort_key(item: dict):
+        priority = item.get("priority")
+        return (
+            priority if isinstance(priority, int) else 99,
+            item.get("identifier") or "",
+        )
+
+    orphans: list[dict] = []
+    empty_epics: list[dict] = []
+    epics_missing_ac: list[dict] = []
+
+    for item in backlog:
+        identifier = item.get("identifier")
+        state = item.get("state") or ""
+        if identifier in parent_ids:
+            if state in _DONE_STATES:
+                continue
+            active_children = [
+                child
+                for child in backlog
+                if child.get("parent") == identifier
+                and (child.get("state") or "") not in _DONE_STATES
+            ]
+            if not active_children:
+                empty_epics.append(_gap_item(item, "no active stories"))
+            else:
+                description = (item.get("description") or "").lower()
+                if "acceptance criteria" not in description:
+                    epics_missing_ac.append(
+                        _gap_item(item, "missing acceptance criteria")
+                    )
+        else:
+            if state in _DONE_STATES:
+                continue
+            parent = item.get("parent")
+            if not parent or parent not in epic_ids:
+                orphans.append(_gap_item(item, "no epic"))
+
+    orphans.sort(key=sort_key)
+    empty_epics.sort(key=sort_key)
+    epics_missing_ac.sort(key=sort_key)
+
+    summary = {
+        "orphans": len(orphans),
+        "empty_epics": len(empty_epics),
+        "epics_missing_ac": len(epics_missing_ac),
+        "total": len(orphans) + len(empty_epics) + len(epics_missing_ac),
+    }
+    return {
+        "orphans": orphans,
+        "empty_epics": empty_epics,
+        "epics_missing_ac": epics_missing_ac,
+        "summary": summary,
+    }
+
+
 def _story_dict(item: dict) -> dict:
     return {
         "identifier": item.get("identifier"),
