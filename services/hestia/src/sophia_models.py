@@ -92,6 +92,7 @@ class BacklogItem(BaseModel):
     started_at: str | None = None
     completed_at: str | None = None
     labels: list[str] = []
+    sort_order: int | None = None
 
 
 class BacklogResponse(BaseModel):
@@ -475,6 +476,16 @@ class PriorityRequest(BaseModel):
 class PriorityResponse(BaseModel):
     identifier: str
     priority: int | None = None
+
+
+class ReorderStoryRequest(BaseModel):
+    identifier: str
+    before_identifier: str | None = None
+
+
+class ReorderStoryResponse(BaseModel):
+    identifier: str
+    sort_order: int
 
 
 class TransitionRequest(BaseModel):
