@@ -31,6 +31,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from feature_classifier import (
     classify_backlog,
+    feature_stories,
     list_story_features,
     rollup_story_features,
 )
@@ -176,6 +177,8 @@ from sophia_models import (
     StoryFeatureClassifyRequest,
     StoryFeatureClassifyResponse,
     StoryFeatureRollupResponse,
+    StoryFeatureStoriesResponse,
+    StoryFeatureStory,
     StoryFeaturesResponse,
     TelemetryCountsResponse,
     TelemetryEventRequest,
@@ -645,6 +648,23 @@ async def story_features_rollup():
     try:
         result = await rollup_story_features()
         return StoryFeatureRollupResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/story-features/{feature}/stories",
+    response_model=StoryFeatureStoriesResponse,
+    tags=["story-features"],
+    dependencies=[Depends(require_admin)],
+)
+async def story_feature_stories(feature: str):
+    """Return the stories contributing to a feature rollup."""
+    try:
+        stories = await feature_stories(feature)
+        return StoryFeatureStoriesResponse(
+            items=[StoryFeatureStory(**story) for story in stories]
+        )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 

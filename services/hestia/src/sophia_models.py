@@ -1700,6 +1700,17 @@ class StoryFeatureRollupResponse(BaseModel):
     unclassified_count: int = 0
 
 
+class StoryFeatureStory(BaseModel):
+    identifier: str = ""
+    title: str = ""
+    state: str = ""
+    parent: str | None = None
+
+
+class StoryFeatureStoriesResponse(BaseModel):
+    items: list[StoryFeatureStory] = []
+
+
 class IntentInfo(BaseModel):
     key: str
     label: str
