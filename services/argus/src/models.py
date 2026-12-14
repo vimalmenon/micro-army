@@ -32,3 +32,7 @@ class ScreenshotRecord(BaseModel):
 
 class ScreenshotListResponse(BaseModel):
     items: list[ScreenshotRecord]
+
+
+class DeleteResponse(BaseModel):
+    deleted: bool

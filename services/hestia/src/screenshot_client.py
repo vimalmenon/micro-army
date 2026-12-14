@@ -56,3 +56,30 @@ async def get_screenshot(screenshot_id: str) -> dict:
         logger.error("argus get returned %s: %s", resp.status_code, resp.text[:300])
         raise UpstreamError(f"argus get returned {resp.status_code}")
     return resp.json()
+
+
+async def delete_screenshot(screenshot_id: str) -> bool:
+    """Delete a screenshot record through Argus."""
+    url = f"{settings.argus_svc_url.rstrip('/')}/screenshots/{screenshot_id}"
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.delete(url, headers=correlation_headers())
+
+    if resp.status_code == 404:
+        raise UpstreamError(f"screenshot {screenshot_id} not found")
+    if resp.status_code != 200:
+        logger.error("argus delete returned %s: %s", resp.status_code, resp.text[:300])
+        raise UpstreamError(f"argus delete returned {resp.status_code}")
+    return resp.json().get("deleted", True)
+
+
+async def get_screenshot_image(screenshot_id: str) -> bytes:
+    """Fetch the raw image bytes for a screenshot."""
+    rec = await get_screenshot(screenshot_id)
+    if not rec.get("url"):
+        raise UpstreamError("screenshot has no image")
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(rec["url"], headers=correlation_headers())
+    if resp.status_code != 200:
+        raise UpstreamError(f"image fetch returned {resp.status_code}")
+    return resp.content

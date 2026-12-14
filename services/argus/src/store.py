@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import httpx
 from shared.correlation import correlation_headers
 
+from atlas_client import delete_image
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -129,3 +130,34 @@ async def list_screenshots(
         items = [item for item in items if item.get("created_at", "") >= since]
 
     return [{k: v for k, v in item.items() if k != "app"} for item in items]
+
+
+async def delete_screenshot(screenshot_id: str) -> bool:
+    """Delete a screenshot record and best-effort delete its image.
+
+    Returns True when the record was deleted, False when it does not exist.
+    """
+    item = await get_screenshot(screenshot_id)
+    if item is None:
+        return False
+
+    clio = settings.clio_svc_url.rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.delete(
+                f"{clio}/vimal/item/screenshots",
+                params={"id": screenshot_id},
+                headers=correlation_headers(),
+            )
+        if resp.status_code != 200:
+            logger.warning(
+                "clio delete screenshot returned %s: %s",
+                resp.status_code,
+                resp.text[:200],
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("failed to delete screenshot record: %s", exc)
+
+    if item.get("s3_key"):
+        await delete_image(item["s3_key"])
+    return True

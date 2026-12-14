@@ -10,11 +10,11 @@ from fastapi import FastAPI, HTTPException, Request
 
 from atlas_client import image_url, upload_image
 from config import settings
-from models import HealthResponse, ScreenshotListResponse, ScreenshotRecord, UploadRequest
+from models import DeleteResponse, HealthResponse, ScreenshotListResponse, ScreenshotRecord, UploadRequest
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from store import get_screenshot, list_screenshots, save_screenshot
+from store import delete_screenshot, get_screenshot, list_screenshots, save_screenshot
 
 setup_logging("argus")
 logger = logging.getLogger(__name__)
@@ -119,3 +119,12 @@ async def screenshot(screenshot_id: str):
     if item is None:
         raise HTTPException(status_code=404, detail="screenshot not found")
     return ScreenshotRecord(**item)
+
+
+@app.delete("/screenshots/{screenshot_id}", response_model=DeleteResponse, tags=["screenshots"])
+async def delete_screenshot_endpoint(screenshot_id: str):
+    """Delete a screenshot record (and its S3 image)."""
+    deleted = await delete_screenshot(screenshot_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="screenshot not found")
+    return DeleteResponse(deleted=True)
