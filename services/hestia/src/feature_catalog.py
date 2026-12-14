@@ -204,4 +204,36 @@ async def build_feature_catalog() -> list[dict]:
             }
         )
 
+    emitted_keys = set(FEATURE_KEYS)
+    extras = []
+    for item in curated:
+        key = item.get("id")
+        if not key or key in emitted_keys:
+            continue
+
+        docs_slug = item.get("docs_slug") or None
+        article = wiki_by_id.get(docs_slug) if docs_slug else None
+        extras.append(
+            {
+                "key": key,
+                "name": item.get("name") or key,
+                "description": item.get("description") or "",
+                "status": item.get("status") or "live",
+                "owning_agent": item.get("owning_agent") or "",
+                "canonical_feature_key": item.get("canonical_feature_key") or None,
+                "aliases": item.get("aliases") or [],
+                "docs_slug": docs_slug,
+                "docs_title": (
+                    str(article.get("title") or "") if article else None
+                ),
+                "routes": item.get("routes") or [],
+                "api_endpoints": item.get("api_endpoints") or [],
+                "done": 0,
+                "total": 0,
+                "last_updated": item.get("last_updated") or None,
+                "source": item.get("source") or "manual",
+            }
+        )
+
+    entries.extend(sorted(extras, key=lambda entry: entry["key"]))
     return entries
