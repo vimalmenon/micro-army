@@ -20,6 +20,7 @@ FEATURE_ROUTES: dict[str, list[str]] = {
         "/product-owner/focus",
         "/product-owner/roadmap",
         "/product-owner/traceability",
+        "/product-owner/coverage",
     ],
     "oracle": ["/oracle"],
     "blog-writer": ["/blog-writer"],
