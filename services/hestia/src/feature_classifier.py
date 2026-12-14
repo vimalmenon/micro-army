@@ -261,3 +261,41 @@ async def rollup_story_features() -> dict:
         "classified": len(mapping),
         "unclassified_count": unclassified["total"],
     }
+
+
+async def feature_stories(feature: str) -> list[dict]:
+    """Return the leaf stories contributing to a feature rollup.
+
+    Mirrors ``rollup_story_features`` leaf/bucket semantics exactly so that
+    ``len(feature_stories(f)) == rollup total for f`` and the done count matches
+    (the auditability invariant the drill-down UI relies on).
+    """
+    if feature not in CANONICAL_FEATURES and feature != "unclassified":
+        return []
+
+    backlog = await get_backlog()
+    mapping = await list_story_features()
+    leaves = [
+        story
+        for story in backlog
+        if story.get("parent") and (story.get("state") or "") != "Archived"
+    ]
+
+    def belongs(story: dict) -> bool:
+        identifier = story.get("identifier")
+        mapped_feature = mapping.get(identifier) if identifier else None
+        if feature == "unclassified":
+            return mapped_feature is None or mapped_feature not in CANONICAL_FEATURES
+        return mapped_feature == feature
+
+    stories = [
+        {
+            "identifier": story.get("identifier") or "",
+            "title": story.get("title") or "",
+            "state": story.get("state") or "",
+            "parent": story.get("parent"),
+        }
+        for story in leaves
+        if belongs(story)
+    ]
+    return sorted(stories, key=lambda story: (story["state"], story["identifier"]))

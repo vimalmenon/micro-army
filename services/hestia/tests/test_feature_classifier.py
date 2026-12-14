@@ -9,6 +9,7 @@ from feature_classifier import (
     classify_backlog,
     classify_story,
     classify_story_on_create,
+    feature_stories,
     get_feature_for,
     list_story_features,
     match_feature,
@@ -471,3 +472,201 @@ class TestListStoryFeatures:
             result = asyncio.run(list_story_features())
 
         assert result == {"COM-1": "Oracle"}
+
+
+class TestFeatureStories:
+    def test_canonical_feature_returns_only_its_stories_with_state(self):
+        backlog = [
+            {
+                "identifier": "COM-201",
+                "title": "Oracle todo",
+                "parent": "COM-200",
+                "state": "Todo",
+            },
+            {
+                "identifier": "COM-202",
+                "title": "Wiki done",
+                "parent": "COM-200",
+                "state": "Done",
+            },
+            {
+                "identifier": "COM-203",
+                "title": "Oracle done",
+                "parent": "COM-200",
+                "state": "Done",
+            },
+        ]
+        mapping = {
+            "COM-201": "Oracle",
+            "COM-202": "Wiki",
+            "COM-203": "Oracle",
+        }
+
+        with (
+            patch("feature_classifier.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value=mapping),
+            ),
+        ):
+            result = asyncio.run(feature_stories("Oracle"))
+
+        assert result == [
+            {
+                "identifier": "COM-203",
+                "title": "Oracle done",
+                "state": "Done",
+                "parent": "COM-200",
+            },
+            {
+                "identifier": "COM-201",
+                "title": "Oracle todo",
+                "state": "Todo",
+                "parent": "COM-200",
+            },
+        ]
+        assert all(
+            set(story) == {"identifier", "title", "state", "parent"} for story in result
+        )
+
+    def test_unclassified_returns_unmapped_and_non_canonical(self):
+        backlog = [
+            {
+                "identifier": "COM-211",
+                "title": "No mapping",
+                "parent": "COM-210",
+                "state": "Todo",
+            },
+            {
+                "identifier": "COM-212",
+                "title": "Explicitly unclassified",
+                "parent": "COM-210",
+                "state": "Backlog",
+            },
+            {
+                "identifier": "COM-213",
+                "title": "Oracle story",
+                "parent": "COM-210",
+                "state": "Done",
+            },
+        ]
+        mapping = {
+            "COM-212": "unclassified",
+            "COM-213": "Oracle",
+        }
+
+        with (
+            patch("feature_classifier.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value=mapping),
+            ),
+        ):
+            result = asyncio.run(feature_stories("unclassified"))
+
+        assert [story["identifier"] for story in result] == ["COM-212", "COM-211"]
+
+    def test_unknown_feature_returns_empty_list(self):
+        with (
+            patch(
+                "feature_classifier.get_backlog",
+                new=AsyncMock(return_value=_backlog()),
+            ),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value={}),
+            ),
+        ):
+            result = asyncio.run(feature_stories("Nonexistent"))
+
+        assert result == []
+
+    def test_done_count_matches_rollup_invariant(self):
+        backlog = [
+            {
+                "identifier": "COM-221",
+                "title": "Oracle todo",
+                "parent": "COM-220",
+                "state": "Todo",
+            },
+            {
+                "identifier": "COM-222",
+                "title": "Oracle done",
+                "parent": "COM-220",
+                "state": "Done",
+            },
+            {
+                "identifier": "COM-223",
+                "title": "Oracle canceled",
+                "parent": "COM-220",
+                "state": "Canceled",
+            },
+            {
+                "identifier": "COM-224",
+                "title": "Wiki duplicate",
+                "parent": "COM-220",
+                "state": "Duplicate",
+            },
+        ]
+        mapping = {
+            "COM-221": "Oracle",
+            "COM-222": "Oracle",
+            "COM-223": "Oracle",
+            "COM-224": "Wiki",
+        }
+
+        with (
+            patch("feature_classifier.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value=mapping),
+            ),
+        ):
+            stories = asyncio.run(feature_stories("Oracle"))
+            rollup = asyncio.run(rollup_story_features())
+
+        oracle_rollup = next(
+            item for item in rollup["features"] if item["feature"] == "Oracle"
+        )
+        assert len(stories) == oracle_rollup["total"]
+        assert sum(
+            story["state"] in {"Done", "Canceled", "Duplicate"} for story in stories
+        ) == oracle_rollup["done"]
+
+    def test_excludes_archived_and_epics(self):
+        backlog = [
+            {
+                "identifier": "COM-231",
+                "title": "Archived Oracle story",
+                "parent": "COM-230",
+                "state": "Archived",
+            },
+            {
+                "identifier": "COM-230",
+                "title": "Oracle epic",
+                "parent": None,
+                "state": "Backlog",
+            },
+            {
+                "identifier": "COM-232",
+                "title": "Active Oracle story",
+                "parent": "COM-230",
+                "state": "Todo",
+            },
+        ]
+        mapping = {
+            "COM-231": "Oracle",
+            "COM-230": "Oracle",
+            "COM-232": "Oracle",
+        }
+
+        with (
+            patch("feature_classifier.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value=mapping),
+            ),
+        ):
+            result = asyncio.run(feature_stories("Oracle"))
+
+        assert [story["identifier"] for story in result] == ["COM-232"]
