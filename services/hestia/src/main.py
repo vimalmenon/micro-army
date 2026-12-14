@@ -29,6 +29,7 @@ from events_client import push_events
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from feature_catalog import build_feature_catalog
 from feature_classifier import (
     classify_backlog,
     feature_stories,
@@ -121,6 +122,8 @@ from sophia_models import (
     DesignSuggestResponse,
     DigestConfigRequest,
     DigestLatestResponse,
+    FeatureCatalogEntry,
+    FeatureCatalogListResponse,
     FocusAreaActivateRequest,
     FocusAreaAddRequest,
     FocusAreaDeleteRequest,
@@ -667,6 +670,35 @@ async def story_feature_stories(feature: str):
         )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/features",
+    response_model=FeatureCatalogListResponse,
+    tags=["features"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_features():
+    """Return the feature catalog (curated base + rollup/wiki enrichment)."""
+    entries = await build_feature_catalog()
+    return FeatureCatalogListResponse(
+        items=[FeatureCatalogEntry(**entry) for entry in entries]
+    )
+
+
+@app.get(
+    "/api/v1/features/{key}",
+    response_model=FeatureCatalogEntry,
+    tags=["features"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_feature(key: str):
+    """Return one feature catalog entry by slug key."""
+    entries = await build_feature_catalog()
+    for entry in entries:
+        if entry["key"] == key:
+            return FeatureCatalogEntry(**entry)
+    raise HTTPException(status_code=404, detail=f"feature {key} not found")
 
 
 # ─── Oracle (business decision-maker) ────────

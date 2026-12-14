@@ -1711,6 +1711,28 @@ class StoryFeatureStoriesResponse(BaseModel):
     items: list[StoryFeatureStory] = []
 
 
+class FeatureCatalogEntry(BaseModel):
+    key: str
+    name: str
+    description: str = ""
+    status: str = "live"
+    owning_agent: str = ""
+    canonical_feature_key: str | None = None
+    aliases: list[str] = []
+    docs_slug: str | None = None
+    docs_title: str | None = None
+    routes: list[str] = []
+    api_endpoints: list[str] = []
+    done: int = 0
+    total: int = 0
+    last_updated: str | None = None
+    source: str = "auto"
+
+
+class FeatureCatalogListResponse(BaseModel):
+    items: list[FeatureCatalogEntry] = []
+
+
 class IntentInfo(BaseModel):
     key: str
     label: str
