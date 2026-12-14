@@ -16,6 +16,7 @@ def test_get_story_specs_returns_defaults():
     assert result["copilot_prompt"] == ""
     assert result["blocked_by"] == []
     assert result["rollback_steps"] == []
+    assert result["test_evidence"] == []
     assert result["failure_handling"] == ""
     g.assert_awaited_once_with("po", "specs:COM-607")
 
@@ -96,6 +97,36 @@ def test_get_story_specs_rollback_steps_string():
     assert result["rollback_steps"] == ["restore database", "restart service"]
 
 
+def test_get_story_specs_returns_test_evidence():
+    with patch(
+        "po.get_item",
+        new=AsyncMock(
+            return_value={
+                "test_evidence": [
+                    "https://example.com/run/1",
+                    "https://example.com/run/2",
+                ]
+            }
+        ),
+    ):
+        result = asyncio.run(get_story_specs("COM-607"))
+
+    assert result["test_evidence"] == [
+        "https://example.com/run/1",
+        "https://example.com/run/2",
+    ]
+
+
+def test_get_story_specs_test_evidence_string():
+    with patch(
+        "po.get_item",
+        new=AsyncMock(return_value={"test_evidence": "https://a.com, https://b.com"}),
+    ):
+        result = asyncio.run(get_story_specs("COM-607"))
+
+    assert result["test_evidence"] == ["https://a.com", "https://b.com"]
+
+
 def test_parse_blocked_by_none():
     assert _parse_blocked_by(None) == []
 
@@ -140,6 +171,7 @@ def test_list_story_specs():
             "copilot_prompt": "",
             "blocked_by": ["COM-188"],
             "rollback_steps": [],
+            "test_evidence": [],
             "failure_handling": "",
             "started_at": None,
             "completed_at": None,
@@ -171,7 +203,38 @@ def test_list_story_specs_returns_rollback_steps_and_failure_handling():
             "copilot_prompt": "",
             "blocked_by": [],
             "rollback_steps": ["restore database", "restart service"],
+            "test_evidence": [],
             "failure_handling": "Notify the on-call engineer.",
+            "started_at": None,
+            "completed_at": None,
+        }
+    ]
+
+
+def test_list_story_specs_returns_test_evidence():
+    with patch(
+        "po.query_items",
+        new=AsyncMock(
+            return_value=[
+                {
+                    "id": "specs:COM-607",
+                    "test_evidence": "https://a.com, https://b.com",
+                }
+            ]
+        ),
+    ):
+        result = asyncio.run(list_story_specs())
+
+    assert result == [
+        {
+            "identifier": "COM-607",
+            "acceptance_criteria": "",
+            "test_notes": "",
+            "copilot_prompt": "",
+            "blocked_by": [],
+            "rollback_steps": [],
+            "test_evidence": ["https://a.com", "https://b.com"],
+            "failure_handling": "",
             "started_at": None,
             "completed_at": None,
         }
@@ -192,6 +255,7 @@ def test_set_story_specs_calls_put_item():
         "copilot_prompt": "run npm test",
         "blocked_by": [],
         "rollback_steps": [],
+        "test_evidence": [],
         "failure_handling": "",
         "started_at": None,
         "completed_at": None,
@@ -205,6 +269,7 @@ def test_set_story_specs_calls_put_item():
         blocked_by=[],
         rollback_steps=[],
         failure_handling="",
+        test_evidence=[],
         started_at=None,
         completed_at=None,
     )
@@ -238,6 +303,47 @@ def test_set_story_specs_persists_rollback_steps_and_failure_handling():
         blocked_by=[],
         rollback_steps=["restore database", "restart service"],
         failure_handling="Notify the on-call engineer.",
+        test_evidence=[],
+        started_at=None,
+        completed_at=None,
+    )
+
+
+def test_set_story_specs_persists_test_evidence():
+    with (
+        patch("po.get_item", new=AsyncMock(return_value=None)),
+        patch("po.put_item", new=AsyncMock()) as p,
+    ):
+        result = asyncio.run(
+            set_story_specs(
+                "COM-607",
+                "AC",
+                "TN",
+                "run npm test",
+                [],
+                [],
+                "Notify",
+                ["https://example.com/run/1", "https://example.com/run/2"],
+            )
+        )
+
+    assert result["test_evidence"] == [
+        "https://example.com/run/1",
+        "https://example.com/run/2",
+    ]
+    p.assert_awaited_once_with(
+        "po",
+        "specs:COM-607",
+        acceptance_criteria="AC",
+        test_notes="TN",
+        copilot_prompt="run npm test",
+        blocked_by=[],
+        rollback_steps=[],
+        failure_handling="Notify",
+        test_evidence=[
+            "https://example.com/run/1",
+            "https://example.com/run/2",
+        ],
         started_at=None,
         completed_at=None,
     )
@@ -251,6 +357,7 @@ def test_get_story_specs_route(client):
         "copilot_prompt": "",
         "blocked_by": [],
         "rollback_steps": [],
+        "test_evidence": [],
         "failure_handling": "",
         "started_at": None,
         "completed_at": None,
@@ -270,6 +377,7 @@ def test_set_story_specs_route(client):
         "copilot_prompt": "run npm test",
         "blocked_by": [],
         "rollback_steps": ["restore database"],
+        "test_evidence": ["https://example.com/run/1"],
         "failure_handling": "Notify the on-call engineer.",
         "started_at": None,
         "completed_at": None,
@@ -284,6 +392,7 @@ def test_set_story_specs_route(client):
                 "test_notes": "TN",
                 "copilot_prompt": "run npm test",
                 "rollback_steps": ["restore database"],
+                "test_evidence": ["https://example.com/run/1"],
                 "failure_handling": "Notify the on-call engineer.",
             },
         )
@@ -298,4 +407,5 @@ def test_set_story_specs_route(client):
         [],
         ["restore database"],
         "Notify the on-call engineer.",
+        ["https://example.com/run/1"],
     )
