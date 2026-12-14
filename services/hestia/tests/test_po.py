@@ -27,6 +27,25 @@ class TestPoBacklog:
         assert body["items"][0]["identifier"] == "COM-127"
         assert body["items"][0]["parent"] == "COM-122"
 
+    def test_backlog_exposes_epic_groupings(self, client):
+        items = [
+            {"identifier": "COM-122", "title": "Epic", "parent": None},
+            {"identifier": "COM-127", "title": "Story", "parent": "COM-122"},
+            {"identifier": "COM-1", "title": "Orphan", "parent": None},
+        ]
+        with patch("sophia_routes.get_backlog", new=AsyncMock(return_value=items)):
+            resp = client.get("/po/backlog")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        epic = next(epic for epic in body["epics"] if epic["identifier"] == "COM-122")
+        assert epic["stories"] == ["COM-127"]
+        assert body["orphans"] == ["COM-1"]
+
+    def test_backlog_rejects_mutation_methods(self, client):
+        for method in ("post", "put", "patch", "delete"):
+            assert getattr(client, method)("/po/backlog").status_code == 405
+
     def test_backlog_serializes_dates(self, client):
         items = [
             {
