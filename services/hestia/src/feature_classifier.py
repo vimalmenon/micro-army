@@ -266,6 +266,8 @@ async def rollup_story_features() -> dict:
         "done_stories": done_stories,
         "classified": len(mapping),
         "unclassified_count": unclassified["total"],
+        "computed_at": datetime.now(timezone.utc).isoformat(),
+        "stale_after_minutes": settings.rollup_stale_after_minutes,
     }
 
 
