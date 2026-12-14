@@ -189,11 +189,54 @@ _TITLE_STOPWORDS = {
     "or",
 }
 
+_DUPLICATE_SCORE_THRESHOLD = 0.5
+_MIN_SHARED_TOKENS = 2
+
 
 def _normalize_title_tokens(title: str) -> set[str]:
     """Lowercase alphanumeric tokens of a title, minus common filler verbs."""
     words = re.findall(r"[a-z0-9]+", (title or "").lower())
     return {w for w in words if w not in _TITLE_STOPWORDS and len(w) > 1}
+
+
+async def find_duplicate_stories(
+    title: str, description: str = "", limit: int = 5
+) -> dict:
+    """Find ranked backlog stories that substantially overlap a draft story."""
+    proposed = _normalize_title_tokens(f"{title} {description}")
+    if len(proposed) < _MIN_SHARED_TOKENS:
+        return {"suggestions": []}
+
+    backlog = await get_backlog()
+    scored = []
+    for item in backlog:
+        item_title = item.get("title")
+        if not item_title:
+            continue
+        existing = _normalize_title_tokens(
+            f"{item_title} {item.get('description') or ''}"
+        )
+        if len(existing) < _MIN_SHARED_TOKENS:
+            continue
+        shared = proposed & existing
+        if len(shared) < _MIN_SHARED_TOKENS:
+            continue
+        score = round(len(shared) / min(len(proposed), len(existing)), 3)
+        if score < _DUPLICATE_SCORE_THRESHOLD:
+            continue
+        scored.append(
+            {
+                "identifier": item.get("identifier"),
+                "title": item.get("title"),
+                "state": item.get("state") or "",
+                "priority": item.get("priority"),
+                "url": item.get("url"),
+                "score": score,
+            }
+        )
+
+    scored.sort(key=lambda item: (-item["score"], item.get("identifier") or ""))
+    return {"suggestions": scored[:limit]}
 
 
 def _is_duplicate_title(
@@ -398,7 +441,7 @@ async def suggest_improvements(user_id: str = "default") -> dict:
         '"description" (1-2 sentences), "priority" (2=High, 3=Medium, 4=Low), and '
         '"planning_benefit" (a concrete, measurable admin planning outcome, such as '
         '"cuts triage steps from 10 to 5", "faster triage", or "clearer roadmap visibility"). '
-        'Example:\n'
+        "Example:\n"
         '[{"title":"Add data freshness indicators","description":"Show per-widget timestamps so stale metrics are distinguishable from outages.","priority":3,"planning_benefit":"cuts triage steps from 10 to 5"}]'
     )
     text = await generate_text(prompt)

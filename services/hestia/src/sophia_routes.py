@@ -55,6 +55,7 @@ from po import (
     delete_story,
     detect_drift,
     digest,
+    find_duplicate_stories,
     get_focus,
     get_story_specs,
     list_story_specs,
@@ -138,6 +139,9 @@ from sophia_models import (
     DesignSuggestResponse,
     DigestResponse,
     DriftResponse,
+    DuplicateCheckRequest,
+    DuplicateCheckResponse,
+    DuplicateSuggestion,
     EnhanceRequest,
     FocusRequest,
     FocusResponse,
@@ -895,6 +899,24 @@ async def po_suggest_story(claims: CognitoClaims | None = Depends(require_admin)
         logger.error("upstream error suggesting story: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return SuggestStoryResponse(**result)
+
+
+@router.post(
+    "/po/duplicates",
+    response_model=DuplicateCheckResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_check_duplicates(body: DuplicateCheckRequest):
+    """Surface likely duplicate stories for a draft title/description (suggestions only)."""
+    try:
+        result = await find_duplicate_stories(body.title, body.description)
+    except UpstreamError as exc:
+        logger.error("upstream error checking duplicates: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return DuplicateCheckResponse(
+        suggestions=[DuplicateSuggestion(**s) for s in result["suggestions"]]
+    )
 
 
 @router.post(

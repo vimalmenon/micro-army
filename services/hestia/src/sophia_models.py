@@ -435,6 +435,24 @@ class DriftResponse(BaseModel):
     findings: str
 
 
+class DuplicateSuggestion(BaseModel):
+    identifier: str
+    title: str
+    state: str = ""
+    priority: int | None = None
+    url: str | None = None
+    score: float
+
+
+class DuplicateCheckRequest(BaseModel):
+    title: str
+    description: str = ""
+
+
+class DuplicateCheckResponse(BaseModel):
+    suggestions: list[DuplicateSuggestion]
+
+
 class CreateStoryRequest(BaseModel):
     title: str
     description: str = ""

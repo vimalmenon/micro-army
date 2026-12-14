@@ -4,7 +4,6 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from athena_client import UpstreamError
 from po import (
     _active_stories,
@@ -20,6 +19,7 @@ from po import (
     delete_story,
     detect_drift,
     digest,
+    find_duplicate_stories,
     pick_story,
     record_decision,
     review_and_refine_story,
@@ -1048,3 +1048,154 @@ class TestProposalDedup:
                 "planning_benefit": "clearer roadmap visibility",
             }
         ]
+
+
+class TestFindDuplicateStories:
+    def test_returns_ranked_duplicates(self):
+        backlog = [
+            {
+                "identifier": "COM-1",
+                "title": "Build scope update API with validation",
+                "description": "",
+                "state": "Backlog",
+                "priority": 3,
+                "url": "u1",
+            },
+            {
+                "identifier": "COM-2",
+                "title": "Add scope update API endpoints",
+                "description": "",
+                "state": "Todo",
+                "priority": 2,
+                "url": "u2",
+            },
+            {
+                "identifier": "COM-3",
+                "title": "Add dark mode toggle",
+                "description": "",
+                "state": "Backlog",
+                "priority": 3,
+                "url": "u3",
+            },
+        ]
+        with patch("po.get_backlog", new=AsyncMock(return_value=backlog)):
+            result = asyncio.run(
+                find_duplicate_stories("Add scope update API endpoints")
+            )
+
+        suggestions = result["suggestions"]
+        assert suggestions
+        assert suggestions[0]["title"] == "Add scope update API endpoints"
+        assert all(suggestion["score"] >= 0.5 for suggestion in suggestions)
+        assert all(
+            {
+                "identifier",
+                "title",
+                "state",
+                "priority",
+                "url",
+                "score",
+            }
+            <= suggestion.keys()
+            for suggestion in suggestions
+        )
+        assert [suggestion["score"] for suggestion in suggestions] == sorted(
+            (suggestion["score"] for suggestion in suggestions), reverse=True
+        )
+
+    def test_no_duplicates_for_unrelated_title(self):
+        backlog = [
+            {
+                "identifier": "COM-1",
+                "title": "Add scope update API endpoints",
+                "description": "",
+                "state": "Backlog",
+                "priority": 3,
+                "url": "u1",
+            },
+            {
+                "identifier": "COM-2",
+                "title": "Improve dashboard charts",
+                "description": "",
+                "state": "Todo",
+                "priority": 2,
+                "url": "u2",
+            },
+        ]
+        with patch("po.get_backlog", new=AsyncMock(return_value=backlog)):
+            result = asyncio.run(find_duplicate_stories("Fix login bug on mobile"))
+
+        assert result == {"suggestions": []}
+
+    def test_short_title_returns_empty(self):
+        with patch("po.get_backlog", new=AsyncMock()) as get_backlog:
+            result = asyncio.run(find_duplicate_stories("Fix"))
+
+        assert result == {"suggestions": []}
+        get_backlog.assert_not_awaited()
+
+    def test_respects_limit(self):
+        backlog = [
+            {
+                "identifier": f"COM-{index}",
+                "title": f"Build scope update API endpoint {index}",
+                "description": "",
+                "state": "Backlog",
+                "priority": 3,
+                "url": f"u{index}",
+            }
+            for index in range(1, 7)
+        ]
+        with patch("po.get_backlog", new=AsyncMock(return_value=backlog)):
+            result = asyncio.run(
+                find_duplicate_stories(
+                    "Add scope update API endpoints",
+                    limit=3,
+                )
+            )
+
+        assert len(result["suggestions"]) == 3
+
+    def test_missing_fields_do_not_raise(self):
+        backlog = [
+            {
+                "identifier": "COM-1",
+                "title": "Build scope update API",
+            }
+        ]
+        with patch("po.get_backlog", new=AsyncMock(return_value=backlog)):
+            result = asyncio.run(
+                find_duplicate_stories("Add scope update API endpoints")
+            )
+
+        suggestions = result["suggestions"]
+        assert suggestions
+        assert set(suggestions[0]) == {
+            "identifier",
+            "title",
+            "state",
+            "priority",
+            "url",
+            "score",
+        }
+
+    def test_skips_low_signal_and_unrelated_items(self):
+        backlog = [
+            {"identifier": "COM-1", "title": None},
+            {"identifier": "COM-2", "title": "Fix"},
+            {
+                "identifier": "COM-3",
+                "title": "Add scope update dark mode toggle",
+            },
+            {
+                "identifier": "COM-4",
+                "title": "Add scope update API endpoints",
+            },
+        ]
+        with patch("po.get_backlog", new=AsyncMock(return_value=backlog)):
+            result = asyncio.run(
+                find_duplicate_stories("Add scope update API endpoints and validation")
+            )
+
+        assert len(result["suggestions"]) == 1
+        assert result["suggestions"][0]["title"] == "Add scope update API endpoints"
