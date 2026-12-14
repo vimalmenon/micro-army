@@ -1127,6 +1127,47 @@ class ScopeChangeRequestReview(BaseModel):
     note: str | None = None
 
 
+# ─── Oracle scope-change impact preview (COM-853) ───
+
+
+class ScopeImpactRollup(BaseModel):
+    """A feature-progress rollup bucket affected by a proposed scope change."""
+
+    feature: str = ""
+    done: int = 0
+    total: int = 0
+    affected_story_ids: list[str] = []
+    effect: str = ""
+
+
+class ScopeImpactRoute(BaseModel):
+    """A Sophia intent route affected by a proposed scope change."""
+
+    key: str = ""
+    label: str = ""
+    affected: bool = False
+    reason: str = ""
+
+
+class ScopeImpactConsumer(BaseModel):
+    """A downstream consumer of the Oracle scope flagged by a proposed change."""
+
+    name: str = ""
+    affected: bool = False
+    reason: str = ""
+
+
+class ScopeImpactPreview(BaseModel):
+    """Read-only blast-radius preview for a proposed scope change."""
+
+    request_id: str = ""
+    base_version: int = 0
+    rollups: list[ScopeImpactRollup] = []
+    intent_routes: list[ScopeImpactRoute] = []
+    downstream_consumers: list[ScopeImpactConsumer] = []
+    computed_at: str = ""
+
+
 # ─── Oracle scope-change simulation sandbox (COM-872) ───
 
 

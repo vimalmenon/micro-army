@@ -94,6 +94,7 @@ from scope_change_request import (
     create_change_request,
     get_change_request,
     list_change_requests,
+    preview_change_request_impact,
     reject_change_request,
 )
 from scope_drift import run_scope_drift_check
@@ -167,6 +168,7 @@ from sophia_models import (
     ScopeDriftDormantFeature,
     ScopeDriftResponse,
     ScopeDriftStory,
+    ScopeImpactPreview,
     ScopeProfile,
     ScopeProfileActivateResponse,
     ScopeProfileCreate,
@@ -1476,6 +1478,23 @@ async def get_oracle_scope_change_request(
             detail="change request not found",
         )
     return ScopeChangeRequest(**result)
+
+
+@app.get(
+    "/api/v1/oracle/scope/change-requests/{request_id}/impact",
+    response_model=ScopeImpactPreview,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def get_oracle_scope_change_impact(request_id: str) -> ScopeImpactPreview:
+    """Preview the rollup/routing/consumer blast radius of a pending scope change request."""
+    try:
+        result = await preview_change_request_impact(request_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ScopeImpactPreview(**result)
 
 
 @app.post(
