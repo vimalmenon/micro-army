@@ -16,6 +16,7 @@ Each service is named after a Greek god, muse, or mythological figure whose doma
 | **Angelos** | Ἄγγελος (Angelos) | Messenger Deity | Contact form API |
 | **Arachne** | Ἀράχνη (Arachne) | Weaver turned spider | Cloudflare tunnel sync |
 | **Hephaestus** | Ἥφαιστος (Hephaestus) | God of the Forge | MCP-as-a-Service *(planned)* |
+| **Horae** | Ὧραι (Horae) | Goddesses of the hours & seasons | Cron-job registry & scheduling |
 
 ### Why?
 
