@@ -1309,6 +1309,7 @@ async def get_story_specs(identifier: str) -> dict:
         "copilot_prompt": (item or {}).get("copilot_prompt", ""),
         "blocked_by": _parse_blocked_by((item or {}).get("blocked_by")),
         "rollback_steps": _parse_blocked_by((item or {}).get("rollback_steps")),
+        "test_evidence": _parse_blocked_by((item or {}).get("test_evidence")),
         "failure_handling": (item or {}).get("failure_handling", ""),
         "started_at": (item or {}).get("started_at"),
         "completed_at": (item or {}).get("completed_at"),
@@ -1323,10 +1324,12 @@ async def set_story_specs(
     blocked_by: list[str] | None = None,
     rollback_steps: list[str] | None = None,
     failure_handling: str = "",
+    test_evidence: list[str] | None = None,
 ) -> dict:
     """Persist a story's acceptance criteria + test notes + Copilot prompt to Clio KV."""
     blocked = blocked_by or []
     rollback = _parse_blocked_by(rollback_steps)
+    evidence = _parse_blocked_by(test_evidence)
     existing = await get_item("po", f"specs:{identifier}") or {}
     started_at = existing.get("started_at")
     completed_at = existing.get("completed_at")
@@ -1339,6 +1342,7 @@ async def set_story_specs(
         blocked_by=blocked,
         rollback_steps=rollback,
         failure_handling=failure_handling,
+        test_evidence=evidence,
         started_at=started_at,
         completed_at=completed_at,
     )
@@ -1350,6 +1354,7 @@ async def set_story_specs(
         "blocked_by": blocked,
         "rollback_steps": rollback,
         "failure_handling": failure_handling,
+        "test_evidence": evidence,
         "started_at": started_at,
         "completed_at": completed_at,
     }
@@ -1380,6 +1385,7 @@ async def list_story_specs() -> list[dict]:
                 "copilot_prompt": item.get("copilot_prompt", ""),
                 "blocked_by": _parse_blocked_by(item.get("blocked_by")),
                 "rollback_steps": _parse_blocked_by(item.get("rollback_steps")),
+                "test_evidence": _parse_blocked_by(item.get("test_evidence")),
                 "failure_handling": item.get("failure_handling", ""),
                 "started_at": item.get("started_at"),
                 "completed_at": item.get("completed_at"),

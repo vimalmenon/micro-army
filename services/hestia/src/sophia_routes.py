@@ -1026,6 +1026,7 @@ async def po_set_story_specs(identifier: str, body: StorySpecsRequest):
                 body.blocked_by,
                 body.rollback_steps,
                 body.failure_handling,
+                body.test_evidence,
             )
         )
     )
