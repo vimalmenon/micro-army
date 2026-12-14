@@ -51,7 +51,10 @@ class TestPoBacklog:
         assert body["items"][0]["completed_at"] == "2026-12-10T09:30:00Z"
 
     def test_upstream_error_returns_502(self, client):
-        with patch("sophia_routes.get_backlog", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch(
+            "sophia_routes.get_backlog",
+            new=AsyncMock(side_effect=UpstreamError("boom")),
+        ):
             resp = client.get("/po/backlog")
 
         assert resp.status_code == 502
@@ -72,7 +75,8 @@ class TestPoWiki:
 
     def test_upstream_error_returns_502(self, client):
         with patch(
-            "sophia_routes.put_wiki_article", new=AsyncMock(side_effect=UpstreamError("boom"))
+            "sophia_routes.put_wiki_article",
+            new=AsyncMock(side_effect=UpstreamError("boom")),
         ):
             resp = client.post(
                 "/po/wiki", json={"id": "x", "title": "y", "content": "z"}
@@ -83,8 +87,12 @@ class TestPoWiki:
 
 class TestPoAuth:
     def _configure(self, monkeypatch):
-        monkeypatch.setattr(auth.dependencies.settings, "cognito_user_pool_id", "pool-123")
-        monkeypatch.setattr(auth.dependencies.settings, "cognito_app_client_id", "client-123")
+        monkeypatch.setattr(
+            auth.dependencies.settings, "cognito_user_pool_id", "pool-123"
+        )
+        monkeypatch.setattr(
+            auth.dependencies.settings, "cognito_app_client_id", "client-123"
+        )
 
     def test_backlog_missing_token_401(self, client, monkeypatch):
         self._configure(monkeypatch)
@@ -99,7 +107,9 @@ class TestPoAuth:
         self._configure(monkeypatch)
         claims = SimpleNamespace(cognito_groups=["Admin"])
         with (
-            patch("auth.dependencies.verifier.verify", new=AsyncMock(return_value=claims)),
+            patch(
+                "auth.dependencies.verifier.verify", new=AsyncMock(return_value=claims)
+            ),
             patch("sophia_routes.get_backlog", new=AsyncMock(return_value=[])),
         ):
             resp = client.get("/po/backlog", headers={"Authorization": "Bearer t"})
@@ -111,7 +121,12 @@ class TestPoSuggestNext:
         result = {
             "recommendation": "Pick COM-149 next",
             "backlog": [
-                {"identifier": "COM-149", "title": "S1.1", "priority": 2, "epic": "COM-146"}
+                {
+                    "identifier": "COM-149",
+                    "title": "S1.1",
+                    "priority": 2,
+                    "epic": "COM-146",
+                }
             ],
         }
         with patch("sophia_routes.suggest_next", new=AsyncMock(return_value=result)):
@@ -123,7 +138,10 @@ class TestPoSuggestNext:
         assert body["backlog"][0]["identifier"] == "COM-149"
 
     def test_upstream_error_502(self, client):
-        with patch("sophia_routes.suggest_next", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch(
+            "sophia_routes.suggest_next",
+            new=AsyncMock(side_effect=UpstreamError("boom")),
+        ):
             resp = client.post("/po/suggest-next")
 
         assert resp.status_code == 502
@@ -133,16 +151,25 @@ class TestPoSuggestImprovements:
     def test_returns_improvements(self, client):
         with patch(
             "sophia_routes.suggest_improvements",
-            new=AsyncMock(return_value={"improvements": [{"title": "Add X", "description": "", "priority": 3}]}),
+            new=AsyncMock(
+                return_value={
+                    "improvements": [
+                        {"title": "Add X", "description": "", "priority": 3}
+                    ]
+                }
+            ),
         ):
             resp = client.post("/po/suggest-improvements")
 
         assert resp.status_code == 200
-        assert resp.json()["improvements"] == [{"title": "Add X", "description": "", "priority": 3, "planning_benefit": ""}]
+        assert resp.json()["improvements"] == [
+            {"title": "Add X", "description": "", "priority": 3, "planning_benefit": ""}
+        ]
 
     def test_upstream_error_502(self, client):
         with patch(
-            "sophia_routes.suggest_improvements", new=AsyncMock(side_effect=UpstreamError("boom"))
+            "sophia_routes.suggest_improvements",
+            new=AsyncMock(side_effect=UpstreamError("boom")),
         ):
             resp = client.post("/po/suggest-improvements")
 
@@ -151,14 +178,19 @@ class TestPoSuggestImprovements:
 
 class TestPoWikiDrift:
     def test_returns_findings(self, client):
-        with patch("sophia_routes.detect_drift", new=AsyncMock(return_value={"findings": "x"})):
+        with patch(
+            "sophia_routes.detect_drift", new=AsyncMock(return_value={"findings": "x"})
+        ):
             resp = client.post("/po/wiki/drift")
 
         assert resp.status_code == 200
         assert resp.json()["findings"] == "x"
 
     def test_502(self, client):
-        with patch("sophia_routes.detect_drift", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch(
+            "sophia_routes.detect_drift",
+            new=AsyncMock(side_effect=UpstreamError("boom")),
+        ):
             resp = client.post("/po/wiki/drift")
 
         assert resp.status_code == 502
@@ -171,14 +203,18 @@ class TestPoCreateStory:
             new=AsyncMock(return_value={"identifier": "COM-157", "url": "u"}),
         ):
             resp = client.post(
-                "/po/create-story", json={"title": "New", "description": "d", "priority": 2}
+                "/po/create-story",
+                json={"title": "New", "description": "d", "priority": 2},
             )
 
         assert resp.status_code == 200
         assert resp.json()["identifier"] == "COM-157"
 
     def test_502(self, client):
-        with patch("sophia_routes.create_story", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch(
+            "sophia_routes.create_story",
+            new=AsyncMock(side_effect=UpstreamError("boom")),
+        ):
             resp = client.post("/po/create-story", json={"title": "New"})
 
         assert resp.status_code == 502
@@ -188,21 +224,31 @@ class TestPoDecision:
     def test_decision(self, client):
         result = {"decision": "denied", "title": "X", "identifier": None}
         with patch("sophia_routes.decide", new=AsyncMock(return_value=result)):
-            resp = client.post("/po/decision", json={"title": "X", "decision": "denied"})
+            resp = client.post(
+                "/po/decision", json={"title": "X", "decision": "denied"}
+            )
 
         assert resp.status_code == 200
         assert resp.json()["decision"] == "denied"
 
     def test_502(self, client):
-        with patch("sophia_routes.decide", new=AsyncMock(side_effect=UpstreamError("boom"))):
-            resp = client.post("/po/decision", json={"title": "X", "decision": "approved"})
+        with patch(
+            "sophia_routes.decide", new=AsyncMock(side_effect=UpstreamError("boom"))
+        ):
+            resp = client.post(
+                "/po/decision", json={"title": "X", "decision": "approved"}
+            )
 
         assert resp.status_code == 502
 
 
 class TestPoNextDecision:
     def test_decision(self, client):
-        result = {"decision": "approved", "title": "COM-127 — X", "identifier": "COM-127"}
+        result = {
+            "decision": "approved",
+            "title": "COM-127 — X",
+            "identifier": "COM-127",
+        }
         with patch("sophia_routes.decide_next", new=AsyncMock(return_value=result)):
             resp = client.post(
                 "/po/next-story/decision",
@@ -222,7 +268,48 @@ class TestPoDigest:
         assert resp.json() == result
 
     def test_502(self, client):
-        with patch("sophia_routes.digest", new=AsyncMock(side_effect=UpstreamError("boom"))):
+        with patch(
+            "sophia_routes.digest", new=AsyncMock(side_effect=UpstreamError("boom"))
+        ):
             resp = client.post("/po/digest")
+
+        assert resp.status_code == 502
+
+
+class TestPoDuplicates:
+    def test_returns_suggestions(self, client):
+        result = {
+            "suggestions": [
+                {
+                    "identifier": "COM-1",
+                    "title": "Build scope update API",
+                    "state": "Backlog",
+                    "priority": 3,
+                    "url": "u",
+                    "score": 0.9,
+                }
+            ]
+        }
+        with patch(
+            "sophia_routes.find_duplicate_stories",
+            new=AsyncMock(return_value=result),
+        ):
+            resp = client.post(
+                "/po/duplicates",
+                json={"title": "Add scope update API", "description": ""},
+            )
+
+        assert resp.status_code == 200
+        assert resp.json()["suggestions"][0]["identifier"] == "COM-1"
+
+    def test_upstream_error_returns_502(self, client):
+        with patch(
+            "sophia_routes.find_duplicate_stories",
+            new=AsyncMock(side_effect=UpstreamError("boom")),
+        ):
+            resp = client.post(
+                "/po/duplicates",
+                json={"title": "Add scope update API", "description": ""},
+            )
 
         assert resp.status_code == 502
