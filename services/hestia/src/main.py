@@ -93,6 +93,7 @@ from scope_change_request import (
     list_change_requests,
     reject_change_request,
 )
+from scope_drift import run_scope_drift_check
 from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
 from scope_validation import ScopeConflictError
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
@@ -147,6 +148,9 @@ from sophia_models import (
     ScopeChangeRequestListResponse,
     ScopeChangeRequestReview,
     ScopeConflict,
+    ScopeDriftDormantFeature,
+    ScopeDriftResponse,
+    ScopeDriftStory,
     ScopeRejectRequest,
     ScopeValidationError,
     ScreenshotListResponse,
@@ -1167,6 +1171,28 @@ async def rollback_oracle_scope(
         raise HTTPException(status_code=404, detail=str(exc))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/oracle/scope/drift",
+    response_model=ScopeDriftResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_scope_drift() -> ScopeDriftResponse:
+    """Return declared-scope-vs-classifier drift findings (propose-only, read-only)."""
+    result = await run_scope_drift_check()
+    return ScopeDriftResponse(
+        scope_version=result["scope_version"],
+        total_classified_stories=result["total_classified_stories"],
+        dormant_features=[
+            ScopeDriftDormantFeature(**item) for item in result["dormant_features"]
+        ],
+        out_of_scope_stories=[
+            ScopeDriftStory(**item) for item in result["out_of_scope_stories"]
+        ],
+        error=result.get("error"),
+    )
 
 
 # ─── Oracle scope-change simulation sandbox (COM-872) ───
