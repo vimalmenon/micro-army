@@ -94,6 +94,15 @@ from scope_change_request import (
     reject_change_request,
 )
 from scope_drift import run_scope_drift_check
+from scope_profiles import (
+    ProfileVersionConflict,
+    activate_profile,
+    create_profile,
+    delete_profile,
+    get_active_profile,
+    list_profiles,
+    update_profile,
+)
 from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
 from scope_validation import ScopeConflictError
 from screenshot_client import add_screenshot, get_screenshot, list_screenshots
@@ -151,6 +160,11 @@ from sophia_models import (
     ScopeDriftDormantFeature,
     ScopeDriftResponse,
     ScopeDriftStory,
+    ScopeProfile,
+    ScopeProfileActivateResponse,
+    ScopeProfileCreate,
+    ScopeProfileListResponse,
+    ScopeProfileUpdate,
     ScopeRejectRequest,
     ScopeValidationError,
     ScreenshotListResponse,
@@ -1446,6 +1460,120 @@ async def reject_oracle_scope_change_request(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ScopeChangeRequest(**result)
+
+
+# ─── Oracle scope profiles (COM-819) ───
+
+
+@app.get(
+    "/api/v1/oracle/scope/profiles",
+    response_model=ScopeProfileListResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def list_oracle_scope_profiles() -> ScopeProfileListResponse:
+    """List named Oracle scope profiles."""
+    try:
+        return ScopeProfileListResponse(
+            items=[ScopeProfile(**item) for item in await list_profiles()],
+            active_profile=await get_active_profile(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/oracle/scope/profiles",
+    response_model=ScopeProfile,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def create_oracle_scope_profile(body: ScopeProfileCreate) -> ScopeProfile:
+    """Create a named Oracle scope profile."""
+    try:
+        result = await create_profile(
+            body.name,
+            body.label,
+            body.scope_text,
+            body.in_scope,
+            body.out_of_scope,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeProfile(**result)
+
+
+@app.put(
+    "/api/v1/oracle/scope/profiles/{name}",
+    response_model=ScopeProfile,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def update_oracle_scope_profile(
+    name: str,
+    body: ScopeProfileUpdate,
+) -> ScopeProfile:
+    """Update a named Oracle scope profile."""
+    try:
+        result = await update_profile(
+            name,
+            body.label,
+            body.scope_text,
+            body.in_scope,
+            body.out_of_scope,
+            body.expected_version,
+        )
+    except ProfileVersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeProfile(**result)
+
+
+@app.delete(
+    "/api/v1/oracle/scope/profiles/{name}",
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def delete_oracle_scope_profile(name: str) -> dict:
+    """Delete a named Oracle scope profile."""
+    try:
+        return await delete_profile(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/oracle/scope/profiles/{name}/activate",
+    response_model=ScopeProfileActivateResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def activate_oracle_scope_profile(
+    name: str,
+) -> ScopeProfileActivateResponse:
+    """Activate a named Oracle scope profile."""
+    try:
+        result = await activate_profile(name)
+    except ProfileVersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeProfileActivateResponse(
+        active_profile=result["active_profile"],
+        scope_version=result["scope_version"],
+        profile=ScopeProfile(**result["profile"]),
+    )
 
 
 # ─── Portfolio (admin only) ────────

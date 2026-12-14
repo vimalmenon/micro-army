@@ -958,6 +958,56 @@ class OracleScopeRollbackRequest(BaseModel):
     updated_by: str = "admin"
 
 
+# ─── Oracle scope profiles (COM-819) ───
+
+
+class ScopeProfile(BaseModel):
+    """A named snapshot of the Oracle scope."""
+
+    name: str
+    label: str = ""
+    scope_text: str = ""
+    in_scope: list[str] = []
+    out_of_scope: list[str] = []
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class ScopeProfileCreate(BaseModel):
+    """Create a named scope profile (scope fields optional; snapshots current scope)."""
+
+    name: str = Field(..., min_length=1)
+    label: str = ""
+    scope_text: str | None = None
+    in_scope: list[str] | None = None
+    out_of_scope: list[str] | None = None
+
+
+class ScopeProfileUpdate(BaseModel):
+    """Partially update a named scope profile."""
+
+    label: str | None = None
+    scope_text: str | None = None
+    in_scope: list[str] | None = None
+    out_of_scope: list[str] | None = None
+    expected_version: int | None = None
+
+
+class ScopeProfileListResponse(BaseModel):
+    """List of named scope profiles + the active profile pointer."""
+
+    items: list[ScopeProfile] = []
+    active_profile: str = "default"
+
+
+class ScopeProfileActivateResponse(BaseModel):
+    """Result of activating a named scope profile."""
+
+    active_profile: str
+    scope_version: int = 0
+    profile: ScopeProfile
+
+
 class ScopeDriftDormantFeature(BaseModel):
     feature: str
 
