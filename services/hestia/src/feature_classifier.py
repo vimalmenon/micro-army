@@ -15,23 +15,29 @@ logger = logging.getLogger(__name__)
 FEATURES_APP = "story-features"
 TERMINAL_STATES = {"Done", "Canceled", "Duplicate"}
 
-CANONICAL_FEATURES: list[str] = [
-    "Product Owner",
-    "Oracle",
-    "Blog Writer",
-    "YouTube Script",
-    "Code Analyst",
-    "Wiki",
-    "Q&A",
-    "UX Designer",
-    "Marketing",
-    "Observability",
-]
-
 FEATURE_ALIASES: dict[str, str] = {
     "po": "Product Owner",
     "ux": "UX Designer",
 }
+
+FEATURE_KEYS: dict[str, dict[str, object]] = {
+    "product-owner": {"name": "Product Owner", "aliases": ["po"]},
+    "oracle": {"name": "Oracle", "aliases": []},
+    "blog-writer": {"name": "Blog Writer", "aliases": []},
+    "youtube-script": {"name": "YouTube Script", "aliases": []},
+    "code-analyst": {"name": "Code Analyst", "aliases": []},
+    "wiki": {"name": "Wiki", "aliases": []},
+    "qa": {"name": "Q&A", "aliases": []},
+    "ux-designer": {"name": "UX Designer", "aliases": ["ux"]},
+    "marketing": {"name": "Marketing", "aliases": []},
+    "observability": {"name": "Observability", "aliases": []},
+}
+
+SLUG_BY_FEATURE: dict[str, str] = {
+    str(entry["name"]): slug for slug, entry in FEATURE_KEYS.items()
+}
+
+CANONICAL_FEATURES: list[str] = [str(entry["name"]) for entry in FEATURE_KEYS.values()]
 
 _ON_CREATE_CLASSIFY_TIMEOUT = 15.0
 
