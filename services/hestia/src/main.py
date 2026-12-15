@@ -99,7 +99,15 @@ from oracle import (
     sync_oracle_po,
     upsert_guideline,
 )
-from oracle_parameters import get_parameters, seed_parameters
+from oracle_parameters import (
+    RISK_APPETITE_VALUES,
+    get_parameters,
+)
+from oracle_parameters import list_versions as list_parameter_versions
+from oracle_parameters import (
+    seed_parameters,
+    set_parameter,
+)
 from oracle_scope import (
     ScopeVersionConflict,
     diff_versions,
@@ -117,7 +125,7 @@ from scope_allocation_job import apply_proposal as apply_allocation_proposal
 from scope_allocation_job import list_proposals as list_allocation_proposals
 from scope_allocation_job import reject_proposal as reject_allocation_proposal
 from scope_approval import ScopeDriftError, approve_simulation, reject_simulation
-from scope_audit import list_audit_events
+from scope_audit import list_audit_events, record_parameter_change
 from scope_change_request import (
     approve_change_request,
     create_change_request,
@@ -194,6 +202,9 @@ from sophia_models import (
     OracleKnowledgeResponse,
     OracleParameter,
     OracleParameterListResponse,
+    OracleParameterUpdate,
+    OracleParameterVersion,
+    OracleParameterVersionListResponse,
     OracleQueryRequest,
     OracleQuestion,
     OracleQuestionListResponse,
@@ -1903,6 +1914,73 @@ async def list_oracle_parameters() -> OracleParameterListResponse:
     try:
         return OracleParameterListResponse(
             items=[OracleParameter(**item) for item in await get_parameters()]
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.put(
+    "/api/v1/oracle/parameters/{key}",
+    response_model=OracleParameter,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def update_oracle_parameter(
+    key: str, body: OracleParameterUpdate
+) -> OracleParameter:
+    try:
+        parameters = await get_parameters()
+        current = next((p for p in parameters if p["key"] == key), None)
+        if current is None:
+            raise HTTPException(status_code=404, detail="parameter not found")
+        if current.get("read_only"):
+            raise HTTPException(
+                status_code=400, detail="scope parameters are read-only"
+            )
+
+        value = body.value.strip()
+        if key == "risk_appetite" and value not in RISK_APPETITE_VALUES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"risk_appetite must be one of {list(RISK_APPETITE_VALUES)}",
+            )
+
+        result = await set_parameter(
+            key=key,
+            label=current.get("label", ""),
+            value=value,
+            description=current.get("description", ""),
+            kind=current.get("kind", "tunable"),
+            updated_by="admin",
+        )
+        await record_parameter_change(
+            actor="admin",
+            key=key,
+            old_value=current.get("value", ""),
+            new_value=value,
+            from_version=result["version"] - 1,
+            to_version=result["version"],
+        )
+        return OracleParameter(**result)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/oracle/parameters/{key}/versions",
+    response_model=OracleParameterVersionListResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def list_oracle_parameter_versions(
+    key: str,
+) -> OracleParameterVersionListResponse:
+    try:
+        versions = await list_parameter_versions(key)
+        return OracleParameterVersionListResponse(
+            items=[OracleParameterVersion(**v) for v in versions]
         )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
