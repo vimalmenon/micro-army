@@ -221,7 +221,7 @@ def test_update_profile_audits_edit_for_clone():
     )
 
 
-def test_update_profile_does_not_audit_non_clone():
+def test_update_profile_audits_non_clone():
     name = "admin"
     stored = {
         "profiles": {
@@ -246,7 +246,12 @@ def test_update_profile_does_not_audit_non_clone():
     ), patch("scope_profiles.record_profile_change", new=audit):
         asyncio.run(scope_profiles.update_profile(name, label="New"))
 
-    audit.assert_not_awaited()
+    audit.assert_awaited_once_with(
+        actor="admin",
+        action="edit",
+        profile=name,
+        source_profile_id=None,
+    )
 
 
 def test_clone_route_returns_200(client, admin_headers):

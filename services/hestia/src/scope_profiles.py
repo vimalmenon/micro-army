@@ -428,16 +428,15 @@ async def update_profile(
 
     profile["updated_at"] = _now()
     await _save_collection(collection, expected_version=expected_version)
-    if profile.get("source_profile_id"):
-        try:
-            await record_profile_change(
-                actor="admin",
-                action="edit",
-                profile=name,
-                source_profile_id=profile.get("source_profile_id"),
-            )
-        except Exception as exc:  # audit is best-effort; the edit already persisted
-            logger.error("profile edit audit write failed: %s", exc)
+    try:
+        await record_profile_change(
+            actor="admin",
+            action="edit",
+            profile=name,
+            source_profile_id=profile.get("source_profile_id"),
+        )
+    except Exception as exc:  # audit is best-effort; the edit already persisted
+        logger.error("profile edit audit write failed: %s", exc)
     return profile
 
 

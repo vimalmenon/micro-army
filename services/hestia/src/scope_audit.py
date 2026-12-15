@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 SCOPE_AUDIT_APP = "scope-audit-log"
 ALLOCATION_AUDIT_APP = "scope-allocation-audit"
 PROFILE_AUDIT_APP = "scope-profile-audit"
+APPROVAL_AUDIT_APP = "scope-approval-audit"
 PARAMETER_AUDIT_APP = "parameter-audit"
 PARAMETER_REVIEW_APP = "parameter-review-audit"
 
@@ -177,4 +178,33 @@ async def list_audit_events(limit: int = 50) -> list[dict]:
         for item in items
     ]
     events.sort(key=lambda item: item.get("changed_at") or "", reverse=True)
+    return events[:limit]
+
+
+async def list_profile_audit_events(limit: int = 200) -> list[dict]:
+    items = await query_items(PROFILE_AUDIT_APP)
+    events = [
+        {
+            "id": item.get("id"),
+            **{k: v for k, v in item.items() if k not in {"app", "id"}},
+        }
+        for item in items
+    ]
+    events.sort(key=lambda item: item.get("changed_at") or "", reverse=True)
+    return events[:limit]
+
+
+async def list_approval_audit_events(limit: int = 200) -> list[dict]:
+    items = await query_items(APPROVAL_AUDIT_APP)
+    events = [
+        {
+            "id": item.get("id"),
+            **{k: v for k, v in item.items() if k not in {"app", "id"}},
+        }
+        for item in items
+    ]
+    events.sort(
+        key=lambda item: item.get("approved_at") or item.get("rejected_at") or "",
+        reverse=True,
+    )
     return events[:limit]

@@ -1099,6 +1099,27 @@ class ScopeProfile(BaseModel):
     source_profile_id: str | None = None
 
 
+class ScopeProfileTimelineEvent(BaseModel):
+    id: str
+    profile: str
+    action: str
+    kind: str = "edit"
+    actor: str = ""
+    timestamp: str | None = None
+    summary: str = ""
+    reason: str = ""
+    from_version: int = 0
+    to_version: int = 0
+    scope_text_changed: bool = False
+    audit_ref: str | None = None
+
+
+class ScopeProfileTimelineResponse(BaseModel):
+    profile: str
+    items: list[ScopeProfileTimelineEvent] = []
+    audit_url: str = "/api/v1/oracle/scope/audit"
+
+
 class ScopeAllocations(BaseModel):
     """Per-profile work-allocation percentages (sum must be 100)."""
 
