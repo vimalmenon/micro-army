@@ -13,16 +13,6 @@ from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
-
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from alert_center import acknowledge, get_alerts, mute, snooze
@@ -37,6 +27,11 @@ from daily_digest import get_config, get_latest, run_digest, set_config
 from design_suggest import generate_suggestions
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
 from feature_catalog import build_feature_catalog
 from feature_classifier import (
     classify_backlog,
@@ -104,11 +99,7 @@ from oracle_parameters import (
     get_parameters,
 )
 from oracle_parameters import list_versions as list_parameter_versions
-from oracle_parameters import (
-    rollback_parameter,
-    seed_parameters,
-    set_parameter,
-)
+from oracle_parameters import rollback_parameter, seed_parameters, set_parameter
 from oracle_scope import (
     ScopeVersionConflict,
     diff_versions,
@@ -120,6 +111,8 @@ from oracle_scope import (
     set_scope,
 )
 from portfolio import get_portfolio
+from pydantic import BaseModel
+from rag_proxy import router as rag_proxy_router
 from release_notes import get_release_notes
 from scope_allocation import compute_quota
 from scope_allocation_job import apply_proposal as apply_allocation_proposal
@@ -272,6 +265,10 @@ from unified_search import search_all
 from ux_story_generator import run_ux_story_generation
 from ux_story_generator_models import UxStoryGeneratorResponse
 
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
+
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
 
@@ -324,6 +321,7 @@ app.add_middleware(MetricsMiddleware)
 app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 app.include_router(sophia_router)
+app.include_router(rag_proxy_router)
 
 # ─── Scope profile schema validation errors (COM-949) ───
 # Scope profile routes speak one field-level error shape so the admin UI can

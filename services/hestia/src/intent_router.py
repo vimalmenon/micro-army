@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 
 import pythia_client
 from athena_client import UpstreamError
-from rag import answer as rag_answer
+from rag_client import answer as rag_answer
 
 logger = logging.getLogger(__name__)
 
