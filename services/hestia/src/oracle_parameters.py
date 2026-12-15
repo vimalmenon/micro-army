@@ -4,8 +4,13 @@ import logging
 import re
 from datetime import datetime, timezone
 
+import httpx
+from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
+from config import settings
 from oracle_scope import get_scope
+
+from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +20,12 @@ KINDS = ("scope", "tunable")
 KEY_REGEX = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 VALUE_MAX_LENGTH = 500
 MAX_PARAMETERS = 8
+SEEDED_TUNABLE_KEYS: tuple[str, ...] = (
+    "risk_appetite",
+    "decision_criteria",
+    "escalation_threshold",
+    "response_style",
+)
 
 RISK_APPETITE_VALUES = ("conservative", "balanced", "aggressive")
 DEFAULT_PARAMETERS: list[dict] = [
@@ -164,6 +175,39 @@ async def seed_parameters() -> dict:
         logger.info("seeded oracle parameter: %s", key)
 
     return {"created": created}
+
+
+async def delete_parameter(key: str, updated_by: str = "oracle-review") -> dict:
+    """Hard-delete a stored Oracle tunable parameter."""
+    if key in SCOPE_PARAMETER_KEYS:
+        raise ValueError("scope parameters are read-only")
+    if key in SEEDED_TUNABLE_KEYS:
+        raise ValueError("seeded tunable parameters cannot be deleted")
+
+    current = await get_item(PARAMETERS_APP, key)
+    if not isinstance(current, dict):
+        raise ValueError(f"parameter not found: {key}")
+
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{PARAMETERS_APP}"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.delete(
+            url,
+            params={"id": key},
+            headers=correlation_headers(),
+        )
+
+    if response.status_code == 404:
+        raise ValueError(f"parameter not found: {key}")
+    if response.status_code != 200:
+        logger.error(
+            "clio delete parameter returned %s: %s",
+            response.status_code,
+            response.text[:300],
+        )
+        raise UpstreamError(f"clio delete parameter returned {response.status_code}")
+
+    logger.info("oracle parameter deleted: %s by %s", key, updated_by)
+    return {"key": key, "deleted": True, "updated_by": updated_by}
 
 
 async def set_parameter(
