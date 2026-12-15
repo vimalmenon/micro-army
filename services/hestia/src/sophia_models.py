@@ -1414,12 +1414,20 @@ class OracleFocusChatResponse(BaseModel):
 class Proposal(BaseModel):
     id: str
     type: str = "new_guideline"
-    title: str
+    title: str = ""
     content: str = ""
     category: str = "general"
     priority: int = 3
     status: str = "pending"
     created_at: str
+    key: str = ""
+    label: str = ""
+    value: str = ""
+    description: str = ""
+    kind: str = "tunable"
+    check: str = ""
+    payoff: str = ""
+    rejection_reason: str = ""
 
 
 class ProposalListResponse(BaseModel):

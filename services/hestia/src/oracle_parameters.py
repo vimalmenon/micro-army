@@ -192,6 +192,23 @@ async def set_parameter(
     }
 
 
+def validate_parameter_proposal(proposal: dict) -> str | None:
+    """Validate a parameter proposal; return an error string or None."""
+    key = proposal.get("key")
+    if not isinstance(key, str) or KEY_REGEX.fullmatch(key) is None:
+        return f"invalid parameter key: {key}"
+    if key in SCOPE_PARAMETER_KEYS:
+        return "scope parameters are read-only"
+
+    kind = proposal.get("kind", "tunable")
+    if kind not in KINDS:
+        return f"invalid parameter kind: {kind}"
+
+    if len(str(proposal.get("value", ""))) > VALUE_MAX_LENGTH:
+        return "parameter value exceeds 500 characters"
+    return None
+
+
 async def list_versions(key: str) -> list[dict]:
     """Return stored versions of a tunable parameter in ascending order."""
     if key in SCOPE_PARAMETER_KEYS:

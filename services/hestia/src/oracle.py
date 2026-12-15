@@ -4,6 +4,8 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
+from shared.correlation import correlation_headers
+
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings
@@ -11,12 +13,16 @@ from fail_soft import fail_soft_call
 from feature_classifier import rollup_story_features
 from focus_areas import get_active_focus_area
 from linear_client import get_backlog
-from oracle_parameters import get_parameters, render_parameters_block
+from oracle_parameters import (
+    MAX_PARAMETERS,
+    get_parameters,
+    render_parameters_block,
+    set_parameter,
+    validate_parameter_proposal,
+)
 from oracle_scope import get_scope_text
 from pythia_client import generate_text
 from story_states import normalize_state
-
-from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -423,8 +429,20 @@ async def flag_decision(
 
 
 async def propose_improvements() -> list[dict]:
+    parameters = await get_parameters()
     guidelines = await list_guidelines()
     decisions = await list_decisions()
+
+    parameter_context = "\n".join(
+        f"- {parameter.get('key', '')}: {parameter.get('value', '')} "
+        f"({parameter.get('description', '')}) "
+        f"[kind={parameter.get('kind', 'tunable')}, "
+        f"read_only={parameter.get('read_only', False)}]"
+        for parameter in parameters
+    )
+    existing_tunable_keys = {
+        parameter["key"] for parameter in parameters if not parameter.get("read_only")
+    }
 
     guideline_context = "\n".join(
         f"[{guideline.get('id')}] {guideline.get('title', '')} — "
@@ -446,17 +464,30 @@ async def propose_improvements() -> list[dict]:
     system = (
         "You are the Business Oracle for Complete Automate, supporting Vimal Menon. "
         "You continuously improve your own operating guidelines. Your scope is: "
-        f"{scope_text} propose only guidelines within that scope."
+        f"{scope_text} propose only guidelines and parameters within that scope. "
+        "Return only a STRICT JSON array with at most 3-5 proposals per review."
     )
     prompt = (
-        "Review the current guidelines and recent decisions below. Identify useful "
-        "improvements to the Oracle's operating guidelines. Return a STRICT JSON "
-        "array of improvement proposals. Each proposal must have exactly these "
-        'fields: {"type":"new_guideline","title":str,"content":str,'
-        '"category":str,"priority":int}. The type must always be '
-        '"new_guideline" and priority must be between 1 and 5. '
+        "Review the current guidelines, parameters, and recent decisions below. "
+        "Identify useful improvements to the Oracle's operating guidelines and "
+        "runtime parameters. Return a STRICT JSON array of improvement proposals. "
+        "Each proposal must be one of these shapes: "
+        '{"type":"new_guideline","title":str,"content":str,"category":str,'
+        '"priority":int}; '
+        '{"type":"new_parameter","key":str,"label":str,"value":str,'
+        '"description":str,"category":str,"priority":int,"kind":str,'
+        '"check":str,"payoff":str}; or '
+        '{"type":"update_parameter","key":str,"label":str,"value":str,'
+        '"description":str,"category":str,"priority":int,"kind":str,'
+        '"check":str,"payoff":str}. '
+        'Priority must be between 1 and 5. Kind must be one of "scope" or '
+        '"tunable" and defaults to "tunable". Check must be a testable '
+        'Check: clause, such as "Check: parameter X is present in the rendered '
+        'parameters block". Payoff must be one line describing the value to the '
+        "admin. For new parameters, do not propose existing keys. "
         "Do not wrap the response in markdown.\n\n"
         f"Current guidelines:\n{guideline_context}\n\n"
+        f"Current parameters:\n{parameter_context}\n\n"
         f"Recent decisions:\n{decision_context}"
         + (
             f"\n\nRecent Oracle knowledge (digests/notes):\n{knowledge_context}"
@@ -485,6 +516,7 @@ async def propose_improvements() -> list[dict]:
         return []
 
     persisted: list[dict] = []
+    parameter_proposals = 0
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
 
     async with httpx.AsyncClient(timeout=10.0) as client:
@@ -492,6 +524,7 @@ async def propose_improvements() -> list[dict]:
             if not isinstance(proposal, dict):
                 continue
 
+            proposal_type = proposal.get("type")
             try:
                 priority = int(proposal.get("priority", 3))
             except (TypeError, ValueError):
@@ -500,17 +533,58 @@ async def propose_improvements() -> list[dict]:
             if not 1 <= priority <= 5:
                 continue
 
-            item = {
-                "app": PROPOSALS_APP,
-                "id": f"pr-{uuid.uuid4().hex[:12]}",
-                "type": "new_guideline",
-                "title": str(proposal.get("title", "")),
-                "content": str(proposal.get("content", "")),
-                "category": str(proposal.get("category", "general")),
-                "priority": priority,
-                "status": "pending",
-                "created_at": _now(),
-            }
+            if proposal_type in ("new_parameter", "update_parameter"):
+                if parameter_proposals >= 5:
+                    continue
+
+                error = validate_parameter_proposal(proposal)
+                if error:
+                    logger.info("skipping malformed parameter proposal: %s", error)
+                    continue
+
+                if (
+                    proposal_type == "new_parameter"
+                    and proposal["key"] not in existing_tunable_keys
+                    and 3 + len(existing_tunable_keys) >= MAX_PARAMETERS
+                ):
+                    logger.info(
+                        "skipping parameter proposal: parameter cap of %s reached",
+                        MAX_PARAMETERS,
+                    )
+                    continue
+
+                item = {
+                    "app": PROPOSALS_APP,
+                    "id": f"pr-{uuid.uuid4().hex[:12]}",
+                    "type": proposal_type,
+                    "key": proposal["key"],
+                    "label": str(proposal.get("label", "")),
+                    "value": str(proposal.get("value", "")),
+                    "description": str(proposal.get("description", "")),
+                    "category": str(proposal.get("category", "general")),
+                    "priority": priority,
+                    "kind": proposal.get("kind", "tunable"),
+                    "check": str(proposal.get("check", "")),
+                    "payoff": str(proposal.get("payoff", "")),
+                    "status": "pending",
+                    "created_at": _now(),
+                }
+                parameter_proposals += 1
+            elif proposal_type == "new_guideline":
+                item = {
+                    "app": PROPOSALS_APP,
+                    "id": f"pr-{uuid.uuid4().hex[:12]}",
+                    "type": "new_guideline",
+                    "title": str(proposal.get("title", "")),
+                    "content": str(proposal.get("content", "")),
+                    "category": str(proposal.get("category", "general")),
+                    "priority": priority,
+                    "status": "pending",
+                    "created_at": _now(),
+                }
+            else:
+                continue
+
             response = await client.post(
                 url,
                 json=item,
@@ -637,7 +711,24 @@ async def apply_proposal(proposal_id: str, approve: bool) -> dict | None:
                     f"clio get oracle wiki returned {wiki_response.status_code}"
                 )
 
-    proposal["status"] = "approved" if approve else "rejected"
+    elif approve and proposal.get("type") in ("new_parameter", "update_parameter"):
+        try:
+            await set_parameter(
+                key=proposal["key"],
+                label=proposal.get("label", ""),
+                value=proposal.get("value", ""),
+                description=proposal.get("description", ""),
+                kind=proposal.get("kind", "tunable"),
+                updated_by="admin",
+            )
+        except ValueError as exc:
+            proposal["status"] = "rejected"
+            proposal["rejection_reason"] = str(exc)
+        else:
+            proposal["status"] = "approved"
+
+    if proposal.get("status") != "rejected":
+        proposal["status"] = "approved" if approve else "rejected"
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         put_response = await client.post(
