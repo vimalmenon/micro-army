@@ -140,7 +140,7 @@ runs:
           exit 0
         fi
 
-        sed -E 's/^(    newTag: ).*/\1"'"$SHORT_SHA"'"/' "$file"
+        sed -E -i 's/^(    newTag: ).*/\1"'"$SHORT_SHA"'"/' "$file"
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
