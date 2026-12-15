@@ -39,7 +39,21 @@ def test_resolve_target_service_command(monkeypatch) -> None:
 
 def test_resolve_target_service_command_unwired() -> None:
     with pytest.raises(ValueError):
-        dispatch.resolve_target("service_command", "sync_oracle_po_report")
+        dispatch.resolve_target("service_command", "bogus_command")
+
+
+def test_resolve_target_new_service_commands(monkeypatch) -> None:
+    monkeypatch.setattr("dispatch.settings.hestia_api_key", "secret")
+    for command, path in (
+        ("sync_oracle_po_report", "/api/v1/internal/oracle-po-sync"),
+        ("scope_drift_report", "/api/v1/internal/scope-drift"),
+        ("backlog_cleanup_report", "/api/v1/internal/backlog-cleanup"),
+    ):
+        assert dispatch.resolve_target("service_command", command) == (
+            "POST",
+            f"http://hestia.microservices.svc.cluster.local:8000{path}",
+            {"X-API-Key": "secret"},
+        )
 
 
 def test_resolve_target_unknown_type() -> None:

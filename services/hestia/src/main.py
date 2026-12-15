@@ -20,6 +20,7 @@ from alert_routing import get_all_routing, update_routing
 from athena_client import UpstreamError
 from auth.dependencies import require_admin, require_internal
 from backup_status import get_backup_status
+from backlog_cleanup import run_cleanup
 from cluster_nodes import get_cluster_nodes
 from config import settings
 from daily_digest import get_config, get_latest, run_digest, set_config
@@ -82,6 +83,7 @@ from oracle import (
     oracle_focus,
     propose_improvements,
     query_oracle,
+    sync_oracle_po,
     upsert_guideline,
 )
 from oracle_scope import (
@@ -95,6 +97,7 @@ from oracle_scope import (
     set_scope,
 )
 from portfolio import get_portfolio
+from pydantic import BaseModel
 from release_notes import get_release_notes
 from scope_approval import ScopeDriftError, approve_simulation, reject_simulation
 from scope_audit import list_audit_events
@@ -755,6 +758,56 @@ async def internal_classify_story_features(
         result = await classify_backlog(dry_run=dry_run)
         return StoryFeatureClassifyResponse(**result)
     except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+class BacklogCleanupRequest(BaseModel):
+    dry_run: bool = False
+    min_score: float = 0.75
+    max_delete: int = 5
+
+
+@app.post(
+    "/api/v1/internal/oracle-po-sync",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_oracle_po_sync():
+    """Service-to-service Oracle<->PO sync trigger (used by Horae dispatch)."""
+    try:
+        return await sync_oracle_po()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/scope-drift",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_scope_drift():
+    """Service-to-service scope drift check trigger (used by Horae dispatch)."""
+    try:
+        return await run_scope_drift_check()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/backlog-cleanup",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_backlog_cleanup(body: BacklogCleanupRequest | None = None):
+    """Service-to-service backlog cleanup trigger (used by Horae dispatch)."""
+    try:
+        request = body or BacklogCleanupRequest()
+        return await run_cleanup(
+            dry_run=request.dry_run,
+            min_score=request.min_score,
+            max_delete=request.max_delete,
+        )
+    except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
 
