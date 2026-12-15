@@ -66,3 +66,4 @@ jobs:
           dockerfile: services/${{ matrix.service }}/Dockerfile
           build_context: .
           release_type: ${{ github.event.inputs.release_type || 'patch' }}
+          homelab_deploy_key: ${{ secrets.HOMELAB_DEPLOY_KEY }}
