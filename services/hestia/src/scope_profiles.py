@@ -241,3 +241,106 @@ async def activate_profile(name: str) -> dict:
         "profile": profile,
         "scope_version": new_scope["version"],
     }
+
+
+DEFAULT_PROFILE_NAME = "default"
+ADMIN_PROFILE_NAME = "admin"
+
+SEED_PROFILES: list[dict] = [
+    {
+        "name": "completeautomate",
+        "label": "Complete Automate",
+        "scope_text": (
+            "The Business Oracle covers maturing the completeautomate.com "
+            "consultancy marketing site — content, positioning, service "
+            "descriptions, and conversion paths. Out of scope: admin console, "
+            "microservices, Kubernetes (Olympus k3s) cluster, personal matters, "
+            "finance, HR."
+        ),
+        "in_scope": [
+            "completeautomate.com consultancy marketing site",
+            "content",
+            "positioning",
+            "service descriptions",
+            "conversion paths",
+        ],
+        "out_of_scope": [
+            "admin console",
+            "microservices",
+            "Kubernetes (Olympus k3s) cluster",
+            "personal matters",
+            "finance",
+            "HR/hiring",
+        ],
+    },
+    {
+        "name": "vimalmenon",
+        "label": "Vimal Menon",
+        "scope_text": (
+            "The Business Oracle covers maturing the vimalmenon.com personal "
+            "portfolio site — content, project showcases, and professional "
+            "presentation. Out of scope: admin console, microservices, "
+            "Kubernetes (Olympus k3s) cluster, completeautomate.com site, "
+            "personal matters, finance, HR."
+        ),
+        "in_scope": [
+            "vimalmenon.com personal portfolio site",
+            "content",
+            "project showcases",
+            "professional presentation",
+        ],
+        "out_of_scope": [
+            "admin console",
+            "microservices",
+            "Kubernetes (Olympus k3s) cluster",
+            "completeautomate.com site",
+            "personal matters",
+            "finance",
+            "HR/hiring",
+        ],
+    },
+]
+
+
+async def rename_profile(old_name: str, new_name: str) -> str | None:
+    """Rename a profile, preserving scope_text/in_scope/out_of_scope byte-identically.
+
+    Idempotent: returns None when old_name is already absent.
+    """
+    collection = await _load_collection()
+    profiles = collection["profiles"]
+    if old_name not in profiles:
+        return None
+    if new_name in profiles:
+        del profiles[old_name]
+    else:
+        profile = profiles.pop(old_name)
+        profile["name"] = new_name
+        profiles[new_name] = profile
+    if collection["active_profile"] == old_name:
+        collection["active_profile"] = new_name
+    await _save_collection(collection)
+    return new_name
+
+
+async def seed_scope_profiles() -> dict:
+    """Seed the three named Oracle scope profiles. Idempotent.
+
+    Renames 'default' -> 'admin' (byte-identical scope), then creates
+    'completeautomate' and 'vimalmenon' if missing. A second run renames
+    nothing and creates zero profiles.
+    """
+    renamed = await rename_profile(DEFAULT_PROFILE_NAME, ADMIN_PROFILE_NAME)
+    created: list[str] = []
+    for seed in SEED_PROFILES:
+        if await get_profile(seed["name"]) is not None:
+            continue
+        await create_profile(
+            seed["name"],
+            label=seed["label"],
+            scope_text=seed["scope_text"],
+            in_scope=seed["in_scope"],
+            out_of_scope=seed["out_of_scope"],
+        )
+        created.append(seed["name"])
+    return {"renamed": renamed, "created": created}
