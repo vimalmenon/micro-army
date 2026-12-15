@@ -9,6 +9,7 @@ from clio_client import put_item, query_items
 logger = logging.getLogger(__name__)
 
 SCOPE_AUDIT_APP = "scope-audit-log"
+ALLOCATION_AUDIT_APP = "scope-allocation-audit"
 
 
 def _now() -> str:
@@ -56,6 +57,25 @@ async def record_scope_change(
         to_version,
         actor,
     )
+    return doc
+
+
+async def record_allocation_change(
+    *,
+    actor: str,
+    old_allocations: dict,
+    new_allocations: dict,
+) -> dict:
+    event_id = f"alloc-{uuid.uuid4().hex[:12]}"
+    doc = {
+        "id": event_id,
+        "actor": actor,
+        "changed_at": _now(),
+        "old_allocations": old_allocations,
+        "new_allocations": new_allocations,
+    }
+    await put_item(ALLOCATION_AUDIT_APP, event_id, **doc)
+    logger.info("allocation change audited: %s by %s", event_id, actor)
     return doc
 
 

@@ -125,8 +125,10 @@ from scope_profiles import (
     create_profile,
     delete_profile,
     get_active_profile,
+    get_allocations,
     list_profiles,
     seed_scope_profiles,
+    set_allocations,
     update_profile,
 )
 from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
@@ -185,6 +187,7 @@ from sophia_models import (
     OracleScopeVersionListResponse,
     Proposal,
     ProposalListResponse,
+    ScopeAllocations,
     ScopeApprovalRequest,
     ScopeAuditEvent,
     ScopeAuditEventListResponse,
@@ -1785,11 +1788,29 @@ async def list_oracle_scope_profiles() -> ScopeProfileListResponse:
         return ScopeProfileListResponse(
             items=[ScopeProfile(**item) for item in await list_profiles()],
             active_profile=await get_active_profile(),
+            allocations=ScopeAllocations(**await get_allocations()),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.put(
+    "/api/v1/oracle/scope/profiles/allocations",
+    response_model=ScopeAllocations,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def update_oracle_scope_allocations(body: dict) -> ScopeAllocations:
+    """Replace the per-profile work allocations (validated, sum must be 100)."""
+    try:
+        result = await set_allocations(body, actor="admin")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeAllocations(**result)
 
 
 @app.post(

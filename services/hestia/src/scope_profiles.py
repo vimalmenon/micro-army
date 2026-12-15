@@ -5,11 +5,14 @@ from datetime import datetime, timezone
 
 from clio_client import get_item, put_item
 from oracle_scope import get_scope, set_scope
+from scope_audit import record_allocation_change
 
 logger = logging.getLogger(__name__)
 
 PROFILES_APP = "oracle-scope-profiles"
 PROFILES_ID = "profiles"
+DEFAULT_ALLOCATIONS = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+ALLOCATION_NAMES = tuple(DEFAULT_ALLOCATIONS)
 
 
 def _now() -> str:
@@ -19,6 +22,7 @@ def _now() -> str:
 def _coerce(item: dict | None) -> dict:
     collection = {
         "profiles": {},
+        "allocations": dict(DEFAULT_ALLOCATIONS),
         "active_profile": "default",
         "version": 0,
         "updated_at": None,
@@ -82,6 +86,20 @@ def _coerce(item: dict | None) -> dict:
     if isinstance(item.get("updated_at"), str) or item.get("updated_at") is None:
         collection["updated_at"] = item.get("updated_at")
 
+    stored_allocations = item.get("allocations")
+    if isinstance(stored_allocations, dict):
+        for name in ALLOCATION_NAMES:
+            value = stored_allocations.get(name)
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, str):
+                try:
+                    value = int(value)
+                except ValueError:
+                    continue
+            if isinstance(value, int) and 0 <= value <= 100:
+                collection["allocations"][name] = value
+
     return collection
 
 
@@ -127,6 +145,7 @@ async def _save_collection(
         PROFILES_APP,
         PROFILES_ID,
         profiles=collection["profiles"],
+        allocations=collection["allocations"],
         active_profile=collection["active_profile"],
         version=collection["version"],
         updated_at=collection["updated_at"],
@@ -359,3 +378,54 @@ async def seed_scope_profiles() -> dict:
         )
         created.append(seed["name"])
     return {"renamed": renamed, "created": created}
+
+
+def _validate_allocations(allocations: dict) -> dict:
+    """Validate a full allocations map; raise ValueError on any violation."""
+    if not isinstance(allocations, dict):
+        raise ValueError("allocations must be a map")
+    if set(allocations.keys()) != set(ALLOCATION_NAMES):
+        raise ValueError(
+            f"allocations must have exactly keys {', '.join(ALLOCATION_NAMES)}"
+        )
+    normalized: dict[str, int] = {}
+    for name in ALLOCATION_NAMES:
+        value = allocations[name]
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"allocation for '{name}' must be an integer")
+        if value < 1:
+            raise ValueError(f"allocation for '{name}' must be at least 1")
+        if value > 100:
+            raise ValueError(f"allocation for '{name}' must be at most 100")
+        normalized[name] = value
+    total = sum(normalized.values())
+    if total != 100:
+        raise ValueError(f"allocations must sum to exactly 100 (got {total})")
+    return normalized
+
+
+async def get_allocations() -> dict:
+    """Return the current per-profile allocations (defaults when absent)."""
+    return dict((await _load_collection())["allocations"])
+
+
+async def set_allocations(allocations: dict, actor: str = "admin") -> dict:
+    """Validate + persist per-profile allocations, auditing successful changes.
+
+    Guardrails: does NOT call oracle_scope.set_scope and does NOT modify
+    active_profile or any profile's scope_text/in_scope/out_of_scope.
+    Rejected writes raise ValueError and emit no audit entry.
+    """
+    normalized = _validate_allocations(allocations)
+    collection = await _load_collection()
+    old = dict(collection["allocations"])
+    if old == normalized:
+        return dict(normalized)
+    collection["allocations"] = normalized
+    await _save_collection(collection)
+    await record_allocation_change(
+        actor=actor,
+        old_allocations=old,
+        new_allocations=dict(normalized),
+    )
+    return dict(normalized)

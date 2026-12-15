@@ -462,3 +462,164 @@ def test_activate_route_returns_400_on_empty_scope(client, admin_headers):
         )
     assert resp.status_code == 400
     assert "completeautomate" in resp.json()["detail"]
+
+
+def test_get_allocations_defaults_when_absent():
+    get_item, put_item = _store(
+        {"profiles": {"admin": {"name": "admin"}}, "version": 1}
+    )
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ):
+        assert asyncio.run(scope_profiles.get_allocations()) == {
+            "admin": 20,
+            "vimalmenon": 30,
+            "completeautomate": 50,
+        }
+
+
+def test_set_allocations_valid_persists_and_round_trips():
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "active_profile": "admin",
+            "version": 1,
+        }
+    )
+    allocations = {"admin": 25, "vimalmenon": 25, "completeautomate": 50}
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()):
+        assert asyncio.run(scope_profiles.set_allocations(allocations)) == allocations
+        assert asyncio.run(scope_profiles.get_allocations()) == allocations
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"admin": 20, "vimalmenon": 30, "completeautomate": 49},
+        {"admin": 0, "vimalmenon": 30, "completeautomate": 70},
+        {"admin": -5, "vimalmenon": 30, "completeautomate": 75},
+        {"admin": 20.5, "vimalmenon": 30, "completeautomate": 49.5},
+        {"admin": 120, "vimalmenon": 30, "completeautomate": -50},
+        {"admin": 20, "vimalmenon": 30},
+        {"admin": 20, "vimalmenon": 30, "completeautomate": 40, "foo": 10},
+    ],
+)
+def test_set_allocations_rejects_invalid_without_persisting(bad):
+    get_item, put_item = _store(
+        {"profiles": {"admin": {"name": "admin"}}, "version": 1}
+    )
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ):
+        with pytest.raises(ValueError):
+            asyncio.run(scope_profiles.set_allocations(bad))
+        put_item.assert_not_awaited()
+
+
+def test_set_allocations_leaves_active_profile_and_scope_text_byte_identical():
+    get_item, put_item = _store(
+        {
+            "profiles": {
+                "admin": {
+                    "name": "admin",
+                    "scope_text": "Scope text",
+                    "in_scope": ["a"],
+                    "out_of_scope": ["b"],
+                }
+            },
+            "active_profile": "admin",
+            "version": 3,
+        }
+    )
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()):
+        asyncio.run(
+            scope_profiles.set_allocations(
+                {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+            )
+        )
+
+    assert put_item.await_args.kwargs["active_profile"] == "admin"
+    assert put_item.await_args.kwargs["profiles"]["admin"]["scope_text"] == "Scope text"
+    assert put_item.await_args.kwargs["profiles"]["admin"]["in_scope"] == ["a"]
+    assert put_item.await_args.kwargs["profiles"]["admin"]["out_of_scope"] == ["b"]
+
+
+def test_set_allocations_audits_on_success_only():
+    get_item, put_item = _store(
+        {"profiles": {"admin": {"name": "admin"}}, "version": 1}
+    )
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+        asyncio.run(
+            scope_profiles.set_allocations(
+                {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+            )
+        )
+        audit.assert_awaited_once()
+
+    get_item, put_item = _store(
+        {"profiles": {"admin": {"name": "admin"}}, "version": 1}
+    )
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit2:
+        with pytest.raises(ValueError):
+            asyncio.run(
+                scope_profiles.set_allocations(
+                    {"admin": 10, "vimalmenon": 10, "completeautomate": 10}
+                )
+            )
+        audit2.assert_not_awaited()
+
+
+def test_list_route_includes_allocations(client, admin_headers):
+    with patch("src.main.list_profiles", new=AsyncMock(return_value=[])), patch(
+        "src.main.get_active_profile", new=AsyncMock(return_value="admin")
+    ), patch(
+        "src.main.get_allocations",
+        new=AsyncMock(
+            return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+        ),
+    ):
+        resp = client.get("/api/v1/oracle/scope/profiles", headers=admin_headers)
+
+    assert resp.status_code == 200
+    assert resp.json()["allocations"] == {
+        "admin": 20,
+        "vimalmenon": 30,
+        "completeautomate": 50,
+    }
+
+
+def test_put_allocations_route_200(client, admin_headers):
+    allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+    with patch("src.main.set_allocations", new=AsyncMock(return_value=allocations)):
+        resp = client.put(
+            "/api/v1/oracle/scope/profiles/allocations",
+            json=allocations,
+            headers=admin_headers,
+        )
+
+    assert resp.status_code == 200
+    assert resp.json() == allocations
+
+
+def test_put_allocations_route_400(client, admin_headers):
+    with patch(
+        "src.main.set_allocations",
+        new=AsyncMock(
+            side_effect=ValueError("allocations must sum to exactly 100 (got 99)")
+        ),
+    ):
+        resp = client.put(
+            "/api/v1/oracle/scope/profiles/allocations",
+            json={"admin": 20, "vimalmenon": 30, "completeautomate": 49},
+            headers=admin_headers,
+        )
+
+    assert resp.status_code == 400
