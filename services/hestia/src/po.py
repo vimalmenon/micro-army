@@ -39,7 +39,11 @@ from linear_client import (
 from oracle import list_proposals, oracle_focus
 from pythia_client import generate_text
 from readiness import readiness_checklist
-from scope_profiles import DEFAULT_ALLOCATIONS, get_allocations
+from scope_profiles import (
+    DEFAULT_ALLOCATIONS,
+    get_allocations,
+    record_active_profile_usage,
+)
 from story_states import ACTIVE_STATES, TERMINAL_STATES
 from title_prefix import parse_profile_tag
 
@@ -758,6 +762,10 @@ async def pick_story(identifier: str, assignee_email: str | None = None) -> dict
     await update_state(identifier, "Ready")
     await _auto_assign_story(identifier, assignee_email)
     await _audit("story_pick", identifier)
+    try:
+        await record_active_profile_usage("po_pick")
+    except Exception as exc:  # noqa: BLE001  telemetry is best-effort
+        logger.error("po: scope profile usage recording failed: %s", exc)
     return {"identifier": identifier, "state": "Ready"}
 
 
