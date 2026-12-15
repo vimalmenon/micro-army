@@ -1075,6 +1075,24 @@ class ScopeAllocations(BaseModel):
     completeautomate: int = 50
 
 
+class ScopeQuotaProfile(BaseModel):
+    name: str
+    target_pct: int
+    actual_pct: float
+    actual_count: int
+    delta_pct: float
+    on_target: bool
+
+
+class ScopeQuotaResponse(BaseModel):
+    window_days: int = 30
+    tolerance_pct: int = 10
+    total_stories: int = 0
+    profiles: list[ScopeQuotaProfile] = []
+    untagged_count: int = 0
+    untagged_pct: float = 0.0
+
+
 class AllocationProposal(BaseModel):
     """A pending per-profile allocation proposal from the rebalance job."""
 

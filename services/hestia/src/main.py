@@ -64,6 +64,7 @@ from horae_client import (
     set_enabled,
     update_job,
 )
+from linear_client import get_backlog
 from log_explorer import search_logs
 from loki_client import list_app_labels
 from metrics_dashboard import get_service_metrics
@@ -111,6 +112,7 @@ from oracle_scope import (
 )
 from portfolio import get_portfolio
 from release_notes import get_release_notes
+from scope_allocation import compute_quota
 from scope_allocation_job import apply_proposal as apply_allocation_proposal
 from scope_allocation_job import list_proposals as list_allocation_proposals
 from scope_allocation_job import reject_proposal as reject_allocation_proposal
@@ -224,6 +226,7 @@ from sophia_models import (
     ScopeProfileSchemaResponse,
     ScopeProfileUpdate,
     ScopeProfileValidationDetail,
+    ScopeQuotaResponse,
     ScopeRejectRequest,
     ScopeValidationError,
     ScreenshotListResponse,
@@ -1860,6 +1863,22 @@ async def list_oracle_scope_profiles() -> ScopeProfileListResponse:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/oracle/scope/profiles/quota",
+    response_model=ScopeQuotaResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def get_oracle_scope_profile_quota() -> ScopeQuotaResponse:
+    """Return target vs actual allocation share per scope profile (read-only)."""
+    try:
+        allocations = await get_allocations()
+        backlog = await get_backlog()
+        return ScopeQuotaResponse(**compute_quota(backlog, allocations))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
