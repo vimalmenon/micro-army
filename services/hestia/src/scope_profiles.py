@@ -1,5 +1,6 @@
 """Named snapshots of the Business Oracle scope."""
 
+import difflib
 import logging
 from datetime import datetime, timezone
 
@@ -12,6 +13,7 @@ from scope_profile_schema import (
     validate_allocations,
     validate_profile_payload,
 )
+from scope_simulation import canonical_diff_hash
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +125,109 @@ class ProfileVersionConflict(ValueError):
         super().__init__(
             f"profile version conflict: expected {expected}, current is {actual}"
         )
+
+
+class ActivationConfirmationRequired(ValueError):
+    def __init__(self, preview: dict, message: str | None = None, stale: bool = False):
+        self.preview = preview
+        self.stale = stale
+        if message is None:
+            message = (
+                "scope or profile changed since preview; review the updated diff "
+                "and confirm again"
+                if stale
+                else f"explicit confirmation is required to activate profile "
+                f"'{preview['profile']}'"
+            )
+        super().__init__(message)
+
+
+def requires_activation_confirmation(name: str) -> bool:
+    return name != ADMIN_PROFILE_NAME
+
+
+def _build_activation_diff(current_scope: dict, profile: dict) -> dict:
+    scope_text_changed = current_scope["scope_text"] != profile["scope_text"]
+    in_scope_added = [
+        x for x in profile["in_scope"] if x not in current_scope["in_scope"]
+    ]
+    in_scope_removed = [
+        x for x in current_scope["in_scope"] if x not in profile["in_scope"]
+    ]
+    out_of_scope_added = [
+        x for x in profile["out_of_scope"] if x not in current_scope["out_of_scope"]
+    ]
+    out_of_scope_removed = [
+        x for x in current_scope["out_of_scope"] if x not in profile["out_of_scope"]
+    ]
+    return {
+        "changed": scope_text_changed
+        or any(
+            (
+                in_scope_added,
+                in_scope_removed,
+                out_of_scope_added,
+                out_of_scope_removed,
+            )
+        ),
+        "scope_text_changed": scope_text_changed,
+        "scope_text_unified": "\n".join(
+            difflib.unified_diff(
+                current_scope["scope_text"].splitlines(),
+                profile["scope_text"].splitlines(),
+                fromfile="current",
+                tofile="proposed",
+                lineterm="",
+            )
+        )
+        or "",
+        "in_scope_added": in_scope_added,
+        "in_scope_removed": in_scope_removed,
+        "out_of_scope_added": out_of_scope_added,
+        "out_of_scope_removed": out_of_scope_removed,
+    }
+
+
+def _activation_preview_payload(collection: dict, profile: dict, scope: dict) -> dict:
+    current_scope = {
+        "scope_text": scope["scope_text"],
+        "in_scope": list(scope["in_scope"]),
+        "out_of_scope": list(scope["out_of_scope"]),
+    }
+    proposed_scope = {
+        "scope_text": profile["scope_text"],
+        "in_scope": list(profile["in_scope"]),
+        "out_of_scope": list(profile["out_of_scope"]),
+    }
+    return {
+        "profile": profile["name"],
+        "label": profile.get("label") or profile["name"],
+        "requires_confirmation": requires_activation_confirmation(profile["name"]),
+        "already_active": collection["active_profile"] == profile["name"],
+        "current_version": int(scope["version"]),
+        "current_scope": current_scope,
+        "proposed_scope": proposed_scope,
+        "diff": _build_activation_diff(current_scope, proposed_scope),
+        "diff_hash": canonical_diff_hash(
+            profile["scope_text"],
+            profile["in_scope"],
+            profile["out_of_scope"],
+            scope["version"],
+        ),
+    }
+
+
+async def preview_profile_activation(name: str) -> dict:
+    collection = await _load_collection()
+    profile = collection["profiles"].get(name)
+    if profile is None:
+        raise ValueError(f"profile {name} not found")
+    if not profile["scope_text"].strip():
+        raise ValueError(f"cannot activate profile '{name}': scope_text is empty")
+    if not profile["in_scope"]:
+        raise ValueError(f"cannot activate profile '{name}': in_scope is empty")
+    scope = await get_scope()
+    return _activation_preview_payload(collection, profile, scope)
 
 
 async def _load_collection() -> dict:
@@ -350,7 +455,9 @@ async def delete_profile(name: str) -> dict:
     return {"deleted": name}
 
 
-async def activate_profile(name: str) -> dict:
+async def activate_profile(
+    name: str, confirmed: bool = False, diff_hash: str | None = None
+) -> dict:
     collection = await _load_collection()
     profile = collection["profiles"].get(name)
     if profile is None:
@@ -367,6 +474,14 @@ async def activate_profile(name: str) -> dict:
             "profile": profile,
             "scope_version": scope["version"],
         }
+
+    if requires_activation_confirmation(name):
+        scope = await get_scope()
+        preview = _activation_preview_payload(collection, profile, scope)
+        if not confirmed:
+            raise ActivationConfirmationRequired(preview)
+        if not diff_hash or diff_hash != preview["diff_hash"]:
+            raise ActivationConfirmationRequired(preview, stale=True)
 
     new_scope = await set_scope(
         profile["scope_text"],

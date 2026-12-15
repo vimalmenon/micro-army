@@ -1185,6 +1185,52 @@ class ScopeProfileActivateResponse(BaseModel):
     profile: ScopeProfile
 
 
+class ScopeActivationSnapshot(BaseModel):
+    scope_text: str = ""
+    in_scope: list[str] = []
+    out_of_scope: list[str] = []
+
+
+class ScopeActivationDiff(BaseModel):
+    changed: bool = False
+    scope_text_changed: bool = False
+    scope_text_unified: str = ""
+    in_scope_added: list[str] = []
+    in_scope_removed: list[str] = []
+    out_of_scope_added: list[str] = []
+    out_of_scope_removed: list[str] = []
+
+
+class ScopeProfileActivateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: bool = False
+    diff_hash: str | None = None
+
+
+class ScopeProfileActivationPreview(BaseModel):
+    profile: str
+    label: str = ""
+    requires_confirmation: bool = True
+    already_active: bool = False
+    current_version: int = 0
+    current_scope: ScopeActivationSnapshot = Field(
+        default_factory=ScopeActivationSnapshot
+    )
+    proposed_scope: ScopeActivationSnapshot = Field(
+        default_factory=ScopeActivationSnapshot
+    )
+    diff: ScopeActivationDiff = Field(default_factory=ScopeActivationDiff)
+    diff_hash: str = ""
+
+
+class ScopeProfileActivationConfirmation(BaseModel):
+    confirmation_required: bool = True
+    stale: bool = False
+    message: str
+    preview: ScopeProfileActivationPreview
+
+
 class ScopeDriftDormantFeature(BaseModel):
     feature: str
 

@@ -13,16 +13,6 @@ from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
-
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from alert_center import acknowledge, get_alerts, mute, snooze
@@ -37,6 +27,11 @@ from daily_digest import get_config, get_latest, run_digest, set_config
 from design_suggest import generate_suggestions
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
 from feature_catalog import build_feature_catalog
 from feature_classifier import (
     classify_backlog,
@@ -111,6 +106,7 @@ from oracle_scope import (
     set_scope,
 )
 from portfolio import get_portfolio
+from pydantic import BaseModel
 from release_notes import get_release_notes
 from scope_allocation import compute_quota
 from scope_allocation_job import apply_proposal as apply_allocation_proposal
@@ -133,6 +129,7 @@ from scope_profile_schema import (
     ProfileValidationError,
 )
 from scope_profiles import (
+    ActivationConfirmationRequired,
     ProfileVersionConflict,
     activate_profile,
     clone_profile,
@@ -141,6 +138,7 @@ from scope_profiles import (
     get_active_profile,
     get_allocations,
     list_profiles,
+    preview_profile_activation,
     seed_scope_profiles,
     set_allocations,
     update_profile,
@@ -219,7 +217,10 @@ from sophia_models import (
     ScopeDriftStory,
     ScopeImpactPreview,
     ScopeProfile,
+    ScopeProfileActivateRequest,
     ScopeProfileActivateResponse,
+    ScopeProfileActivationConfirmation,
+    ScopeProfileActivationPreview,
     ScopeProfileCloneRequest,
     ScopeProfileCreate,
     ScopeProfileListResponse,
@@ -251,6 +252,10 @@ from telemetry import get_telemetry, record_event
 from unified_search import search_all
 from ux_story_generator import run_ux_story_generation
 from ux_story_generator_models import UxStoryGeneratorResponse
+
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
@@ -2083,6 +2088,24 @@ async def delete_oracle_scope_profile(name: str) -> dict:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@app.get(
+    "/api/v1/oracle/scope/profiles/{name}/activation-preview",
+    response_model=ScopeProfileActivationPreview,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def preview_oracle_scope_profile_activation(
+    name: str,
+) -> ScopeProfileActivationPreview:
+    """Preview activation of a named Oracle scope profile."""
+    try:
+        return ScopeProfileActivationPreview(**await preview_profile_activation(name))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @app.post(
     "/api/v1/oracle/scope/profiles/{name}/activate",
     response_model=ScopeProfileActivateResponse,
@@ -2091,10 +2114,25 @@ async def delete_oracle_scope_profile(name: str) -> dict:
 )
 async def activate_oracle_scope_profile(
     name: str,
+    body: ScopeProfileActivateRequest | None = None,
 ) -> ScopeProfileActivateResponse:
     """Activate a named Oracle scope profile."""
     try:
-        result = await activate_profile(name)
+        result = await activate_profile(
+            name,
+            confirmed=bool(body.confirm) if body else False,
+            diff_hash=body.diff_hash if body else None,
+        )
+    except ActivationConfirmationRequired as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=ScopeProfileActivationConfirmation(
+                confirmation_required=True,
+                stale=exc.stale,
+                message=str(exc),
+                preview=ScopeProfileActivationPreview(**exc.preview),
+            ).model_dump(),
+        ) from exc
     except ProfileVersionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ScopeConflictError as exc:
