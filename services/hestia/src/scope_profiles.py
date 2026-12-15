@@ -23,6 +23,7 @@ def _coerce(item: dict | None) -> dict:
     collection = {
         "profiles": {},
         "allocations": dict(DEFAULT_ALLOCATIONS),
+        "allocations_stored": False,
         "active_profile": "default",
         "version": 0,
         "updated_at": None,
@@ -93,6 +94,7 @@ def _coerce(item: dict | None) -> dict:
 
     stored_allocations = item.get("allocations")
     if isinstance(stored_allocations, dict):
+        collection["allocations_stored"] = True
         for name in ALLOCATION_NAMES:
             value = stored_allocations.get(name)
             if isinstance(value, bool):
@@ -442,7 +444,7 @@ async def seed_scope_profiles() -> dict:
     return {"renamed": renamed, "created": created}
 
 
-def _validate_allocations(allocations: dict) -> dict:
+def _validate_allocations(allocations: dict, current: dict | None = None) -> dict:
     """Validate a full allocations map; raise ValueError on any violation."""
     if not isinstance(allocations, dict):
         raise ValueError("allocations must be a map")
@@ -455,14 +457,22 @@ def _validate_allocations(allocations: dict) -> dict:
         value = allocations[name]
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError(f"allocation for '{name}' must be an integer")
-        if value < 1:
-            raise ValueError(f"allocation for '{name}' must be at least 1")
+        if value < 10:
+            raise ValueError(f"allocation for '{name}' must be at least 10")
         if value > 100:
             raise ValueError(f"allocation for '{name}' must be at most 100")
         normalized[name] = value
     total = sum(normalized.values())
     if total != 100:
         raise ValueError(f"allocations must sum to exactly 100 (got {total})")
+    if current is not None:
+        for name in ALLOCATION_NAMES:
+            diff = abs(normalized[name] - current[name])
+            if diff > 10:
+                raise ValueError(
+                    f"allocation for '{name}' may not change by more than "
+                    f"10 points (change is {diff})"
+                )
     return normalized
 
 
@@ -478,9 +488,10 @@ async def set_allocations(allocations: dict, actor: str = "admin") -> dict:
     active_profile or any profile's scope_text/in_scope/out_of_scope.
     Rejected writes raise ValueError and emit no audit entry.
     """
-    normalized = _validate_allocations(allocations)
     collection = await _load_collection()
     old = dict(collection["allocations"])
+    current = old if collection.get("allocations_stored") else None
+    normalized = _validate_allocations(allocations, current=current)
     if old == normalized:
         return dict(normalized)
     collection["allocations"] = normalized
