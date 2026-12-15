@@ -4,6 +4,12 @@ from dataclasses import dataclass, field
 
 @dataclass
 class Settings:
+    rag_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "RAG_SVC_URL",
+            "http://rag-orchestrator.microservices.svc.cluster.local:8000",
+        )
+    )
     dynamo_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "DYNAMO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
@@ -93,9 +99,7 @@ class Settings:
             "HORAE_SVC_URL", "http://horae.microservices.svc.cluster.local:8000"
         )
     )
-    horae_api_key: str = field(
-        default_factory=lambda: os.getenv("HORAE_API_KEY", "")
-    )
+    horae_api_key: str = field(default_factory=lambda: os.getenv("HORAE_API_KEY", ""))
     dashscope_api_key: str = field(
         default_factory=lambda: os.getenv("DASHSCOPE_API_KEY", "")
     )

@@ -3,8 +3,8 @@
 import logging
 
 from config import settings
-from loki_client import query_logs
 from logql import build_logql
+from loki_client import query_logs
 from pythia_client import generate
 
 logger = logging.getLogger(__name__)

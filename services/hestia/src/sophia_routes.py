@@ -3,8 +3,8 @@
 import logging
 
 import blog_pipeline
-import chat_store
 import intent_router
+import rag_client
 import script_pipeline
 from anomaly_scan import run_scan
 from athena_client import UpstreamError, get_article, list_articles, search_articles
@@ -37,7 +37,6 @@ from design_review_store import (
 )
 from fastapi import APIRouter, Depends, HTTPException
 from linear_client import get_backlog
-from log_rag import answer_logs
 from marker_scan import emit_marker_stories, scan_markers
 from oracle import sync_oracle_po
 from phases import is_valid_phase
@@ -87,7 +86,6 @@ from push import (
     send_test_notification,
 )
 from qa_store import answer_question, create_question, list_questions
-from rag import answer
 from script_writer import suggest_topics
 from service_advisor import (
     accept_decomposition_candidate,
@@ -286,44 +284,12 @@ async def qa_answer(
 )
 async def ask(body: AskRequest):
     """Answer a question using RAG over the Athena wiki (multi-turn aware)."""
-    # If a conversation is referenced, auto-load its prior turns as history so
-    # follow-ups stay coherent without the client resending them (COM-271/272/273).
-    history = [turn.model_dump() for turn in body.history]
-    if body.conversation_id:
-        try:
-            prior = await chat_store.get_conversation(body.conversation_id)
-            if prior and not history:
-                history = [
-                    {
-                        "question": turn.get("question", ""),
-                        "answer": turn.get("answer", ""),
-                    }
-                    for turn in prior
-                ]
-        except (
-            Exception
-        ) as exc:  # noqa: BLE001 — history load must not block the answer
-            logger.warning("failed to load conversation history: %s", exc)
-
     try:
-        result = await answer(body.question, history=history)
+        result = await rag_client.ask(body.model_dump())
     except UpstreamError as exc:
         logger.error("upstream error while answering: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
-
-    conversation_id = body.conversation_id
-    try:
-        stored = await chat_store.append_turn(
-            body.question,
-            result["answer"],
-            result["sources"],
-            conversation_id=body.conversation_id,
-        )
-        conversation_id = stored.get("conversation_id")
-    except Exception as exc:  # noqa: BLE001 — persistence must not block the answer
-        logger.warning("failed to persist ask turn: %s", exc)
-
-    return AskResponse(conversation_id=conversation_id, **result)
+    return AskResponse(**result)
 
 
 @router.post(
@@ -336,7 +302,7 @@ async def chat_route(body: IntentRouteRequest):
     history = [turn.model_dump() for turn in body.history]
     if body.conversation_id:
         try:
-            prior = await chat_store.get_conversation(body.conversation_id)
+            prior = await rag_client.get_conversation(body.conversation_id)
             if prior and not history:
                 history = [
                     {
@@ -358,7 +324,7 @@ async def chat_route(body: IntentRouteRequest):
 
     conversation_id = body.conversation_id
     try:
-        stored = await chat_store.append_turn(
+        stored = await rag_client.append_turn(
             body.message,
             result["answer"],
             result["sources"],
@@ -391,7 +357,11 @@ async def chat_intents():
 )
 async def ask_threads(q: str | None = None):
     """List persisted Sophia chat threads."""
-    return ThreadListResponse(threads=await chat_store.list_threads(q))
+    try:
+        threads = await rag_client.list_threads(q)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return ThreadListResponse(threads=threads)
 
 
 @router.get(
@@ -402,7 +372,10 @@ async def ask_threads(q: str | None = None):
 )
 async def ask_thread(thread_id: str):
     """Return one persisted Sophia chat thread."""
-    thread = await chat_store.get_thread(thread_id)
+    try:
+        thread = await rag_client.get_thread(thread_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     if thread is None:
         raise HTTPException(status_code=404, detail="thread not found")
     return ThreadResponse(thread=thread)
@@ -416,7 +389,10 @@ async def ask_thread(thread_id: str):
 )
 async def ask_conversations():
     """List Sophia conversations (grouped multi-turn threads), newest first."""
-    conversations = await chat_store.list_conversations()
+    try:
+        conversations = await rag_client.list_conversations()
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     return ConversationListResponse(
         conversations=[ConversationSummary(**item) for item in conversations]
     )
@@ -430,7 +406,10 @@ async def ask_conversations():
 )
 async def ask_conversation(conversation_id: str):
     """Return all turns of one Sophia conversation, oldest first."""
-    turns = await chat_store.get_conversation(conversation_id)
+    try:
+        turns = await rag_client.get_conversation(conversation_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     if not turns:
         raise HTTPException(status_code=404, detail="conversation not found")
     return ConversationResponse(
@@ -451,7 +430,7 @@ async def ask_conversation(conversation_id: str):
 async def ask_logs(body: AskLogsRequest):
     """Answer a question grounded in cluster logs queried from Loki."""
     try:
-        result = await answer_logs(body.question)
+        result = await rag_client.ask_logs(body.question)
     except UpstreamError as exc:
         logger.error("upstream error while answering logs: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))

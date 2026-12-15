@@ -1,31 +1,19 @@
-"""Tests for the Pythia (LLM) client."""
+"""Tests for the Pythia compatibility shim."""
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
-import pytest
-
-from athena_client import UpstreamError
-from pythia_client import generate
+from pythia_client import generate, generate_text
 
 
-class TestGenerate:
-    def test_generate_returns_text(self):
-        with patch("pythia_client.httpx.AsyncClient") as mock_http:
-            mock_resp = MagicMock()
-            mock_resp.status_code = 200
-            mock_resp.json.return_value = {"text": "The answer is 42."}
-            mock_http.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
+def test_generate_text_delegates():
+    with patch("rag_client.generate_text", new=AsyncMock(return_value="text")) as mock:
+        assert asyncio.run(generate_text("prompt", system="system")) == "text"
+    mock.assert_awaited_once_with("prompt", system="system")
 
-            result = asyncio.run(generate("what is 6x7?", "context text"))
 
-        assert result == "The answer is 42."
-
-    def test_generate_non_200_raises_upstream_error(self):
-        with patch("pythia_client.httpx.AsyncClient") as mock_http:
-            mock_resp = MagicMock()
-            mock_resp.status_code = 503
-            mock_http.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
-
-            with pytest.raises(UpstreamError):
-                asyncio.run(generate("what is 6x7?", "context text"))
+def test_generate_delegates():
+    history = [{"question": "old", "answer": "answer"}]
+    with patch("rag_client.generate", new=AsyncMock(return_value="answer")) as mock:
+        assert asyncio.run(generate("question", "context", history)) == "answer"
+    mock.assert_awaited_once_with("question", "context", history=history)
