@@ -1,9 +1,25 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
 
 class HealthResponse(BaseModel):
     service: str = "hestia"
     status: str = "healthy"
+
+
+class ScheduleUpdateRequest(BaseModel):
+    cron_expr: str
+    timezone: str = "Asia/Hong_Kong"
+    target_type: Literal["http", "service_command"]
+    target: str
+    reporting_medium: Literal["telegram", "email", "none"] = "telegram"
+    reporting_target: str | None = None
+    enabled: bool = True
+
+
+class ScheduleEnableRequest(BaseModel):
+    enabled: bool
 
 
 # ─── Messages ────────────────────────────────
