@@ -8,10 +8,10 @@ import logging
 import re
 
 from linear_client import get_backlog
+from story_states import IN_FLIGHT_STATES
 
 logger = logging.getLogger(__name__)
 
-IN_FLIGHT_STATES = {"In Progress", "Todo"}
 ARCHIVED_STATES = {"Done", "Canceled", "Archived"}
 _STOPWORDS = {
     "the",
