@@ -3,7 +3,10 @@
 import logging
 
 from feature_classifier import list_story_features, match_feature
+from linear_client import get_backlog
 from oracle_scope import get_scope
+from scope_profiles import list_profiles
+from story_states import ACTIVE_STATES
 
 logger = logging.getLogger(__name__)
 
@@ -70,5 +73,50 @@ async def run_scope_drift_check() -> dict:
             "total_classified_stories": 0,
             "dormant_features": [],
             "out_of_scope_stories": [],
+            "error": str(exc),
+        }
+
+
+async def run_profile_drift_check() -> dict:
+    """Load per-profile drift findings against the active backlog."""
+    try:
+        backlog = await get_backlog()
+        active_ids = {
+            story.get("identifier")
+            for story in backlog
+            if story.get("identifier") and story.get("state") in ACTIVE_STATES
+        }
+        story_features = await list_story_features()
+        active_features = {
+            identifier: feature
+            for identifier, feature in story_features.items()
+            if identifier in active_ids
+        }
+        profiles = await list_profiles()
+        results = []
+        for profile in profiles:
+            finding = detect_scope_drift(profile, active_features)
+            results.append(
+                {
+                    "name": profile["name"],
+                    "label": profile.get("label") or profile["name"],
+                    "drifted": bool(
+                        finding["dormant_features"]
+                        or finding["out_of_scope_stories"]
+                    ),
+                    "dormant_features": finding["dormant_features"],
+                    "out_of_scope_stories": finding["out_of_scope_stories"],
+                }
+            )
+        return {
+            "profiles": results,
+            "total_classified_stories": len(active_features),
+            "error": None,
+        }
+    except Exception as exc:
+        logger.error("scope profile drift check failed", exc_info=True)
+        return {
+            "profiles": [],
+            "total_classified_stories": 0,
             "error": str(exc),
         }
