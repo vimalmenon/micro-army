@@ -88,6 +88,14 @@ class Settings:
             "ARGUS_SVC_URL", "http://argus.microservices.svc.cluster.local:8000"
         )
     )
+    horae_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "HORAE_SVC_URL", "http://horae.microservices.svc.cluster.local:8000"
+        )
+    )
+    horae_api_key: str = field(
+        default_factory=lambda: os.getenv("HORAE_API_KEY", "")
+    )
     dashscope_api_key: str = field(
         default_factory=lambda: os.getenv("DASHSCOPE_API_KEY", "")
     )

@@ -44,6 +44,13 @@ from focus_areas import (
     list_focus_areas,
 )
 from health_alerts import check_self_health_and_notify
+from horae_client import (
+    dispatch_job,
+    get_job,
+    list_jobs,
+    set_enabled,
+    update_job,
+)
 from log_explorer import search_logs
 from loki_client import list_app_labels
 from metrics_dashboard import get_service_metrics
@@ -54,6 +61,8 @@ from models import (
     MessageListResponse,
     MessageUpdateResponse,
     PortfolioResponse,
+    ScheduleEnableRequest,
+    ScheduleUpdateRequest,
 )
 from oracle import (
     answer_question,
@@ -600,6 +609,73 @@ async def suggest_screenshot_endpoint(screenshot_id: str):
         return DesignSuggestResponse(**result)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/schedules",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_schedules_endpoint():
+    """List Horae cron jobs."""
+    try:
+        return {"items": await list_jobs()}
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/schedules/{name}",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_schedule_endpoint(name: str):
+    """Fetch a Horae cron job by name."""
+    try:
+        return await get_job(name)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.put(
+    "/api/v1/schedules/{name}",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def update_schedule_endpoint(name: str, request: ScheduleUpdateRequest):
+    """Update a Horae cron job."""
+    try:
+        return {"job": await update_job(name, request.model_dump())}
+    except UpstreamError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.patch(
+    "/api/v1/schedules/{name}",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def set_schedule_enabled_endpoint(
+    name: str, request: ScheduleEnableRequest
+):
+    """Enable or disable a Horae cron job."""
+    try:
+        return {"job": await set_enabled(name, request.enabled)}
+    except UpstreamError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/schedules/{name}/run",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def run_schedule_endpoint(name: str):
+    """Dispatch a Horae cron job immediately."""
+    try:
+        return await dispatch_job(name)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @app.post(
