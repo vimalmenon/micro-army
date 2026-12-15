@@ -216,6 +216,8 @@ async def delete_profile(name: str) -> dict:
         raise ValueError(f"profile {name} not found")
     if collection["active_profile"] == name:
         raise ValueError("cannot delete the active profile")
+    if len(collection["profiles"]) <= 1:
+        raise ValueError("cannot delete the last remaining profile")
 
     del collection["profiles"][name]
     await _save_collection(collection)
@@ -227,6 +229,18 @@ async def activate_profile(name: str) -> dict:
     profile = collection["profiles"].get(name)
     if profile is None:
         raise ValueError(f"profile {name} not found")
+
+    if not profile["scope_text"].strip():
+        raise ValueError(f"cannot activate profile '{name}': scope_text is empty")
+    if not profile["in_scope"]:
+        raise ValueError(f"cannot activate profile '{name}': in_scope is empty")
+    if collection["active_profile"] == name:
+        scope = await get_scope()
+        return {
+            "active_profile": name,
+            "profile": profile,
+            "scope_version": scope["version"],
+        }
 
     new_scope = await set_scope(
         profile["scope_text"],

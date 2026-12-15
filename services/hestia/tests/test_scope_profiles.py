@@ -342,3 +342,123 @@ def test_seed_scope_profiles_idempotent_second_run():
 
     assert result == {"renamed": None, "created": []}
     assert after == before
+
+
+def test_activate_profile_rejects_empty_scope_text():
+    stored = {
+        "profiles": {
+            "work": {
+                "name": "work",
+                "scope_text": "   ",
+                "in_scope": ["work"],
+                "out_of_scope": ["else"],
+            }
+        },
+        "active_profile": "default",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+    set_scope = AsyncMock()
+
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ), patch("scope_profiles.set_scope", new=set_scope):
+        with pytest.raises(ValueError, match="scope_text is empty"):
+            asyncio.run(scope_profiles.activate_profile("work"))
+
+    set_scope.assert_not_awaited()
+
+
+def test_activate_profile_rejects_empty_in_scope():
+    stored = {
+        "profiles": {
+            "work": {
+                "name": "work",
+                "scope_text": "Work scope",
+                "in_scope": [],
+                "out_of_scope": ["else"],
+            }
+        },
+        "active_profile": "default",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+    set_scope = AsyncMock()
+
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ), patch("scope_profiles.set_scope", new=set_scope):
+        with pytest.raises(ValueError, match="in_scope is empty"):
+            asyncio.run(scope_profiles.activate_profile("work"))
+
+    set_scope.assert_not_awaited()
+
+
+def test_activate_profile_idempotent_when_already_active():
+    profile = {
+        "name": "work",
+        "scope_text": "Work scope",
+        "in_scope": ["work"],
+        "out_of_scope": ["else"],
+    }
+    stored = {
+        "profiles": {"work": profile},
+        "active_profile": "work",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+    set_scope = AsyncMock()
+    get_scope = AsyncMock(return_value={"version": 5})
+
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ), patch("scope_profiles.set_scope", new=set_scope), patch(
+        "scope_profiles.get_scope", new=get_scope
+    ):
+        result = asyncio.run(scope_profiles.activate_profile("work"))
+
+    assert result["active_profile"] == "work"
+    assert result["scope_version"] == 5
+    set_scope.assert_not_awaited()
+    put_item.assert_not_awaited()
+
+
+def test_delete_profile_rejects_last_remaining():
+    stored = {
+        "profiles": {
+            "work": {
+                "name": "work",
+                "scope_text": "Work scope",
+                "in_scope": ["work"],
+                "out_of_scope": ["else"],
+            }
+        },
+        "active_profile": "ghost",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ):
+        with pytest.raises(
+            ValueError, match="cannot delete the last remaining profile"
+        ):
+            asyncio.run(scope_profiles.delete_profile("work"))
+
+
+def test_activate_route_returns_400_on_empty_scope(client, admin_headers):
+    with patch(
+        "src.main.activate_profile",
+        new=AsyncMock(
+            side_effect=ValueError(
+                "cannot activate profile 'completeautomate': scope_text is empty"
+            )
+        ),
+    ):
+        resp = client.post(
+            "/api/v1/oracle/scope/profiles/completeautomate/activate",
+            headers=admin_headers,
+        )
+    assert resp.status_code == 400
+    assert "completeautomate" in resp.json()["detail"]
