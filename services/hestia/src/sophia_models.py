@@ -1045,6 +1045,7 @@ class ScopeProfile(BaseModel):
     out_of_scope: list[str] = []
     created_at: str | None = None
     updated_at: str | None = None
+    source_profile_id: str | None = None
 
 
 class ScopeAllocations(BaseModel):
@@ -1073,6 +1074,13 @@ class ScopeProfileUpdate(BaseModel):
     in_scope: list[str] | None = None
     out_of_scope: list[str] | None = None
     expected_version: int | None = None
+
+
+class ScopeProfileCloneRequest(BaseModel):
+    """Clone a scope profile under a new unique name."""
+
+    name: str = Field(..., min_length=1)
+    label: str = ""
 
 
 class ScopeProfileListResponse(BaseModel):
