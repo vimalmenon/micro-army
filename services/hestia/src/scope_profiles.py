@@ -27,6 +27,16 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _coerce_count(raw) -> int:
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int) and raw >= 0:
+        return raw
+    if isinstance(raw, str) and raw.isdigit():
+        return int(raw)
+    return 0
+
+
 def _coerce(item: dict | None) -> dict:
     collection = {
         "profiles": {},
@@ -81,6 +91,18 @@ def _coerce(item: dict | None) -> dict:
                     if isinstance(value.get("source_profile_id"), str)
                     else None
                 ),
+                "last_applied_at": (
+                    value.get("last_applied_at")
+                    if isinstance(value.get("last_applied_at"), str)
+                    else None
+                ),
+                "last_applied_by": (
+                    value.get("last_applied_by")
+                    if isinstance(value.get("last_applied_by"), str)
+                    else None
+                ),
+                "oracle_query_count": _coerce_count(value.get("oracle_query_count")),
+                "po_pick_count": _coerce_count(value.get("po_pick_count")),
             }
 
     if isinstance(item.get("active_profile"), str) and item["active_profile"]:
@@ -332,6 +354,10 @@ async def create_profile(
         "out_of_scope": [] if out_of_scope is None else list(out_of_scope),
         "created_at": now,
         "updated_at": now,
+        "last_applied_at": None,
+        "last_applied_by": None,
+        "oracle_query_count": 0,
+        "po_pick_count": 0,
     }
     collection["profiles"][name] = profile
     await _save_collection(collection)
@@ -371,6 +397,10 @@ async def clone_profile(
         "created_at": now,
         "updated_at": now,
         "source_profile_id": source_name,
+        "last_applied_at": None,
+        "last_applied_by": None,
+        "oracle_query_count": 0,
+        "po_pick_count": 0,
     }
     collection["profiles"][new_name] = profile
     await _save_collection(collection)
@@ -455,7 +485,10 @@ async def delete_profile(name: str) -> dict:
 
 
 async def activate_profile(
-    name: str, confirmed: bool = False, diff_hash: str | None = None
+    name: str,
+    confirmed: bool = False,
+    diff_hash: str | None = None,
+    actor: str = "admin",
 ) -> dict:
     collection = await _load_collection()
     profile = collection["profiles"].get(name)
@@ -490,6 +523,8 @@ async def activate_profile(
         validate=False,
     )
     collection["active_profile"] = name
+    profile["last_applied_at"] = _now()
+    profile["last_applied_by"] = actor
     await _save_collection(collection)
     return {
         "active_profile": name,
@@ -632,3 +667,57 @@ async def set_allocations(allocations: dict, actor: str = "admin") -> dict:
         new_allocations=dict(normalized),
     )
     return dict(normalized)
+
+
+USAGE_KINDS = {"oracle_query": "oracle_query_count", "po_pick": "po_pick_count"}
+
+
+def _increment_usage(collection: dict, name: str, field: str) -> None:
+    """Increment a usage counter on a profile within an already-loaded collection."""
+    profile = collection["profiles"].get(name)
+    if profile is None:
+        return
+    profile[field] = int(profile.get(field) or 0) + 1
+
+
+async def record_profile_usage(name: str, usage_kind: str) -> dict:
+    """Increment a usage counter on a named scope profile (fail-soft).
+
+    usage_kind is "oracle_query" or "po_pick". Returns the updated profile dict,
+    or {} when the profile is missing or persistence fails.
+    """
+    field = USAGE_KINDS.get(usage_kind)
+    if field is None:
+        raise ValueError(f"unknown usage kind: {usage_kind}")
+    try:
+        collection = await _load_collection()
+    except Exception as exc:  # fail-soft
+        logger.error("scope profile usage load failed: %s", exc)
+        return {}
+    _increment_usage(collection, name, field)
+    try:
+        await _save_collection(collection)
+    except Exception as exc:  # fail-soft
+        logger.error("scope profile usage save failed: %s", exc)
+    return collection["profiles"].get(name, {})
+
+
+async def record_active_profile_usage(usage_kind: str) -> dict:
+    """Increment a usage counter on the currently-active profile (fail-soft, single load)."""
+    field = USAGE_KINDS.get(usage_kind)
+    if field is None:
+        raise ValueError(f"unknown usage kind: {usage_kind}")
+    try:
+        collection = await _load_collection()
+    except Exception as exc:  # fail-soft
+        logger.error("scope profile usage load failed: %s", exc)
+        return {}
+    name = collection.get("active_profile")
+    if not name:
+        return {}
+    _increment_usage(collection, name, field)
+    try:
+        await _save_collection(collection)
+    except Exception as exc:  # fail-soft
+        logger.error("scope profile usage save failed: %s", exc)
+    return collection["profiles"].get(name, {})

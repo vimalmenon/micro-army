@@ -1097,6 +1097,10 @@ class ScopeProfile(BaseModel):
     created_at: str | None = None
     updated_at: str | None = None
     source_profile_id: str | None = None
+    last_applied_at: str | None = None
+    last_applied_by: str | None = None
+    oracle_query_count: int = 0
+    po_pick_count: int = 0
 
 
 class ScopeProfileTimelineEvent(BaseModel):

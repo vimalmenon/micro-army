@@ -788,3 +788,145 @@ def test_put_allocations_route_422_on_swing_violation(client, admin_headers):
     assert detail["errors"][0]["field"] == "admin"
     assert "change by more than 10 points" in detail["errors"][0]["message"]
     audit.assert_not_awaited()
+
+
+def test_record_profile_usage_increments_oracle_query_count():
+    stored = {
+        "profiles": {"admin": {"name": "admin"}},
+        "active_profile": "admin",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ):
+        result = asyncio.run(
+            scope_profiles.record_profile_usage("admin", "oracle_query")
+        )
+
+    assert result["oracle_query_count"] == 1
+    assert result["po_pick_count"] == 0
+
+
+def test_record_profile_usage_increments_po_pick_count():
+    stored = {
+        "profiles": {"admin": {"name": "admin"}},
+        "active_profile": "admin",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ):
+        result = asyncio.run(scope_profiles.record_profile_usage("admin", "po_pick"))
+
+    assert result["po_pick_count"] == 1
+
+
+def test_record_profile_usage_coerces_stored_string_counts():
+    stored = {
+        "profiles": {
+            "admin": {
+                "name": "admin",
+                "oracle_query_count": "4",
+            }
+        },
+        "active_profile": "admin",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ):
+        result = asyncio.run(
+            scope_profiles.record_profile_usage("admin", "oracle_query")
+        )
+
+    assert result["oracle_query_count"] == 5
+
+
+def test_record_profile_usage_missing_profile_returns_empty():
+    stored = {
+        "profiles": {"admin": {"name": "admin"}},
+        "active_profile": "admin",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ):
+        result = asyncio.run(
+            scope_profiles.record_profile_usage("nope", "oracle_query")
+        )
+
+    assert result == {}
+
+
+def test_record_profile_usage_unknown_kind_raises():
+    with pytest.raises(ValueError, match="unknown usage kind"):
+        asyncio.run(scope_profiles.record_profile_usage("admin", "bogus"))
+
+
+def test_record_profile_usage_fail_soft_when_clio_errors():
+    with patch(
+        "scope_profiles.get_item",
+        new=AsyncMock(side_effect=RuntimeError("clio down")),
+    ):
+        result = asyncio.run(
+            scope_profiles.record_profile_usage("admin", "oracle_query")
+        )
+
+    assert result == {}
+
+
+def test_record_active_profile_usage_increments_active_profile():
+    stored = {
+        "profiles": {
+            "admin": {"name": "admin"},
+            "completeautomate": {"name": "completeautomate"},
+        },
+        "active_profile": "completeautomate",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ):
+        result = asyncio.run(
+            scope_profiles.record_active_profile_usage("po_pick")
+        )
+
+    assert result["po_pick_count"] == 1
+    assert put_item.await_args.kwargs["profiles"]["admin"]["po_pick_count"] == 0
+
+
+def test_activate_profile_stamps_last_applied():
+    stored = {
+        "profiles": {
+            "work": {
+                "name": "work",
+                "scope_text": "Work scope",
+                "in_scope": ["work"],
+                "out_of_scope": ["else"],
+            }
+        },
+        "active_profile": "default",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ), patch(
+        "scope_profiles.get_scope", new=AsyncMock(return_value=_scope())
+    ), patch(
+        "scope_profiles.set_scope", new=AsyncMock(return_value={"version": 4})
+    ), patch(
+        "scope_profiles.requires_activation_confirmation", return_value=False
+    ):
+        result = asyncio.run(scope_profiles.activate_profile("work", actor="elara"))
+
+    assert result["profile"]["last_applied_at"]
+    assert result["profile"]["last_applied_by"] == "elara"
+    stored_profile = put_item.await_args.kwargs["profiles"]["work"]
+    assert stored_profile["last_applied_at"]
+    assert stored_profile["last_applied_by"] == "elara"

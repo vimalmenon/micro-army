@@ -26,6 +26,7 @@ from oracle_parameters import (
 from oracle_scope import get_scope_text
 from pythia_client import generate_text
 from scope_audit import record_parameter_review
+from scope_profiles import record_active_profile_usage
 from story_states import normalize_state
 
 from shared.correlation import correlation_headers
@@ -264,6 +265,11 @@ async def _append_decision_to_wiki(decision: dict) -> None:
 
 
 async def query_oracle(question: str) -> dict:
+    try:
+        await record_active_profile_usage("oracle_query")
+    except Exception as exc:  # noqa: BLE001  telemetry is best-effort
+        logger.error("oracle: scope profile usage recording failed: %s", exc)
+
     guidelines = await list_guidelines()
 
     if not guidelines:
