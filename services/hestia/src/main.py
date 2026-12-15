@@ -13,6 +13,14 @@ from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
+
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from alert_center import acknowledge, get_alerts, mute, snooze
@@ -27,9 +35,6 @@ from daily_digest import get_config, get_latest, run_digest, set_config
 from design_suggest import generate_suggestions
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
 from feature_catalog import build_feature_catalog
 from feature_classifier import (
     classify_backlog,
@@ -91,6 +96,7 @@ from oracle import (
     sync_oracle_po,
     upsert_guideline,
 )
+from oracle_parameters import get_parameters
 from oracle_scope import (
     ScopeVersionConflict,
     diff_versions,
@@ -102,7 +108,6 @@ from oracle_scope import (
     set_scope,
 )
 from portfolio import get_portfolio
-from pydantic import BaseModel
 from release_notes import get_release_notes
 from scope_approval import ScopeDriftError, approve_simulation, reject_simulation
 from scope_audit import list_audit_events
@@ -171,6 +176,8 @@ from sophia_models import (
     OracleFocusChatResponse,
     OracleFocusResponse,
     OracleKnowledgeResponse,
+    OracleParameter,
+    OracleParameterListResponse,
     OracleQueryRequest,
     OracleQuestion,
     OracleQuestionListResponse,
@@ -227,10 +234,6 @@ from telemetry import get_telemetry, record_event
 from unified_search import search_all
 from ux_story_generator import run_ux_story_generation
 from ux_story_generator_models import UxStoryGeneratorResponse
-
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
@@ -1794,6 +1797,22 @@ async def list_oracle_scope_profiles() -> ScopeProfileListResponse:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/oracle/parameters",
+    response_model=OracleParameterListResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def list_oracle_parameters() -> OracleParameterListResponse:
+    """List Oracle runtime parameters (scope entries + stored tunables)."""
+    try:
+        return OracleParameterListResponse(
+            items=[OracleParameter(**item) for item in await get_parameters()]
+        )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

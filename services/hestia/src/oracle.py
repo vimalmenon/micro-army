@@ -13,6 +13,7 @@ from fail_soft import fail_soft_call
 from feature_classifier import rollup_story_features
 from focus_areas import get_active_focus_area
 from linear_client import get_backlog
+from oracle_parameters import get_parameters, render_parameters_block
 from oracle_scope import get_scope_text
 from pythia_client import generate_text
 
@@ -277,6 +278,10 @@ async def query_oracle(question: str) -> dict:
             "deciding. If the guidelines do not cover the question, say so and "
             "recommend adding a guideline."
         )
+        parameters = await get_parameters()
+        parameters_block = (
+            f"\n\n{render_parameters_block(parameters)}" if parameters else ""
+        )
         prompt = (
             "Answer the following business question using only the guidelines below. "
             "Return STRICT JSON with exactly these keys: "
@@ -291,6 +296,7 @@ async def query_oracle(question: str) -> dict:
             f"Question: {question}\n\n"
             f"Guidelines:\n{guideline_context}"
             f"{knowledge_block}"
+            f"{parameters_block}"
         )
         raw_text = await generate_text(prompt, system)
         cleaned_text = raw_text.strip()
