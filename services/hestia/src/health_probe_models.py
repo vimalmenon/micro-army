@@ -1,6 +1,7 @@
 """Pydantic models for declarative synthetic health probes."""
 
 from pydantic import BaseModel
+
 from shared.health import CheckStatus
 
 
@@ -23,10 +24,15 @@ class HealthProbeConfig(BaseModel):
 
 
 class ProbeResult(BaseModel):
-    """Result of one synthetic dependency probe."""
+    """Result of one synthetic dependency probe.
+
+    ``failure_state`` is ``"invalid_config"``, ``"timeout"``, ``"error"``, or
+    ``None`` when the probe is ok.
+    """
 
     name: str
     status: CheckStatus = CheckStatus.OK
     latency_ms: float | None = None
     error: str | None = None
+    failure_state: str | None = None
     checked_at: str = ""
