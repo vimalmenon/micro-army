@@ -91,6 +91,7 @@ from oracle import (
     oracle_focus,
     propose_improvements,
     query_oracle,
+    run_parameter_review,
     sync_oracle_po,
     upsert_guideline,
 )
@@ -196,6 +197,7 @@ from sophia_models import (
     OracleKnowledgeResponse,
     OracleParameter,
     OracleParameterListResponse,
+    OracleParameterReviewResponse,
     OracleParameterRollbackRequest,
     OracleParameterUpdate,
     OracleParameterVersion,
@@ -923,6 +925,19 @@ async def internal_backlog_cleanup(body: BacklogCleanupRequest | None = None):
             min_score=request.min_score,
             max_delete=request.max_delete,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/oracle-parameter-review",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_oracle_parameter_review():
+    """Service-to-service daily Oracle parameter review trigger."""
+    try:
+        return await run_parameter_review()
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -1935,6 +1950,21 @@ async def list_oracle_parameters() -> OracleParameterListResponse:
         )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/oracle/parameters/review",
+    response_model=OracleParameterReviewResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_parameter_review() -> OracleParameterReviewResponse:
+    """Ask the Oracle to review its runtime parameters (propose-only)."""
+    try:
+        result = await run_parameter_review()
+        return OracleParameterReviewResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @app.put(

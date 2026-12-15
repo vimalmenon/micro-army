@@ -12,6 +12,7 @@ SCOPE_AUDIT_APP = "scope-audit-log"
 ALLOCATION_AUDIT_APP = "scope-allocation-audit"
 PROFILE_AUDIT_APP = "scope-profile-audit"
 PARAMETER_AUDIT_APP = "parameter-audit"
+PARAMETER_REVIEW_APP = "parameter-review-audit"
 
 
 def _now() -> str:
@@ -133,6 +134,34 @@ async def record_parameter_change(
         key,
         from_version,
         to_version,
+        actor,
+    )
+    return doc
+
+
+async def record_parameter_review(
+    *,
+    actor: str,
+    no_op: bool,
+    fingerprint: str,
+    proposals: list[dict],
+) -> dict:
+    """Record a daily Oracle parameter-review run (including no-op runs)."""
+    event_id = f"preview-{uuid.uuid4().hex[:12]}"
+    doc = {
+        "id": event_id,
+        "actor": actor,
+        "action": "review",
+        "no_op": no_op,
+        "fingerprint": fingerprint,
+        "proposals": proposals,
+        "changed_at": _now(),
+    }
+    await put_item(PARAMETER_REVIEW_APP, event_id, **doc)
+    logger.info(
+        "parameter review audited: %s (no_op=%s by %s)",
+        event_id,
+        no_op,
         actor,
     )
     return doc

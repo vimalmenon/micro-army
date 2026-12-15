@@ -1519,11 +1519,18 @@ class Proposal(BaseModel):
     kind: str = "tunable"
     check: str = ""
     payoff: str = ""
+    reason: str = ""
     rejection_reason: str = ""
 
 
 class ProposalListResponse(BaseModel):
     items: list[Proposal]
+
+
+class OracleParameterReviewResponse(BaseModel):
+    proposals_emitted: int = 0
+    no_op: bool = False
+    skipped_reasons: list[str] = []
 
 
 class GapItem(BaseModel):

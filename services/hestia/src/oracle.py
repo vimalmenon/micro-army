@@ -1,11 +1,10 @@
+import hashlib
 import json
 import logging
 import uuid
 from datetime import datetime, timezone
 
 import httpx
-from shared.correlation import correlation_headers
-
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings
@@ -15,6 +14,10 @@ from focus_areas import get_active_focus_area
 from linear_client import get_backlog
 from oracle_parameters import (
     MAX_PARAMETERS,
+    PARAMETERS_APP,
+    SCOPE_PARAMETER_KEYS,
+    SEEDED_TUNABLE_KEYS,
+    delete_parameter,
     get_parameters,
     render_parameters_block,
     set_parameter,
@@ -22,13 +25,19 @@ from oracle_parameters import (
 )
 from oracle_scope import get_scope_text
 from pythia_client import generate_text
+from scope_audit import record_parameter_review
 from story_states import normalize_state
+
+from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
 GUIDELINES_APP = "oracle-guidelines"
 DECISIONS_APP = "oracle-decisions"
 PROPOSALS_APP = "oracle-proposals"
+REVIEWS_APP = "oracle-parameter-reviews"
+REVIEW_FINGERPRINT_ID = "latest"
+REVIEW_DECISION_WINDOW = 20
 ORACLE_FOCUS_APP = "oracle-focus"
 ORACLE_FOCUS_ID = "current"
 QUESTIONS_APP = "oracle-questions"
@@ -727,6 +736,15 @@ async def apply_proposal(proposal_id: str, approve: bool) -> dict | None:
         else:
             proposal["status"] = "approved"
 
+    elif approve and proposal.get("type") == "delete_parameter":
+        try:
+            await delete_parameter(proposal["key"], updated_by="oracle-review")
+        except ValueError as exc:
+            proposal["status"] = "rejected"
+            proposal["rejection_reason"] = str(exc)
+        else:
+            proposal["status"] = "approved"
+
     if proposal.get("status") != "rejected":
         proposal["status"] = "approved" if approve else "rejected"
 
@@ -749,6 +767,223 @@ async def apply_proposal(proposal_id: str, approve: bool) -> dict | None:
 
     updated = put_response.json().get("item", proposal)
     return _without_app(updated)
+
+
+def _parameter_review_fingerprint(parameters: list[dict], decisions: list[dict]) -> str:
+    """Deterministic fingerprint of the current parameter set + recent decisions."""
+    parameter_signature = sorted(
+        (parameter.get("key", ""), str(parameter.get("value", "")))
+        for parameter in parameters
+    )
+    decision_signature = sorted(
+        decision.get("question", "") for decision in decisions[:REVIEW_DECISION_WINDOW]
+    )
+    payload = json.dumps(
+        {"parameters": parameter_signature, "decisions": decision_signature},
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+async def _persist_review_proposal(proposal: dict) -> dict | None:
+    """Validate + persist one LLM-emitted review proposal. Return the saved item or None."""
+    proposal_type = proposal.get("type")
+    reason = str(proposal.get("reason", "")).strip()
+    if not reason:
+        return None
+
+    if proposal_type == "delete_parameter":
+        key = proposal.get("key")
+        if not isinstance(key, str) or key in SCOPE_PARAMETER_KEYS:
+            return None
+        if key in SEEDED_TUNABLE_KEYS:
+            return None
+        existing = await get_item(PARAMETERS_APP, key)
+        if not isinstance(existing, dict):
+            return None
+        item = {
+            "app": PROPOSALS_APP,
+            "id": f"pr-{uuid.uuid4().hex[:12]}",
+            "type": "delete_parameter",
+            "key": key,
+            "label": existing.get("label", ""),
+            "value": existing.get("value", ""),
+            "description": existing.get("description", ""),
+            "kind": existing.get("kind", "tunable"),
+            "reason": reason,
+            "status": "pending",
+            "created_at": _now(),
+        }
+    elif proposal_type in ("new_parameter", "update_parameter"):
+        error = validate_parameter_proposal(proposal)
+        if error:
+            return None
+        if proposal_type == "new_parameter":
+            parameters = await get_parameters()
+            existing_tunable_keys = {
+                p["key"] for p in parameters if not p.get("read_only")
+            }
+            if (
+                proposal["key"] not in existing_tunable_keys
+                and 3 + len(existing_tunable_keys) >= MAX_PARAMETERS
+            ):
+                return None
+        item = {
+            "app": PROPOSALS_APP,
+            "id": f"pr-{uuid.uuid4().hex[:12]}",
+            "type": proposal_type,
+            "key": proposal["key"],
+            "label": str(proposal.get("label", "")),
+            "value": str(proposal.get("value", "")),
+            "description": str(proposal.get("description", "")),
+            "category": str(proposal.get("category", "general")),
+            "priority": int(proposal.get("priority", 3)),
+            "kind": proposal.get("kind", "tunable"),
+            "check": str(proposal.get("check", "")),
+            "payoff": str(proposal.get("payoff", "")),
+            "reason": reason,
+            "status": "pending",
+            "created_at": _now(),
+        }
+    else:
+        return None
+
+    await put_item(
+        PROPOSALS_APP,
+        item["id"],
+        **{k: v for k, v in item.items() if k not in ("app", "id")},
+    )
+    return _without_app(item)
+
+
+async def _generate_review_proposals(
+    parameters: list[dict],
+    decisions: list[dict],
+    knowledge_context: str,
+) -> list[dict]:
+    parameter_context = "\n".join(
+        f"- {parameter.get('key', '')}: {parameter.get('value', '')} "
+        f"({parameter.get('description', '')}) "
+        f"[kind={parameter.get('kind', 'tunable')}, "
+        f"read_only={parameter.get('read_only', False)}]"
+        for parameter in parameters
+    )
+    decision_context = "\n".join(
+        f"Question: {decision.get('question', '')}\n"
+        f"Decision: {decision.get('decision', '')}"
+        for decision in decisions
+    )
+    knowledge_block = (
+        f"\n\nRecent Oracle knowledge (digests/notes):\n{knowledge_context}"
+        if knowledge_context
+        else ""
+    )
+    system = (
+        "You are the Business Oracle for Complete Automate, supporting Vimal Menon. "
+        "You continuously tune your own runtime parameters."
+    )
+    prompt = (
+        "Review the current parameters and recent decisions. Propose at most 3-5 "
+        "parameter changes as a STRICT JSON array. Each proposal must be one of "
+        "these shapes: "
+        '{"type":"new_parameter","key":str,"label":str,"value":str,'
+        '"description":str,"category":str,"priority":int,"kind":str,'
+        '"check":str,"payoff":str,"reason":str}; '
+        '{"type":"update_parameter","key":str,"label":str,"value":str,'
+        '"description":str,"category":str,"priority":int,"kind":str,'
+        '"check":str,"payoff":str,"reason":str}; or '
+        '{"type":"delete_parameter","key":str,"reason":str}. '
+        "Do NOT propose deleting scope-mirrored parameters "
+        "(scope_text, in_scope, out_of_scope) or seeded tunables "
+        "(risk_appetite, decision_criteria, escalation_threshold, response_style). "
+        "Every proposal MUST carry a non-empty reason. "
+        "Do not wrap the response in markdown.\n\n"
+        f"Current parameters:\n{parameter_context}\n\n"
+        f"Recent decisions:\n{decision_context}"
+        f"{knowledge_block}"
+    )
+
+    raw_text = await generate_text(prompt, system)
+    cleaned_text = raw_text.strip()
+
+    if cleaned_text.startswith("```"):
+        lines = cleaned_text.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        cleaned_text = "\n".join(lines).strip()
+
+    try:
+        parsed = json.loads(cleaned_text)
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+    return parsed if isinstance(parsed, list) else []
+
+
+async def run_parameter_review() -> dict:
+    """Propose-only daily review of Oracle parameters. Deterministic no-op suppression."""
+    parameters = await get_parameters()
+    decisions = await list_decisions()
+    knowledge_context = await get_knowledge_context()
+    fingerprint = _parameter_review_fingerprint(parameters, decisions)
+
+    last = await get_item(REVIEWS_APP, REVIEW_FINGERPRINT_ID)
+    last_fingerprint = last.get("fingerprint") if isinstance(last, dict) else None
+    if last_fingerprint == fingerprint:
+        await record_parameter_review(
+            actor="oracle-review", no_op=True, fingerprint=fingerprint, proposals=[]
+        )
+        logger.info("oracle parameter review: no change since last run")
+        return {
+            "proposals_emitted": 0,
+            "no_op": True,
+            "skipped_reasons": ["no change since last review"],
+        }
+
+    try:
+        raw_proposals = await _generate_review_proposals(
+            parameters, decisions, knowledge_context
+        )
+    except Exception as exc:  # noqa: BLE001 — fail-soft on LLM failure
+        logger.error("oracle parameter review LLM failed: %s", exc)
+        raw_proposals = []
+
+    emitted: list[dict] = []
+    skipped_reasons: list[str] = []
+    for proposal in raw_proposals[:5]:
+        saved = await _persist_review_proposal(proposal)
+        if saved is None:
+            skipped_reasons.append("malformed/guardrail-rejected proposal")
+        else:
+            emitted.append(saved)
+
+    await put_item(
+        REVIEWS_APP,
+        REVIEW_FINGERPRINT_ID,
+        fingerprint=fingerprint,
+        updated_at=_now(),
+    )
+    await record_parameter_review(
+        actor="oracle-review",
+        no_op=len(emitted) == 0,
+        fingerprint=fingerprint,
+        proposals=[
+            {
+                "type": p.get("type"),
+                "key": p.get("key"),
+                "reason": p.get("reason", ""),
+            }
+            for p in emitted
+        ],
+    )
+    return {
+        "proposals_emitted": len(emitted),
+        "no_op": len(emitted) == 0,
+        "skipped_reasons": skipped_reasons,
+    }
 
 
 async def oracle_focus() -> dict:
