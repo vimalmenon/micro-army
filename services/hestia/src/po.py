@@ -40,16 +40,17 @@ from oracle import list_proposals, oracle_focus
 from pythia_client import generate_text
 from readiness import readiness_checklist
 from scope_profiles import DEFAULT_ALLOCATIONS, get_allocations
+from story_states import ACTIVE_STATES, TERMINAL_STATES
 from title_prefix import parse_profile_tag
 
 logger = logging.getLogger(__name__)
 
 # States that mean a story is no longer actionable.
-_DONE_STATES = {"Done", "Canceled", "Duplicate", "Archived"}
+_DONE_STATES = set(TERMINAL_STATES)
 _UNPICKABLE_STATES = _DONE_STATES | {"Blocked"}
 
 # Non-terminal workflow states a story can be transitioned between via the UI.
-_ACTIVE_STATES = {"Pending", "Ready", "Blocked", "In Progress", "Todo", "Backlog"}
+_ACTIVE_STATES = set(ACTIVE_STATES)
 
 _NEUTRAL_BUCKET_WEIGHT = 10
 

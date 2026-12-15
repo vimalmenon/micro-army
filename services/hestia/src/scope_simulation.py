@@ -14,6 +14,7 @@ import oracle_scope
 import scope_validation
 from athena_client import UpstreamError
 from clio_client import get_item, put_item
+from story_states import IN_FLIGHT_STATES
 
 SCOPE_SIMULATION_APP = "scope-simulation"
 logger = logging.getLogger(__name__)
@@ -72,7 +73,7 @@ def build_simulation_diff(
 
     for feature in removed_features:
         for story in backlog:
-            if story.get("state") not in {"In Progress", "Todo"}:
+            if story.get("state") not in IN_FLIGHT_STATES:
                 continue
             if not scope_validation._story_matches_feature(story, feature):
                 continue

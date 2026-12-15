@@ -15,12 +15,12 @@ from scope_profiles import (
     get_allocations,
     set_allocations,
 )
+from story_states import OPEN_STATES
 
 logger = logging.getLogger(__name__)
 
 PROPOSALS_APP = "scope-allocation-proposals"
 UNTOUCHED_DAYS_DEFAULT = 14
-OPEN_STATES = {"Todo", "Backlog", "In Progress", "Blocked"}
 WEBSITE_LABELS = {
     "admin": "admin.completeautomate.com",
     "completeautomate": "completeautomate.com",

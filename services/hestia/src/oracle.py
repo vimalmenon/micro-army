@@ -4,8 +4,6 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
-from shared.correlation import correlation_headers
-
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings
@@ -16,6 +14,9 @@ from linear_client import get_backlog
 from oracle_parameters import get_parameters, render_parameters_block
 from oracle_scope import get_scope_text
 from pythia_client import generate_text
+from story_states import normalize_state
+
+from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ def _recently_completed(
     recent = [
         story
         for story in backlog
-        if str(story.get("state", "")).strip().lower() == "done"
+        if normalize_state(story.get("state")) == "Done"
         and (completed_at := _parse_iso(story.get("completed_at")))
         and (now - completed_at).total_seconds() <= window_hours * 3600
     ]
@@ -843,7 +844,7 @@ async def focus_chat(message: str) -> dict:
     active = [
         story
         for story in backlog
-        if str(story.get("state", "")).strip().lower() not in {"done", "canceled"}
+        if normalize_state(story.get("state")) not in {"Done", "Canceled"}
     ]
     story_context = (
         "\n".join(
@@ -953,7 +954,7 @@ async def gap_report() -> dict:
     active_backlog = [
         story
         for story in backlog
-        if str(story.get("state", "")).strip().lower() not in {"done", "canceled"}
+        if normalize_state(story.get("state")) not in {"Done", "Canceled"}
     ]
 
     guideline_context = json.dumps(
@@ -1204,7 +1205,7 @@ async def digest_po_updates() -> dict:
     active = [
         story
         for story in backlog
-        if str(story.get("state", "")).strip().lower() not in {"done", "canceled"}
+        if normalize_state(story.get("state")) not in {"Done", "Canceled"}
     ]
     rollup = await fail_soft_call(
         rollup_story_features,

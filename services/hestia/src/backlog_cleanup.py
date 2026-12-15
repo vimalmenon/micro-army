@@ -14,10 +14,10 @@ import logging
 import oracle
 from linear_client import delete_issue, get_backlog, update_priority
 from po import _is_duplicate_title, _normalize_title_tokens, get_focus
+from story_states import DELETABLE_STATES
 
 logger = logging.getLogger(__name__)
 
-DELETABLE_STATES = {"Backlog", "Todo", "Ready"}
 DEFAULT_MIN_SCORE = 0.75
 DEFAULT_MAX_DELETE = 5
 
