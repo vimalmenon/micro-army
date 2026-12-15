@@ -1,9 +1,11 @@
 """Tests for the AI Product Owner suggestion logic (po.py)."""
 
 import asyncio
+import random
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
 from athena_client import UpstreamError
 from po import (
     _active_stories,
@@ -407,6 +409,78 @@ class TestSuggestNext:
             result = asyncio.run(suggest_next())
 
         assert result["focus_mapped"] is False
+
+    def test_weighted_pick_reorders_tagged_story_first(self):
+        backlog = [
+            {
+                "identifier": "COM-A",
+                "title": "[admin] Story A",
+                "parent": "COM-EPIC",
+                "state": "Backlog",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-B",
+                "title": "[vimalmenon] Story B",
+                "parent": "COM-EPIC",
+                "state": "Backlog",
+                "priority": 2,
+            },
+        ]
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.generate_text", new=AsyncMock(return_value="Recommend COM-B")),
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+            patch(
+                "po.get_allocations",
+                new=AsyncMock(
+                    return_value={
+                        "admin": 95,
+                        "vimalmenon": 3,
+                        "completeautomate": 2,
+                    }
+                ),
+            ),
+        ):
+            result = asyncio.run(suggest_next(rng=random.Random(0)))
+
+        assert result["backlog"][0]["identifier"] == "COM-A"
+
+    def test_unweighted_falls_back_to_llm_reorder(self):
+        backlog = [
+            {
+                "identifier": "COM-149",
+                "title": "Story A",
+                "parent": "COM-EPIC",
+                "state": "Backlog",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-152",
+                "title": "Story B",
+                "parent": "COM-EPIC",
+                "state": "Backlog",
+                "priority": 2,
+            },
+        ]
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.generate_text", new=AsyncMock(return_value="Recommend COM-152")),
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+            patch(
+                "po.get_allocations",
+                new=AsyncMock(
+                    return_value={
+                        "admin": 20,
+                        "vimalmenon": 30,
+                        "completeautomate": 50,
+                    }
+                ),
+            ),
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert result["backlog"][0]["identifier"] == "COM-152"
 
 
 class TestSuggestImprovements:

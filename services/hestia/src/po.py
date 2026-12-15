@@ -6,6 +6,7 @@ Linear backlog (and wiki) to the LLM. Propose-only — nothing is auto-created.
 
 import json
 import logging
+import random
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -38,6 +39,8 @@ from linear_client import (
 from oracle import list_proposals, oracle_focus
 from pythia_client import generate_text
 from readiness import readiness_checklist
+from scope_profiles import DEFAULT_ALLOCATIONS, get_allocations
+from title_prefix import parse_profile_tag
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +50,70 @@ _UNPICKABLE_STATES = _DONE_STATES | {"Blocked"}
 
 # Non-terminal workflow states a story can be transitioned between via the UI.
 _ACTIVE_STATES = {"Pending", "Ready", "Blocked", "In Progress", "Todo", "Backlog"}
+
+_NEUTRAL_BUCKET_WEIGHT = 10
+
+
+def _normalize_allocations(allocations: dict | None) -> dict:
+    """Return valid allocations or the default allocation map."""
+    try:
+        if not isinstance(allocations, dict) or set(allocations) != set(
+            DEFAULT_ALLOCATIONS
+        ):
+            return dict(DEFAULT_ALLOCATIONS)
+
+        normalized = {}
+        for name in DEFAULT_ALLOCATIONS:
+            value = allocations[name]
+            if isinstance(value, bool):
+                return dict(DEFAULT_ALLOCATIONS)
+            if isinstance(value, str):
+                value = int(value)
+            if not isinstance(value, int) or not 1 <= value <= 100:
+                return dict(DEFAULT_ALLOCATIONS)
+            normalized[name] = value
+
+        if sum(normalized.values()) != 100:
+            return dict(DEFAULT_ALLOCATIONS)
+        return normalized
+    except Exception:
+        return dict(DEFAULT_ALLOCATIONS)
+
+
+def weighted_pick(
+    candidates: list[dict], allocations: dict, rng: random.Random
+) -> dict | None:
+    """Select one candidate using per-profile allocation weights."""
+    tagged: dict[str, list[dict]] = {profile: [] for profile in allocations}
+    neutral: list[dict] = []
+
+    for candidate in candidates:
+        profile = parse_profile_tag(candidate.get("title") or "")
+        if profile in tagged:
+            tagged[profile].append(candidate)
+        else:
+            neutral.append(candidate)
+
+    if not any(tagged.values()):
+        return None
+
+    pool: list[dict] = []
+    weights: list[float] = []
+
+    for profile, profile_candidates in tagged.items():
+        if profile_candidates:
+            pool.extend(profile_candidates)
+            weights.extend(
+                [allocations[profile] / len(profile_candidates)]
+                * len(profile_candidates)
+            )
+
+    if neutral:
+        pool.extend(neutral)
+        weights.extend([_NEUTRAL_BUCKET_WEIGHT / len(neutral)] * len(neutral))
+
+    return rng.choices(pool, weights=weights, k=1)[0]
+
 
 # Legacy -> new status mapping (COM-647). Identity for the six legacy states:
 # the standardization ADDED Pending/Ready/Blocked without renaming any state,
@@ -333,7 +400,11 @@ def _recommended_identifier(recommendation: str) -> str | None:
     return match.group(0) if match else None
 
 
-async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
+async def suggest_next(
+    limit: int = 5,
+    user_id: str = "default",
+    rng: "random.Random | None" = None,
+) -> dict:
     """Suggest the next story to pick up, with LLM reasoning."""
     backlog = await get_backlog()
     active, focus_mapped = await _order_focus_first(_active_stories(backlog))
@@ -396,12 +467,28 @@ async def suggest_next(limit: int = 5, user_id: str = "default") -> dict:
         }
         for s in active
     ]
-    recommended_identifier = _recommended_identifier(recommendation)
-    if recommended_identifier:
+    if rng is None:
+        rng = random.Random()
+    try:
+        allocations = await get_allocations()
+    except Exception as exc:  # noqa: BLE001 — fail-soft, PO still works
+        logger.error("po: get_allocations failed, using defaults: %s", exc)
+        allocations = dict(DEFAULT_ALLOCATIONS)
+    allocations = _normalize_allocations(allocations)
+    weighted = weighted_pick(active, allocations, rng)
+    if weighted is not None:
+        weighted_id = weighted.get("identifier")
         for index, story in enumerate(backlog_out):
-            if story.get("identifier") == recommended_identifier:
+            if story.get("identifier") == weighted_id:
                 backlog_out.insert(0, backlog_out.pop(index))
                 break
+    else:
+        recommended_identifier = _recommended_identifier(recommendation)
+        if recommended_identifier:
+            for index, story in enumerate(backlog_out):
+                if story.get("identifier") == recommended_identifier:
+                    backlog_out.insert(0, backlog_out.pop(index))
+                    break
     return {
         "recommendation": recommendation,
         "backlog": backlog_out,
