@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 SCOPE_AUDIT_APP = "scope-audit-log"
 ALLOCATION_AUDIT_APP = "scope-allocation-audit"
+PROFILE_AUDIT_APP = "scope-profile-audit"
 
 
 def _now() -> str:
@@ -76,6 +77,27 @@ async def record_allocation_change(
     }
     await put_item(ALLOCATION_AUDIT_APP, event_id, **doc)
     logger.info("allocation change audited: %s by %s", event_id, actor)
+    return doc
+
+
+async def record_profile_change(
+    *,
+    actor: str,
+    action: str,
+    profile: str,
+    source_profile_id: str | None = None,
+) -> dict:
+    event_id = f"profile-{uuid.uuid4().hex[:12]}"
+    doc = {
+        "id": event_id,
+        "actor": actor,
+        "action": action,
+        "profile": profile,
+        "source_profile_id": source_profile_id,
+        "changed_at": _now(),
+    }
+    await put_item(PROFILE_AUDIT_APP, event_id, **doc)
+    logger.info("profile change audited: %s (%s by %s)", event_id, action, actor)
     return doc
 
 

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from clio_client import get_item, put_item
 from oracle_scope import get_scope, set_scope
-from scope_audit import record_allocation_change
+from scope_audit import record_allocation_change, record_profile_change
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,11 @@ def _coerce(item: dict | None) -> dict:
                     value.get("updated_at", "")
                     if isinstance(value.get("updated_at", ""), str)
                     else ""
+                ),
+                "source_profile_id": (
+                    value.get("source_profile_id")
+                    if isinstance(value.get("source_profile_id"), str)
+                    else None
                 ),
             }
 
@@ -203,6 +208,53 @@ async def create_profile(
     return profile
 
 
+async def clone_profile(
+    source_name: str,
+    new_name: str,
+    label: str = "",
+    actor: str = "admin",
+) -> dict:
+    """Deep-copy an existing profile into a new one under a unique name.
+
+    Guardrails: never mutates the source profile or active_profile; the new
+    profile's scope inputs are independent copies. Audits the clone with the
+    source profile ID (fail-soft).
+    """
+    if not new_name or not new_name.strip():
+        raise ValueError("profile name is required")
+
+    collection = await _load_collection()
+    source = collection["profiles"].get(source_name)
+    if source is None:
+        raise ValueError(f"profile {source_name} not found")
+    if new_name in collection["profiles"]:
+        raise ValueError(f"profile {new_name} already exists")
+
+    now = _now()
+    profile = {
+        "name": new_name,
+        "label": label if label else source.get("label", ""),
+        "scope_text": source.get("scope_text", ""),
+        "in_scope": list(source.get("in_scope", [])),
+        "out_of_scope": list(source.get("out_of_scope", [])),
+        "created_at": now,
+        "updated_at": now,
+        "source_profile_id": source_name,
+    }
+    collection["profiles"][new_name] = profile
+    await _save_collection(collection)
+    try:
+        await record_profile_change(
+            actor=actor,
+            action="clone",
+            profile=new_name,
+            source_profile_id=source_name,
+        )
+    except Exception as exc:  # audit is best-effort; the clone already persisted
+        logger.error("profile clone audit write failed: %s", exc)
+    return profile
+
+
 async def update_profile(
     name: str,
     label: str | None = None,
@@ -226,6 +278,16 @@ async def update_profile(
         profile["out_of_scope"] = list(out_of_scope)
     profile["updated_at"] = _now()
     await _save_collection(collection, expected_version=expected_version)
+    if profile.get("source_profile_id"):
+        try:
+            await record_profile_change(
+                actor="admin",
+                action="edit",
+                profile=name,
+                source_profile_id=profile.get("source_profile_id"),
+            )
+        except Exception as exc:  # audit is best-effort; the edit already persisted
+            logger.error("profile edit audit write failed: %s", exc)
     return profile
 
 
