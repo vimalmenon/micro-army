@@ -1047,6 +1047,14 @@ class ScopeProfile(BaseModel):
     updated_at: str | None = None
 
 
+class ScopeAllocations(BaseModel):
+    """Per-profile work-allocation percentages (sum must be 100)."""
+
+    admin: int = 20
+    vimalmenon: int = 30
+    completeautomate: int = 50
+
+
 class ScopeProfileCreate(BaseModel):
     """Create a named scope profile (scope fields optional; snapshots current scope)."""
 
@@ -1072,6 +1080,7 @@ class ScopeProfileListResponse(BaseModel):
 
     items: list[ScopeProfile] = []
     active_profile: str = "default"
+    allocations: ScopeAllocations = Field(default_factory=ScopeAllocations)
 
 
 class ScopeProfileActivateResponse(BaseModel):
