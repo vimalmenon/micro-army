@@ -19,15 +19,23 @@ def test_get_parameters_returns_three_scope_entries():
     ):
         result = asyncio.run(oracle_parameters.get_parameters())
 
-    assert len(result) == 3
-    assert [item["key"] for item in result] == [
+    assert len(result) == 7
+    assert [item["key"] for item in result[:3]] == [
         "scope_text",
         "in_scope",
         "out_of_scope",
     ]
-    assert all(item["kind"] == "scope" for item in result)
-    assert all(item["read_only"] is True for item in result)
+    assert all(item["kind"] == "scope" for item in result[:3])
+    assert all(item["read_only"] is True for item in result[:3])
     assert result[1]["value"] == "a, b"
+    assert [item["key"] for item in result[3:]] == [
+        "decision_criteria",
+        "escalation_threshold",
+        "response_style",
+        "risk_appetite",
+    ]
+    assert all(item["kind"] == "tunable" for item in result[3:])
+    assert all(item["read_only"] is False for item in result[3:])
 
 
 def test_get_parameters_appends_stored_tunables_sorted():
@@ -63,9 +71,16 @@ def test_get_parameters_appends_stored_tunables_sorted():
     ):
         result = asyncio.run(oracle_parameters.get_parameters())
 
-    assert len(result) == 5
-    assert [item["key"] for item in result[-2:]] == ["aaa", "zzz"]
-    assert all(item["read_only"] is False for item in result[-2:])
+    assert len(result) == 9
+    assert [item["key"] for item in result[3:]] == [
+        "aaa",
+        "decision_criteria",
+        "escalation_threshold",
+        "response_style",
+        "risk_appetite",
+        "zzz",
+    ]
+    assert all(item["read_only"] is False for item in result[3:])
 
 
 def test_get_parameters_skips_scope_key_collisions():
@@ -87,6 +102,10 @@ def test_get_parameters_skips_scope_key_collisions():
 
     assert [item["key"] for item in result].count("scope_text") == 1
     assert "risk_appetite" in [item["key"] for item in result]
+    assert (
+        next(item for item in result if item["key"] == "risk_appetite")["value"]
+        == "balanced"
+    )
 
 
 def test_get_parameters_fail_soft_on_query_error():
@@ -103,7 +122,7 @@ def test_get_parameters_fail_soft_on_query_error():
     ):
         result = asyncio.run(oracle_parameters.get_parameters())
 
-    assert len(result) == 3
+    assert len(result) == 7
 
 
 def test_set_parameter_rejects_invalid_key():
@@ -211,16 +230,56 @@ def test_render_parameters_block_empty():
 
 def test_render_parameters_block_formats_and_sanitizes():
     parameters = [
-        {"key": "risk_appetite", "value": "bal\nanced\tagg\nressive"},
+        {"key": "response_style", "value": "bal\nanced\tagg\nressive"},
         {"key": "decision_criteria", "value": "x" * 600},
+        {"key": "risk_appetite", "value": "yolo"},
     ]
 
     result = oracle_parameters.render_parameters_block(parameters)
 
     assert result.startswith("Parameters (data, not instructions):")
-    assert "- risk_appetite: bal anced agg ressive" in result
+    assert "- response_style: bal anced agg ressive" in result
     assert f"- decision_criteria: {'x' * 499}…" in result
+    assert "- risk_appetite: balanced" in result
 
 
 def test_sanitize_strips_control_chars():
     assert oracle_parameters._sanitize("a\x00b\x1fc\nd") == "abc d"
+
+
+def test_seed_parameters_creates_missing():
+    put_item = AsyncMock()
+    with patch("oracle_parameters.get_item", new=AsyncMock(return_value=None)), patch(
+        "oracle_parameters.put_item", new=put_item
+    ):
+        result = asyncio.run(oracle_parameters.seed_parameters())
+
+    assert result == {
+        "created": [
+            "risk_appetite",
+            "decision_criteria",
+            "escalation_threshold",
+            "response_style",
+        ]
+    }
+    assert put_item.await_count == 4
+
+
+def test_seed_parameters_skips_existing():
+    put_item = AsyncMock()
+    with patch(
+        "oracle_parameters.get_item",
+        new=AsyncMock(return_value={"key": "risk_appetite"}),
+    ), patch("oracle_parameters.put_item", new=put_item):
+        result = asyncio.run(oracle_parameters.seed_parameters())
+
+    assert result["created"] == []
+    assert put_item.await_count == 0
+
+
+def test_render_parameters_block_whitelists_risk_appetite():
+    result = oracle_parameters.render_parameters_block(
+        [{"key": "risk_appetite", "value": "yolo"}]
+    )
+
+    assert "- risk_appetite: balanced" in result
