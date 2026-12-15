@@ -1078,6 +1078,8 @@ class ScopeAllocations(BaseModel):
 class ScopeProfileCreate(BaseModel):
     """Create a named scope profile (scope fields optional; snapshots current scope)."""
 
+    model_config = ConfigDict(extra="forbid")
+
     name: str = Field(..., min_length=1)
     label: str = ""
     scope_text: str | None = None
@@ -1087,6 +1089,8 @@ class ScopeProfileCreate(BaseModel):
 
 class ScopeProfileUpdate(BaseModel):
     """Partially update a named scope profile."""
+
+    model_config = ConfigDict(extra="forbid")
 
     label: str | None = None
     scope_text: str | None = None
@@ -1098,8 +1102,35 @@ class ScopeProfileUpdate(BaseModel):
 class ScopeProfileCloneRequest(BaseModel):
     """Clone a scope profile under a new unique name."""
 
+    model_config = ConfigDict(extra="forbid")
+
     name: str = Field(..., min_length=1)
     label: str = ""
+
+
+class ScopeProfileFieldError(BaseModel):
+    """One field-level schema violation for a scope profile payload (COM-949)."""
+
+    field: str
+    code: str
+    message: str
+
+
+class ScopeProfileValidationDetail(BaseModel):
+    """Structured 422 detail returned for scope profile schema failures."""
+
+    message: str
+    field: str | None = None
+    schema_version: int = 1
+    errors: list[ScopeProfileFieldError] = []
+
+
+class ScopeProfileSchemaResponse(BaseModel):
+    """Versioned scope profile schema metadata for the admin UI (COM-949)."""
+
+    version: int
+    fields: dict[str, dict] = {}
+    cross_field: list[str] = []
 
 
 class ScopeProfileListResponse(BaseModel):

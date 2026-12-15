@@ -6,6 +6,12 @@ from datetime import datetime, timezone
 from clio_client import get_item, put_item
 from oracle_scope import get_scope, set_scope
 from scope_audit import record_allocation_change, record_profile_change
+from scope_profile_schema import (
+    ProfileValidationError,
+    cross_field_list_errors,
+    validate_allocations,
+    validate_profile_payload,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -179,8 +185,21 @@ async def create_profile(
     in_scope: list[str] | None = None,
     out_of_scope: list[str] | None = None,
 ) -> dict:
-    if not name or not name.strip():
-        raise ValueError("profile name is required")
+    payload = validate_profile_payload(
+        {
+            "name": name,
+            "label": label,
+            "scope_text": scope_text,
+            "in_scope": in_scope,
+            "out_of_scope": out_of_scope,
+        },
+        mode="create",
+    )
+    name = payload["name"]
+    label = payload.get("label", "")
+    scope_text = payload.get("scope_text")
+    in_scope = payload.get("in_scope")
+    out_of_scope = payload.get("out_of_scope")
 
     collection = await _load_collection()
     if name in collection["profiles"]:
@@ -194,6 +213,10 @@ async def create_profile(
             in_scope = list(scope["in_scope"])
         if out_of_scope is None:
             out_of_scope = list(scope["out_of_scope"])
+
+    overlap = cross_field_list_errors(in_scope, out_of_scope)
+    if overlap:
+        raise ProfileValidationError(overlap)
 
     now = _now()
     profile = {
@@ -222,8 +245,9 @@ async def clone_profile(
     profile's scope inputs are independent copies. Audits the clone with the
     source profile ID (fail-soft).
     """
-    if not new_name or not new_name.strip():
-        raise ValueError("profile name is required")
+    payload = validate_profile_payload({"name": new_name, "label": label}, mode="clone")
+    new_name = payload["name"]
+    label = payload.get("label", "")
 
     collection = await _load_collection()
     source = collection["profiles"].get(source_name)
@@ -270,14 +294,33 @@ async def update_profile(
     if profile is None:
         raise ValueError(f"profile {name} not found")
 
-    if label is not None:
-        profile["label"] = label
-    if scope_text is not None:
-        profile["scope_text"] = scope_text
-    if in_scope is not None:
-        profile["in_scope"] = list(in_scope)
-    if out_of_scope is not None:
-        profile["out_of_scope"] = list(out_of_scope)
+    payload = validate_profile_payload(
+        {
+            "label": label,
+            "scope_text": scope_text,
+            "in_scope": in_scope,
+            "out_of_scope": out_of_scope,
+            "expected_version": expected_version,
+        },
+        mode="update",
+    )
+    if "label" in payload:
+        profile["label"] = payload["label"]
+    if "scope_text" in payload:
+        profile["scope_text"] = payload["scope_text"]
+    if "in_scope" in payload:
+        profile["in_scope"] = list(payload["in_scope"])
+    if "out_of_scope" in payload:
+        profile["out_of_scope"] = list(payload["out_of_scope"])
+    if "expected_version" in payload:
+        expected_version = payload["expected_version"]
+
+    overlap = cross_field_list_errors(
+        profile.get("in_scope", []), profile.get("out_of_scope", [])
+    )
+    if overlap:
+        raise ProfileValidationError(overlap)
+
     profile["updated_at"] = _now()
     await _save_collection(collection, expected_version=expected_version)
     if profile.get("source_profile_id"):
@@ -445,35 +488,8 @@ async def seed_scope_profiles() -> dict:
 
 
 def _validate_allocations(allocations: dict, current: dict | None = None) -> dict:
-    """Validate a full allocations map; raise ValueError on any violation."""
-    if not isinstance(allocations, dict):
-        raise ValueError("allocations must be a map")
-    if set(allocations.keys()) != set(ALLOCATION_NAMES):
-        raise ValueError(
-            f"allocations must have exactly keys {', '.join(ALLOCATION_NAMES)}"
-        )
-    normalized: dict[str, int] = {}
-    for name in ALLOCATION_NAMES:
-        value = allocations[name]
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise ValueError(f"allocation for '{name}' must be an integer")
-        if value < 10:
-            raise ValueError(f"allocation for '{name}' must be at least 10")
-        if value > 100:
-            raise ValueError(f"allocation for '{name}' must be at most 100")
-        normalized[name] = value
-    total = sum(normalized.values())
-    if total != 100:
-        raise ValueError(f"allocations must sum to exactly 100 (got {total})")
-    if current is not None:
-        for name in ALLOCATION_NAMES:
-            diff = abs(normalized[name] - current[name])
-            if diff > 10:
-                raise ValueError(
-                    f"allocation for '{name}' may not change by more than "
-                    f"10 points (change is {diff})"
-                )
-    return normalized
+    """Validate a full allocations map; raise ProfileValidationError on failure."""
+    return validate_allocations(allocations, current=current, names=ALLOCATION_NAMES)
 
 
 async def get_allocations() -> dict:

@@ -646,7 +646,7 @@ def test_put_allocations_route_validates_and_audits(client, admin_headers):
     audit.assert_awaited_once()
 
 
-def test_put_allocations_route_400_without_audit(client, admin_headers):
+def test_put_allocations_route_422_without_audit(client, admin_headers):
     get_item, put_item = _store(
         {"profiles": {"admin": {"name": "admin"}}, "version": 1}
     )
@@ -659,7 +659,10 @@ def test_put_allocations_route_400_without_audit(client, admin_headers):
             headers=admin_headers,
         )
 
-    assert resp.status_code == 400
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert detail["schema_version"] == 1
+    assert detail["errors"][0]["field"] == "allocations"
     audit.assert_not_awaited()
 
 
@@ -755,7 +758,7 @@ def test_set_allocations_exempts_swing_on_default_init():
     assert result == allocations
 
 
-def test_put_allocations_route_400_on_swing_violation(client, admin_headers):
+def test_put_allocations_route_422_on_swing_violation(client, admin_headers):
     get_item, put_item = _store(
         {
             "profiles": {"admin": {"name": "admin"}},
@@ -773,5 +776,8 @@ def test_put_allocations_route_400_on_swing_violation(client, admin_headers):
             headers=admin_headers,
         )
 
-    assert resp.status_code == 400
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert detail["errors"][0]["field"] == "admin"
+    assert "change by more than 10 points" in detail["errors"][0]["message"]
     audit.assert_not_awaited()
