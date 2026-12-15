@@ -151,7 +151,15 @@ runs:
 
         git add "$file"
         git commit -m "deploy: bump ${{ inputs.image_name }} image to $SHORT_SHA"
-        if ! git pull --rebase origin main; then
-          git pull --rebase origin main
-        fi
-        git push origin main
+        for i in 1 2 3 4 5; do
+          git pull --rebase --autostash origin main || true
+          if git push origin main; then
+            exit 0
+          fi
+          if [ -z "$(git log origin/main..HEAD)" ]; then
+            exit 0
+          fi
+          sleep $((3 * i))
+        done
+        echo "failed to push homelab image tag after 5 attempts" >&2
+        exit 1
