@@ -20,6 +20,7 @@ on:
       - "shared/**"
       - "services/sophia/**"
       - ".github/workflows/**"
+      - ".github/actions/**"
 
 jobs:
   shared-test:

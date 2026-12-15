@@ -21,6 +21,7 @@ on:
       - "services/hestia/**"
       - "services/sophia/src/main.py"
       - ".github/workflows/**"
+      - ".github/actions/**"
 
 jobs:
   shared-test:
