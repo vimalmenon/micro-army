@@ -6,13 +6,13 @@ import time
 from datetime import datetime, timezone
 
 import httpx
-from prometheus_client import Gauge
-from shared.correlation import correlation_headers
-from shared.health import CheckStatus
-
 from clio_client import get_item
 from config import settings
 from health_probe_models import DependencyProbe, HealthProbeConfig, ProbeResult
+from prometheus_client import Gauge
+
+from shared.correlation import correlation_headers
+from shared.health import CheckStatus, HealthStatus
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +26,18 @@ PROBE_LATENCY_SECONDS = Gauge(
     "Latency of a synthetic dependency probe in seconds.",
     ["dependency"],
 )
+PROBE_STATUS = Gauge(
+    "health_probe_status",
+    "Aggregate synthetic health status (0=ok, 1=degraded, 2=unavailable).",
+)
 
 _runner_task: asyncio.Task | None = None
+_STATUS_VALUE = {
+    HealthStatus.OK: 0.0,
+    HealthStatus.DEGRADED: 1.0,
+    HealthStatus.UNAVAILABLE: 2.0,
+}
+_last_status: HealthStatus = HealthStatus.OK
 
 
 def _now() -> str:
@@ -63,6 +73,32 @@ def build_default_config(service: str = "hestia") -> HealthProbeConfig:
         interval_seconds=settings.health_probe_interval_seconds,
         dependencies=_default_dependencies(),
     )
+
+
+def _aggregate_status(
+    results: list[ProbeResult], critical_names: set[str]
+) -> HealthStatus:
+    """Aggregate dependency probe results into one synthetic health status."""
+    if any(
+        result.name in critical_names and result.status == CheckStatus.FAIL
+        for result in results
+    ):
+        return HealthStatus.UNAVAILABLE
+    if any(result.status == CheckStatus.FAIL for result in results):
+        return HealthStatus.DEGRADED
+    return HealthStatus.OK
+
+
+def _emit_status_change(status: HealthStatus) -> None:
+    """Log and record a synthetic health status transition."""
+    global _last_status
+    if status != _last_status:
+        logger.info(
+            "Health probe status changed: %s -> %s",
+            _last_status.value,
+            status.value,
+        )
+    _last_status = status
 
 
 async def load_probe_config() -> HealthProbeConfig:
@@ -158,6 +194,12 @@ async def run_probes(
             logger.info("Health probe succeeded: %s", result.name)
         else:
             logger.error("Health probe failed: %s: %s", result.name, result.error)
+
+    critical_names = {probe.name for probe in probes if probe.critical}
+    status = _aggregate_status(results, critical_names)
+    PROBE_STATUS.set(_STATUS_VALUE[status])
+    _emit_status_change(status)
+
     return results
 
 
