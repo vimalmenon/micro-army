@@ -162,6 +162,15 @@ class Settings:
         .lower()
         in ("1", "true", "yes", "on")
     )
+    health_probe_enabled: bool = field(
+        default_factory=lambda: os.getenv("HEALTH_PROBE_ENABLED", "true")
+        .strip()
+        .lower()
+        in ("1", "true", "yes", "on")
+    )
+    health_probe_interval_seconds: int = field(
+        default_factory=lambda: int(os.getenv("HEALTH_PROBE_INTERVAL_SECONDS", "60"))
+    )
     service_port: int = field(
         default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000"))
     )

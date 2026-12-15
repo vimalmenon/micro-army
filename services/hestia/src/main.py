@@ -45,6 +45,7 @@ from focus_areas import (
     list_focus_areas,
 )
 from health_alerts import check_self_health_and_notify
+from health_probe_runner import start_probe_runner, stop_probe_runner
 from horae_client import (
     dispatch_job,
     get_job,
@@ -229,7 +230,9 @@ APP_PARTITION = "CA#ContactSubmission"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting hestia...")
+    await start_probe_runner()
     yield
+    await stop_probe_runner()
     logger.info("Shutting down hestia...")
 
 

@@ -15,6 +15,14 @@ def _set_api_key():
     del os.environ["API_KEY"]
 
 
+@pytest.fixture(autouse=True)
+def _disable_health_probe_runner(monkeypatch):
+    """Disable the background health probe runner during tests."""
+    from config import settings
+
+    monkeypatch.setattr(settings, "health_probe_enabled", False)
+
+
 @pytest.fixture
 def headers():
     """Default headers with valid API key."""
