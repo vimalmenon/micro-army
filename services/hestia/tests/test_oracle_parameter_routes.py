@@ -116,6 +116,67 @@ def test_parameter_endpoints_require_admin(client, _cognito_configured):
         json={"value": "aggressive"},
     )
     versions = client.get("/api/v1/oracle/parameters/risk_appetite/versions")
+    rollback = client.post(
+        "/api/v1/oracle/parameters/risk_appetite/rollback",
+        json={"version": 1},
+    )
 
     assert update.status_code == 401
     assert versions.status_code == 401
+    assert rollback.status_code == 401
+
+
+def test_rollback_parameter_persists(client, admin_headers):
+    with patch(
+        "src.main.get_parameters",
+        new=AsyncMock(
+            return_value=[
+                {
+                    "key": "risk_appetite",
+                    "value": "aggressive",
+                    "read_only": False,
+                    "kind": "tunable",
+                }
+            ]
+        ),
+    ), patch(
+        "src.main.rollback_parameter",
+        new=AsyncMock(
+            return_value={
+                "key": "risk_appetite",
+                "value": "balanced",
+                "version": 3,
+                "read_only": False,
+                "kind": "tunable",
+            }
+        ),
+    ) as rollback, patch(
+        "src.main.record_parameter_change", new=AsyncMock()
+    ) as audit:
+        response = client.post(
+            "/api/v1/oracle/parameters/risk_appetite/rollback",
+            json={"version": 1},
+            headers=admin_headers,
+        )
+
+    assert response.status_code == 200
+    rollback.assert_awaited_once()
+    audit.assert_awaited_once()
+    assert audit.call_args.kwargs["action"] == "rollback"
+
+
+def test_rollback_parameter_rejects_scope_key(client, admin_headers):
+    with patch(
+        "src.main.get_parameters",
+        new=AsyncMock(
+            return_value=[{"key": "scope_text", "read_only": True, "kind": "scope"}]
+        ),
+    ), patch("src.main.rollback_parameter", new=AsyncMock()) as rollback:
+        response = client.post(
+            "/api/v1/oracle/parameters/scope_text/rollback",
+            json={"version": 1},
+            headers=admin_headers,
+        )
+
+    assert response.status_code == 400
+    rollback.assert_not_called()
