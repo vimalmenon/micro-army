@@ -1,0 +1,171 @@
+import asyncio
+import json
+from unittest.mock import AsyncMock, patch
+
+import ux_story_generator
+
+
+def test_is_ux_story_title():
+    assert ux_story_generator.is_ux_story({"title": "UX improvement: dashboard"})
+    assert ux_story_generator.is_ux_story({"title": "add ux polish"})
+    assert ux_story_generator.is_ux_story({"title": "plain", "labels": ["UX"]})
+    assert not ux_story_generator.is_ux_story({"title": "linux networking"})
+    assert not ux_story_generator.is_ux_story({"title": "plain", "labels": []})
+
+
+def test_open_ux_stories_excludes_terminal():
+    backlog = [
+        {"identifier": "COM-1", "title": "UX: todo", "state": "Todo"},
+        {"identifier": "COM-2", "title": "UX: done", "state": "Done"},
+        {"identifier": "COM-3", "title": "plain", "state": "Todo"},
+    ]
+
+    result = ux_story_generator.open_ux_stories(backlog)
+
+    assert [item["identifier"] for item in result] == ["COM-1"]
+
+
+def test_ensure_ux_prefix():
+    assert ux_story_generator.ensure_ux_prefix("Make it nicer") == "UX: Make it nicer"
+    assert ux_story_generator.ensure_ux_prefix("UX: nicer") == "UX: nicer"
+    assert ux_story_generator.ensure_ux_prefix("") == ""
+
+
+def test_parse_candidate_json():
+    candidate = ux_story_generator.parse_candidate(
+        json.dumps({"title": "Improve it", "description": "d", "priority": 2})
+    )
+    assert candidate["title"] == "Improve it"
+
+    fenced = ux_story_generator.parse_candidate(
+        '```json\n{"title": "Improve it", "description": "d", "priority": 2}\n```'
+    )
+    assert fenced["title"] == "Improve it"
+
+    assert ux_story_generator.parse_candidate('{"title": ""}') is None
+    assert ux_story_generator.parse_candidate("not json") is None
+
+    missing_description = ux_story_generator.parse_candidate(
+        '{"title": "Improve it", "priority": 3}'
+    )
+    assert missing_description["description"] == ""
+
+
+def test_cap_noop_when_at_cap():
+    backlog = [
+        {"title": "UX: one", "state": "Todo"},
+        {"title": "UX: two", "state": "Todo"},
+        {"title": "UX: three", "state": "Todo"},
+    ]
+    suggest_next = AsyncMock()
+    create_story = AsyncMock()
+
+    with (
+        patch("ux_story_generator.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("ux_story_generator.put_item", new=AsyncMock()),
+        patch("ux_story_generator.suggest_next", new=suggest_next),
+        patch("ux_story_generator.create_story", new=create_story),
+    ):
+        result = asyncio.run(ux_story_generator.run_ux_story_generation())
+
+    assert result["created_identifier"] is None
+    assert result["reason"].startswith("cap")
+    suggest_next.assert_not_awaited()
+    create_story.assert_not_awaited()
+
+
+def test_dedupe_noop_when_overlap():
+    backlog = [{"title": "UX: improve dashboard filters", "state": "Todo"}]
+
+    with (
+        patch("ux_story_generator.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("ux_story_generator.put_item", new=AsyncMock()),
+        patch(
+            "ux_story_generator.suggest_next",
+            new=AsyncMock(
+                return_value={
+                    "recommendation": "improve filters",
+                    "oracle_focus": "",
+                    "backlog": [],
+                }
+            ),
+        ),
+        patch(
+            "ux_story_generator.generate_text",
+            new=AsyncMock(
+                return_value=json.dumps(
+                    {
+                        "title": "improve dashboard filters",
+                        "description": "d",
+                        "priority": 3,
+                    }
+                )
+            ),
+        ),
+        patch("ux_story_generator.create_story", new=AsyncMock()) as create_story,
+    ):
+        result = asyncio.run(ux_story_generator.run_ux_story_generation())
+
+    assert result["reason"].startswith("dedupe")
+    create_story.assert_not_awaited()
+
+
+def test_suppress_noop_when_no_candidate():
+    with (
+        patch("ux_story_generator.get_backlog", new=AsyncMock(return_value=[])),
+        patch("ux_story_generator.put_item", new=AsyncMock()),
+        patch(
+            "ux_story_generator.suggest_next",
+            new=AsyncMock(
+                return_value={"recommendation": "x", "oracle_focus": "", "backlog": []}
+            ),
+        ),
+        patch(
+            "ux_story_generator.generate_text",
+            new=AsyncMock(
+                return_value='{"title": "", "description": "", "priority": 3}'
+            ),
+        ),
+        patch("ux_story_generator.create_story", new=AsyncMock()) as create_story,
+    ):
+        result = asyncio.run(ux_story_generator.run_ux_story_generation())
+
+    assert result["reason"].startswith("suppress")
+    create_story.assert_not_awaited()
+
+
+def test_creates_when_new_candidate():
+    with (
+        patch("ux_story_generator.get_backlog", new=AsyncMock(return_value=[])),
+        patch("ux_story_generator.put_item", new=AsyncMock()) as put_item,
+        patch(
+            "ux_story_generator.suggest_next",
+            new=AsyncMock(
+                return_value={
+                    "recommendation": "add data freshness",
+                    "oracle_focus": "",
+                    "backlog": [],
+                }
+            ),
+        ),
+        patch(
+            "ux_story_generator.generate_text",
+            new=AsyncMock(
+                return_value=json.dumps(
+                    {
+                        "title": "add data freshness indicators",
+                        "description": "d",
+                        "priority": 3,
+                    }
+                )
+            ),
+        ),
+        patch(
+            "ux_story_generator.create_story",
+            new=AsyncMock(return_value={"identifier": "COM-999"}),
+        ),
+    ):
+        result = asyncio.run(ux_story_generator.run_ux_story_generation())
+
+    assert result["created_identifier"] == "COM-999"
+    put_item.assert_awaited_once()
