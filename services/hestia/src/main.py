@@ -13,6 +13,16 @@ from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
+
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from alert_center import acknowledge, get_alerts, mute, snooze
@@ -27,11 +37,6 @@ from daily_digest import get_config, get_latest, run_digest, set_config
 from design_suggest import generate_suggestions
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
 from feature_catalog import build_feature_catalog
 from feature_classifier import (
     classify_backlog,
@@ -94,7 +99,7 @@ from oracle import (
     sync_oracle_po,
     upsert_guideline,
 )
-from oracle_parameters import get_parameters
+from oracle_parameters import get_parameters, seed_parameters
 from oracle_scope import (
     ScopeVersionConflict,
     diff_versions,
@@ -106,7 +111,6 @@ from oracle_scope import (
     set_scope,
 )
 from portfolio import get_portfolio
-from pydantic import BaseModel
 from release_notes import get_release_notes
 from scope_allocation import compute_quota
 from scope_allocation_job import apply_proposal as apply_allocation_proposal
@@ -253,10 +257,6 @@ from unified_search import search_all
 from ux_story_generator import run_ux_story_generation
 from ux_story_generator_models import UxStoryGeneratorResponse
 
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
-
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
 
@@ -272,6 +272,10 @@ async def lifespan(app: FastAPI):
         await seed_scope_profiles()
     except Exception as exc:  # fail-soft: hestia must boot even if Clio is down
         logger.warning("scope profile seeding failed: %s", exc)
+    try:
+        await seed_parameters()
+    except Exception as exc:
+        logger.warning("oracle parameter seeding failed: %s", exc)
     yield
     await stop_probe_runner()
     logger.info("Shutting down hestia...")

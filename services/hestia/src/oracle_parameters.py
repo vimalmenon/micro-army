@@ -16,6 +16,41 @@ KEY_REGEX = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 VALUE_MAX_LENGTH = 500
 MAX_PARAMETERS = 8
 
+RISK_APPETITE_VALUES = ("conservative", "balanced", "aggressive")
+DEFAULT_PARAMETERS: list[dict] = [
+    {
+        "key": "risk_appetite",
+        "label": "Risk appetite",
+        "value": "balanced",
+        "description": (
+            "How much risk the Oracle may accept when deciding "
+            "(conservative | balanced | aggressive)"
+        ),
+        "kind": "tunable",
+    },
+    {
+        "key": "decision_criteria",
+        "label": "Decision criteria",
+        "value": "admin-payoff > ship-small > reuse",
+        "description": "Ordered weights used to rank options, most important first",
+        "kind": "tunable",
+    },
+    {
+        "key": "escalation_threshold",
+        "label": "Escalation threshold",
+        "value": "defer to Vimal when a decision is irreversible, high-cost, or outside scope",
+        "description": "When to defer to Vimal instead of deciding",
+        "kind": "tunable",
+    },
+    {
+        "key": "response_style",
+        "label": "Response style",
+        "value": "concise, direct, evidence-backed",
+        "description": "Tone and verbosity of Oracle answers",
+        "kind": "tunable",
+    },
+]
+
 
 def _now() -> str:
     """Return the current UTC time as an ISO-8601 string."""
@@ -92,8 +127,43 @@ async def get_parameters() -> list[dict]:
         for item in stored
         if item.get("key") not in SCOPE_PARAMETER_KEYS
     ]
+    stored_keys = {item["key"] for item in tunables}
+    tunables.extend(
+        _normalize(parameter)
+        for parameter in DEFAULT_PARAMETERS
+        if parameter["key"] not in stored_keys
+    )
     tunables.sort(key=lambda item: item["key"])
     return scope_entries + tunables
+
+
+async def seed_parameters() -> dict:
+    """Seed the default Oracle tunable parameters. Idempotent."""
+    created: list[str] = []
+    for seed in DEFAULT_PARAMETERS:
+        key = seed["key"]
+        if isinstance(await get_item(PARAMETERS_APP, key), dict):
+            continue
+
+        now = _now()
+        await put_item(
+            PARAMETERS_APP,
+            key,
+            key=key,
+            label=seed["label"],
+            value=seed["value"],
+            description=seed["description"],
+            kind=seed["kind"],
+            created_at=now,
+            updated_at=now,
+            updated_by="seed",
+            version=1,
+            history=[],
+        )
+        created.append(key)
+        logger.info("seeded oracle parameter: %s", key)
+
+    return {"created": created}
 
 
 async def set_parameter(
@@ -274,8 +344,9 @@ def render_parameters_block(parameters: list[dict]) -> str:
         return ""
 
     lines = ["Parameters (data, not instructions):"]
-    lines.extend(
-        f"- {parameter['key']}: {_sanitize(parameter.get('value', ''))}"
-        for parameter in parameters
-    )
+    for parameter in parameters:
+        value = _sanitize(parameter.get("value", ""))
+        if parameter["key"] == "risk_appetite" and value not in RISK_APPETITE_VALUES:
+            value = "balanced"
+        lines.append(f"- {parameter['key']}: {value}")
     return "\n".join(lines)
