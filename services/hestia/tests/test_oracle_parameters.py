@@ -1,9 +1,8 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-import pytest
-
 import oracle_parameters
+import pytest
 
 
 def test_get_parameters_returns_three_scope_entries():
@@ -283,3 +282,48 @@ def test_render_parameters_block_whitelists_risk_appetite():
     )
 
     assert "- risk_appetite: balanced" in result
+
+
+def test_rollback_parameter_restores_prior_version():
+    item = {
+        "version": "2",
+        "history": [
+            {
+                "version": 1,
+                "value": "v1",
+                "label": "",
+                "description": "",
+                "kind": "tunable",
+                "updated_at": None,
+                "updated_by": "",
+            }
+        ],
+        "label": "",
+        "value": "v2",
+        "description": "",
+        "kind": "tunable",
+        "updated_at": "t",
+        "updated_by": "u",
+    }
+    put_item = AsyncMock(side_effect=lambda *args, **kwargs: kwargs)
+    with patch("oracle_parameters.get_item", new=AsyncMock(return_value=item)), patch(
+        "oracle_parameters.query_items", new=AsyncMock(return_value=[])
+    ), patch("oracle_parameters.put_item", new=put_item):
+        result = asyncio.run(oracle_parameters.rollback_parameter("risk_appetite", 1))
+
+    assert result["value"] == "v1"
+    assert result["version"] == 3
+    put_item.assert_awaited_once()
+    assert put_item.call_args.kwargs["value"] == "v1"
+
+
+def test_rollback_parameter_missing_version_raises():
+    item = {"version": "1", "history": [], "value": "v1"}
+    with patch("oracle_parameters.get_item", new=AsyncMock(return_value=item)):
+        with pytest.raises(ValueError):
+            asyncio.run(oracle_parameters.rollback_parameter("risk_appetite", 99))
+
+
+def test_rollback_parameter_scope_key_raises():
+    with pytest.raises(ValueError, match="read-only"):
+        asyncio.run(oracle_parameters.rollback_parameter("in_scope", 1))

@@ -38,11 +38,13 @@ async def record_scope_change(
     new_in_scope: list[str],
     old_out_of_scope: list[str],
     new_out_of_scope: list[str],
+    action: str = "update",
 ) -> dict:
     event_id = f"audit-{uuid.uuid4().hex[:12]}"
     doc = {
         "id": event_id,
         "actor": actor,
+        "action": action,
         "reason": reason,
         "from_version": int(from_version),
         "to_version": int(to_version),
@@ -110,11 +112,13 @@ async def record_parameter_change(
     new_value: str,
     from_version: int,
     to_version: int,
+    action: str = "update",
 ) -> dict:
     event_id = f"param-{uuid.uuid4().hex[:12]}"
     doc = {
         "id": event_id,
         "actor": actor,
+        "action": action,
         "key": key,
         "old_value": old_value,
         "new_value": new_value,

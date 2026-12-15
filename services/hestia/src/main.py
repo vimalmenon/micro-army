@@ -105,6 +105,7 @@ from oracle_parameters import (
 )
 from oracle_parameters import list_versions as list_parameter_versions
 from oracle_parameters import (
+    rollback_parameter,
     seed_parameters,
     set_parameter,
 )
@@ -202,6 +203,7 @@ from sophia_models import (
     OracleKnowledgeResponse,
     OracleParameter,
     OracleParameterListResponse,
+    OracleParameterRollbackRequest,
     OracleParameterUpdate,
     OracleParameterVersion,
     OracleParameterVersionListResponse,
@@ -1964,6 +1966,42 @@ async def update_oracle_parameter(
         return OracleParameter(**result)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/oracle/parameters/{key}/rollback",
+    response_model=OracleParameter,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def rollback_oracle_parameter(
+    key: str, body: OracleParameterRollbackRequest
+) -> OracleParameter:
+    """Rollback a tunable Oracle parameter to a previous version."""
+    try:
+        parameters = await get_parameters()
+        current = next((p for p in parameters if p["key"] == key), None)
+        if current is None:
+            raise HTTPException(status_code=404, detail="parameter not found")
+        if current.get("read_only"):
+            raise HTTPException(
+                status_code=400, detail="scope parameters are read-only"
+            )
+        result = await rollback_parameter(key, body.version, body.updated_by)
+        await record_parameter_change(
+            actor=body.updated_by,
+            key=key,
+            old_value=current.get("value", ""),
+            new_value=result["value"],
+            from_version=result["version"] - 1,
+            to_version=result["version"],
+            action="rollback",
+        )
+        return OracleParameter(**result)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

@@ -161,6 +161,7 @@ async def set_scope(
     expected_version: int | None = None,
     reason: str = "",
     validate: bool = True,
+    action: str = "update",
 ) -> dict:
     """Persist a new Oracle scope version (validated against the Linear backlog)."""
     if not isinstance(scope_text, str) or not scope_text.strip():
@@ -219,6 +220,7 @@ async def set_scope(
             new_in_scope=proposed_in,
             old_out_of_scope=current["out_of_scope"],
             new_out_of_scope=proposed_out,
+            action=action,
         )
     except Exception as exc:  # audit is best-effort; the scope change already persisted
         logger.error("scope change audit write failed: %s", exc)
@@ -358,4 +360,5 @@ async def rollback_scope(
         target["out_of_scope"],
         updated_by=updated_by,
         reason=reason,
+        action="rollback",
     )

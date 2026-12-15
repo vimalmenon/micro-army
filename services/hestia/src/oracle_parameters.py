@@ -338,6 +338,30 @@ async def list_versions(key: str) -> list[dict]:
     return [versions[number] for number in sorted(versions)]
 
 
+async def rollback_parameter(key, version, updated_by="admin") -> dict:
+    """Create a new Oracle parameter version from an existing version."""
+    if key in SCOPE_PARAMETER_KEYS:
+        raise ValueError("scope parameters are read-only")
+
+    target = None
+    for snapshot in await list_versions(key):
+        if snapshot["version"] == version:
+            target = snapshot
+            break
+
+    if target is None:
+        raise ValueError(f"version {version} not found for parameter {key}")
+
+    return await set_parameter(
+        key=key,
+        label=target.get("label", ""),
+        value=target.get("value", ""),
+        description=target.get("description", ""),
+        kind=target.get("kind", "tunable"),
+        updated_by=updated_by,
+    )
+
+
 def render_parameters_block(parameters: list[dict]) -> str:
     """Render parameters as a data-only prompt block."""
     if not parameters:

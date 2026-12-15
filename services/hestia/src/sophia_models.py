@@ -1049,6 +1049,13 @@ class OracleScopeRollbackRequest(BaseModel):
     updated_by: str = "admin"
 
 
+class OracleParameterRollbackRequest(BaseModel):
+    """Request to roll an Oracle tunable parameter back to a previous version."""
+
+    version: int
+    updated_by: str = "admin"
+
+
 class ScopeAuditListDiff(BaseModel):
     """Added/removed items in one side of a scope-change audit entry."""
 
