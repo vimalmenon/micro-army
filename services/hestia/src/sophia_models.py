@@ -1002,6 +1002,31 @@ class OracleParameterListResponse(BaseModel):
     items: list[OracleParameter] = []
 
 
+class OracleParameterUpdate(BaseModel):
+    """Payload to update a single Oracle runtime parameter value."""
+
+    value: str
+
+
+class OracleParameterVersion(BaseModel):
+    """A single point-in-time snapshot of a tunable Oracle parameter."""
+
+    version: int
+    label: str = ""
+    value: str = ""
+    description: str = ""
+    kind: str = "tunable"
+    updated_at: str | None = None
+    updated_by: str = ""
+    is_current: bool = False
+
+
+class OracleParameterVersionListResponse(BaseModel):
+    """List of Oracle parameter versions (history + current)."""
+
+    items: list[OracleParameterVersion] = []
+
+
 class OracleScopeDiff(BaseModel):
     """Diff between two Oracle scope versions."""
 

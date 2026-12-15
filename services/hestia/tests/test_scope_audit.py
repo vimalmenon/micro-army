@@ -33,6 +33,31 @@ def test_record_scope_change_computes_diff_and_persists():
     assert put_item.call_args.args[1].startswith("audit-")
 
 
+def test_record_parameter_change_persists():
+    put_item = AsyncMock()
+    with patch.object(scope_audit, "put_item", new=put_item):
+        doc = asyncio.run(
+            scope_audit.record_parameter_change(
+                actor="admin",
+                key="risk_appetite",
+                old_value="balanced",
+                new_value="aggressive",
+                from_version=1,
+                to_version=2,
+            )
+        )
+
+    assert doc["actor"] == "admin"
+    assert doc["key"] == "risk_appetite"
+    assert doc["old_value"] == "balanced"
+    assert doc["new_value"] == "aggressive"
+    assert doc["from_version"] == 1
+    assert doc["to_version"] == 2
+    put_item.assert_awaited_once()
+    assert put_item.call_args.args[0] == "parameter-audit"
+    assert put_item.call_args.args[1].startswith("param-")
+
+
 def test_list_audit_events_sorts_newest_first_and_caps():
     items = [
         {

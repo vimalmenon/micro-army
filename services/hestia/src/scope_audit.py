@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 SCOPE_AUDIT_APP = "scope-audit-log"
 ALLOCATION_AUDIT_APP = "scope-allocation-audit"
 PROFILE_AUDIT_APP = "scope-profile-audit"
+PARAMETER_AUDIT_APP = "parameter-audit"
 
 
 def _now() -> str:
@@ -98,6 +99,38 @@ async def record_profile_change(
     }
     await put_item(PROFILE_AUDIT_APP, event_id, **doc)
     logger.info("profile change audited: %s (%s by %s)", event_id, action, actor)
+    return doc
+
+
+async def record_parameter_change(
+    *,
+    actor: str,
+    key: str,
+    old_value: str,
+    new_value: str,
+    from_version: int,
+    to_version: int,
+) -> dict:
+    event_id = f"param-{uuid.uuid4().hex[:12]}"
+    doc = {
+        "id": event_id,
+        "actor": actor,
+        "key": key,
+        "old_value": old_value,
+        "new_value": new_value,
+        "from_version": int(from_version),
+        "to_version": int(to_version),
+        "changed_at": _now(),
+    }
+    await put_item(PARAMETER_AUDIT_APP, event_id, **doc)
+    logger.info(
+        "parameter change audited: %s (%s v%s -> v%s by %s)",
+        event_id,
+        key,
+        from_version,
+        to_version,
+        actor,
+    )
     return doc
 
 
