@@ -13,6 +13,14 @@ from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
+
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from alert_center import acknowledge, get_alerts, mute, snooze
@@ -27,9 +35,6 @@ from daily_digest import get_config, get_latest, run_digest, set_config
 from design_suggest import generate_suggestions
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
 from feature_catalog import build_feature_catalog
 from feature_classifier import (
     classify_backlog,
@@ -102,7 +107,6 @@ from oracle_scope import (
     set_scope,
 )
 from portfolio import get_portfolio
-from pydantic import BaseModel
 from release_notes import get_release_notes
 from scope_approval import ScopeDriftError, approve_simulation, reject_simulation
 from scope_audit import list_audit_events
@@ -122,6 +126,7 @@ from scope_profiles import (
     delete_profile,
     get_active_profile,
     list_profiles,
+    seed_scope_profiles,
     update_profile,
 )
 from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
@@ -222,10 +227,6 @@ from unified_search import search_all
 from ux_story_generator import run_ux_story_generation
 from ux_story_generator_models import UxStoryGeneratorResponse
 
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
-
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
 
@@ -237,6 +238,10 @@ APP_PARTITION = "CA#ContactSubmission"
 async def lifespan(app: FastAPI):
     logger.info("Starting hestia...")
     await start_probe_runner()
+    try:
+        await seed_scope_profiles()
+    except Exception as exc:  # fail-soft: hestia must boot even if Clio is down
+        logger.warning("scope profile seeding failed: %s", exc)
     yield
     await stop_probe_runner()
     logger.info("Shutting down hestia...")

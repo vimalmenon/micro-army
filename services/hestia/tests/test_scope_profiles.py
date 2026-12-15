@@ -2,6 +2,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
 import scope_profiles
 
 
@@ -197,3 +198,101 @@ def test_get_profile_and_active_name():
     with patch("scope_profiles.get_item", new=AsyncMock(return_value=stored)):
         assert asyncio.run(scope_profiles.get_profile("missing")) is None
         assert asyncio.run(scope_profiles.get_active_profile()) == "work"
+
+
+def test_rename_profile_preserves_scope_byte_identically():
+    profile = {
+        "name": "default",
+        "label": "Default scope",
+        "scope_text": "Current scope",
+        "in_scope": ["platform"],
+        "out_of_scope": ["finance"],
+        "created_at": "t0",
+        "updated_at": "t0",
+    }
+    stored = {
+        "profiles": {"default": profile},
+        "active_profile": "default",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ):
+        result = asyncio.run(scope_profiles.rename_profile("default", "admin"))
+
+    renamed = put_item.await_args.kwargs["profiles"]["admin"]
+    assert result == "admin"
+    assert "default" not in put_item.await_args.kwargs["profiles"]
+    assert renamed["scope_text"] == profile["scope_text"]
+    assert renamed["in_scope"] == profile["in_scope"]
+    assert renamed["out_of_scope"] == profile["out_of_scope"]
+    assert put_item.await_args.kwargs["active_profile"] == "admin"
+
+
+def test_rename_profile_idempotent_when_already_renamed():
+    stored = {
+        "profiles": {
+            "admin": {
+                "name": "admin",
+                "scope_text": "Current scope",
+                "in_scope": ["platform"],
+                "out_of_scope": ["finance"],
+            }
+        },
+        "active_profile": "admin",
+        "version": 1,
+    }
+    get_item, put_item = _store(stored)
+
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ):
+        result = asyncio.run(scope_profiles.rename_profile("default", "admin"))
+
+    assert result is None
+    put_item.assert_not_awaited()
+
+
+def test_seed_scope_profiles_creates_missing_and_renames():
+    get_item, put_item = _store(None)
+
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.get_scope", new=AsyncMock(return_value=_scope())
+    ), patch("scope_profiles.put_item", new=put_item):
+        result = asyncio.run(scope_profiles.seed_scope_profiles())
+        profiles = asyncio.run(scope_profiles.list_profiles())
+        active = asyncio.run(scope_profiles.get_active_profile())
+
+    assert {profile["name"] for profile in profiles} == {
+        "admin",
+        "completeautomate",
+        "vimalmenon",
+    }
+    assert active == "admin"
+    assert result["renamed"] == "admin"
+    assert set(result["created"]) == {"completeautomate", "vimalmenon"}
+
+
+def test_seed_scope_profiles_idempotent_second_run():
+    get_item, put_item = _store(None)
+
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.get_scope", new=AsyncMock(return_value=_scope())
+    ), patch("scope_profiles.put_item", new=put_item):
+        asyncio.run(scope_profiles.seed_scope_profiles())
+        before = {
+            profile["name"]: profile["scope_text"]
+            for profile in asyncio.run(scope_profiles.list_profiles())
+        }
+
+        result = asyncio.run(scope_profiles.seed_scope_profiles())
+
+        after = {
+            profile["name"]: profile["scope_text"]
+            for profile in asyncio.run(scope_profiles.list_profiles())
+        }
+
+    assert result == {"renamed": None, "created": []}
+    assert after == before
