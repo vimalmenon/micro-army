@@ -9,7 +9,12 @@ from clio_client import put_item, query_items
 from linear_client import get_backlog
 from po import get_focus
 from scope_audit import ALLOCATION_AUDIT_APP
-from scope_profiles import ALLOCATION_NAMES, _validate_allocations, get_allocations
+from scope_profiles import (
+    ALLOCATION_NAMES,
+    _validate_allocations,
+    get_allocations,
+    set_allocations,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -293,3 +298,47 @@ async def run_proposal_job(
         "rationale": rationale,
         "signal_snapshot": signals,
     }
+
+
+async def _get_proposal(proposal_id: str) -> dict:
+    for proposal in await list_proposals():
+        if proposal.get("id") == proposal_id:
+            return proposal
+    raise ValueError(f"proposal {proposal_id} not found")
+
+
+async def mark_proposal_status(proposal_id: str, status: str) -> dict:
+    proposal = await _get_proposal(proposal_id)
+    updated = {
+        **proposal,
+        "status": status,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await put_item(
+        PROPOSALS_APP,
+        proposal_id,
+        **{key: value for key, value in updated.items() if key != "id"},
+    )
+    logger.info("allocation proposal %s -> %s", proposal_id, status)
+    return updated
+
+
+async def apply_proposal(proposal_id: str) -> dict:
+    proposal = await _get_proposal(proposal_id)
+    if proposal.get("status") != "pending":
+        raise ValueError(f"proposal {proposal_id} is not pending")
+    try:
+        proposed = {name: int(proposal["proposed"][name]) for name in ALLOCATION_NAMES}
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"proposal {proposal_id} has a malformed proposed map"
+        ) from exc
+    await set_allocations(proposed, actor="admin")
+    return await mark_proposal_status(proposal_id, "applied")
+
+
+async def reject_proposal(proposal_id: str) -> dict:
+    proposal = await _get_proposal(proposal_id)
+    if proposal.get("status") != "pending":
+        raise ValueError(f"proposal {proposal_id} is not pending")
+    return await mark_proposal_status(proposal_id, "rejected")
