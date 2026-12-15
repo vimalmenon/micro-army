@@ -10,6 +10,7 @@ from health_probe_runner import (
     build_default_config,
     load_probe_config,
     run_probes,
+    snapshot_probe_results,
     start_probe_runner,
     stop_probe_runner,
 )
@@ -129,9 +130,10 @@ def test_run_probes_timeout_is_fail_soft():
 
     assert results[0].status == CheckStatus.FAIL
     assert results[0].error == "timed out"
+    assert results[0].failure_state == "timeout"
 
 
-def test_run_probes_skips_empty_url():
+def test_run_probes_empty_url_is_invalid_config():
     response = MagicMock(status_code=200, is_success=True)
     mock_client = _mock_client()
     mock_client.get = AsyncMock(return_value=response)
@@ -145,7 +147,28 @@ def test_run_probes_skips_empty_url():
     with patch("health_probe_runner.httpx.AsyncClient", return_value=mock_client):
         results = asyncio.run(run_probes(config))
 
-    assert [result.name for result in results] == ["valid"]
+    assert len(results) == 2
+    empty_result = next(result for result in results if result.name == "empty")
+    valid_result = next(result for result in results if result.name == "valid")
+    assert empty_result.status == CheckStatus.FAIL
+    assert empty_result.failure_state == "invalid_config"
+    assert empty_result.error == "invalid config: empty URL"
+    assert valid_result.status == CheckStatus.OK
+
+
+def test_run_probes_unsupported_kind_is_invalid_config():
+    response = MagicMock(status_code=200, is_success=True)
+    mock_client = _mock_client()
+    mock_client.get = AsyncMock(return_value=response)
+    config = HealthProbeConfig(
+        dependencies=[DependencyProbe(name="tcp", url="tcp://x:123", kind="tcp")]
+    )
+
+    with patch("health_probe_runner.httpx.AsyncClient", return_value=mock_client):
+        results = asyncio.run(run_probes(config))
+
+    assert results[0].failure_state == "invalid_config"
+    assert "unsupported kind 'tcp'" in results[0].error
 
 
 def test_run_probes_http_error_is_fail():
@@ -161,6 +184,7 @@ def test_run_probes_http_error_is_fail():
 
     assert results[0].status == CheckStatus.FAIL
     assert results[0].error == "HTTP 500"
+    assert results[0].failure_state == "error"
 
 
 def test_run_probes_generic_exception_is_fail():
@@ -175,6 +199,27 @@ def test_run_probes_generic_exception_is_fail():
 
     assert results[0].status == CheckStatus.FAIL
     assert "boom" in results[0].error
+    assert results[0].failure_state == "error"
+
+
+def test_snapshot_probe_results():
+    response = MagicMock(status_code=200, is_success=True)
+    mock_client = _mock_client()
+    mock_client.get = AsyncMock(return_value=response)
+    config = HealthProbeConfig(
+        dependencies=[DependencyProbe(name="clio", url="http://clio/health")]
+    )
+
+    with patch("health_probe_runner.httpx.AsyncClient", return_value=mock_client):
+        asyncio.run(run_probes(config))
+
+    snapshot = snapshot_probe_results()
+
+    assert snapshot["status"]
+    assert isinstance(snapshot["probes"], list)
+    assert len(snapshot["probes"]) == 1
+    assert snapshot["probes"][0]["name"] == "clio"
+    assert snapshot["probes"][0]["failure_state"] is None
 
 
 def test_run_probes_coerces_raised_exception():

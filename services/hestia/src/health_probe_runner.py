@@ -38,6 +38,7 @@ _STATUS_VALUE = {
     HealthStatus.UNAVAILABLE: 2.0,
 }
 _last_status: HealthStatus = HealthStatus.OK
+_latest_results: list[ProbeResult] = []
 
 
 def _now() -> str:
@@ -137,6 +138,7 @@ async def _probe_dependency(
             status=CheckStatus.FAIL,
             latency_ms=latency_ms,
             error=f"HTTP {response.status_code}",
+            failure_state="error",
             checked_at=_now(),
         )
     except httpx.TimeoutException:
@@ -144,6 +146,7 @@ async def _probe_dependency(
             name=probe.name,
             status=CheckStatus.FAIL,
             error="timed out",
+            failure_state="timeout",
             checked_at=_now(),
         )
     except Exception as exc:
@@ -151,6 +154,7 @@ async def _probe_dependency(
             name=probe.name,
             status=CheckStatus.FAIL,
             error=str(exc),
+            failure_state="error",
             checked_at=_now(),
         )
 
@@ -161,9 +165,33 @@ async def run_probes(
     """Run configured dependency probes concurrently and update metrics."""
     cfg = config or await load_probe_config()
     probes = []
+    results = []
     for probe in cfg.dependencies:
         if not probe.url.strip():
-            logger.warning("Skipping health probe with empty URL: %s", probe.name)
+            error = "invalid config: empty URL"
+            logger.error("Health probe invalid config: %s: %s", probe.name, error)
+            result = ProbeResult(
+                name=probe.name,
+                status=CheckStatus.FAIL,
+                failure_state="invalid_config",
+                error=error,
+                checked_at=_now(),
+            )
+            results.append(result)
+            PROBE_UP.labels(dependency=result.name).set(0.0)
+            continue
+        if probe.kind != "http":
+            error = f"invalid config: unsupported kind '{probe.kind}'"
+            logger.error("Health probe invalid config: %s: %s", probe.name, error)
+            result = ProbeResult(
+                name=probe.name,
+                status=CheckStatus.FAIL,
+                failure_state="invalid_config",
+                error=error,
+                checked_at=_now(),
+            )
+            results.append(result)
+            PROBE_UP.labels(dependency=result.name).set(0.0)
             continue
         probes.append(probe)
 
@@ -173,13 +201,13 @@ async def run_probes(
             return_exceptions=True,
         )
 
-    results = []
     for probe, result in zip(probes, gathered):
         if isinstance(result, Exception):
             result = ProbeResult(
                 name=probe.name,
                 status=CheckStatus.FAIL,
                 error=str(result),
+                failure_state="error",
                 checked_at=_now(),
             )
         results.append(result)
@@ -195,12 +223,22 @@ async def run_probes(
         else:
             logger.error("Health probe failed: %s: %s", result.name, result.error)
 
-    critical_names = {probe.name for probe in probes if probe.critical}
+    critical_names = {probe.name for probe in cfg.dependencies if probe.critical}
     status = _aggregate_status(results, critical_names)
     PROBE_STATUS.set(_STATUS_VALUE[status])
     _emit_status_change(status)
+    _latest_results[:] = results
 
     return results
+
+
+def snapshot_probe_results() -> dict:
+    """Return a JSON-safe snapshot of the latest probe results for the admin API."""
+    return {
+        "probes": [result.model_dump() for result in _latest_results],
+        "status": _last_status.value,
+        "checked_at": _latest_results[-1].checked_at if _latest_results else "",
+    }
 
 
 async def _probe_loop(interval_seconds: int) -> None:

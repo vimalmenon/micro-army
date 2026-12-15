@@ -19,8 +19,8 @@ from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from athena_client import UpstreamError
 from auth.dependencies import require_admin, require_internal
-from backup_status import get_backup_status
 from backlog_cleanup import run_cleanup
+from backup_status import get_backup_status
 from cluster_nodes import get_cluster_nodes
 from config import settings
 from daily_digest import get_config, get_latest, run_digest, set_config
@@ -45,7 +45,11 @@ from focus_areas import (
     list_focus_areas,
 )
 from health_alerts import check_self_health_and_notify
-from health_probe_runner import start_probe_runner, stop_probe_runner
+from health_probe_runner import (
+    snapshot_probe_results,
+    start_probe_runner,
+    stop_probe_runner,
+)
 from horae_client import (
     dispatch_job,
     get_job,
@@ -296,6 +300,14 @@ async def services_status():
     """Check health of all internal microservices concurrently."""
     results = await check_all_services()
     return {"services": [s.__dict__ for s in results]}
+
+
+@app.get(
+    "/api/v1/health-probes", tags=["system"], dependencies=[Depends(require_admin)]
+)
+async def health_probes():
+    """Return the latest synthetic dependency probe results (COM-895)."""
+    return snapshot_probe_results()
 
 
 @app.get("/api/v1/self-health", tags=["system"], dependencies=[Depends(require_admin)])
@@ -661,9 +673,7 @@ async def update_schedule_endpoint(name: str, request: ScheduleUpdateRequest):
     tags=["system"],
     dependencies=[Depends(require_admin)],
 )
-async def set_schedule_enabled_endpoint(
-    name: str, request: ScheduleEnableRequest
-):
+async def set_schedule_enabled_endpoint(name: str, request: ScheduleEnableRequest):
     """Enable or disable a Horae cron job."""
     try:
         return {"job": await set_enabled(name, request.enabled)}
