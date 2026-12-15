@@ -233,6 +233,7 @@ async def activate_profile(name: str) -> dict:
         profile["in_scope"],
         profile["out_of_scope"],
         updated_by=f"activate:{name}",
+        validate=False,
     )
     collection["active_profile"] = name
     await _save_collection(collection)

@@ -160,6 +160,7 @@ async def set_scope(
     updated_by: str = "admin",
     expected_version: int | None = None,
     reason: str = "",
+    validate: bool = True,
 ) -> dict:
     """Persist a new Oracle scope version (validated against the Linear backlog)."""
     if not isinstance(scope_text, str) or not scope_text.strip():
@@ -173,8 +174,10 @@ async def set_scope(
 
     proposed_in = current["in_scope"] if in_scope is None else in_scope
     proposed_out = current["out_of_scope"] if out_of_scope is None else out_of_scope
-    validation = await validate_scope_change(
-        current["in_scope"], proposed_in, proposed_out
+    validation = (
+        await validate_scope_change(current["in_scope"], proposed_in, proposed_out)
+        if validate
+        else {"conflicts": [], "warnings": [], "archived_story_ids": []}
     )
 
     new_version = current["version"] + 1

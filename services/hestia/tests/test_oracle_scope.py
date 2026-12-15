@@ -98,6 +98,39 @@ def test_set_scope_bumps_version_and_history():
     )
 
 
+def test_set_scope_skips_validation_when_validate_false():
+    current = {
+        "scope_text": "old",
+        "version": 0,
+        "in_scope": ["a"],
+        "out_of_scope": ["b"],
+        "updated_by": "admin",
+        "updated_at": "t0",
+        "history": [],
+    }
+    validate_scope_change = AsyncMock(
+        return_value={"conflicts": [], "warnings": [], "archived_story_ids": []}
+    )
+    put_item = AsyncMock(
+        side_effect=lambda *a, **k: {**k, "app": "oracle-scope", "id": "current"}
+    )
+
+    with patch("oracle_scope.get_item", new=AsyncMock(return_value=current)), patch(
+        "oracle_scope.put_item", new=put_item
+    ), patch(
+        "oracle_scope.validate_scope_change", new=validate_scope_change
+    ), patch(
+        "oracle_scope.scope_audit.record_scope_change", new=AsyncMock()
+    ):
+        asyncio.run(oracle_scope.set_scope("new scope", validate=False))
+        validate_scope_change.assert_not_awaited()
+
+        asyncio.run(oracle_scope.set_scope("newer scope"))
+        validate_scope_change.assert_awaited_once()
+
+    put_item.assert_awaited()
+
+
 def test_set_scope_preserves_lists_when_none():
     current = {
         "scope_text": "old",

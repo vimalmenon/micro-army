@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 import scope_profiles
+import scope_validation
 
 
 def _scope():
@@ -183,10 +184,55 @@ def test_activate_profile_switches_scope():
         result = asyncio.run(scope_profiles.activate_profile("work"))
 
     set_scope.assert_awaited_once_with(
-        "Work scope", ["work"], ["else"], updated_by="activate:work"
+        "Work scope",
+        ["work"],
+        ["else"],
+        updated_by="activate:work",
+        validate=False,
     )
     assert result["active_profile"] == "work"
     assert result["scope_version"] == 8
+
+
+def test_activate_route_returns_409_on_scope_conflict(client, admin_headers):
+    conflict = scope_validation.ScopeConflictError(
+        [
+            {
+                "feature": "admin console",
+                "conflicting_story_ids": ["COM-1"],
+                "message": "x",
+            }
+        ]
+    )
+    with patch("src.main.activate_profile", new=AsyncMock(side_effect=conflict)):
+        resp = client.post(
+            "/api/v1/oracle/scope/profiles/completeautomate/activate",
+            headers=admin_headers,
+        )
+    assert resp.status_code == 409
+
+
+def test_activate_route_returns_200_on_success(client, admin_headers):
+    result = {
+        "active_profile": "completeautomate",
+        "scope_version": 4,
+        "profile": {
+            "name": "completeautomate",
+            "label": "Complete Automate",
+            "scope_text": "Complete Automate scope",
+            "in_scope": ["marketing"],
+            "out_of_scope": ["admin"],
+            "created_at": "t0",
+            "updated_at": "t1",
+        },
+    }
+    with patch("src.main.activate_profile", new=AsyncMock(return_value=result)):
+        resp = client.post(
+            "/api/v1/oracle/scope/profiles/completeautomate/activate",
+            headers=admin_headers,
+        )
+    assert resp.status_code == 200
+    assert resp.json()["active_profile"] == "completeautomate"
 
 
 def test_get_profile_and_active_name():
