@@ -179,8 +179,15 @@ def test_activate_profile_switches_scope():
     set_scope = AsyncMock(return_value={"version": 8})
     with patch("scope_profiles.get_item", new=get_item), patch(
         "scope_profiles.put_item", new=put_item
-    ), patch("scope_profiles.set_scope", new=set_scope):
-        result = asyncio.run(scope_profiles.activate_profile("work"))
+    ), patch("scope_profiles.get_scope", new=AsyncMock(return_value=_scope())), patch(
+        "scope_profiles.set_scope", new=set_scope
+    ):
+        preview = asyncio.run(scope_profiles.preview_profile_activation("work"))
+        result = asyncio.run(
+            scope_profiles.activate_profile(
+                "work", confirmed=True, diff_hash=preview["diff_hash"]
+            )
+        )
 
     set_scope.assert_awaited_once_with(
         "Work scope",
