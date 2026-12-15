@@ -2,7 +2,6 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 import scope_profiles
 import scope_validation
 
@@ -627,7 +626,11 @@ def test_put_allocations_route_400(client, admin_headers):
 
 def test_put_allocations_route_validates_and_audits(client, admin_headers):
     get_item, put_item = _store(
-        {"profiles": {"admin": {"name": "admin"}}, "active_profile": "admin", "version": 1}
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "active_profile": "admin",
+            "version": 1,
+        }
     )
     with patch("scope_profiles.get_item", get_item), patch(
         "scope_profiles.put_item", put_item
@@ -653,6 +656,120 @@ def test_put_allocations_route_400_without_audit(client, admin_headers):
         resp = client.put(
             "/api/v1/oracle/scope/profiles/allocations",
             json={"admin": 20, "vimalmenon": 30, "completeautomate": 49},
+            headers=admin_headers,
+        )
+
+    assert resp.status_code == 400
+    audit.assert_not_awaited()
+
+
+def test_set_allocations_rejects_min_10_violation():
+    get_item, put_item = _store(
+        {"profiles": {"admin": {"name": "admin"}}, "version": 1}
+    )
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ):
+        with pytest.raises(ValueError, match="at least 10"):
+            asyncio.run(
+                scope_profiles.set_allocations(
+                    {"admin": 5, "vimalmenon": 45, "completeautomate": 50}
+                )
+            )
+
+    put_item.assert_not_awaited()
+
+
+def test_set_allocations_rejects_swing_gt_10():
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+            "active_profile": "admin",
+            "version": 1,
+        }
+    )
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ):
+        with pytest.raises(ValueError, match="may not change by more than 10 points"):
+            asyncio.run(
+                scope_profiles.set_allocations(
+                    {"admin": 31, "vimalmenon": 30, "completeautomate": 39}
+                )
+            )
+
+    put_item.assert_not_awaited()
+
+
+def test_set_allocations_allows_exactly_10_swing():
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+            "active_profile": "admin",
+            "version": 1,
+        }
+    )
+    allocations = {"admin": 30, "vimalmenon": 30, "completeautomate": 40}
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()):
+        result = asyncio.run(scope_profiles.set_allocations(allocations))
+
+    assert result == allocations
+
+
+def test_set_allocations_allows_exactly_10_percent():
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+            "active_profile": "admin",
+            "version": 1,
+        }
+    )
+    allocations = {"admin": 10, "vimalmenon": 40, "completeautomate": 50}
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()):
+        result = asyncio.run(scope_profiles.set_allocations(allocations))
+
+    assert result == allocations
+
+
+def test_set_allocations_exempts_swing_on_default_init():
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "active_profile": "admin",
+            "version": 1,
+        }
+    )
+    allocations = {"admin": 50, "vimalmenon": 20, "completeautomate": 30}
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()):
+        result = asyncio.run(scope_profiles.set_allocations(allocations))
+
+    assert result == allocations
+
+
+def test_put_allocations_route_400_on_swing_violation(client, admin_headers):
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+            "active_profile": "admin",
+            "version": 1,
+        }
+    )
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+        resp = client.put(
+            "/api/v1/oracle/scope/profiles/allocations",
+            json={"admin": 31, "vimalmenon": 30, "completeautomate": 39},
             headers=admin_headers,
         )
 
