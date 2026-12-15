@@ -1873,6 +1873,14 @@ async def activate_oracle_scope_profile(
         result = await activate_profile(name)
     except ProfileVersionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ScopeConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=ScopeValidationError(
+                conflicts=[ScopeConflict(**c) for c in exc.conflicts],
+                message=exc.message,
+            ).model_dump(),
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
