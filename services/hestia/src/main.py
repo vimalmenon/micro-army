@@ -135,7 +135,7 @@ from scope_change_request import (
     preview_change_request_impact,
     reject_change_request,
 )
-from scope_drift import run_scope_drift_check
+from scope_drift import run_profile_drift_check, run_scope_drift_check
 from scope_profile_schema import (
     SCOPE_PROFILE_SCHEMA,
     SCOPE_PROFILE_SCHEMA_VERSION,
@@ -240,6 +240,8 @@ from sophia_models import (
     ScopeProfileActivationPreview,
     ScopeProfileCloneRequest,
     ScopeProfileCreate,
+    ScopeProfileDrift,
+    ScopeProfileDriftResponse,
     ScopeProfileListResponse,
     ScopeProfileSchemaResponse,
     ScopeProfileUpdate,
@@ -1592,6 +1594,22 @@ async def oracle_scope_drift() -> ScopeDriftResponse:
         out_of_scope_stories=[
             ScopeDriftStory(**item) for item in result["out_of_scope_stories"]
         ],
+        error=result.get("error"),
+    )
+
+
+@app.get(
+    "/api/v1/oracle/scope/profiles/drift",
+    response_model=ScopeProfileDriftResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_scope_profile_drift() -> ScopeProfileDriftResponse:
+    """Return per-profile scope drift flags against the active backlog (read-only)."""
+    result = await run_profile_drift_check()
+    return ScopeProfileDriftResponse(
+        profiles=[ScopeProfileDrift(**item) for item in result["profiles"]],
+        total_classified_stories=result["total_classified_stories"],
         error=result.get("error"),
     )
 

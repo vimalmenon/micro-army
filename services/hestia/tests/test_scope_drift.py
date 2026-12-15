@@ -3,7 +3,11 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from scope_drift import detect_scope_drift, run_scope_drift_check
+from scope_drift import (
+    detect_scope_drift,
+    run_profile_drift_check,
+    run_scope_drift_check,
+)
 
 
 def test_in_scope_no_stories_flagged():
@@ -103,3 +107,123 @@ def test_run_scope_drift_check_fails_soft():
     assert result["error"] is not None
     assert result["dormant_features"] == []
     assert result["out_of_scope_stories"] == []
+
+
+def test_run_profile_drift_check_flags_drifted_profile():
+    with (
+        patch(
+            "scope_drift.list_profiles",
+            new=AsyncMock(
+                return_value=[
+                    {
+                        "name": "admin",
+                        "label": "Admin",
+                        "in_scope": ["Blog Writer"],
+                        "out_of_scope": [],
+                    }
+                ]
+            ),
+        ),
+        patch(
+            "scope_drift.get_backlog",
+            new=AsyncMock(
+                return_value=[{"identifier": "COM-1", "state": "In Progress"}]
+            ),
+        ),
+        patch("scope_drift.list_story_features", new=AsyncMock(return_value={})),
+    ):
+        result = asyncio.run(run_profile_drift_check())
+
+    assert len(result["profiles"]) == 1
+    assert result["profiles"][0]["drifted"] is True
+    assert result["profiles"][0]["dormant_features"] == [
+        {"feature": "Blog Writer"}
+    ]
+    assert result["total_classified_stories"] == 0
+    assert result["error"] is None
+
+
+def test_run_profile_drift_check_clean_profile_not_drifted():
+    with (
+        patch(
+            "scope_drift.list_profiles",
+            new=AsyncMock(
+                return_value=[
+                    {
+                        "name": "admin",
+                        "label": "Admin",
+                        "in_scope": ["Blog Writer"],
+                        "out_of_scope": [],
+                    }
+                ]
+            ),
+        ),
+        patch(
+            "scope_drift.get_backlog",
+            new=AsyncMock(
+                return_value=[{"identifier": "COM-1", "state": "In Progress"}]
+            ),
+        ),
+        patch(
+            "scope_drift.list_story_features",
+            new=AsyncMock(return_value={"COM-1": "Blog Writer"}),
+        ),
+    ):
+        result = asyncio.run(run_profile_drift_check())
+
+    profile = result["profiles"][0]
+    assert profile["drifted"] is False
+    assert profile["dormant_features"] == []
+    assert profile["out_of_scope_stories"] == []
+
+
+def test_run_profile_drift_check_filters_to_active_stories():
+    with (
+        patch(
+            "scope_drift.list_profiles",
+            new=AsyncMock(
+                return_value=[
+                    {
+                        "name": "admin",
+                        "label": "Admin",
+                        "in_scope": ["Blog Writer"],
+                        "out_of_scope": [],
+                    }
+                ]
+            ),
+        ),
+        patch(
+            "scope_drift.get_backlog",
+            new=AsyncMock(
+                return_value=[
+                    {"identifier": "COM-1", "state": "Done"},
+                    {"identifier": "COM-2", "state": "In Progress"},
+                ]
+            ),
+        ),
+        patch(
+            "scope_drift.list_story_features",
+            new=AsyncMock(
+                return_value={"COM-1": "Blog Writer", "COM-2": "Oracle"}
+            ),
+        ),
+    ):
+        result = asyncio.run(run_profile_drift_check())
+
+    assert result["profiles"][0]["drifted"] is True
+    assert result["profiles"][0]["dormant_features"] == [
+        {"feature": "Blog Writer"}
+    ]
+    assert result["total_classified_stories"] == 1
+
+
+def test_run_profile_drift_check_fails_soft():
+    with patch(
+        "scope_drift.list_profiles",
+        new=AsyncMock(side_effect=Exception("boom")),
+    ):
+        result = asyncio.run(run_profile_drift_check())
+
+    assert result["error"] is not None
+    assert result["profiles"] == []
+    assert result["total_classified_stories"] == 0

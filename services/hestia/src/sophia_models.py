@@ -1280,6 +1280,20 @@ class ScopeDriftResponse(BaseModel):
     error: str | None = None
 
 
+class ScopeProfileDrift(BaseModel):
+    name: str
+    label: str = ""
+    drifted: bool = False
+    dormant_features: list[ScopeDriftDormantFeature] = []
+    out_of_scope_stories: list[ScopeDriftStory] = []
+
+
+class ScopeProfileDriftResponse(BaseModel):
+    profiles: list[ScopeProfileDrift] = []
+    total_classified_stories: int = 0
+    error: str | None = None
+
+
 # ─── Oracle scope change requests (COM-779) ───
 
 
