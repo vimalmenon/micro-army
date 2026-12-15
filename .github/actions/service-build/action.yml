@@ -23,6 +23,10 @@ inputs:
     description: Optional Hestia API key for Helios frontend builds
     required: false
     default: ""
+  homelab_deploy_key:
+    description: Optional SSH deploy key for updating homelab-army
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -113,3 +117,41 @@ runs:
         build-args: |
           ${{ inputs.build_args }}
           ${{ inputs.hestia_api_key != '' && format('VITE_HESTIA_API_KEY={0}', inputs.hestia_api_key) || '' }}
+
+    - name: Bump homelab image tag
+      if: ${{ inputs.homelab_deploy_key != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      shell: bash
+      env:
+        DEPLOY_KEY: ${{ inputs.homelab_deploy_key }}
+      run: |
+        mkdir -p ~/.ssh
+        printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+        chmod 600 ~/.ssh/deploy_key
+        ssh-keyscan -H github.com >> ~/.ssh/known_hosts
+        export GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes"
+
+        git clone --depth 1 git@github.com:vimalmenon/homelab-army.git homelab-army
+        cd homelab-army
+
+        SHORT_SHA="${GITHUB_SHA::7}"
+        file="services/${{ inputs.image_name }}/kustomization.yaml"
+        if [ ! -f "$file" ]; then
+          echo "no homelab kustomization for ${{ inputs.image_name }} — skipping"
+          exit 0
+        fi
+
+        sed -E 's/^(    newTag: ).*/\1"'"$SHORT_SHA"'"/' "$file"
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+        if git diff --quiet; then
+          echo "no change"
+          exit 0
+        fi
+
+        git add "$file"
+        git commit -m "deploy: bump ${{ inputs.image_name }} image to $SHORT_SHA"
+        if ! git pull --rebase origin main; then
+          git pull --rebase origin main
+        fi
+        git push origin main
