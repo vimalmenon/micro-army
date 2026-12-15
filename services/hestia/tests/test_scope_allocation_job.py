@@ -3,6 +3,8 @@ import random
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 import scope_allocation_job as saj
 from scope_profiles import DEFAULT_ALLOCATIONS, _validate_allocations
 
@@ -160,3 +162,104 @@ def test_propose_allocations_noop_when_focus_unmatched_and_flat():
     )
 
     assert result is None
+
+
+def test_get_proposal_returns_matching_proposal_and_raises_when_absent():
+    proposal = {"id": "p1", "status": "pending"}
+    with patch(
+        "scope_allocation_job.list_proposals",
+        new=AsyncMock(return_value=[proposal]),
+    ):
+        assert asyncio.run(saj._get_proposal("p1")) == proposal
+        with pytest.raises(ValueError, match="proposal missing not found"):
+            asyncio.run(saj._get_proposal("missing"))
+
+
+def test_mark_proposal_status_rewrites_proposal():
+    proposal = {"id": "p1", "status": "pending"}
+    put_item = AsyncMock(return_value={})
+    with patch(
+        "scope_allocation_job.list_proposals",
+        new=AsyncMock(return_value=[proposal]),
+    ), patch(
+        "scope_allocation_job.put_item",
+        new=put_item,
+    ):
+        result = asyncio.run(saj.mark_proposal_status("p1", "applied"))
+
+    assert result["status"] == "applied"
+    assert isinstance(result["updated_at"], str)
+    assert put_item.await_args.args[:2] == (saj.PROPOSALS_APP, "p1")
+    assert put_item.await_args.kwargs["status"] == "applied"
+    assert isinstance(put_item.await_args.kwargs["updated_at"], str)
+
+
+def test_apply_proposal_coerces_string_values_and_marks_applied():
+    proposal = {
+        "id": "p1",
+        "status": "pending",
+        "proposed": {
+            "admin": "25",
+            "vimalmenon": "25",
+            "completeautomate": "50",
+        },
+    }
+    set_allocations = AsyncMock()
+    with patch(
+        "scope_allocation_job.list_proposals",
+        new=AsyncMock(
+            side_effect=[
+                [proposal],
+                [{**proposal, "status": "pending"}],
+            ]
+        ),
+    ), patch(
+        "scope_allocation_job.set_allocations",
+        new=set_allocations,
+    ), patch(
+        "scope_allocation_job.put_item",
+        new=AsyncMock(return_value={}),
+    ):
+        result = asyncio.run(saj.apply_proposal("p1"))
+
+    assert set_allocations.await_args.args[0] == {
+        "admin": 25,
+        "vimalmenon": 25,
+        "completeautomate": 50,
+    }
+    assert result["status"] == "applied"
+
+
+def test_apply_proposal_rejects_non_pending_without_applying():
+    proposal = {"id": "p1", "status": "rejected"}
+    set_allocations = AsyncMock()
+    with patch(
+        "scope_allocation_job.list_proposals",
+        new=AsyncMock(return_value=[proposal]),
+    ), patch(
+        "scope_allocation_job.set_allocations",
+        new=set_allocations,
+    ):
+        with pytest.raises(ValueError, match="proposal p1 is not pending"):
+            asyncio.run(saj.apply_proposal("p1"))
+
+    set_allocations.assert_not_awaited()
+
+
+def test_reject_proposal_marks_rejected_without_applying():
+    proposal = {"id": "p1", "status": "pending"}
+    set_allocations = AsyncMock()
+    with patch(
+        "scope_allocation_job.list_proposals",
+        new=AsyncMock(return_value=[proposal]),
+    ), patch(
+        "scope_allocation_job.set_allocations",
+        new=set_allocations,
+    ), patch(
+        "scope_allocation_job.put_item",
+        new=AsyncMock(return_value={}),
+    ):
+        result = asyncio.run(saj.reject_proposal("p1"))
+
+    assert result["status"] == "rejected"
+    set_allocations.assert_not_awaited()

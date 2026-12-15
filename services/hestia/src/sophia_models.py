@@ -1075,6 +1075,24 @@ class ScopeAllocations(BaseModel):
     completeautomate: int = 50
 
 
+class AllocationProposal(BaseModel):
+    """A pending per-profile allocation proposal from the rebalance job."""
+
+    id: str
+    status: str = "pending"
+    proposed: dict[str, int]
+    current: dict[str, int]
+    rationale: str = ""
+    signal_snapshot: dict = {}
+    actor: str = "allocation-job"
+    created_at: str = ""
+    updated_at: str | None = None
+
+
+class AllocationProposalListResponse(BaseModel):
+    items: list[AllocationProposal]
+
+
 class ScopeProfileCreate(BaseModel):
     """Create a named scope profile (scope fields optional; snapshots current scope)."""
 

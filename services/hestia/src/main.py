@@ -111,6 +111,9 @@ from oracle_scope import (
 )
 from portfolio import get_portfolio
 from release_notes import get_release_notes
+from scope_allocation_job import apply_proposal as apply_allocation_proposal
+from scope_allocation_job import list_proposals as list_allocation_proposals
+from scope_allocation_job import reject_proposal as reject_allocation_proposal
 from scope_approval import ScopeDriftError, approve_simulation, reject_simulation
 from scope_audit import list_audit_events
 from scope_change_request import (
@@ -160,6 +163,8 @@ from sophia_models import (
     ActivityQueryResponse,
     AlertActionRequest,
     AlertRoutingUpdateRequest,
+    AllocationProposal,
+    AllocationProposalListResponse,
     DesignSuggestResponse,
     DigestConfigRequest,
     DigestLatestResponse,
@@ -1904,6 +1909,60 @@ async def update_oracle_scope_allocations(body: dict) -> ScopeAllocations:
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return ScopeAllocations(**result)
+
+
+@app.get(
+    "/api/v1/oracle/scope/profiles/allocations/proposals",
+    response_model=AllocationProposalListResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def list_allocation_proposals_handler() -> AllocationProposalListResponse:
+    try:
+        return AllocationProposalListResponse(
+            items=[
+                AllocationProposal(**proposal)
+                for proposal in await list_allocation_proposals("pending")
+            ]
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/oracle/scope/profiles/allocations/proposals/{proposal_id}/apply",
+    response_model=AllocationProposal,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def apply_allocation_proposal_handler(
+    proposal_id: str,
+) -> AllocationProposal:
+    try:
+        return AllocationProposal(**await apply_allocation_proposal(proposal_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/oracle/scope/profiles/allocations/proposals/{proposal_id}/reject",
+    response_model=AllocationProposal,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def reject_allocation_proposal_handler(
+    proposal_id: str,
+) -> AllocationProposal:
+    try:
+        return AllocationProposal(**await reject_allocation_proposal(proposal_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post(
