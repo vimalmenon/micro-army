@@ -623,3 +623,38 @@ def test_put_allocations_route_400(client, admin_headers):
         )
 
     assert resp.status_code == 400
+
+
+def test_put_allocations_route_validates_and_audits(client, admin_headers):
+    get_item, put_item = _store(
+        {"profiles": {"admin": {"name": "admin"}}, "active_profile": "admin", "version": 1}
+    )
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+        resp = client.put(
+            "/api/v1/oracle/scope/profiles/allocations",
+            json={"admin": 25, "vimalmenon": 30, "completeautomate": 45},
+            headers=admin_headers,
+        )
+
+    assert resp.status_code == 200
+    assert resp.json() == {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+    audit.assert_awaited_once()
+
+
+def test_put_allocations_route_400_without_audit(client, admin_headers):
+    get_item, put_item = _store(
+        {"profiles": {"admin": {"name": "admin"}}, "version": 1}
+    )
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+        resp = client.put(
+            "/api/v1/oracle/scope/profiles/allocations",
+            json={"admin": 20, "vimalmenon": 30, "completeautomate": 49},
+            headers=admin_headers,
+        )
+
+    assert resp.status_code == 400
+    audit.assert_not_awaited()
