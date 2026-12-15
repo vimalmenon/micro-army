@@ -983,6 +983,25 @@ class OracleScopeVersionListResponse(BaseModel):
     items: list[OracleScopeVersion] = []
 
 
+class OracleParameter(BaseModel):
+    """A single named runtime parameter for the Business Oracle."""
+
+    key: str
+    label: str = ""
+    value: str = ""
+    description: str = ""
+    kind: str = "tunable"
+    read_only: bool = False
+    updated_at: str | None = None
+    updated_by: str = ""
+
+
+class OracleParameterListResponse(BaseModel):
+    """List of Oracle parameters (scope entries + stored tunables)."""
+
+    items: list[OracleParameter] = []
+
+
 class OracleScopeDiff(BaseModel):
     """Diff between two Oracle scope versions."""
 
