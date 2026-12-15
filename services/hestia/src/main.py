@@ -144,6 +144,7 @@ from scope_profiles import (
     delete_profile,
     get_active_profile,
     get_allocations,
+    get_profile,
     list_profiles,
     preview_profile_activation,
     seed_scope_profiles,
@@ -151,6 +152,7 @@ from scope_profiles import (
     update_profile,
 )
 from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
+from scope_timeline import build_profile_timeline
 from scope_validation import ScopeConflictError
 from screenshot_client import (
     add_screenshot,
@@ -239,6 +241,7 @@ from sophia_models import (
     ScopeProfileDriftResponse,
     ScopeProfileListResponse,
     ScopeProfileSchemaResponse,
+    ScopeProfileTimelineResponse,
     ScopeProfileUpdate,
     ScopeProfileValidationDetail,
     ScopeQuotaResponse,
@@ -2268,6 +2271,27 @@ async def preview_oracle_scope_profile_activation(
         return ScopeProfileActivationPreview(**await preview_profile_activation(name))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/oracle/scope/profiles/{name}/timeline",
+    response_model=ScopeProfileTimelineResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def get_oracle_scope_profile_timeline(
+    name: str,
+    limit: int = Query(50, ge=1, le=200),
+) -> ScopeProfileTimelineResponse:
+    try:
+        profile = await get_profile(name)
+        if profile is None:
+            raise HTTPException(status_code=404, detail=f"profile {name} not found")
+        return ScopeProfileTimelineResponse(
+            **await build_profile_timeline(name, limit=limit)
+        )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

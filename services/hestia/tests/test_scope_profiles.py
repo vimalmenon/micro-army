@@ -52,7 +52,7 @@ def test_create_profile_and_rejects_duplicate_or_empty_name():
     get_item, put_item = _store(stored)
     with patch("scope_profiles.get_item", new=get_item), patch(
         "scope_profiles.put_item", new=put_item
-    ):
+    ), patch("scope_profiles.record_profile_change", new=AsyncMock()):
         profile = asyncio.run(scope_profiles.create_profile("work", label="Work"))
         with pytest.raises(ValueError, match="profile work already exists"):
             asyncio.run(scope_profiles.create_profile("work"))
@@ -109,7 +109,7 @@ def test_update_profile_updates_fields_and_rejects_unknown():
     get_item, put_item = _store(stored)
     with patch("scope_profiles.get_item", new=get_item), patch(
         "scope_profiles.put_item", new=put_item
-    ):
+    ), patch("scope_profiles.record_profile_change", new=AsyncMock()):
         profile = asyncio.run(
             scope_profiles.update_profile(
                 "work", label="New", scope_text="New scope", in_scope=["x"]
