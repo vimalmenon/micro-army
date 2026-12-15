@@ -13,7 +13,9 @@ from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
@@ -120,6 +122,11 @@ from scope_change_request import (
     reject_change_request,
 )
 from scope_drift import run_scope_drift_check
+from scope_profile_schema import (
+    SCOPE_PROFILE_SCHEMA,
+    SCOPE_PROFILE_SCHEMA_VERSION,
+    ProfileValidationError,
+)
 from scope_profiles import (
     ProfileVersionConflict,
     activate_profile,
@@ -209,7 +216,9 @@ from sophia_models import (
     ScopeProfileCloneRequest,
     ScopeProfileCreate,
     ScopeProfileListResponse,
+    ScopeProfileSchemaResponse,
     ScopeProfileUpdate,
+    ScopeProfileValidationDetail,
     ScopeRejectRequest,
     ScopeValidationError,
     ScreenshotListResponse,
@@ -283,6 +292,55 @@ app.add_middleware(MetricsMiddleware)
 app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 app.include_router(sophia_router)
+
+# ─── Scope profile schema validation errors (COM-949) ───
+# Scope profile routes speak one field-level error shape so the admin UI can
+# render messages inline per field. Every other route keeps FastAPI's default
+# validation response.
+_SCOPE_PROFILE_ROUTE_PREFIX = "/api/v1/oracle/scope/profiles"
+_VALIDATION_CODE_MAP = {
+    "missing": "required",
+    "extra_forbidden": "unknown_field",
+    "string_too_short": "invalid_value",
+    "string_type": "invalid_type",
+    "int_type": "invalid_type",
+    "int_parsing": "invalid_type",
+    "list_type": "invalid_type",
+}
+
+
+def _request_validation_errors(exc: RequestValidationError) -> list[dict]:
+    errors: list[dict] = []
+    for err in exc.errors():
+        loc = [
+            part for part in err.get("loc", ()) if part not in ("body", "query", "path")
+        ]
+        field = ".".join(str(part) for part in loc) or "payload"
+        code = _VALIDATION_CODE_MAP.get(err.get("type", ""), "invalid_value")
+        if code == "required":
+            message = f"{field} is required"
+        elif code == "unknown_field":
+            message = f"unknown field '{field}'"
+        else:
+            message = err.get("msg", "invalid value")
+        errors.append({"field": field, "code": code, "message": message})
+    return errors
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith(_SCOPE_PROFILE_ROUTE_PREFIX):
+        errors = _request_validation_errors(exc)
+        detail = {
+            "message": "; ".join(e["message"] for e in errors),
+            "field": errors[0]["field"] if errors else None,
+            "schema_version": SCOPE_PROFILE_SCHEMA_VERSION,
+            "errors": errors,
+        }
+        return JSONResponse(status_code=422, content={"detail": detail})
+    return JSONResponse(
+        status_code=422, content={"detail": jsonable_encoder(exc.errors())}
+    )
 
 
 # ─── API Key Auth ────────────────────────────────
@@ -1817,16 +1875,30 @@ async def list_oracle_parameters() -> OracleParameterListResponse:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@app.get(
+    "/api/v1/oracle/scope/profiles/schema",
+    response_model=ScopeProfileSchemaResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def get_oracle_scope_profile_schema() -> ScopeProfileSchemaResponse:
+    """Return the versioned scope profile validation schema."""
+    return ScopeProfileSchemaResponse(**SCOPE_PROFILE_SCHEMA)
+
+
 @app.put(
     "/api/v1/oracle/scope/profiles/allocations",
     response_model=ScopeAllocations,
     dependencies=[Depends(require_admin)],
+    responses={422: {"model": ScopeProfileValidationDetail}},
     tags=["oracle"],
 )
 async def update_oracle_scope_allocations(body: dict) -> ScopeAllocations:
     """Replace the per-profile work allocations (validated, sum must be 100)."""
     try:
         result = await set_allocations(body, actor="admin")
+    except ProfileValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
@@ -1838,6 +1910,7 @@ async def update_oracle_scope_allocations(body: dict) -> ScopeAllocations:
     "/api/v1/oracle/scope/profiles",
     response_model=ScopeProfile,
     dependencies=[Depends(require_admin)],
+    responses={422: {"model": ScopeProfileValidationDetail}},
     tags=["oracle"],
 )
 async def create_oracle_scope_profile(body: ScopeProfileCreate) -> ScopeProfile:
@@ -1850,6 +1923,8 @@ async def create_oracle_scope_profile(body: ScopeProfileCreate) -> ScopeProfile:
             body.in_scope,
             body.out_of_scope,
         )
+    except ProfileValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
@@ -1861,6 +1936,7 @@ async def create_oracle_scope_profile(body: ScopeProfileCreate) -> ScopeProfile:
     "/api/v1/oracle/scope/profiles/{name}/clone",
     response_model=ScopeProfile,
     dependencies=[Depends(require_admin)],
+    responses={422: {"model": ScopeProfileValidationDetail}},
     tags=["oracle"],
 )
 async def clone_oracle_scope_profile(
@@ -1870,6 +1946,8 @@ async def clone_oracle_scope_profile(
     """Clone a named Oracle scope profile under a new unique name."""
     try:
         result = await clone_profile(name, body.name, body.label, actor="admin")
+    except ProfileValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
@@ -1884,6 +1962,7 @@ async def clone_oracle_scope_profile(
     "/api/v1/oracle/scope/profiles/{name}",
     response_model=ScopeProfile,
     dependencies=[Depends(require_admin)],
+    responses={422: {"model": ScopeProfileValidationDetail}},
     tags=["oracle"],
 )
 async def update_oracle_scope_profile(
@@ -1900,6 +1979,8 @@ async def update_oracle_scope_profile(
             body.out_of_scope,
             body.expected_version,
         )
+    except ProfileValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
     except ProfileVersionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
