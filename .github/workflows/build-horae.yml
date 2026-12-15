@@ -20,6 +20,7 @@ on:
       - "shared/**"
       - "services/horae/**"
       - ".github/workflows/**"
+      - ".github/actions/**"
 
 jobs:
   shared-test:
