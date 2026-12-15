@@ -219,6 +219,8 @@ from sophia_models import (
 from sophia_routes import router as sophia_router
 from telemetry import get_telemetry, record_event
 from unified_search import search_all
+from ux_story_generator import run_ux_story_generation
+from ux_story_generator_models import UxStoryGeneratorResponse
 
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
@@ -820,6 +822,20 @@ async def internal_backlog_cleanup(body: BacklogCleanupRequest | None = None):
             min_score=request.min_score,
             max_delete=request.max_delete,
         )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/ux-story-generator",
+    response_model=UxStoryGeneratorResponse,
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_ux_story_generator():
+    """Service-to-service guardrailed UX story generation (COM-903 CronJob)."""
+    try:
+        return await run_ux_story_generation()
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
