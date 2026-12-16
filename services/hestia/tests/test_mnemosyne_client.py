@@ -8,6 +8,7 @@ import mnemosyne_client
 import pytest
 from athena_client import UpstreamError
 from config import settings
+from sophia_models import BacklogItem
 
 
 @pytest.mark.parametrize(
@@ -42,6 +43,7 @@ def test_get_backlog_shape_parity(monkeypatch):
                         "title": "T",
                         "description": "",
                         "created_at": "2026-12-16T00:00:00+00:00",
+                        "created_by": "elara",
                         "started_at": None,
                         "completed_at": None,
                         "state": "Backlog",
@@ -70,6 +72,7 @@ def test_get_backlog_shape_parity(monkeypatch):
         "title",
         "description",
         "created_at",
+        "created_by",
         "started_at",
         "completed_at",
         "state",
@@ -79,6 +82,8 @@ def test_get_backlog_shape_parity(monkeypatch):
         "url",
         "labels",
     }
+    assert items[0]["created_by"] == "elara"
+    assert BacklogItem(**items[0]).model_dump()["created_by"] == "elara"
 
 
 def test_get_backlog_paginates(monkeypatch):
@@ -124,6 +129,7 @@ def test_get_issue_shape_parity(monkeypatch):
                 "title": "T",
                 "description": "D",
                 "created_at": "c",
+                "created_by": "elara",
                 "state": "Todo",
                 "assignee": "Alice",
             }
@@ -141,11 +147,13 @@ def test_get_issue_shape_parity(monkeypatch):
         "title",
         "description",
         "created_at",
+        "created_by",
         "state",
         "assignee_id",
         "assignee",
     }
     assert result["assignee_id"] is None
+    assert result["created_by"] == "elara"
 
 
 def test_issue_store_flag_selects_client(monkeypatch):

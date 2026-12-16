@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS issues (
     parent_id TEXT,
     url TEXT,
     created_at TEXT,
+    created_by TEXT,
     started_at TEXT,
     completed_at TEXT,
     assignee TEXT,
@@ -92,9 +93,27 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def ensure_created_by_column(conn: sqlite3.Connection) -> None:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(issues)")}
+    if "created_by" not in columns:
+        conn.execute("ALTER TABLE issues ADD COLUMN created_by TEXT")
+
+    conn.execute("""
+        UPDATE issues
+        SET created_by = COALESCE((
+            SELECT actor FROM issue_history
+            WHERE issue_id = issues.id AND field = 'created'
+                AND actor IS NOT NULL AND actor != ''
+            ORDER BY at ASC LIMIT 1
+        ), created_by)
+        WHERE created_by IS NULL OR created_by = ''
+        """)
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     """Create the database schema."""
     conn.executescript(SCHEMA)
+    ensure_created_by_column(conn)
 
 
 def init_db(db_path: str | None = None) -> None:

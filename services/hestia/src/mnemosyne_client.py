@@ -3,7 +3,6 @@
 import logging
 
 import httpx
-
 from athena_client import UpstreamError
 from config import settings
 
@@ -168,6 +167,7 @@ async def get_issue(identifier: str) -> dict:
         "title": data["title"],
         "description": data["description"],
         "created_at": data.get("created_at"),
+        "created_by": data.get("created_by"),
         "state": data["state"],
         "assignee_id": None,
         "assignee": data.get("assignee"),

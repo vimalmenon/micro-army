@@ -92,6 +92,7 @@ class BacklogItem(BaseModel):
     url: str | None = None
     description: str | None = None
     created_at: str | None = None
+    created_by: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
     labels: list[str] = []

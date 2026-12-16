@@ -29,6 +29,7 @@ def build_issue_dict(conn, row) -> dict:
         "title": row["title"],
         "description": row["description"],
         "created_at": row["created_at"],
+        "created_by": row["created_by"],
         "started_at": row["started_at"],
         "completed_at": row["completed_at"],
         "state": row["state"],
@@ -53,7 +54,7 @@ def list_issues(state: str | None = None, limit: int = 50, offset: int = 0) -> d
         rows = conn.execute(
             f"""
             SELECT id, title, description, state, priority, parent_id, url,
-                   created_at, started_at, completed_at, assignee, linear_id
+                   created_at, created_by, started_at, completed_at, assignee, linear_id
             FROM issues{where}
             ORDER BY created_at DESC, id DESC
             LIMIT ? OFFSET ?
@@ -75,6 +76,7 @@ def create_issue(
     description: str = "",
     priority: int | None = None,
     parent_id: str | None = None,
+    actor: str = "elara",
 ) -> dict:
     conn = get_connection()
     try:
@@ -84,10 +86,11 @@ def create_issue(
         conn.execute(
             """
             INSERT INTO issues (
-                id, title, description, state, priority, parent_id, url, created_at
-            ) VALUES (?, ?, ?, 'Backlog', ?, ?, NULL, ?)
+                id, title, description, state, priority, parent_id, url,
+                created_at, created_by
+            ) VALUES (?, ?, ?, 'Backlog', ?, ?, NULL, ?, ?)
             """,
-            (identifier, title, description, priority, parent_id, _iso_now()),
+            (identifier, title, description, priority, parent_id, _iso_now(), actor),
         )
 
         conn.execute(
@@ -102,13 +105,13 @@ def create_issue(
                 "created",
                 None,
                 title,
-                "elara",
+                actor,
                 _iso_now(),
             ),
         )
 
         conn.commit()
-        return {"identifier": identifier, "url": None}
+        return {"identifier": identifier, "url": None, "created_by": actor}
     except Exception:
         conn.rollback()
         raise
@@ -141,10 +144,10 @@ def import_issues(issues: list[dict]) -> dict:
                 """
                 INSERT INTO issues (
                     id, title, description, state, priority, parent_id, url,
-                    created_at, started_at, completed_at, assignee, linear_id
+                    created_at, created_by, started_at, completed_at, assignee, linear_id
                 ) VALUES (
                     :identifier, :title, :description, :state, :priority,
-                    :parent_id, :url, :created_at, :started_at, :completed_at,
+                    :parent_id, :url, :created_at, :created_by, :started_at, :completed_at,
                     :assignee, :linear_id
                 )
                 ON CONFLICT(id) DO UPDATE SET
@@ -155,12 +158,13 @@ def import_issues(issues: list[dict]) -> dict:
                     parent_id=excluded.parent_id,
                     url=excluded.url,
                     created_at=excluded.created_at,
+                    created_by=excluded.created_by,
                     started_at=excluded.started_at,
                     completed_at=excluded.completed_at,
                     assignee=excluded.assignee,
                     linear_id=excluded.linear_id
                 """,
-                issue,
+                {**issue, "created_by": issue.get("created_by") or "elara"},
             )
 
             conn.execute("DELETE FROM issue_labels WHERE issue_id=?", (identifier,))
@@ -233,7 +237,7 @@ def get_issue(identifier: str) -> dict | None:
         row = conn.execute(
             """
             SELECT id, title, description, state, priority, parent_id, url,
-                   created_at, started_at, completed_at, assignee, linear_id
+                   created_at, created_by, started_at, completed_at, assignee, linear_id
             FROM issues
             WHERE id=?
             """,
