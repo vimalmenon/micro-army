@@ -10,22 +10,23 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
 import httpx
-from shared.correlation import correlation_headers
-from fastapi import FastAPI, HTTPException
-
 from config import settings
+from fastapi import FastAPI, HTTPException, Response
 from models import (
-    CreateVideoRequest,
     ContentStatusResponse,
+    CreateVideoRequest,
     DeleteResponse,
     HealthResponse,
     PublishVideoRequest,
     ScheduleVideoRequest,
+    SpeechRequest,
+    TtsSettings,
     UpdateVideoRequest,
     UploadResponse,
     VideoListResponse,
@@ -41,9 +42,6 @@ from models import (
     YouTubeVideoStats,
     _now,
 )
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
-from shared.correlation import CorrelationIdMiddleware
 
 # YouTube API integration
 from youtube import (
@@ -59,6 +57,10 @@ from youtube import (
     update_video_metadata,
     upload_video,
 )
+
+from shared.correlation import CorrelationIdMiddleware, correlation_headers
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("orpheus")
 logger = logging.getLogger(__name__)
@@ -102,10 +104,14 @@ def _s3_url(path: str) -> str:
 async def _call_dynamo(method: str, path: str, json_body: dict | None = None) -> Any:
     url = _dynamo_url(path)
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.request(method, url, json=json_body, headers=correlation_headers())
+        resp = await client.request(
+            method, url, json=json_body, headers=correlation_headers()
+        )
 
     if resp.status_code != 200:
-        logger.error("dynamo-svc %s %s → %s: %s", method, path, resp.status_code, resp.text[:300])
+        logger.error(
+            "dynamo-svc %s %s → %s: %s", method, path, resp.status_code, resp.text[:300]
+        )
         raise HTTPException(
             status_code=502,
             detail=f"Upstream error: dynamo-svc returned {resp.status_code}",
@@ -121,12 +127,16 @@ async def _call_dynamo(method: str, path: str, json_body: dict | None = None) ->
 async def _call_s3(method: str, path: str, **params) -> httpx.Response | None:
     url = _s3_url(path)
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.request(method, url, params=params, headers=correlation_headers())
+        resp = await client.request(
+            method, url, params=params, headers=correlation_headers()
+        )
 
     if resp.status_code == 404:
         return None
     if resp.status_code != 200:
-        logger.error("s3-svc %s %s → %s: %s", method, path, resp.status_code, resp.text[:300])
+        logger.error(
+            "s3-svc %s %s → %s: %s", method, path, resp.status_code, resp.text[:300]
+        )
         raise HTTPException(
             status_code=502,
             detail=f"Upstream error: s3-svc returned {resp.status_code}",
@@ -190,7 +200,10 @@ async def _download_s3_to_temp(s3_key: str) -> str:
         if resp.status_code == 404:
             raise HTTPException(status_code=404, detail=f"S3 key '{s3_key}' not found")
         if resp.status_code != 200:
-            raise HTTPException(status_code=502, detail=f"Failed to download from S3: {resp.status_code}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to download from S3: {resp.status_code}",
+            )
         suffix = os.path.splitext(name)[1] or ".tmp"
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
         tmp.write(resp.content)
@@ -206,7 +219,9 @@ async def _download_s3_to_temp(s3_key: str) -> str:
         raise HTTPException(status_code=404, detail=f"S3 key '{s3_key}' not found")
     if resp.status_code != 200:
         logger.error("s3-svc GET /bytes → %s: %s", resp.status_code, resp.text[:300])
-        raise HTTPException(status_code=502, detail=f"Failed to download from S3: {resp.status_code}")
+        raise HTTPException(
+            status_code=502, detail=f"Failed to download from S3: {resp.status_code}"
+        )
 
     suffix = os.path.splitext(name)[1] or ".tmp"
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
@@ -284,7 +299,9 @@ async def content_status():
     for item in items:
         s = item.get("status", "draft")
         by_status[s] = by_status.get(s, 0) + 1
-    return ContentStatusResponse(total=len(items), by_status=by_status, statuses=sorted(by_status.keys()))
+    return ContentStatusResponse(
+        total=len(items), by_status=by_status, statuses=sorted(by_status.keys())
+    )
 
 
 # ─── Get single video ───────────────────────────
@@ -343,7 +360,9 @@ async def delete_video(video_id: str):
 
     deleted = await _delete_item(APP_PARTITION, video_id)
     if not deleted:
-        raise HTTPException(status_code=500, detail="Failed to delete video from database")
+        raise HTTPException(
+            status_code=500, detail="Failed to delete video from database"
+        )
 
     logger.info("Video deleted: id=%s", video_id)
     return DeleteResponse(deleted=True, id=video_id)
@@ -352,7 +371,9 @@ async def delete_video(video_id: str):
 # ─── Schedule video ─────────────────────────────
 
 
-@app.put("/videos/{video_id}/schedule", response_model=VideoResponse, tags=["scheduling"])
+@app.put(
+    "/videos/{video_id}/schedule", response_model=VideoResponse, tags=["scheduling"]
+)
 async def schedule_video(video_id: str, body: ScheduleVideoRequest):
     """Set the scheduled upload time for a video."""
     existing = await _fetch_item(APP_PARTITION, video_id)
@@ -363,7 +384,9 @@ async def schedule_video(video_id: str, body: ScheduleVideoRequest):
     try:
         datetime.fromisoformat(body.scheduled_at)
     except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid datetime format. Use ISO 8601.")
+        raise HTTPException(
+            status_code=400, detail="Invalid datetime format. Use ISO 8601."
+        )
 
     now = _now()
     existing["scheduled_at"] = body.scheduled_at
@@ -457,7 +480,11 @@ async def publish_video_endpoint(video_id: str, body: PublishVideoRequest):
 # ═══════════════════════════════════════════════
 
 
-@app.get("/youtube/channel/{channel_id}", response_model=YouTubeChannelResponse, tags=["youtube"])
+@app.get(
+    "/youtube/channel/{channel_id}",
+    response_model=YouTubeChannelResponse,
+    tags=["youtube"],
+)
 async def youtube_channel_info(channel_id: str):
     """Get detailed information about a YouTube channel."""
     try:
@@ -470,7 +497,11 @@ async def youtube_channel_info(channel_id: str):
         raise HTTPException(status_code=502, detail=f"YouTube API error: {str(e)}")
 
 
-@app.get("/youtube/channel/{channel_id}/videos", response_model=list[YouTubeVideoListItem], tags=["youtube"])
+@app.get(
+    "/youtube/channel/{channel_id}/videos",
+    response_model=list[YouTubeVideoListItem],
+    tags=["youtube"],
+)
 async def youtube_channel_videos(channel_id: str, max_results: int = 50):
     """List all videos from a channel."""
     try:
@@ -483,7 +514,11 @@ async def youtube_channel_videos(channel_id: str, max_results: int = 50):
         raise HTTPException(status_code=502, detail=f"YouTube API error: {str(e)}")
 
 
-@app.get("/youtube/channel/{channel_id}/playlists", response_model=list[YouTubePlaylistItem], tags=["youtube"])
+@app.get(
+    "/youtube/channel/{channel_id}/playlists",
+    response_model=list[YouTubePlaylistItem],
+    tags=["youtube"],
+)
 async def youtube_channel_playlists(channel_id: str, max_results: int = 50):
     """List all playlists from a channel."""
     try:
@@ -496,7 +531,9 @@ async def youtube_channel_playlists(channel_id: str, max_results: int = 50):
         raise HTTPException(status_code=502, detail=f"YouTube API error: {str(e)}")
 
 
-@app.get("/youtube/video/{video_id}", response_model=YouTubeVideoDetail, tags=["youtube"])
+@app.get(
+    "/youtube/video/{video_id}", response_model=YouTubeVideoDetail, tags=["youtube"]
+)
 async def youtube_video_detail(video_id: str):
     """Get detailed information about a specific YouTube video."""
     try:
@@ -509,7 +546,11 @@ async def youtube_video_detail(video_id: str):
         raise HTTPException(status_code=502, detail=f"YouTube API error: {str(e)}")
 
 
-@app.get("/youtube/video/{video_id}/stats", response_model=YouTubeVideoStats, tags=["youtube"])
+@app.get(
+    "/youtube/video/{video_id}/stats",
+    response_model=YouTubeVideoStats,
+    tags=["youtube"],
+)
 async def youtube_video_stats(video_id: str):
     """Get statistics for a video (views, likes, comments)."""
     try:
@@ -522,7 +563,11 @@ async def youtube_video_stats(video_id: str):
         raise HTTPException(status_code=502, detail=f"YouTube API error: {str(e)}")
 
 
-@app.get("/youtube/video/{video_id}/transcript", response_model=list[YouTubeTranscriptEntry], tags=["youtube"])
+@app.get(
+    "/youtube/video/{video_id}/transcript",
+    response_model=list[YouTubeTranscriptEntry],
+    tags=["youtube"],
+)
 async def youtube_video_transcript(video_id: str):
     """Get the transcript/captions for a video."""
     try:
@@ -580,3 +625,98 @@ async def youtube_post_comment(video_id: str, body: YouTubeCommentRequest):
     except Exception as e:
         logger.error("Comment post error: %s", e)
         raise HTTPException(status_code=502, detail=f"YouTube API error: {str(e)}")
+
+
+class TtsUpstreamError(RuntimeError):
+    """Raised when the configured TTS provider fails or is unavailable."""
+
+
+def build_tts_settings(secrets: Mapping[str, str] | None = None) -> TtsSettings:
+    """Build provider-agnostic settings from Infisical-managed secrets.
+
+    Use the supplied mapping or read environment variables injected by Kubernetes
+    from Infisical-managed secrets. Never read secrets from git or Telegram.
+    """
+    return (
+        TtsSettings.from_env()
+        if secrets is None
+        else TtsSettings.from_infisical(secrets)
+    )
+
+
+def build_tts_payload(
+    settings: TtsSettings,
+    text: str,
+    *,
+    model: str = "tts-1",
+    voice: str = "alloy",
+    response_format: str = "mp3",
+) -> dict[str, Any]:
+    return settings.speech_payload(
+        text, model=model, voice=voice, response_format=response_format
+    )
+
+
+async def synthesize_speech(
+    text: str,
+    *,
+    model: str = "tts-1",
+    voice: str = "alloy",
+    response_format: str = "mp3",
+    settings: TtsSettings | None = None,
+    secrets: Mapping[str, str] | None = None,
+) -> bytes:
+    resolved = settings if settings is not None else build_tts_settings(secrets)
+    if not resolved.is_configured:
+        raise TtsUpstreamError(f"TTS provider '{resolved.provider}' is not configured")
+
+    payload = build_tts_payload(
+        resolved, text, model=model, voice=voice, response_format=response_format
+    )
+    headers = dict(correlation_headers())
+    if resolved.api_key:
+        headers["Authorization"] = f"Bearer {resolved.api_key}"
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                resolved.speech_endpoint, json=payload, headers=headers
+            )
+    except httpx.HTTPError as exc:
+        logger.error("TTS provider %s request failed: %s", resolved.provider, exc)
+        raise TtsUpstreamError(f"TTS provider request failed: {exc}") from exc
+
+    if not 200 <= resp.status_code < 300:
+        logger.error(
+            "TTS provider %s returned %s: %s",
+            resolved.provider,
+            resp.status_code,
+            getattr(resp, "text", "")[:200],
+        )
+        raise TtsUpstreamError(f"TTS provider returned {resp.status_code}")
+
+    logger.info(
+        "TTS synthesized with provider=%s endpoint=%s bytes=%s",
+        resolved.provider,
+        resolved.speech_endpoint,
+        len(resp.content),
+    )
+    return resp.content
+
+
+@app.post("/tts/speech", tags=["tts"])
+async def tts_speech(body: SpeechRequest) -> Response:
+    """Synthesize speech audio using the configured TTS provider (OpenAI-compatible shape)."""
+    try:
+        audio = await synthesize_speech(
+            body.input,
+            model=body.model,
+            voice=body.voice,
+            response_format=body.response_format,
+        )
+    except Exception as exc:
+        logger.error("TTS synthesis failed: %s", exc)
+        raise HTTPException(
+            status_code=502, detail=f"TTS synthesis failed: {exc}"
+        ) from exc
+    return Response(content=audio, media_type=f"audio/{body.response_format}")
