@@ -2068,6 +2068,31 @@ class DesignReviewHistoryResponse(BaseModel):
     versions: list[DesignReviewVersion]
 
 
+class DesignerReviewResult(BaseModel):
+    screenshot_id: str
+    action: str
+    review_id: str = ""
+    version: int = 0
+    suggestion_count: int = 0
+    error: str = ""
+
+
+class DesignerReviewRunRequest(BaseModel):
+    limit: int = 5
+    force: bool = False
+    screenshot_ids: list[str] | None = None
+
+
+class DesignerReviewRunResponse(BaseModel):
+    reviewed: int
+    created: int
+    updated: int
+    skipped: int
+    failed: int = 0
+    results: list[DesignerReviewResult] = []
+    errors: list[str] = []
+
+
 class StoryFeatureClassifyRequest(BaseModel):
     dry_run: bool = False
 

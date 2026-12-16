@@ -25,6 +25,7 @@ from cluster_nodes import get_cluster_nodes
 from config import settings
 from daily_digest import get_config, get_latest, run_digest, set_config
 from design_suggest import generate_suggestions
+from designer_agent import run_designer_review
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -100,11 +101,7 @@ from oracle_parameters import (
     get_parameters,
 )
 from oracle_parameters import list_versions as list_parameter_versions
-from oracle_parameters import (
-    rollback_parameter,
-    seed_parameters,
-    set_parameter,
-)
+from oracle_parameters import rollback_parameter, seed_parameters, set_parameter
 from oracle_scope import (
     ScopeVersionConflict,
     diff_versions,
@@ -178,6 +175,8 @@ from sophia_models import (
     AlertRoutingUpdateRequest,
     AllocationProposal,
     AllocationProposalListResponse,
+    DesignerReviewRunRequest,
+    DesignerReviewRunResponse,
     DesignSuggestResponse,
     DigestConfigRequest,
     DigestLatestResponse,
@@ -961,6 +960,26 @@ async def internal_ux_story_generator():
     try:
         return await run_ux_story_generation()
     except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/designer-review",
+    response_model=DesignerReviewRunResponse,
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_designer_review(body: DesignerReviewRunRequest | None = None):
+    try:
+        request = body or DesignerReviewRunRequest()
+        result = await run_designer_review(
+            limit=request.limit,
+            force=request.force,
+            screenshot_ids=request.screenshot_ids,
+        )
+        return DesignerReviewRunResponse(**result)
+    except Exception as exc:
+        logger.error("internal designer review failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
 
 
