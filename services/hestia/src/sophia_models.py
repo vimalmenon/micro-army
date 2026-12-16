@@ -581,6 +581,21 @@ class PickStoryResponse(BaseModel):
     state: str
 
 
+class PickMainStoryResponse(BaseModel):
+    identifier: str
+    branch: str
+    state: str
+    children: list[str] = []
+
+
+class MainStoryMergeStatusResponse(BaseModel):
+    identifier: str
+    ready: bool
+    total_children: int
+    done_children: int
+    pending: list[str] = []
+
+
 class PriorityRequest(BaseModel):
     priority: int
 

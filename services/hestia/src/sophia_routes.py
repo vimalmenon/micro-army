@@ -63,8 +63,10 @@ from po import (
     get_story_specs,
     group_backlog,
     list_story_specs,
+    main_story_merge_ready,
     migrate_legacy_states,
     pending_oracle_approvals,
+    pick_main_story,
     pick_story,
     recent_activity,
     reorder_story,
@@ -168,6 +170,7 @@ from sophia_models import (
     IntentInfo,
     IntentRouteRequest,
     IntentRouteResponse,
+    MainStoryMergeStatusResponse,
     MarkerEmitResponse,
     MarkerItem,
     MarkerScanResponse,
@@ -175,6 +178,7 @@ from sophia_models import (
     NextSuggestion,
     NotificationListResponse,
     NotificationRecord,
+    PickMainStoryResponse,
     PickStoryResponse,
     PriorityRequest,
     PriorityResponse,
@@ -1219,6 +1223,41 @@ async def po_pick_story(
         logger.error("story pick failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return PickStoryResponse(**result)
+
+
+@router.post(
+    "/po/story/{identifier}/pick-main",
+    response_model=PickMainStoryResponse,
+    tags=["product-owner"],
+)
+async def po_pick_main_story(
+    identifier: str,
+    agent: str | None = None,
+    claims: CognitoClaims | None = Depends(require_admin),
+):
+    """Pick a main story and its unfinished children under one branch."""
+    try:
+        result = await pick_main_story(
+            identifier,
+            assignee_email=claims.email if claims else None,
+            agent=agent,
+        )
+    except UpstreamError as exc:
+        logger.error("main story pick failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return PickMainStoryResponse(**result)
+
+
+@router.get(
+    "/po/story/{identifier}/merge-status",
+    response_model=MainStoryMergeStatusResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_main_story_merge_status(identifier: str):
+    """Report whether all children of a main story are finished."""
+    result = await main_story_merge_ready(identifier)
+    return MainStoryMergeStatusResponse(**result)
 
 
 @router.post(

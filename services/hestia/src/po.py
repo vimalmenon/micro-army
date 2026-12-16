@@ -1146,6 +1146,84 @@ async def complete_story(identifier: str, agent: str | None = None) -> dict:
     return {"identifier": identifier, "state": "Done"}
 
 
+async def pick_main_story(
+    identifier: str,
+    assignee_email: str | None = None,
+    agent: str | None = None,
+) -> dict:
+    """Pick a main story and its unfinished children under one feature branch."""
+    items = await get_backlog()
+    main_story = next(
+        (item for item in items if item.get("identifier") == identifier), None
+    )
+    if main_story is None:
+        raise UpstreamError(f"story {identifier} not found")
+
+    def story_order(story: dict) -> tuple[int, str]:
+        priority = story.get("priority")
+        return (priority if isinstance(priority, int) else 99, story["identifier"])
+
+    children = sorted(
+        (
+            item
+            for item in items
+            if item.get("parent") == identifier and item.get("identifier") != identifier
+        ),
+        key=story_order,
+    )
+    child_ids = [child["identifier"] for child in children]
+    branch = f"feat/{identifier.lower()}"
+    try:
+        await put_item(
+            "po",
+            f"branch:{identifier}",
+            identifier=identifier,
+            branch=branch,
+            sub_stories=child_ids,
+            created_at=_now_iso(),
+            updated_at=_now_iso(),
+        )
+    except Exception as exc:  # noqa: BLE001 — branch recording is best-effort
+        logger.warning("failed to record branch for %s: %s", identifier, exc)
+
+    for story in [main_story, *children]:
+        story_id = story["identifier"]
+        if story_id != identifier and story.get("state") in _DONE_STATES:
+            continue
+        await update_state(story_id, "Ready")
+        await _auto_assign_story(story_id, assignee_email)
+        await _record_agent(story_id, "picked_by_agent", agent)
+        await _audit("main_story_pick", story_id)
+
+    return {
+        "identifier": identifier,
+        "branch": branch,
+        "children": child_ids,
+        "state": "Ready",
+    }
+
+
+async def main_story_merge_ready(identifier: str) -> dict:
+    """Report merge readiness once all children are in terminal states."""
+    children = [
+        item
+        for item in await get_backlog()
+        if item.get("parent") == identifier and item.get("identifier") != identifier
+    ]
+    pending = [
+        child["identifier"]
+        for child in children
+        if child.get("state") not in _DONE_STATES
+    ]
+    return {
+        "identifier": identifier,
+        "ready": bool(children) and not pending,
+        "total_children": len(children),
+        "done_children": len(children) - len(pending),
+        "pending": pending,
+    }
+
+
 async def transition_story(identifier: str, state: str) -> dict:
     """Move a story to a non-terminal workflow state (Pending/Ready/Blocked/...)."""
     state = (state or "").strip()
