@@ -71,7 +71,6 @@ from po import (
     set_story_specs,
     suggest_focus,
     suggest_improvements,
-    suggest_next,
     suggest_story,
     sync_roadmap,
     transition_story,
@@ -153,6 +152,8 @@ from sophia_models import (
     IntentInfo,
     IntentRouteRequest,
     IntentRouteResponse,
+    InProgressItem,
+    InProgressResponse,
     MarkerEmitResponse,
     MarkerItem,
     MarkerScanResponse,
@@ -212,6 +213,7 @@ from sophia_models import (
     WorkflowStepUpdateRequest,
 )
 from step_store import create_step, delete_step, get_step, list_steps, update_step
+from suggest_snapshot import is_stale, load_in_progress_snapshot, load_suggest_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -865,16 +867,42 @@ async def wiki_get_article(article_id: str):
     tags=["product-owner"],
 )
 async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin)):
-    """Suggest the next story to pick up, with LLM reasoning."""
-    try:
-        result = await suggest_next(user_id=claims.sub if claims else "default")
-    except UpstreamError as exc:
-        logger.error("upstream error suggesting next: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
+    """Return the persisted suggest-next snapshot (recomputed hourly by CronJob)."""
+    snapshot = await load_suggest_snapshot()
+    if snapshot is None:
+        return SuggestNextResponse(
+            recommendation="",
+            backlog=[],
+            focus_mapped=True,
+            computed_at=None,
+            stale=True,
+        )
     return SuggestNextResponse(
-        recommendation=result["recommendation"],
-        backlog=[NextSuggestion(**item) for item in result["backlog"]],
-        focus_mapped=result.get("focus_mapped", True),
+        recommendation=snapshot.get("recommendation", ""),
+        backlog=[
+            NextSuggestion(**item) for item in (snapshot.get("backlog") or [])
+        ],
+        focus_mapped=snapshot.get("focus_mapped", True),
+        computed_at=snapshot.get("computed_at"),
+        stale=is_stale(snapshot.get("computed_at")),
+    )
+
+
+@router.get(
+    "/po/in-progress",
+    response_model=InProgressResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_in_progress():
+    """Return the persisted In-Progress story snapshot (no Linear/LLM call)."""
+    snapshot = await load_in_progress_snapshot()
+    if snapshot is None:
+        return InProgressResponse(items=[], computed_at=None, stale=True)
+    return InProgressResponse(
+        items=[InProgressItem(**item) for item in (snapshot.get("items") or [])],
+        computed_at=snapshot.get("computed_at"),
+        stale=is_stale(snapshot.get("computed_at")),
     )
 
 
