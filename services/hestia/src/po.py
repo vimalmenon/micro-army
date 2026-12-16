@@ -1514,6 +1514,69 @@ def group_backlog(items: list[dict]) -> dict:
     }
 
 
+def _started_main_story_ids(items: list[dict]) -> set[str]:
+    """Return parent identifiers with at least one In Progress or Ready child."""
+    return {
+        item["parent"]
+        for item in items
+        if item.get("parent")
+        and item["parent"] != item.get("identifier")
+        and item.get("state") in {"In Progress", "Ready"}
+    }
+
+
+def main_story_workstream(items: list[dict]) -> dict:
+    """Group children by main story with completion and started signals."""
+
+    def story_order(story: dict) -> tuple[int, str]:
+        priority = story["priority"]
+        return (priority if isinstance(priority, int) else 99, story["identifier"])
+
+    started_ids = _started_main_story_ids(items)
+    children_by_parent: dict[str, list[dict]] = {}
+    standalone: list[dict] = []
+    for item in items:
+        identifier = item["identifier"]
+        parent = item.get("parent")
+        story = {
+            "identifier": identifier,
+            "title": item.get("title", ""),
+            "state": item.get("state"),
+            "priority": item.get("priority"),
+        }
+        if not parent:
+            standalone.append(story)
+        elif parent != identifier:
+            children_by_parent.setdefault(parent, []).append(story)
+
+    main_stories: list[dict] = []
+    for item in items:
+        identifier = item["identifier"]
+        if identifier in children_by_parent:
+            children = sorted(children_by_parent[identifier], key=story_order)
+            main_stories.append(
+                {
+                    "identifier": identifier,
+                    "title": item.get("title", ""),
+                    "children": children,
+                    "started": identifier in started_ids,
+                    "total_children": len(children),
+                    "done_children": sum(
+                        child["state"] in _DONE_STATES for child in children
+                    ),
+                }
+            )
+
+    orphans = [
+        story for story in standalone if story["identifier"] not in children_by_parent
+    ]
+    return {
+        "main_stories": sorted(main_stories, key=lambda story: story["identifier"]),
+        "orphans": sorted(orphans, key=story_order),
+        "started_main_story_ids": sorted(started_ids),
+    }
+
+
 async def build_roadmap() -> dict:
     """Build a structured roadmap: epics → stories, active stories sorted by priority."""
     backlog = await get_backlog()
