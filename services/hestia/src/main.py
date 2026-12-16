@@ -47,6 +47,8 @@ from focus_areas import (
     delete_focus_area,
     list_focus_areas,
 )
+from grooming import run_grooming_pass
+from grooming_models import GroomingPassResponse
 from health_alerts import check_self_health_and_notify
 from health_probe_runner import (
     snapshot_probe_results,
@@ -106,11 +108,7 @@ from oracle_parameters import (
     get_parameters,
 )
 from oracle_parameters import list_versions as list_parameter_versions
-from oracle_parameters import (
-    rollback_parameter,
-    seed_parameters,
-    set_parameter,
-)
+from oracle_parameters import rollback_parameter, seed_parameters, set_parameter
 from oracle_scope import (
     ScopeVersionConflict,
     diff_versions,
@@ -1045,6 +1043,22 @@ async def internal_suggest_next_refresh():
 async def internal_in_progress_refresh() -> dict:
     """Service-to-service in-progress-only snapshot refresh (finisher tick, no LLM)."""
     return await refresh_in_progress_snapshot()
+
+
+@app.post(
+    "/internal/grooming/pass",
+    response_model=GroomingPassResponse,
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_grooming_pass() -> GroomingPassResponse:
+    """Service-to-service C3 grooming pass (Apollo smallness rule, 25-min CronJob)."""
+    try:
+        result = await run_grooming_pass()
+        return GroomingPassResponse(**result)
+    except Exception as exc:
+        logger.error("internal grooming pass failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post(
