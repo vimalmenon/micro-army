@@ -134,6 +134,21 @@ class TestActiveStories:
         ids = [a["identifier"] for a in _active_stories(items)]
         assert ids == ["COM-154", "COM-155", "COM-156"]
 
+    def test_in_progress_story_surfaces_for_resume(self):
+        # Step 1 of the finisher resumes In Progress work; _active_stories must
+        # keep surfacing an In Progress story (the coding-pickup gate in
+        # suggest_next filters it out, but _active_stories itself must not).
+        items = [
+            {
+                "identifier": "COM-160",
+                "parent": "COM-148",
+                "state": "In Progress",
+                "priority": 1,
+            },
+        ]
+        ids = [a["identifier"] for a in _active_stories(items)]
+        assert ids == ["COM-160"]
+
 
 class TestOrderFocusFirst:
     def test_no_focus_returns_unchanged_and_mapped(self):
@@ -218,14 +233,14 @@ class TestSuggestNext:
                 "identifier": "COM-149",
                 "title": "S1.1",
                 "parent": "COM-146",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
             {
                 "identifier": "COM-152",
                 "title": "S2.1",
                 "parent": "COM-147",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
         ]
@@ -251,14 +266,14 @@ class TestSuggestNext:
                 "identifier": "COM-149",
                 "title": "S1.1",
                 "parent": "COM-146",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
             {
                 "identifier": "COM-152",
                 "title": "S2.1",
                 "parent": "COM-147",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
         ]
@@ -281,14 +296,14 @@ class TestSuggestNext:
                 "identifier": "COM-149",
                 "title": "S1.1",
                 "parent": "COM-146",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
             {
                 "identifier": "COM-152",
                 "title": "S2.1",
                 "parent": "COM-147",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
         ]
@@ -310,14 +325,14 @@ class TestSuggestNext:
                 "identifier": "COM-149",
                 "title": "S1.1",
                 "parent": "COM-146",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
             {
                 "identifier": "COM-152",
                 "title": "S2.1",
                 "parent": "COM-147",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
         ]
@@ -339,14 +354,14 @@ class TestSuggestNext:
                 "identifier": "COM-149",
                 "title": "S1.1",
                 "parent": "COM-146",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
             {
                 "identifier": "COM-152",
                 "title": "S2.1",
                 "parent": "COM-147",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
         ]
@@ -379,14 +394,14 @@ class TestSuggestNext:
                 "identifier": "COM-B",
                 "title": "Oracle story",
                 "parent": "COM-EPIC",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 1,
             },
             {
                 "identifier": "COM-A",
                 "title": "Product Owner story",
                 "parent": "COM-EPIC",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 4,
             },
         ]
@@ -418,14 +433,14 @@ class TestSuggestNext:
                 "identifier": "COM-149",
                 "title": "S1.1",
                 "parent": "COM-146",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
             {
                 "identifier": "COM-152",
                 "title": "S2.1",
                 "parent": "COM-147",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
         ]
@@ -452,14 +467,14 @@ class TestSuggestNext:
                 "identifier": "COM-A",
                 "title": "[admin] Story A",
                 "parent": "COM-EPIC",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
             {
                 "identifier": "COM-B",
                 "title": "[vimalmenon] Story B",
                 "parent": "COM-EPIC",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
         ]
@@ -488,14 +503,14 @@ class TestSuggestNext:
                 "identifier": "COM-149",
                 "title": "Story A",
                 "parent": "COM-EPIC",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
             {
                 "identifier": "COM-152",
                 "title": "Story B",
                 "parent": "COM-EPIC",
-                "state": "Backlog",
+                "state": "Ready",
                 "priority": 2,
             },
         ]
@@ -537,7 +552,7 @@ class TestUxFirstSuggestNext:
             "identifier": identifier,
             "title": title,
             "priority": priority,
-            "state": "Backlog",
+            "state": "Ready",
             "parent": "COM-100",
             **fields,
         }
@@ -661,6 +676,39 @@ class TestUxFirstSuggestNext:
                 rng=random.Random(0),
             )
         assert ids == ["COM-2", "COM-1"]
+
+    def test_only_ready_stories_are_suggested(self):
+        missing_state = self._story("COM-8", "Missing state", 1)
+        del missing_state["state"]
+        backlog = [
+            self._story("COM-1", "First ready story", 4),
+            self._story("COM-2", "Todo story", 1, state="Todo"),
+            self._story("COM-3", "Backlog story", 1, state="Backlog"),
+            self._story("COM-4", "Pending story", 1, state="Pending"),
+            self._story("COM-5", "Grooming story", 1, state="Grooming"),
+            self._story("COM-6", "In-progress story", 1, state="In Progress"),
+            self._story("COM-7", "Story with null state", 1, state=None),
+            missing_state,
+            self._story("COM-9", "Second ready story", 4),
+        ]
+
+        ids, _ = self._suggest(backlog, AsyncMock(return_value={}), "Pick COM-1 next")
+
+        # Only Ready stories are pickable for coding; Todo/Backlog/Pending/
+        # Grooming/In Progress and missing/None state all fail closed.
+        assert ids == ["COM-1", "COM-9"]
+
+    def test_todo_only_backlog_returns_no_pick(self):
+        backlog = [self._story("COM-1", "Todo story", 1, state="Todo")]
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.list_story_features", new=AsyncMock(return_value={})),
+            patch("po.generate_text", new=AsyncMock()) as generate_text,
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert result["backlog"] == []
+        generate_text.assert_not_awaited()
 
 
 class TestSuggestImprovements:
