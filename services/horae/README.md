@@ -36,4 +36,17 @@ Endpoints:
 
 ## Single source of truth
 
-**DECISION:** The Kubernetes CronJob `schedule` is the authoritative time trigger. The registry `cron_expr` is a validated, human-readable mirror for display and validation only. Horae's `/api/v1/dispatch/{job}` endpoint runs whenever it is called and does not re-evaluate `cron_expr`.
+**DECISION:** The Kubernetes CronJob `schedule` is the only time trigger. The registry `cron_expr` is a validated, human-readable mirror for display and validation only. Horae has no scheduler loop, so seeding a Kubernetes-only job with `enabled=true` cannot cause a double run. Horae only dispatches when explicitly called and does not re-evaluate `cron_expr`.
+
+These Kubernetes-only jobs are seeded as registry mirrors. All use `reporting_medium: none` because they do not route reports through Horae.
+
+| Job | `cron_expr` | Timezone |
+| --- | --- | --- |
+| `grooming-pass` | `*/25 * * * *` | `Asia/Hong_Kong` |
+| `mnemosyne-backup` | `0 3 * * *` | `Asia/Hong_Kong` |
+| `mnemosyne-restore-check` | `0 4 * * 0` | `Asia/Hong_Kong` |
+| `oracle-parameter-review` | `0 3 * * *` | `Asia/Hong_Kong` |
+| `suggest-next-refresh` | `15 * * * *` | `Asia/Hong_Kong` |
+| `ux-story-generator` | `0 */3 * * *` | `Asia/Hong_Kong` |
+
+The four Hestia-wired jobs (`grooming-pass`, `oracle-parameter-review`, `suggest-next-refresh`, and `ux-story-generator`) can also be run manually via `POST /api/v1/dispatch/{job}`. `mnemosyne-backup` and `mnemosyne-restore-check` run `python3 -m backup backup` and `python3 -m backup restore-check` in their pods, respectively. They are registry-only and cannot be dispatched through Horae.

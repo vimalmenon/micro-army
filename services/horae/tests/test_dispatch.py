@@ -1,10 +1,9 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+import dispatch
 import httpx
 import pytest
-
-import dispatch
 
 
 def _fake_client(response: httpx.Response):
@@ -54,6 +53,29 @@ def test_resolve_target_new_service_commands(monkeypatch) -> None:
             f"http://hestia.microservices.svc.cluster.local:8000{path}",
             {"X-API-Key": "secret"},
         )
+
+
+def test_resolve_target_new_k8s_service_commands(monkeypatch) -> None:
+    base_url = "http://hestia.microservices.svc.cluster.local:8000"
+    monkeypatch.setattr("dispatch.settings.hestia_svc_url", base_url)
+    monkeypatch.setattr("dispatch.settings.hestia_api_key", "secret")
+    for command, path in (
+        ("grooming_pass", "/internal/grooming/pass"),
+        ("oracle_parameter_review", "/api/v1/internal/oracle-parameter-review"),
+        ("suggest_next_refresh", "/api/v1/internal/suggest-next-refresh"),
+        ("ux_story_generator", "/api/v1/internal/ux-story-generator"),
+    ):
+        assert dispatch.resolve_target("service_command", command) == (
+            "POST",
+            f"{base_url}{path}",
+            {"X-API-Key": "secret"},
+        )
+
+
+def test_resolve_target_mnemosyne_backup_not_wired() -> None:
+    for command in ("mnemosyne_backup", "mnemosyne_restore_check"):
+        with pytest.raises(ValueError, match=f"service command not wired: {command}"):
+            dispatch.resolve_target("service_command", command)
 
 
 def test_resolve_target_unknown_type() -> None:
