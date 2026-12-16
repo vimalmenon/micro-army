@@ -12,6 +12,8 @@ from models import (
     CreateIssueResponse,
     DeleteIssueResponse,
     HealthResponse,
+    ImportRequest,
+    ImportResponse,
     IssueCreateRequest,
     IssueListResponse,
     IssueResponse,
@@ -87,6 +89,17 @@ async def create_issue(body: IssueCreateRequest) -> CreateIssueResponse:
     )
 
 
+@app.post(
+    "/api/v1/issues/import",
+    response_model=ImportResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def import_issues(body: ImportRequest) -> ImportResponse:
+    return ImportResponse(
+        **service.import_issues([i.model_dump() for i in body.issues])
+    )
+
+
 @app.get(
     "/api/v1/issues",
     response_model=IssueListResponse,
@@ -122,9 +135,7 @@ async def get_issue(identifier: str) -> IssueResponse:
     response_model=IssueResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def update_issue(
-    identifier: str, body: IssueUpdateRequest
-) -> IssueResponse:
+async def update_issue(identifier: str, body: IssueUpdateRequest) -> IssueResponse:
     try:
         service.update_issue(identifier, body.title, body.description)
     except ValueError as exc:

@@ -2,11 +2,10 @@ import asyncio
 import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
 import issue_client
 import linear_client
 import mnemosyne_client
+import pytest
 from athena_client import UpstreamError
 from config import settings
 
@@ -182,9 +181,7 @@ def test_update_state(monkeypatch):
     monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
     response = MagicMock(
         status_code=200,
-        json=MagicMock(
-            return_value={"identifier": "COM-1", "state": "In Progress"}
-        ),
+        json=MagicMock(return_value={"identifier": "COM-1", "state": "In Progress"}),
     )
 
     with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
@@ -200,9 +197,7 @@ def test_delete_issue(monkeypatch):
     monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
     response = MagicMock(
         status_code=200,
-        json=MagicMock(
-            return_value={"identifier": "COM-1", "deleted": True}
-        ),
+        json=MagicMock(return_value={"identifier": "COM-1", "deleted": True}),
     )
 
     with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
@@ -225,9 +220,7 @@ def test_update_issue(monkeypatch):
         mock_client.return_value.__aenter__.return_value.patch = AsyncMock(
             return_value=response
         )
-        result = asyncio.run(
-            mnemosyne_client.update_issue("COM-1", "New", "New desc")
-        )
+        result = asyncio.run(mnemosyne_client.update_issue("COM-1", "New", "New desc"))
 
     assert result == {"identifier": "COM-1", "title": "New"}
 
@@ -290,9 +283,7 @@ def test_update_assignee(monkeypatch):
     monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
     response = MagicMock(
         status_code=200,
-        json=MagicMock(
-            return_value={"identifier": "COM-1", "assignee": "Alice"}
-        ),
+        json=MagicMock(return_value={"identifier": "COM-1", "assignee": "Alice"}),
     )
 
     with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
@@ -309,6 +300,33 @@ def test_mutation_missing_key_raises(monkeypatch):
 
     with pytest.raises(UpstreamError):
         asyncio.run(mnemosyne_client.create_issue("T"))
+
+
+def test_import_issues(monkeypatch):
+    monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
+    response = MagicMock(
+        status_code=200,
+        json=MagicMock(return_value={"imported": 2, "updated": 0, "total": 2}),
+    )
+
+    with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
+        mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+            return_value=response
+        )
+        result = asyncio.run(
+            mnemosyne_client.import_issues(
+                [{"identifier": "COM-1"}, {"identifier": "COM-2"}]
+            )
+        )
+
+    assert result == {"imported": 2, "updated": 0, "total": 2}
+
+
+def test_import_issues_missing_key_raises(monkeypatch):
+    monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "")
+
+    with pytest.raises(UpstreamError):
+        asyncio.run(mnemosyne_client.import_issues([]))
 
 
 def test_wrappers_delegate(monkeypatch):
@@ -332,8 +350,7 @@ def test_wrappers_delegate(monkeypatch):
     assert asyncio.run(issue_client.update_issue("COM-1", "T")) == "update_issue"
     assert asyncio.run(issue_client.update_priority("COM-1", 2)) == "update_priority"
     assert (
-        asyncio.run(issue_client.find_user_by_email("a@x.com"))
-        == "find_user_by_email"
+        asyncio.run(issue_client.find_user_by_email("a@x.com")) == "find_user_by_email"
     )
     assert (
         asyncio.run(issue_client.update_assignee("COM-1", "a@x.com"))

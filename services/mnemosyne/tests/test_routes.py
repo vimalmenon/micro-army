@@ -227,17 +227,12 @@ def test_concurrent_create_no_dupes(client: TestClient, headers):
 
     async def create_issues():
         return await asyncio.gather(
-            *(
-                asyncio.to_thread(create_issue, f"title {i}")
-                for i in range(20)
-            )
+            *(asyncio.to_thread(create_issue, f"title {i}") for i in range(20))
         )
 
     results = asyncio.run(create_issues())
     identifiers = [result["identifier"] for result in results]
-    numbers = sorted(
-        int(identifier.removeprefix("COM-")) for identifier in identifiers
-    )
+    numbers = sorted(int(identifier.removeprefix("COM-")) for identifier in identifiers)
 
     assert len(set(identifiers)) == 20
     assert numbers == list(range(1, 21))
@@ -285,3 +280,128 @@ def test_assignee_flow(client: TestClient, headers):
         headers=headers,
     )
     assert response.status_code == 404
+
+
+def test_import_issue_full_fidelity(client: TestClient, headers):
+    from config import settings
+    from db import get_connection
+
+    comment = {
+        "author": "Bob",
+        "body": "Verified",
+        "created_at": "2025-01-03T10:00:00Z",
+    }
+    issue = {
+        "identifier": "COM-99",
+        "title": "Imported issue",
+        "description": "Original description",
+        "state": "Done",
+        "priority": 3,
+        "parent_id": "COM-1",
+        "url": "https://linear.app/example/issue/COM-99",
+        "created_at": "2025-01-01T10:00:00Z",
+        "started_at": "2025-01-02T10:00:00Z",
+        "completed_at": "2025-01-03T10:00:00Z",
+        "assignee": "Alice",
+        "linear_id": "uuid-1",
+        "labels": ["UI", "infra"],
+        "comments": [comment],
+    }
+    response = client.post(
+        "/api/v1/issues/import", json={"issues": [issue]}, headers=headers
+    )
+    assert response.status_code == 200
+    assert response.json() == {"imported": 1, "updated": 0, "total": 1}
+
+    response = client.get("/api/v1/issues/COM-99", headers=headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["title"] == "Imported issue"
+    assert body["state"] == "Done"
+    assert body["priority"] == 3
+    assert body["parent"] == "COM-1"
+    assert body["assignee"] == "Alice"
+    assert body["labels"] == ["UI", "infra"]
+    assert body["created_at"] == "2025-01-01T10:00:00Z"
+
+    conn = get_connection(settings.db_path)
+    try:
+        row = conn.execute("SELECT linear_id FROM issues WHERE id='COM-99'").fetchone()
+        assert row["linear_id"] == "uuid-1"
+        row = conn.execute(
+            "SELECT * FROM issue_comments WHERE issue_id='COM-99'"
+        ).fetchone()
+        assert dict(row) == {"id": "COM-99#0", "issue_id": "COM-99", **comment}
+    finally:
+        conn.close()
+
+
+def test_import_issues_is_idempotent(client: TestClient, headers):
+    from config import settings
+    from db import get_connection
+
+    payload = {
+        "issues": [
+            {
+                "identifier": "COM-99",
+                "title": "Imported issue",
+                "labels": ["infra", "UI", "infra"],
+                "comments": [{"body": "Still here"}],
+            }
+        ]
+    }
+    first = client.post("/api/v1/issues/import", json=payload, headers=headers)
+    second = client.post("/api/v1/issues/import", json=payload, headers=headers)
+    assert first.status_code == second.status_code == 200
+    assert first.json() == {"imported": 1, "updated": 0, "total": 1}
+    assert second.json() == {"imported": 0, "updated": 1, "total": 1}
+
+    conn = get_connection(settings.db_path)
+    try:
+        comments = conn.execute(
+            "SELECT id, body FROM issue_comments WHERE issue_id='COM-99'"
+        ).fetchall()
+        labels = conn.execute(
+            "SELECT label FROM issue_labels WHERE issue_id='COM-99' ORDER BY label"
+        ).fetchall()
+        assert [tuple(row) for row in comments] == [("COM-99#0", "Still here")]
+        assert [row["label"] for row in labels] == ["UI", "infra"]
+    finally:
+        conn.close()
+
+
+def test_import_issues_preserves_states(client: TestClient, headers):
+    states = ["Done", "Canceled", "Duplicate", "Archived", "Custom state"]
+    issues = [
+        {"identifier": f"COM-{index}", "title": state, "state": state}
+        for index, state in enumerate(states, start=1)
+    ]
+    response = client.post(
+        "/api/v1/issues/import", json={"issues": issues}, headers=headers
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "imported": len(issues),
+        "updated": 0,
+        "total": len(issues),
+    }
+
+    for issue in issues:
+        response = client.get(f"/api/v1/issues/{issue['identifier']}", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["state"] == issue["state"]
+
+
+def test_import_issues_advances_sequence(client: TestClient, headers):
+    response = client.post(
+        "/api/v1/issues/import",
+        json={"issues": [{"identifier": "COM-200", "title": "Imported"}]},
+        headers=headers,
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        "/api/v1/issues", json={"title": "New issue"}, headers=headers
+    )
+    assert response.status_code == 201
+    assert response.json()["identifier"] == "COM-201"

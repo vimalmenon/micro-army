@@ -3,7 +3,6 @@
 import logging
 
 import httpx
-
 from athena_client import UpstreamError
 from config import settings
 
@@ -220,3 +219,19 @@ async def update_assignee(identifier: str, user_id: str) -> dict:
 
     data = resp.json()
     return {"identifier": data["identifier"], "assignee": data["assignee"]}
+
+
+async def import_issues(issues: list[dict]) -> dict:
+    _require_api_key()
+
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.post(
+            _url("/api/v1/issues/import"),
+            json={"issues": issues},
+            headers=_headers(),
+        )
+
+    if not 200 <= resp.status_code < 300:
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    return resp.json()
