@@ -1827,6 +1827,7 @@ class MarkerItem(BaseModel):
 class MarkerScanResponse(BaseModel):
     items: list[MarkerItem] = []
     count: int = 0
+    suppressions: list[MarkerItem] = []
 
 
 class MarkerEmitResponse(BaseModel):

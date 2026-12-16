@@ -37,7 +37,7 @@ from design_review_store import (
     update_review,
 )
 from fastapi import APIRouter, Depends, HTTPException
-from marker_scan import emit_marker_stories, scan_markers
+from marker_scan import emit_marker_stories, scan_markers, scan_suppressions
 from oracle import sync_oracle_po
 from phases import is_valid_phase
 from po import (
@@ -1869,9 +1869,11 @@ async def code_accept_decomposition_candidate(report_id: str, index: int):
 async def code_scan_markers():
     """Scan the repos for tech-debt comment markers (read-only preview)."""
     markers = scan_markers()
+    suppressions = scan_suppressions()
     return MarkerScanResponse(
         items=[MarkerItem(**marker) for marker in markers],
         count=len(markers),
+        suppressions=[MarkerItem(**suppression) for suppression in suppressions],
     )
 
 
