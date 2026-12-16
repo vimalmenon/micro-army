@@ -16,6 +16,15 @@ class HealthResponse(BaseModel):
     counts: TableCounts
 
 
+class BackupStatus(BaseModel):
+    backup_dir: str
+    last_backup: str | None = None
+    last_backup_age_hours: float | None = None
+    stale: bool = True
+    max_age_hours: int = 26
+    backups_available: int = 0
+
+
 class IssueCreateRequest(BaseModel):
     title: str
     description: str = ""
