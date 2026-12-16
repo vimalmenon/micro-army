@@ -76,6 +76,14 @@ from po import (
     sync_roadmap,
     transition_story,
 )
+from po_status import (
+    DEFAULT_SUGGESTION_LIMIT,
+    SuggestionNotFoundError,
+    SuggestionStateError,
+    create_story_from_ux_suggestion,
+    list_capture_status,
+    list_ux_suggestions,
+)
 from push import (
     delete_notification,
     delete_subscription,
@@ -107,6 +115,8 @@ from sophia_models import (
     BacklogResponse,
     BackRequest,
     BurndownResponse,
+    CaptureSourceStatus,
+    CaptureStatusResponse,
     CodeAnalysis,
     CodeAnalysisListResponse,
     CodeAnalysisResponse,
@@ -203,6 +213,9 @@ from sophia_models import (
     TraceabilityResponse,
     TransitionRequest,
     TransitionResponse,
+    UxSuggestion,
+    UxSuggestionCreateResponse,
+    UxSuggestionListResponse,
     VapidPublicKeyResponse,
     WikiArticleListResponse,
     WikiArticleResponse,
@@ -1010,6 +1023,70 @@ async def po_create_story_from_input(body: CreateStoryFromInputRequest):
         logger.error("upstream error creating story from input: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return CreateStoryFromInputResponse(**result)
+
+
+@router.get(
+    "/po/capture-status",
+    response_model=CaptureStatusResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    name="po_capture_status",
+)
+async def po_capture_status():
+    try:
+        items = await list_capture_status()
+        return CaptureStatusResponse(
+            items=[CaptureSourceStatus(**item) for item in items]
+        )
+    except UpstreamError as exc:
+        logger.error("capture status listing failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get(
+    "/po/ux-suggestions",
+    response_model=UxSuggestionListResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    name="po_ux_suggestions",
+)
+async def po_ux_suggestions(limit: int = DEFAULT_SUGGESTION_LIMIT):
+    try:
+        items = await list_ux_suggestions(limit=limit)
+        return UxSuggestionListResponse(items=[UxSuggestion(**item) for item in items])
+    except UpstreamError as exc:
+        logger.error("UX suggestion listing failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post(
+    "/po/ux-suggestions/{suggestion_id}/create-story",
+    response_model=UxSuggestionCreateResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    name="po_ux_suggestion_create_story",
+)
+async def po_ux_suggestion_create_story(suggestion_id: str):
+    try:
+        return UxSuggestionCreateResponse(
+            **await create_story_from_ux_suggestion(suggestion_id)
+        )
+    except SuggestionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SuggestionStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        logger.error(
+            "creating a story from UX suggestion %s failed: %s", suggestion_id, exc
+        )
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "unexpected error creating a story from UX suggestion %s", suggestion_id
+        )
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post(

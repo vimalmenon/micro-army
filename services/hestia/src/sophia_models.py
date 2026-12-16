@@ -1845,6 +1845,40 @@ class CodeSuggestionAcceptResponse(BaseModel):
     suggestion_id: str
 
 
+class CaptureSourceStatus(BaseModel):
+    source: str
+    last_run: str | None = None
+    last_success: str | None = None
+    items_captured: int = 0
+    failures: int = 0
+    status: str = "unknown"
+
+
+class CaptureStatusResponse(BaseModel):
+    items: list[CaptureSourceStatus] = []
+
+
+class UxSuggestion(BaseModel):
+    id: str
+    title: str
+    description: str = ""
+    priority: int = 3
+    source: str = "UX Designer"
+    created_at: str = ""
+    status: str = "pending"
+    created_identifier: str | None = None
+
+
+class UxSuggestionListResponse(BaseModel):
+    items: list[UxSuggestion] = []
+
+
+class UxSuggestionCreateResponse(BaseModel):
+    identifier: str
+    url: str | None = None
+    suggestion_id: str
+
+
 RUNBOOK_PARAM_TYPES = frozenset({"string", "integer", "boolean", "enum"})
 
 
