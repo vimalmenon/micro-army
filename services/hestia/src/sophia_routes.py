@@ -36,12 +36,12 @@ from design_review_store import (
     update_review,
 )
 from fastapi import APIRouter, Depends, HTTPException
-from linear_client import get_backlog
 from marker_scan import emit_marker_stories, scan_markers
 from oracle import sync_oracle_po
 from phases import is_valid_phase
 from po import (
     attach_story_order,
+    backfill_agent_attribution,
     backlog_readiness,
     build_coverage_gaps,
     build_roadmap,
@@ -56,6 +56,7 @@ from po import (
     detect_drift,
     digest,
     find_duplicate_stories,
+    get_backlog,
     get_focus,
     get_story_specs,
     group_backlog,
@@ -1063,12 +1064,16 @@ async def po_set_story_specs(identifier: str, body: StorySpecsRequest):
     tags=["product-owner"],
 )
 async def po_pick_story(
-    identifier: str, claims: CognitoClaims | None = Depends(require_admin)
+    identifier: str,
+    agent: str | None = None,
+    claims: CognitoClaims | None = Depends(require_admin),
 ):
     """Mark a backlog story as picked up (Todo)."""
     try:
         result = await pick_story(
-            identifier, assignee_email=claims.email if claims else None
+            identifier,
+            assignee_email=claims.email if claims else None,
+            agent=agent,
         )
     except UpstreamError as exc:
         logger.error("story pick failed: %s", exc)
@@ -1082,14 +1087,29 @@ async def po_pick_story(
     tags=["product-owner"],
     dependencies=[Depends(require_admin)],
 )
-async def po_complete_story(identifier: str):
+async def po_complete_story(identifier: str, agent: str | None = None):
     """Mark a backlog story as done and record its completion date."""
     try:
-        result = await complete_story(identifier)
+        result = await complete_story(identifier, agent=agent)
     except UpstreamError as exc:
         logger.error("story completion failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return CompleteStoryResponse(**result)
+
+
+@router.post(
+    "/po/agent-attribution/backfill",
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_backfill_agent_attribution():
+    """Idempotent one-off backfill of agent attribution (homelab/macbook) for existing stories."""
+    try:
+        result = await backfill_agent_attribution()
+    except UpstreamError as exc:
+        logger.error("agent attribution backfill failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return result
 
 
 @router.post(

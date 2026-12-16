@@ -29,7 +29,9 @@ from linear_client import (
     create_issue,
     delete_issue,
     find_user_by_email,
-    get_backlog,
+)
+from linear_client import get_backlog as _linear_get_backlog
+from linear_client import (
     get_issue,
     update_assignee,
     update_issue,
@@ -142,6 +144,94 @@ _TEMPLATE_SECTIONS: list[tuple[str, str]] = [
 ]
 
 _PRIORITY_LABELS = {0: "None", 1: "Urgent", 2: "High", 3: "Medium", 4: "Low"}
+
+_AGENT_VALUES = {"homelab", "macbook", "other"}
+
+
+async def get_backlog() -> list[dict]:
+    """Fetch the Linear backlog, enriched with agent attribution from Clio specs."""
+    items = await _linear_get_backlog()
+    if not items:
+        return items
+    try:
+        agent_map = await _agent_attribution_map()
+    except Exception as exc:  # noqa: BLE001 — enrichment is best-effort
+        logger.warning("po: failed to load agent attribution: %s", exc)
+        agent_map = {}
+    for item in items:
+        attribution = agent_map.get(item.get("identifier"))
+        if attribution:
+            item["picked_by_agent"] = attribution.get("picked_by_agent")
+            item["finished_by_agent"] = attribution.get("finished_by_agent")
+    return items
+
+
+async def _agent_attribution_map() -> dict[str, dict]:
+    """Read all specs items once and map identifier -> {picked_by_agent, finished_by_agent}."""
+    result: dict[str, dict] = {}
+    for item in await query_items("po", id_prefix="specs:"):
+        item_id = item.get("id", "")
+        if not item_id.startswith("specs:"):
+            continue
+        result[item_id[len("specs:") :]] = {
+            "picked_by_agent": item.get("picked_by_agent"),
+            "finished_by_agent": item.get("finished_by_agent"),
+        }
+    return result
+
+
+async def _record_agent(identifier: str, field: str, value: str | None) -> None:
+    """Persist an agent attribution field on a story's specs item, fail-soft."""
+    if value not in _AGENT_VALUES:
+        return
+    try:
+        existing = await get_item("po", f"specs:{identifier}") or {}
+        existing[field] = value
+        existing.pop("app", None)
+        existing.pop("id", None)
+        await put_item("po", f"specs:{identifier}", **existing)
+    except Exception as exc:  # noqa: BLE001 — attribution is best-effort
+        logger.warning("failed to record %s for %s: %s", field, identifier, exc)
+
+
+async def backfill_agent_attribution() -> dict:
+    """Idempotent one-off backfill of agent attribution for existing stories.
+
+    macbook-labelled stories are tagged macbook; non-macbook stories that are
+    actively worked (Ready/In Progress/Done/Canceled/Archived) are tagged homelab
+    (the homelab finisher is the default automated lane); everything else stays null.
+    """
+    items = await _linear_get_backlog()
+    macbook: list[str] = []
+    homelab: list[str] = []
+    ambiguous: list[str] = []
+    worked_states = {"Ready", "In Progress", "Done", "Canceled", "Archived"}
+    for item in items:
+        identifier = item.get("identifier")
+        if not identifier:
+            continue
+        labels = set(item.get("labels") or [])
+        state = item.get("state") or ""
+        if "agent:macbook" in labels:
+            await _record_agent(identifier, "picked_by_agent", "macbook")
+            if state in ("Done", "Canceled", "Archived"):
+                await _record_agent(identifier, "finished_by_agent", "macbook")
+            macbook.append(identifier)
+        elif state in worked_states:
+            await _record_agent(identifier, "picked_by_agent", "homelab")
+            if state in ("Done", "Canceled", "Archived"):
+                await _record_agent(identifier, "finished_by_agent", "homelab")
+            homelab.append(identifier)
+        else:
+            ambiguous.append(identifier)
+    return {
+        "macbook_count": len(macbook),
+        "homelab_count": len(homelab),
+        "ambiguous_count": len(ambiguous),
+        "macbook": macbook,
+        "homelab": homelab,
+        "ambiguous": ambiguous,
+    }
 
 
 async def _audit(action_type: str, identifier: str, detail: str = "") -> None:
@@ -467,6 +557,7 @@ async def suggest_next(
             "title": s.get("title"),
             "priority": s.get("priority"),
             "epic": s.get("parent"),
+            "agent": s.get("finished_by_agent") or s.get("picked_by_agent"),
             "analysis": analyses.get(s.get("identifier")),
             "analysis_summary": analysis_line(analyses.get(s.get("identifier"))),
         }
@@ -752,7 +843,11 @@ async def _auto_assign_story(identifier: str, assignee_email: str | None) -> Non
         logger.warning("failed to auto-assign story %s: %s", identifier, exc)
 
 
-async def pick_story(identifier: str, assignee_email: str | None = None) -> dict:
+async def pick_story(
+    identifier: str,
+    assignee_email: str | None = None,
+    agent: str | None = None,
+) -> dict:
     """Claim a backlog story into the Ready queue.
 
     Entering Ready does NOT stamp a start date — Linear's native startedAt is
@@ -761,6 +856,7 @@ async def pick_story(identifier: str, assignee_email: str | None = None) -> dict
     await _ensure_editable(identifier)
     await update_state(identifier, "Ready")
     await _auto_assign_story(identifier, assignee_email)
+    await _record_agent(identifier, "picked_by_agent", agent)
     await _audit("story_pick", identifier)
     try:
         await record_active_profile_usage("po_pick")
@@ -769,13 +865,14 @@ async def pick_story(identifier: str, assignee_email: str | None = None) -> dict
     return {"identifier": identifier, "state": "Ready"}
 
 
-async def complete_story(identifier: str) -> dict:
+async def complete_story(identifier: str, agent: str | None = None) -> dict:
     """Move a backlog story to Done and record its completion date."""
     await _ensure_editable(identifier)
     await update_state(identifier, "Done")
     await _record_story_dates(
         identifier, completed_at=_now_iso(), start_if_missing=True
     )
+    await _record_agent(identifier, "finished_by_agent", agent)
     await _audit("story_complete", identifier)
     return {"identifier": identifier, "state": "Done"}
 

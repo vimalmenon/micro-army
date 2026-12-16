@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -93,6 +95,8 @@ class BacklogItem(BaseModel):
     completed_at: str | None = None
     labels: list[str] = []
     sort_order: int | None = None
+    picked_by_agent: Literal["homelab", "macbook", "other"] | None = None
+    finished_by_agent: Literal["homelab", "macbook", "other"] | None = None
 
 
 class BacklogEpic(BaseModel):
@@ -414,6 +418,7 @@ class NextSuggestion(BaseModel):
     title: str
     priority: int | None = None
     epic: str | None = None
+    agent: Literal["homelab", "macbook", "other"] | None = None
 
 
 class SuggestNextResponse(BaseModel):
