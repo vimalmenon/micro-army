@@ -15,16 +15,16 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import httpx
-from shared.correlation import correlation_headers
+from config import settings
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
-
-from config import settings
 from models import CreateMessageRequest, HealthResponse, MessageResponse
+from notifications import send_contact_notification
+
+from shared.correlation import CorrelationIdMiddleware, correlation_headers
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from shared.correlation import CorrelationIdMiddleware
 
 setup_logging("angelos")
 logger = logging.getLogger(__name__)
@@ -113,7 +113,9 @@ async def health():
 # ─── Submit Message (rate-limited) ──────────────
 
 
-@app.post("/messages", response_model=MessageResponse, status_code=201, tags=["messages"])
+@app.post(
+    "/messages", response_model=MessageResponse, status_code=201, tags=["messages"]
+)
 async def submit_message(body: CreateMessageRequest, request: Request):
     """Submit a contact form message via dynamo-svc API."""
     ip = _client_ip(request)
@@ -139,12 +141,12 @@ async def submit_message(body: CreateMessageRequest, request: Request):
     dynamo_svc_url = settings.dynamo_svc_url.rstrip("/")
 
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(f"{dynamo_svc_url}/vimal/item", json=item, headers=correlation_headers())
+        resp = await client.post(
+            f"{dynamo_svc_url}/vimal/item", json=item, headers=correlation_headers()
+        )
 
     if resp.status_code != 200:
-        logger.error(
-            "dynamo-svc returned %s: %s", resp.status_code, resp.text[:200]
-        )
+        logger.error("dynamo-svc returned %s: %s", resp.status_code, resp.text[:200])
         raise HTTPException(
             status_code=502,
             detail=f"Failed to store message: upstream returned {resp.status_code}",
@@ -152,8 +154,20 @@ async def submit_message(body: CreateMessageRequest, request: Request):
 
     logger.info(
         "Message submitted: id=%s from=%s subject=%s",
-        item["id"], item["email"], item["subject"],
+        item["id"],
+        item["email"],
+        item["subject"],
     )
+    notification_body = body.subject.strip() or body.message.strip()
+    try:
+        await send_contact_notification(
+            "New contact message",
+            notification_body[:1000],
+            f"/messages/{item['id']}",
+            message_id=item["id"],
+        )
+    except Exception as exc:
+        logger.warning("contact notification failed: %s", exc)
     return MessageResponse(id=item["id"])
 
 
@@ -165,7 +179,9 @@ async def subscribe(req: dict):
     """Sign up for email updates — proxies to Iris."""
     iris_url = settings.iris_svc_url.rstrip("/")
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(f"{iris_url}/subscribe", json=req, headers=correlation_headers())
+        resp = await client.post(
+            f"{iris_url}/subscribe", json=req, headers=correlation_headers()
+        )
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
 
 
@@ -174,5 +190,7 @@ async def unsubscribe(req: dict):
     """Unsubscribe from email updates — proxies to Iris."""
     iris_url = settings.iris_svc_url.rstrip("/")
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(f"{iris_url}/unsubscribe", json=req, headers=correlation_headers())
+        resp = await client.post(
+            f"{iris_url}/unsubscribe", json=req, headers=correlation_headers()
+        )
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
