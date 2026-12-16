@@ -250,6 +250,8 @@ class TestPoSuggestNext:
                 }
             ],
             "focus_mapped": True,
+            "backlog_truncated": True,
+            "total_available": 7,
             "computed_at": datetime.now(timezone.utc).isoformat(),
         }
         with patch(
@@ -262,6 +264,8 @@ class TestPoSuggestNext:
         body = resp.json()
         assert body["recommendation"] == "Pick COM-149 next"
         assert body["backlog"][0]["identifier"] == "COM-149"
+        assert body["backlog_truncated"] is True
+        assert body["total_available"] == 7
         assert body["stale"] is False
 
     def test_missing_snapshot_returns_empty(self, client):
@@ -275,6 +279,8 @@ class TestPoSuggestNext:
         body = resp.json()
         assert body["recommendation"] == ""
         assert body["backlog"] == []
+        assert body["backlog_truncated"] is False
+        assert body["total_available"] == 0
         assert body["computed_at"] is None
         assert body["stale"] is True
 

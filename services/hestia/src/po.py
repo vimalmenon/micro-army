@@ -746,7 +746,9 @@ async def suggest_next(
     active = _coding_pickup_stories(active)
     active = _order_ux_first(active, feature_map)
     active, focus_mapped = await _order_focus_first(active, feature_map=feature_map)
+    total_available = len(active)
     active = active[:limit]
+    backlog_truncated = total_available > limit
     ux_stories = [s for s in active if _is_ux_story(s, feature_map)]
     has_ux = bool(ux_stories)
     if not active:
@@ -755,6 +757,8 @@ async def suggest_next(
             "backlog": [],
             "oracle_focus": "",
             "focus_mapped": focus_mapped,
+            "backlog_truncated": False,
+            "total_available": 0,
         }
 
     analyses: dict[str, dict | None] = {}
@@ -842,6 +846,8 @@ async def suggest_next(
         "backlog": backlog_out,
         "oracle_focus": oracle_focus_text,
         "focus_mapped": focus_mapped,
+        "backlog_truncated": backlog_truncated,
+        "total_available": total_available,
     }
 
 

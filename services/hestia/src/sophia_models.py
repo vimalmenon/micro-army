@@ -434,6 +434,8 @@ class SuggestNextResponse(BaseModel):
     focus_mapped: bool = True
     computed_at: str | None = None
     stale: bool = False
+    backlog_truncated: bool = False
+    total_available: int = 0
 
 
 class InProgressItem(BaseModel):
