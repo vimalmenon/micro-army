@@ -2,7 +2,8 @@
 
 Conservative by design — the cleanup is DESTRUCTIVE (deletes stories), so every
 guard defaults to the safe side:
-- Only Backlog/Todo/Ready leaf stories (parent is set) are ever deletion candidates.
+- Only Backlog/Todo/Ready leaf stories (parent is set and no child parent ids)
+  are ever deletion candidates.
 - Never touches In Progress / Done / Canceled / Blocked / Archived / Duplicate / epics (parent is None).
 - Only deletes HIGH-confidence duplicates (token overlap >= min_score) and only the
   non-canonical copy (keeps the lowest identifier as canonical).
@@ -106,13 +107,19 @@ def _focus_match_tokens(text: str) -> set[str]:
     return _normalize_title_tokens(text) - _FOCUS_NOISE_TOKENS
 
 
+def is_deletable(story: dict, parent_ids: set[str] | None = None) -> bool:
+    """Return whether a story passes the conservative deletion guard."""
+    return (
+        story.get("state") in DELETABLE_STATES
+        and bool(story.get("parent"))
+        and (parent_ids is None or str(story.get("identifier") or "") not in parent_ids)
+    )
+
+
 def _candidate_stories(backlog: list[dict]) -> list[dict]:
     """Return active, parented leaf stories eligible for cleanup."""
-    return [
-        story
-        for story in backlog
-        if story.get("state") in DELETABLE_STATES and story.get("parent")
-    ]
+    parent_ids = {story.get("parent") for story in backlog if story.get("parent")}
+    return [story for story in backlog if is_deletable(story, parent_ids)]
 
 
 def find_duplicate_groups(

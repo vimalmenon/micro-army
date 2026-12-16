@@ -8,6 +8,106 @@ from athena_client import UpstreamError
 
 
 class TestPoBacklog:
+    def test_backlog_exposes_deletable_flag(self, client):
+        items = [
+            {
+                "identifier": "COM-10",
+                "title": "Backlog",
+                "state": "Backlog",
+                "priority": 0,
+                "parent": "COM-99",
+            },
+            {
+                "identifier": "COM-11",
+                "title": "Todo",
+                "state": "Todo",
+                "priority": 0,
+                "parent": "COM-99",
+            },
+            {
+                "identifier": "COM-12",
+                "title": "Ready",
+                "state": "Ready",
+                "priority": 0,
+                "parent": "COM-99",
+            },
+            {
+                "identifier": "COM-13",
+                "title": "In Progress",
+                "state": "In Progress",
+                "priority": 0,
+                "parent": "COM-99",
+            },
+            {
+                "identifier": "COM-14",
+                "title": "Blocked",
+                "state": "Blocked",
+                "priority": 0,
+                "parent": "COM-99",
+            },
+            {
+                "identifier": "COM-15",
+                "title": "Done",
+                "state": "Done",
+                "priority": 0,
+                "parent": "COM-99",
+            },
+            {
+                "identifier": "COM-16",
+                "title": "Canceled",
+                "state": "Canceled",
+                "priority": 0,
+                "parent": "COM-99",
+            },
+            {
+                "identifier": "COM-17",
+                "title": "Archived",
+                "state": "Archived",
+                "priority": 0,
+                "parent": "COM-99",
+            },
+            {
+                "identifier": "COM-18",
+                "title": "No parent",
+                "state": "Backlog",
+                "priority": 0,
+                "parent": None,
+            },
+            {
+                "identifier": "COM-19",
+                "title": "Has child",
+                "state": "Backlog",
+                "priority": 0,
+                "parent": "COM-99",
+            },
+            {
+                "identifier": "COM-20",
+                "title": "Child",
+                "state": "Todo",
+                "priority": 0,
+                "parent": "COM-19",
+            },
+        ]
+        with patch("sophia_routes.get_backlog", new=AsyncMock(return_value=items)):
+            resp = client.get("/po/backlog")
+
+        assert resp.status_code == 200
+        assert {
+            item["identifier"]: item["deletable"] for item in resp.json()["items"]
+        } == {
+            "COM-10": True,
+            "COM-11": True,
+            "COM-12": True,
+            "COM-13": False,
+            "COM-14": False,
+            "COM-15": False,
+            "COM-16": False,
+            "COM-17": False,
+            "COM-18": False,
+            "COM-19": False,
+            "COM-20": True,
+        }
+
     def test_returns_backlog(self, client):
         items = [
             {

@@ -10,6 +10,7 @@ from anomaly_scan import run_scan
 from athena_client import UpstreamError, get_article, list_articles, search_articles
 from auth.cognito import CognitoClaims
 from auth.dependencies import require_admin
+from backlog_cleanup import is_deletable
 from blog_writer import suggest_blog_topics
 from clio_client import put_wiki_article, update_wiki_article
 from code_analysis import (
@@ -455,9 +456,13 @@ async def po_backlog():
         logger.error("upstream error reading backlog: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     items = await attach_story_order(items)
+    parent_ids = {item.get("parent") for item in items if item.get("parent")}
     grouping = group_backlog(items)
     return BacklogResponse(
-        items=[BacklogItem(**item) for item in items],
+        items=[
+            BacklogItem(**{**item, "deletable": is_deletable(item, parent_ids)})
+            for item in items
+        ],
         epics=grouping["epics"],
         orphans=grouping["orphans"],
     )

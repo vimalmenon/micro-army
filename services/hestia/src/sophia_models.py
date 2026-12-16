@@ -88,6 +88,7 @@ class BacklogItem(BaseModel):
     state: str | None = None
     priority: int | None = None
     parent: str | None = None
+    deletable: bool = False
     url: str | None = None
     description: str | None = None
     created_at: str | None = None

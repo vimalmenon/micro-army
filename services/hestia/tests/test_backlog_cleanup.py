@@ -4,11 +4,13 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import po
+import pytest
 from backlog_cleanup import (
     DELETABLE_STATES,
     _candidate_stories,
     _token_overlap_ratio,
     find_duplicate_groups,
+    is_deletable,
     plan_cleanup,
     run_cleanup,
 )
@@ -20,7 +22,7 @@ def _story(
     *,
     state: str = "Backlog",
     priority: int = 0,
-    parent: str | None = "COM-1",
+    parent: str | None = "COM-100",
 ) -> dict:
     return {
         "identifier": identifier,
@@ -201,3 +203,127 @@ def test_non_deletable_states_are_never_candidates():
 def test_deletable_states_match_shared_status_standard():
     assert DELETABLE_STATES == {"Backlog", "Todo", "Ready"}
     assert DELETABLE_STATES <= po._ACTIVE_STATES
+
+
+@pytest.mark.parametrize("state", ["Backlog", "Todo", "Ready"])
+def test_is_deletable_for_leaf_state(state):
+    assert is_deletable(_story("COM-1", "Story", state=state))
+
+
+@pytest.mark.parametrize(
+    "state", ["In Progress", "Blocked", "Done", "Canceled", "Archived"]
+)
+def test_is_deletable_rejects_non_deletable_state(state):
+    assert not is_deletable(_story("COM-1", "Story", state=state))
+
+
+def test_is_deletable_rejects_missing_parent():
+    assert not is_deletable(_story("COM-1", "Story", parent=None))
+
+
+def test_is_deletable_rejects_story_with_children():
+    assert not is_deletable(_story("COM-1", "Story"), {"COM-1"})
+
+
+@pytest.mark.parametrize("state", [None, "Unknown"])
+def test_is_deletable_rejects_unknown_state(state):
+    assert not is_deletable(_story("COM-1", "Story", state=state))
+
+
+@pytest.mark.parametrize(
+    "state", ["In Progress", "Blocked", "Done", "Canceled", "Archived"]
+)
+def test_non_deletable_state_never_issues_delete(state):
+    backlog = [
+        _story("COM-1", "Build secure login flow", parent="COM-100"),
+        _story(
+            "COM-2",
+            "Implement secure login flow",
+            state=state,
+            parent="COM-100",
+        ),
+    ]
+    with patch(
+        "backlog_cleanup.delete_issue",
+        new=AsyncMock(return_value={"identifier": "COM-2", "deleted": True}),
+    ) as delete, patch(
+        "backlog_cleanup.update_priority",
+        new=AsyncMock(return_value={}),
+    ):
+        result = asyncio.run(plan_cleanup(backlog, "", dry_run=False))
+
+    assert result["deletions_applied"] == 0
+    assert result["duplicates"] == []
+    delete.assert_not_awaited()
+
+
+def test_story_without_parent_never_issues_delete():
+    backlog = [
+        _story("COM-1", "Build secure login flow", parent="COM-100"),
+        _story(
+            "COM-2",
+            "Implement secure login flow",
+            parent=None,
+        ),
+    ]
+    with patch(
+        "backlog_cleanup.delete_issue",
+        new=AsyncMock(return_value={"identifier": "COM-2", "deleted": True}),
+    ) as delete, patch(
+        "backlog_cleanup.update_priority",
+        new=AsyncMock(return_value={}),
+    ):
+        result = asyncio.run(plan_cleanup(backlog, "", dry_run=False))
+
+    assert result["deletions_applied"] == 0
+    delete.assert_not_awaited()
+
+
+def test_story_with_children_never_issues_delete():
+    backlog = [
+        _story("COM-1", "Build secure login flow", parent="COM-100"),
+        _story(
+            "COM-2",
+            "Implement secure login flow",
+            parent="COM-100",
+        ),
+        _story("COM-3", "Child story", parent="COM-2"),
+    ]
+    with patch(
+        "backlog_cleanup.delete_issue",
+        new=AsyncMock(return_value={"identifier": "COM-2", "deleted": True}),
+    ) as delete, patch(
+        "backlog_cleanup.update_priority",
+        new=AsyncMock(return_value={}),
+    ):
+        result = asyncio.run(plan_cleanup(backlog, "", dry_run=False))
+
+    assert result["deletions_applied"] == 0
+    assert result["duplicates"] == []
+    delete.assert_not_awaited()
+
+
+@pytest.mark.parametrize("state", ["Backlog", "Todo", "Ready"])
+def test_deletable_leaf_state_deletes_duplicate(state):
+    backlog = [
+        _story("COM-1", "Build secure login flow", parent="COM-100"),
+        _story(
+            "COM-2",
+            "Implement secure login flow",
+            state=state,
+            parent="COM-100",
+        ),
+    ]
+    with patch(
+        "backlog_cleanup.delete_issue",
+        new=AsyncMock(return_value={"identifier": "COM-2", "deleted": True}),
+    ) as delete, patch(
+        "backlog_cleanup.update_priority",
+        new=AsyncMock(return_value={}),
+    ):
+        result = asyncio.run(plan_cleanup(backlog, "", dry_run=False))
+
+    assert result["deletions_applied"] == 1
+    assert result["duplicates"][0]["keep"] == "COM-1"
+    assert result["duplicates"][0]["drop"] == ["COM-2"]
+    delete.assert_awaited_once_with("COM-2")
