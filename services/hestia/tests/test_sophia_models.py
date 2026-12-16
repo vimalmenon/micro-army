@@ -1,0 +1,152 @@
+import pytest
+from pydantic import ValidationError
+from sophia_models import (
+    CreateUserRequest,
+    DeleteUserResponse,
+    GroupListItem,
+    GroupListResponse,
+    RoleAssignmentRequest,
+    UserListItem,
+    UserListResponse,
+)
+
+
+def test_user_list_item_defaults():
+    assert UserListItem(username="alice").model_dump() == {
+        "username": "alice",
+        "email": None,
+        "status": "CONFIRMED",
+        "enabled": True,
+        "groups": [],
+        "created_at": None,
+        "last_modified_at": None,
+    }
+
+
+def test_user_list_response_serialization():
+    item = UserListItem(
+        username="alice",
+        email="alice@example.com",
+        status="FORCE_CHANGE_PASSWORD",
+        enabled=False,
+        groups=["operators"],
+        created_at="2026-01-01T00:00:00Z",
+    )
+
+    assert UserListResponse().model_dump() == {"items": [], "total": 0}
+    assert UserListResponse(items=[item], total=2).model_dump() == {
+        "items": [item.model_dump()],
+        "total": 2,
+    }
+
+
+def test_create_user_request_defaults():
+    assert CreateUserRequest(email="alice@example.com").model_dump() == {
+        "email": "alice@example.com",
+        "temporary_password": None,
+        "groups": [],
+        "message_action": "SUPPRESS",
+    }
+
+
+def test_create_user_request_with_optional_fields():
+    request = CreateUserRequest(
+        email="alice@example.com",
+        temporary_password="Example-Temp-123!",
+        groups=["operators"],
+        message_action="RESEND",
+    )
+
+    assert request.model_dump() == {
+        "email": "alice@example.com",
+        "temporary_password": "Example-Temp-123!",
+        "groups": ["operators"],
+        "message_action": "RESEND",
+    }
+
+
+def test_delete_user_response_defaults():
+    assert DeleteUserResponse(username="alice").model_dump() == {
+        "username": "alice",
+        "deleted": True,
+    }
+
+
+def test_role_assignment_request_serialization():
+    assert RoleAssignmentRequest(
+        username="alice", group_name="operators"
+    ).model_dump() == {
+        "username": "alice",
+        "group_name": "operators",
+        "action": "add",
+    }
+    assert RoleAssignmentRequest(
+        username="alice", group_name="operators", action="remove"
+    ).model_dump() == {
+        "username": "alice",
+        "group_name": "operators",
+        "action": "remove",
+    }
+
+
+def test_group_list_item_defaults():
+    assert GroupListItem(group_name="operators").model_dump() == {
+        "group_name": "operators",
+        "description": "",
+        "precedence": 0,
+        "created_at": None,
+        "last_modified_at": None,
+    }
+
+
+def test_group_list_response_serialization():
+    item = GroupListItem(
+        group_name="operators",
+        description="Service operators",
+        precedence=10,
+        last_modified_at="2026-01-02T00:00:00Z",
+    )
+
+    assert GroupListResponse().model_dump() == {"items": [], "total": 0}
+    assert GroupListResponse(items=[item], total=2).model_dump() == {
+        "items": [item.model_dump()],
+        "total": 2,
+    }
+
+
+@pytest.mark.parametrize("username", ["", "x" * 129])
+def test_user_models_reject_invalid_username(username):
+    with pytest.raises(ValidationError):
+        UserListItem(username=username)
+
+    with pytest.raises(ValidationError):
+        RoleAssignmentRequest(username=username, group_name="operators")
+
+
+@pytest.mark.parametrize("group_name", ["", "x" * 129])
+def test_group_models_reject_invalid_group_name(group_name):
+    with pytest.raises(ValidationError):
+        GroupListItem(group_name=group_name)
+
+    with pytest.raises(ValidationError):
+        RoleAssignmentRequest(username="alice", group_name=group_name)
+
+
+@pytest.mark.parametrize("email", ["", "ab"])
+def test_create_user_request_rejects_short_email(email):
+    with pytest.raises(ValidationError):
+        CreateUserRequest(email=email)
+
+
+def test_create_user_request_rejects_invalid_message_action():
+    with pytest.raises(ValidationError):
+        CreateUserRequest.model_validate(
+            {"email": "alice@example.com", "message_action": "SEND"}
+        )
+
+
+def test_role_assignment_request_rejects_invalid_action():
+    with pytest.raises(ValidationError):
+        RoleAssignmentRequest.model_validate(
+            {"username": "alice", "group_name": "operators", "action": "delete"}
+        )
