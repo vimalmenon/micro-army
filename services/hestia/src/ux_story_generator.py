@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 MAX_OPEN_UX_STORIES = 3
 DECISION_APP = "ux-story-generator"
 DEFAULT_PRIORITY = 3
+UX_PREFIX = "UX:"
 _UX_WORD_RE = re.compile(r"\bux\b", re.IGNORECASE)
 
 
@@ -33,18 +34,24 @@ def is_ux_story(item: dict) -> bool:
     )
 
 
+def _has_ux_prefix(title: str) -> bool:
+    return title.strip().upper().startswith(UX_PREFIX)
+
+
 def open_ux_stories(backlog: list[dict]) -> list[dict]:
+    """Return open stories with the generator's title prefix."""
     return [
         item
         for item in backlog
-        if is_ux_story(item) and item.get("state") not in _TERMINAL_STATES
+        if _has_ux_prefix(item.get("title", ""))
+        and item.get("state") not in _TERMINAL_STATES
     ]
 
 
 def ensure_ux_prefix(title: str) -> str:
     if not title.strip() or _UX_WORD_RE.search(title):
         return title
-    return f"UX: {title}"
+    return f"{UX_PREFIX} {title}"
 
 
 def parse_candidate(text: str) -> dict | None:
@@ -102,7 +109,7 @@ Existing story titles (do NOT duplicate):
 Return ONLY a JSON object in this exact shape:
 {{"title": "...", "description": "...", "priority": 3}}
 
-The title should start with "UX:".
+The title should start with "{UX_PREFIX}".
 Priority must be 2=High, 3=Medium, or 4=Low.
 If no genuinely new improvement is warranted, return:
 {{"title": "", "description": "", "priority": 3}}
@@ -139,12 +146,15 @@ async def _record_decision(
 async def run_ux_story_generation() -> dict:
     backlog = await get_backlog()
 
-    open_count = len(open_ux_stories(backlog))
+    open_stories = open_ux_stories(backlog)
+    open_count = len(open_stories)
     if open_count >= MAX_OPEN_UX_STORIES:
+        ids = [item["identifier"] for item in open_stories if item.get("identifier")]
+        suffix = f" ({', '.join(ids)})" if len(ids) == open_count else ""
         return await _record_decision(
             reason=(
                 f"cap: {open_count} open UX stories already at cap of "
-                f"{MAX_OPEN_UX_STORIES}"
+                f"{MAX_OPEN_UX_STORIES}{suffix}"
             )
         )
 
