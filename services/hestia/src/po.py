@@ -55,6 +55,14 @@ logger = logging.getLogger(__name__)
 _DONE_STATES = set(TERMINAL_STATES)
 _UNPICKABLE_STATES = _DONE_STATES | {"Blocked"}
 
+# Coding pickup (finisher step 2 via suggest_next) may only surface stories
+# explicitly promoted to Ready. Todo/Backlog/Pending/Grooming are never
+# pickable for coding; an In Progress story is resumed by finisher step 1,
+# not re-picked here. The gate lives in the coding-pickup path (suggest_next),
+# NOT in _active_stories, because _active_stories also backs the proposal/focus/
+# drift functions that need the full non-terminal backlog.
+CODING_PICKUP_STATES: frozenset[str] = frozenset({"Ready"})
+
 # Non-terminal workflow states a story can be transitioned between via the UI.
 _ACTIVE_STATES = set(ACTIVE_STATES)
 
@@ -349,6 +357,22 @@ def _active_stories(items: list[dict], feature_map: dict | None = None) -> list[
     return stories
 
 
+def _coding_pickup_stories(items: list[dict]) -> list[dict]:
+    """Keep only stories eligible for the coding-pickup gate (Ready only).
+
+    Unlike ``_active_stories`` (which also backs proposal/focus/drift functions
+    that need the full non-terminal backlog), the coding-pickup gate fails
+    closed: a story whose state is missing or None is never treated as Ready.
+    """
+    ready = [
+        item for item in items if (item.get("state") or "") in CODING_PICKUP_STATES
+    ]
+    excluded = len(items) - len(ready)
+    if excluded > 0:
+        logger.info("po: excluded %d non-Ready coding pickup candidates", excluded)
+    return ready
+
+
 def _backlog_text(items: list[dict]) -> str:
     lines = []
     for s in items:
@@ -550,7 +574,9 @@ async def suggest_next(
     """Suggest the next story to pick up, with LLM reasoning."""
     backlog = await get_backlog()
     feature_map = await _load_story_features_fail_soft()
-    active = _order_ux_first(_active_stories(backlog, feature_map), feature_map)
+    active = _active_stories(backlog, feature_map)
+    active = _coding_pickup_stories(active)
+    active = _order_ux_first(active, feature_map)
     active, focus_mapped = await _order_focus_first(active, feature_map=feature_map)
     active = active[:limit]
     ux_stories = [s for s in active if _is_ux_story(s, feature_map)]
