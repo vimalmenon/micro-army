@@ -1678,6 +1678,36 @@ class OracleKnowledgeResponse(BaseModel):
     updated_at: str | None = None
 
 
+class OracleKnowledgeItem(BaseModel):
+    """A single Oracle knowledge item."""
+
+    id: str
+    title: str
+    content: str = ""
+    tags: list[str] = []
+    author: str = ""
+    metadata: dict = {}
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class OracleKnowledgeListResponse(BaseModel):
+    """The response for browsing Oracle knowledge items."""
+
+    items: list[OracleKnowledgeItem] = []
+    total: int = 0
+
+
+class OracleKnowledgePublishRequest(BaseModel):
+    """A request to publish an Oracle knowledge item."""
+
+    id: str | None = None
+    title: str = Field(..., min_length=1)
+    content: str = ""
+    tags: list[str] = []
+    metadata: dict = {}
+
+
 class CompleteStoryResponse(BaseModel):
     identifier: str
     state: str
