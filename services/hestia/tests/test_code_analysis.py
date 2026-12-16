@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import tempfile
 from unittest.mock import AsyncMock, patch
@@ -63,28 +64,29 @@ def test_parse_analysis_defaults_on_non_json():
 
 
 def test_analyze_story_without_repo_marks_code_uninspected():
-    with patch(
-        "code_analysis.linear_client.get_issue",
-        new=AsyncMock(
-            return_value={
-                "identifier": "COM-1",
-                "title": "Fix login",
-                "description": "login broken",
-            }
+    with (
+        patch(
+            "code_analysis.linear_client.get_issue",
+            new=AsyncMock(
+                return_value={
+                    "identifier": "COM-1",
+                    "title": "Fix login",
+                    "description": "login broken",
+                }
+            ),
         ),
-    ), patch(
-        "code_analysis.pythia_client.generate_text",
-        new=AsyncMock(
-            return_value=(
-                '{"affected_files": ["auth.py"], "risk": "high", '
-                '"effort": "M", "notes": "review"}'
-            )
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(
+                return_value=(
+                    '{"affected_files": ["auth.py"], "risk": "high", '
+                    '"effort": "M", "notes": "review"}'
+                )
+            ),
         ),
-    ), patch(
-        "code_analysis.put_item", new=AsyncMock()
-    ), patch(
-        "code_analysis._append_knowledge", new=AsyncMock()
-    ) as append_knowledge:
+        patch("code_analysis.put_item", new=AsyncMock()),
+        patch("code_analysis._append_knowledge", new=AsyncMock()) as append_knowledge,
+    ):
         result = asyncio.run(analyze_story("COM-1"))
 
     assert result["identifier"] == "COM-1"
@@ -95,29 +97,30 @@ def test_analyze_story_without_repo_marks_code_uninspected():
 
 
 def test_analyze_story_degrades_when_cache_dir_is_empty():
-    with tempfile.TemporaryDirectory() as cache_dir, patch(
-        "code_analysis.settings.code_analysis_cache_dir", cache_dir
-    ), patch(
-        "code_analysis.linear_client.get_issue",
-        new=AsyncMock(
-            return_value={
-                "identifier": "COM-1",
-                "title": "Fix login",
-                "description": "login broken",
-            }
+    with (
+        tempfile.TemporaryDirectory() as cache_dir,
+        patch("code_analysis.settings.code_analysis_cache_dir", cache_dir),
+        patch(
+            "code_analysis.linear_client.get_issue",
+            new=AsyncMock(
+                return_value={
+                    "identifier": "COM-1",
+                    "title": "Fix login",
+                    "description": "login broken",
+                }
+            ),
         ),
-    ), patch(
-        "code_analysis.pythia_client.generate_text",
-        new=AsyncMock(
-            return_value=(
-                '{"affected_files": [], "risk": "medium", '
-                '"effort": "M", "notes": "cache unavailable"}'
-            )
-        ),
-    ) as generate_text, patch(
-        "code_analysis.put_item", new=AsyncMock()
-    ), patch(
-        "code_analysis._append_knowledge", new=AsyncMock()
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(
+                return_value=(
+                    '{"affected_files": [], "risk": "medium", '
+                    '"effort": "M", "notes": "cache unavailable"}'
+                )
+            ),
+        ) as generate_text,
+        patch("code_analysis.put_item", new=AsyncMock()),
+        patch("code_analysis._append_knowledge", new=AsyncMock()),
     ):
         result = asyncio.run(analyze_story("COM-1"))
 
@@ -130,23 +133,24 @@ def test_analyze_story_degrades_when_cache_dir_is_empty():
 
 
 def test_analyze_story_with_repo_context_marks_code_inspected():
-    with patch(
-        "code_analysis.linear_client.get_issue",
-        new=AsyncMock(
-            return_value={"title": "Fix login", "description": "login broken"}
+    with (
+        patch(
+            "code_analysis.linear_client.get_issue",
+            new=AsyncMock(
+                return_value={"title": "Fix login", "description": "login broken"}
+            ),
         ),
-    ), patch(
-        "code_analysis.pythia_client.generate_text",
-        new=AsyncMock(
-            return_value=(
-                '{"affected_files": [], "risk": "medium", '
-                '"effort": "M", "notes": "ok"}'
-            )
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(
+                return_value=(
+                    '{"affected_files": [], "risk": "medium", '
+                    '"effort": "M", "notes": "ok"}'
+                )
+            ),
         ),
-    ), patch(
-        "code_analysis.put_item", new=AsyncMock()
-    ), patch(
-        "code_analysis._append_knowledge", new=AsyncMock()
+        patch("code_analysis.put_item", new=AsyncMock()),
+        patch("code_analysis._append_knowledge", new=AsyncMock()),
     ):
         result = asyncio.run(analyze_story("COM-1", repo_context="a.py: def login()"))
 
@@ -199,17 +203,19 @@ def test_analysis_line_summarizes_code_cost():
 
 def test_analysis_for_story_uses_cached_analysis():
     cached = {"affected_files": ["a.py"], "risk": "low", "effort": "S"}
-    with patch("code_analysis.get_analysis", new=AsyncMock(return_value=cached)), patch(
-        "code_analysis.analyze_story", new=AsyncMock()
-    ) as analyze:
+    with (
+        patch("code_analysis.get_analysis", new=AsyncMock(return_value=cached)),
+        patch("code_analysis.analyze_story", new=AsyncMock()) as analyze,
+    ):
         assert asyncio.run(analysis_for_story({"identifier": "COM-1"})) == cached
     analyze.assert_not_awaited()
 
 
 def test_analysis_for_story_analyzes_when_cache_missing():
     result = {"affected_files": ["a.py"], "risk": "low", "effort": "S"}
-    with patch("code_analysis.get_analysis", new=AsyncMock(return_value=None)), patch(
-        "code_analysis.analyze_story", new=AsyncMock(return_value=result)
+    with (
+        patch("code_analysis.get_analysis", new=AsyncMock(return_value=None)),
+        patch("code_analysis.analyze_story", new=AsyncMock(return_value=result)),
     ):
         assert asyncio.run(analysis_for_story({"identifier": "COM-1"})) == result
 
@@ -255,23 +261,27 @@ def test_suggest_improvement_stories_returns_persisted_non_duplicates():
         '"planning_benefit":"clearer roadmap visibility"}]'
     )
 
-    with patch(
-        "code_analysis.get_article",
-        new=AsyncMock(return_value={"content": "Use typed interfaces."}),
-    ), patch(
-        "code_analysis._gather_code_signals",
-        new=AsyncMock(return_value="micro-army: src/auth.py:10"),
-    ), patch(
-        "code_analysis.pythia_client.generate_text",
-        new=AsyncMock(return_value=generated),
-    ), patch(
-        "code_analysis.linear_client.get_backlog",
-        new=AsyncMock(
-            return_value=[{"title": "Improve authentication error handling"}]
+    with (
+        patch(
+            "code_analysis.get_article",
+            new=AsyncMock(return_value={"content": "Use typed interfaces."}),
         ),
-    ), patch(
-        "code_analysis.put_item", new=AsyncMock()
-    ) as put_item:
+        patch(
+            "code_analysis._gather_code_signals",
+            new=AsyncMock(return_value="micro-army: src/auth.py:10"),
+        ),
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(return_value=generated),
+        ),
+        patch(
+            "code_analysis.linear_client.get_backlog",
+            new=AsyncMock(
+                return_value=[{"title": "Improve authentication error handling"}]
+            ),
+        ),
+        patch("code_analysis.put_item", new=AsyncMock()) as put_item,
+    ):
         result = asyncio.run(suggest_improvement_stories(limit=5))
 
     assert len(result) == 1
@@ -279,6 +289,46 @@ def test_suggest_improvement_stories_returns_persisted_non_duplicates():
     assert result[0]["planning_benefit"] == "clearer roadmap visibility"
     put_item.assert_awaited_once()
     assert put_item.await_args.args[1] == result[0]["id"]
+
+
+def test_suggest_improvement_stories_returns_pending_proposal_if_persist_fails(
+    caplog,
+):
+    generated = (
+        '[{"title":"Simplify failure triage","description":"Group duplicate alerts",'
+        '"planning_benefit":"Reduce triage steps from 10 to 5",'
+        '"affected_files":["src/x.py"],"risk":"low","effort":"S",'
+        '"rationale":"Duplicate alerts obscure failures","priority_suggestion":3}]'
+    )
+
+    with (
+        patch(
+            "code_analysis.get_article",
+            new=AsyncMock(return_value={"content": "standards"}),
+        ),
+        patch(
+            "code_analysis._gather_code_signals",
+            new=AsyncMock(return_value="micro-army: src/x.py:1"),
+        ),
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(return_value=generated),
+        ),
+        patch(
+            "code_analysis.linear_client.get_backlog", new=AsyncMock(return_value=[])
+        ),
+        patch(
+            "code_analysis.put_item", new=AsyncMock(side_effect=Exception("clio down"))
+        ) as put_item,
+        caplog.at_level(logging.WARNING),
+    ):
+        result = asyncio.run(suggest_improvement_stories(limit=1))
+
+    (proposal,) = result
+    assert proposal["title"] == "Simplify failure triage"
+    assert proposal["status"] == "pending"
+    put_item.assert_awaited_once()
+    assert "could not store Apollo suggestion" in caplog.text
 
 
 def test_accept_suggestion_creates_story_and_marks_accepted():
@@ -297,12 +347,14 @@ def test_accept_suggestion_creates_story_and_marks_accepted():
         "created_identifier": None,
     }
 
-    with patch("code_analysis.get_item", new=AsyncMock(return_value=item)), patch(
-        "code_analysis.put_item", new=AsyncMock()
-    ) as put_item, patch(
-        "po.create_story",
-        new=AsyncMock(
-            return_value={"identifier": "COM-42", "url": "https://linear/COM-42"}
+    with (
+        patch("code_analysis.get_item", new=AsyncMock(return_value=item)),
+        patch("code_analysis.put_item", new=AsyncMock()) as put_item,
+        patch(
+            "po.create_story",
+            new=AsyncMock(
+                return_value={"identifier": "COM-42", "url": "https://linear/COM-42"}
+            ),
         ),
     ):
         result = asyncio.run(accept_suggestion("cs-123"))
@@ -331,9 +383,11 @@ def test_accept_suggestion_includes_planning_benefit():
         return_value={"identifier": "COM-42", "url": "https://linear/COM-42"}
     )
 
-    with patch("code_analysis.get_item", new=AsyncMock(return_value=item)), patch(
-        "code_analysis.put_item", new=AsyncMock()
-    ), patch("po.create_story", new=create_story):
+    with (
+        patch("code_analysis.get_item", new=AsyncMock(return_value=item)),
+        patch("code_analysis.put_item", new=AsyncMock()),
+        patch("po.create_story", new=create_story),
+    ):
         asyncio.run(accept_suggestion("cs-123"))
 
     args = create_story.await_args
@@ -349,9 +403,10 @@ def test_dismiss_suggestion_marks_dismissed():
         "status": "pending",
     }
 
-    with patch("code_analysis.get_item", new=AsyncMock(return_value=item)), patch(
-        "code_analysis.put_item", new=AsyncMock()
-    ) as put_item:
+    with (
+        patch("code_analysis.get_item", new=AsyncMock(return_value=item)),
+        patch("code_analysis.put_item", new=AsyncMock()) as put_item,
+    ):
         result = asyncio.run(dismiss_suggestion("cs-123"))
 
     assert result == {"suggestion_id": "cs-123", "status": "dismissed"}
@@ -359,29 +414,31 @@ def test_dismiss_suggestion_marks_dismissed():
 
 
 def test_analyze_story_includes_topology_in_prompt():
-    with patch(
-        "code_analysis.get_article",
-        new=AsyncMock(
-            side_effect=lambda article_id: (
-                {"content": "TOPO_SENTINEL three-node k3s"}
-                if article_id == "homelab-topology"
-                else {"content": "std"}
-            )
+    with (
+        patch(
+            "code_analysis.get_article",
+            new=AsyncMock(
+                side_effect=lambda article_id: (
+                    {"content": "TOPO_SENTINEL three-node k3s"}
+                    if article_id == "homelab-topology"
+                    else {"content": "std"}
+                )
+            ),
         ),
-    ), patch(
-        "code_analysis.linear_client.get_issue",
-        new=AsyncMock(
-            return_value={"title": "Fix login", "description": "login broken"}
+        patch(
+            "code_analysis.linear_client.get_issue",
+            new=AsyncMock(
+                return_value={"title": "Fix login", "description": "login broken"}
+            ),
         ),
-    ), patch(
-        "code_analysis.pythia_client.generate_text",
-        new=AsyncMock(
-            return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"ok"}'
-        ),
-    ) as mock_gen, patch(
-        "code_analysis.put_item", new=AsyncMock()
-    ), patch(
-        "code_analysis._append_knowledge", new=AsyncMock()
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(
+                return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"ok"}'
+            ),
+        ) as mock_gen,
+        patch("code_analysis.put_item", new=AsyncMock()),
+        patch("code_analysis._append_knowledge", new=AsyncMock()),
     ):
         result = asyncio.run(analyze_story("COM-1", repo_context="a.py"))
 
@@ -389,23 +446,25 @@ def test_analyze_story_includes_topology_in_prompt():
 
 
 def test_analyze_story_degrades_when_topology_missing():
-    with patch(
-        "code_analysis.get_article",
-        new=AsyncMock(side_effect=Exception("no wiki")),
-    ), patch(
-        "code_analysis.linear_client.get_issue",
-        new=AsyncMock(
-            return_value={"title": "Fix login", "description": "login broken"}
+    with (
+        patch(
+            "code_analysis.get_article",
+            new=AsyncMock(side_effect=Exception("no wiki")),
         ),
-    ), patch(
-        "code_analysis.pythia_client.generate_text",
-        new=AsyncMock(
-            return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"ok"}'
+        patch(
+            "code_analysis.linear_client.get_issue",
+            new=AsyncMock(
+                return_value={"title": "Fix login", "description": "login broken"}
+            ),
         ),
-    ) as mock_gen, patch(
-        "code_analysis.put_item", new=AsyncMock()
-    ), patch(
-        "code_analysis._append_knowledge", new=AsyncMock()
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(
+                return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"ok"}'
+            ),
+        ) as mock_gen,
+        patch("code_analysis.put_item", new=AsyncMock()),
+        patch("code_analysis._append_knowledge", new=AsyncMock()),
     ):
         result = asyncio.run(analyze_story("COM-1", repo_context="a.py"))
 
@@ -415,54 +474,58 @@ def test_analyze_story_degrades_when_topology_missing():
 
 class TestAnalyzeLoadsStandards:
     def test_analyze_includes_coding_standards_in_prompt(self):
-        with patch(
-            "code_analysis.get_article",
-            new=AsyncMock(
-                side_effect=lambda article_id: (
-                    {"content": "UI MOBILE RULE XYZ"}
-                    if article_id == "coding-standards"
-                    else {"content": "topo"}
-                )
+        with (
+            patch(
+                "code_analysis.get_article",
+                new=AsyncMock(
+                    side_effect=lambda article_id: (
+                        {"content": "UI MOBILE RULE XYZ"}
+                        if article_id == "coding-standards"
+                        else {"content": "topo"}
+                    )
+                ),
             ),
-        ), patch(
-            "code_analysis.linear_client.get_issue",
-            new=AsyncMock(return_value={"title": "t", "description": "d"}),
-        ), patch(
-            "code_analysis.pythia_client.generate_text",
-            new=AsyncMock(
-                return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"","standards":[]}'
+            patch(
+                "code_analysis.linear_client.get_issue",
+                new=AsyncMock(return_value={"title": "t", "description": "d"}),
             ),
-        ) as mock_gen, patch(
-            "code_analysis.put_item", new=AsyncMock()
-        ), patch(
-            "code_analysis._append_knowledge", new=AsyncMock()
+            patch(
+                "code_analysis.pythia_client.generate_text",
+                new=AsyncMock(
+                    return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"","standards":[]}'
+                ),
+            ) as mock_gen,
+            patch("code_analysis.put_item", new=AsyncMock()),
+            patch("code_analysis._append_knowledge", new=AsyncMock()),
         ):
             asyncio.run(analyze_story("COM-X", repo_context="a.py"))
 
         assert "UI MOBILE RULE XYZ" in mock_gen.await_args.args[0]
 
     def test_analyze_fail_soft_when_standards_missing(self):
-        with patch(
-            "code_analysis.get_article",
-            new=AsyncMock(
-                side_effect=lambda article_id: (
-                    _raise("missing")
-                    if article_id == "coding-standards"
-                    else {"content": "topo"}
-                )
+        with (
+            patch(
+                "code_analysis.get_article",
+                new=AsyncMock(
+                    side_effect=lambda article_id: (
+                        _raise("missing")
+                        if article_id == "coding-standards"
+                        else {"content": "topo"}
+                    )
+                ),
             ),
-        ), patch(
-            "code_analysis.linear_client.get_issue",
-            new=AsyncMock(return_value={"title": "t", "description": "d"}),
-        ), patch(
-            "code_analysis.pythia_client.generate_text",
-            new=AsyncMock(
-                return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"","standards":[]}'
+            patch(
+                "code_analysis.linear_client.get_issue",
+                new=AsyncMock(return_value={"title": "t", "description": "d"}),
             ),
-        ), patch(
-            "code_analysis.put_item", new=AsyncMock()
-        ), patch(
-            "code_analysis._append_knowledge", new=AsyncMock()
+            patch(
+                "code_analysis.pythia_client.generate_text",
+                new=AsyncMock(
+                    return_value='{"affected_files":[],"risk":"low","effort":"S","notes":"","standards":[]}'
+                ),
+            ),
+            patch("code_analysis.put_item", new=AsyncMock()),
+            patch("code_analysis._append_knowledge", new=AsyncMock()),
         ):
             result = asyncio.run(analyze_story("COM-X", repo_context=""))
 
@@ -504,6 +567,37 @@ def test_gather_code_signals_collects_markers_from_temp_repo():
     assert "sample.py" in signals
 
 
+def test_gather_code_signals_collects_all_marker_and_suppression_tokens(tmp_path):
+    micro_army = tmp_path / "micro-army"
+    web = tmp_path / "web"
+    micro_army.mkdir()
+    web.mkdir()
+    samples = {
+        micro_army
+        / "sample.py": (
+            "# TODO one",
+            "# FIXME two",
+            "# HACK three",
+            "# NotImplemented four",
+            "value = 1  # noqa: E501",
+            "other: int = 1  # type: ignore",
+        ),
+        web / "sample.ts": ("// @ts-ignore", "// eslint-disable-next-line"),
+    }
+    for path, source in samples.items():
+        path.write_text("\n".join(source) + "\n")
+
+    lines = set(asyncio.run(_gather_code_signals(str(tmp_path))).splitlines())
+
+    assert "micro-army:" in lines
+    assert "web:" in lines
+    for path, source in samples.items():
+        for number, text in enumerate(source, start=1):
+            # Grep currently omits -n, so the first field after the path is text.
+            excerpt = f"{path}:{text.partition(':')[0]}"
+            assert excerpt in lines or f"{path}:{number}" in lines
+
+
 def test_gather_code_signals_returns_empty_when_no_repo_root():
     assert asyncio.run(_gather_code_signals("")) == ""
 
@@ -541,16 +635,20 @@ def test_review_story_returns_structured_dict():
         '"test_strategy":"tests","notes":"ok"}'
     )
 
-    with patch(
-        "code_analysis._load_review_articles",
-        new=AsyncMock(return_value={"coding-standards": "CS"}),
-    ), patch(
-        "code_analysis._grep_repos",
-        return_value=["a.py:1"],
-    ), patch(
-        "code_analysis.pythia_client.generate_text",
-        new=AsyncMock(return_value=generated),
-    ) as mock_gen:
+    with (
+        patch(
+            "code_analysis._load_review_articles",
+            new=AsyncMock(return_value={"coding-standards": "CS"}),
+        ),
+        patch(
+            "code_analysis._grep_repos",
+            return_value=["a.py:1"],
+        ),
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(return_value=generated),
+        ) as mock_gen,
+    ):
         result = asyncio.run(
             review_story({"title": "Add dark mode", "description": "toggle"})
         )
@@ -597,15 +695,19 @@ def test_review_story_flags_missing_quantified_planning_benefit():
         '"test_strategy":"","notes":""}'
     )
 
-    with patch(
-        "code_analysis._load_review_articles",
-        new=AsyncMock(return_value={"coding-standards": "CS"}),
-    ), patch(
-        "code_analysis._grep_repos",
-        return_value=[],
-    ), patch(
-        "code_analysis.pythia_client.generate_text",
-        new=AsyncMock(return_value=generated),
+    with (
+        patch(
+            "code_analysis._load_review_articles",
+            new=AsyncMock(return_value={"coding-standards": "CS"}),
+        ),
+        patch(
+            "code_analysis._grep_repos",
+            return_value=[],
+        ),
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(return_value=generated),
+        ),
     ):
         result = asyncio.run(
             review_story({"title": "Improve PM flow", "description": "vague benefit"})
@@ -622,15 +724,19 @@ def test_review_story_passes_quantified_planning_benefit():
         '"test_strategy":"","notes":""}'
     )
 
-    with patch(
-        "code_analysis._load_review_articles",
-        new=AsyncMock(return_value={"coding-standards": "CS"}),
-    ), patch(
-        "code_analysis._grep_repos",
-        return_value=[],
-    ), patch(
-        "code_analysis.pythia_client.generate_text",
-        new=AsyncMock(return_value=generated),
+    with (
+        patch(
+            "code_analysis._load_review_articles",
+            new=AsyncMock(return_value={"coding-standards": "CS"}),
+        ),
+        patch(
+            "code_analysis._grep_repos",
+            return_value=[],
+        ),
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(return_value=generated),
+        ),
     ):
         result = asyncio.run(
             review_story(
