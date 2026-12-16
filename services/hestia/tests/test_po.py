@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import auth.dependencies
 from athena_client import UpstreamError
+from datetime import datetime, timezone
 
 
 class TestPoBacklog:
@@ -237,7 +238,7 @@ class TestPoAuth:
 
 class TestPoSuggestNext:
     def test_returns_suggestion(self, client):
-        result = {
+        snapshot = {
             "recommendation": "Pick COM-149 next",
             "backlog": [
                 {
@@ -245,25 +246,37 @@ class TestPoSuggestNext:
                     "title": "S1.1",
                     "priority": 2,
                     "epic": "COM-146",
+                    "agent": None,
                 }
             ],
+            "focus_mapped": True,
+            "computed_at": datetime.now(timezone.utc).isoformat(),
         }
-        with patch("sophia_routes.suggest_next", new=AsyncMock(return_value=result)):
+        with patch(
+            "sophia_routes.load_suggest_snapshot",
+            new=AsyncMock(return_value=snapshot),
+        ):
             resp = client.post("/po/suggest-next")
 
         assert resp.status_code == 200
         body = resp.json()
         assert body["recommendation"] == "Pick COM-149 next"
         assert body["backlog"][0]["identifier"] == "COM-149"
+        assert body["stale"] is False
 
-    def test_upstream_error_502(self, client):
+    def test_missing_snapshot_returns_empty(self, client):
         with patch(
-            "sophia_routes.suggest_next",
-            new=AsyncMock(side_effect=UpstreamError("boom")),
+            "sophia_routes.load_suggest_snapshot",
+            new=AsyncMock(return_value=None),
         ):
             resp = client.post("/po/suggest-next")
 
-        assert resp.status_code == 502
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["recommendation"] == ""
+        assert body["backlog"] == []
+        assert body["computed_at"] is None
+        assert body["stale"] is True
 
 
 class TestPoSuggestImprovements:

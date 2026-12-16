@@ -426,6 +426,25 @@ class SuggestNextResponse(BaseModel):
     recommendation: str
     backlog: list[NextSuggestion]
     focus_mapped: bool = True
+    computed_at: str | None = None
+    stale: bool = False
+
+
+class InProgressItem(BaseModel):
+    identifier: str
+    title: str
+    state: str | None = None
+    priority: int | None = None
+    parent: str | None = None
+    url: str | None = None
+    agent: Literal["homelab", "macbook", "other"] | None = None
+    started_at: str | None = None
+
+
+class InProgressResponse(BaseModel):
+    items: list[InProgressItem]
+    computed_at: str | None = None
+    stale: bool = False
 
 
 class ImprovementItem(BaseModel):

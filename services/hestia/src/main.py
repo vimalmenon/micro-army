@@ -265,6 +265,7 @@ from sophia_models import (
     UnifiedSearchRequest,
 )
 from sophia_routes import router as sophia_router
+from suggest_snapshot import refresh_snapshots
 from telemetry import get_telemetry, record_event
 from unified_search import search_all
 from ux_story_generator import run_ux_story_generation
@@ -955,6 +956,19 @@ async def internal_ux_story_generator():
     """Service-to-service guardrailed UX story generation (COM-903 CronJob)."""
     try:
         return await run_ux_story_generation()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/suggest-next-refresh",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_suggest_next_refresh():
+    """Service-to-service suggest-next + in-progress snapshot refresh (CronJob)."""
+    try:
+        return await refresh_snapshots()
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
