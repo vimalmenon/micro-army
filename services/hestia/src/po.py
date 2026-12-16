@@ -263,7 +263,49 @@ async def _ensure_editable(identifier: str) -> dict:
     return story
 
 
-def _active_stories(items: list[dict]) -> list[dict]:
+def _is_ux_story(item: dict, feature_map: dict | None = None) -> bool:
+    try:
+        identifier = item.get("identifier")
+        feature = (feature_map or {}).get(identifier)
+        if isinstance(feature, str) and (
+            feature.strip() == "UX Designer"
+            or match_feature(feature.strip()) == "UX Designer"
+        ):
+            return True
+        if str(item.get("title") or "").strip().upper().startswith("UX:"):
+            return True
+        try:
+            from ux_story_generator import is_ux_story
+
+            if is_ux_story(item):
+                return True
+        except Exception:
+            pass
+        return any(
+            str(label).strip().casefold() == "ux"
+            for label in (item.get("labels") or [])
+        )
+    except Exception as exc:
+        logger.debug("po: could not classify UX story: %s", exc)
+        return False
+
+
+async def _load_story_features_fail_soft() -> dict:
+    try:
+        features = await list_story_features()
+        return features if isinstance(features, dict) else {}
+    except Exception as exc:
+        logger.warning(
+            "po: failed to load story features for UX-first ordering: %s", exc
+        )
+        return {}
+
+
+def _order_ux_first(active: list[dict], feature_map: dict | None = None) -> list[dict]:
+    return sorted(active, key=lambda s: 0 if _is_ux_story(s, feature_map) else 1)
+
+
+def _active_stories(items: list[dict], feature_map: dict | None = None) -> list[dict]:
     """Filter to actionable stories, excluding only epics and unpickable states.
 
     An item is an "epic" (a container, not pickable work) only when its
@@ -299,6 +341,7 @@ def _active_stories(items: list[dict]) -> list[dict]:
 
     stories.sort(
         key=lambda s: (
+            0 if _is_ux_story(s, feature_map) else 1,
             s.get("priority") if s.get("priority") is not None else 99,
             s.get("identifier") or "",
         )
@@ -453,8 +496,10 @@ async def _story_template_text() -> str:
         return ""
 
 
-async def _order_focus_first(active: list[dict]) -> tuple[list[dict], bool]:
-    """Reorder so stories matching the active focus feature come first (priority secondary).
+async def _order_focus_first(
+    active: list[dict], feature_map: dict | None = None
+) -> tuple[list[dict], bool]:
+    """Reorder stories matching the active focus feature first within each UX group.
 
     Returns (ordered_stories, focus_mapped). focus_mapped is False when an active
     focus could not be resolved to a canonical feature (explicit feature, then
@@ -476,14 +521,16 @@ async def _order_focus_first(active: list[dict]) -> tuple[list[dict], bool]:
     if not feature:
         logger.warning("active focus %r did not map to a canonical feature", focus)
         return active, False
-    try:
-        features = await list_story_features()
-    except Exception:
-        features = {}
+    features = (
+        await _load_story_features_fail_soft() if feature_map is None else feature_map
+    )
     return (
         sorted(
             active,
-            key=lambda s: 0 if features.get(str(s.get("identifier"))) == feature else 1,
+            key=lambda s: (
+                0 if _is_ux_story(s, features) else 1,
+                0 if features.get(str(s.get("identifier"))) == feature else 1,
+            ),
         ),
         True,
     )
@@ -502,8 +549,12 @@ async def suggest_next(
 ) -> dict:
     """Suggest the next story to pick up, with LLM reasoning."""
     backlog = await get_backlog()
-    active, focus_mapped = await _order_focus_first(_active_stories(backlog))
+    feature_map = await _load_story_features_fail_soft()
+    active = _order_ux_first(_active_stories(backlog, feature_map), feature_map)
+    active, focus_mapped = await _order_focus_first(active, feature_map=feature_map)
     active = active[:limit]
+    ux_stories = [s for s in active if _is_ux_story(s, feature_map)]
+    has_ux = bool(ux_stories)
     if not active:
         return {
             "recommendation": "No unstarted stories in the backlog.",
@@ -536,6 +587,12 @@ async def suggest_next(
         if oracle_focus_text
         else ""
     )
+    ux_line = (
+        " UX-first rule (owner directive): a pickable UX story is in the list; "
+        "prefer the UX story and recommend it ahead of any feature story."
+        if has_ux
+        else ""
+    )
     prompt = (
         "You are a product owner for the Complete Automate platform."
         f"{_focus_line(await get_focus(user_id))}"
@@ -548,6 +605,7 @@ async def suggest_next(
         "priority, dependencies, build sequencing, and alignment with the focus area; "
         "prefer stories with a smaller blast radius (fewer affected files) and lower risk. "
         "Reference story identifiers."
+        f"{ux_line}"
     )
     recommendation = await generate_text(prompt)
 
@@ -571,14 +629,14 @@ async def suggest_next(
         logger.error("po: get_allocations failed, using defaults: %s", exc)
         allocations = dict(DEFAULT_ALLOCATIONS)
     allocations = _normalize_allocations(allocations)
-    weighted = weighted_pick(active, allocations, rng)
+    weighted = weighted_pick(ux_stories if has_ux else active, allocations, rng)
     if weighted is not None:
         weighted_id = weighted.get("identifier")
         for index, story in enumerate(backlog_out):
             if story.get("identifier") == weighted_id:
                 backlog_out.insert(0, backlog_out.pop(index))
                 break
-    else:
+    elif not has_ux:
         recommended_identifier = _recommended_identifier(recommendation)
         if recommended_identifier:
             for index, story in enumerate(backlog_out):
