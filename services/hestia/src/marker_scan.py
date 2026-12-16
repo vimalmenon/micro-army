@@ -14,7 +14,7 @@ MAX_MARKERS = 100
 def _scan_terms(
     repo_root: str | None, terms: tuple[str, ...], *, word_boundary: bool
 ) -> list[dict]:
-    repo_root = repo_root or settings.code_analysis_repo_root
+    repo_root = repo_root or settings.code_analysis_cache_dir
     if not os.path.isdir(repo_root):
         return []
 

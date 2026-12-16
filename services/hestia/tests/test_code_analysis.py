@@ -94,6 +94,41 @@ def test_analyze_story_without_repo_marks_code_uninspected():
     append_knowledge.assert_awaited_once()
 
 
+def test_analyze_story_degrades_when_cache_dir_is_empty():
+    with tempfile.TemporaryDirectory() as cache_dir, patch(
+        "code_analysis.settings.code_analysis_cache_dir", cache_dir
+    ), patch(
+        "code_analysis.linear_client.get_issue",
+        new=AsyncMock(
+            return_value={
+                "identifier": "COM-1",
+                "title": "Fix login",
+                "description": "login broken",
+            }
+        ),
+    ), patch(
+        "code_analysis.pythia_client.generate_text",
+        new=AsyncMock(
+            return_value=(
+                '{"affected_files": [], "risk": "medium", '
+                '"effort": "M", "notes": "cache unavailable"}'
+            )
+        ),
+    ) as generate_text, patch(
+        "code_analysis.put_item", new=AsyncMock()
+    ), patch(
+        "code_analysis._append_knowledge", new=AsyncMock()
+    ):
+        result = asyncio.run(analyze_story("COM-1"))
+
+    assert result["code_inspected"] is False
+    assert (
+        "(code-analysis clone cache empty or unavailable at "
+        f"{cache_dir}; set CODE_ANALYSIS_CACHE_DIR to an emptyDir-backed repo checkout)"
+        in generate_text.await_args.args[0]
+    )
+
+
 def test_analyze_story_with_repo_context_marks_code_inspected():
     with patch(
         "code_analysis.linear_client.get_issue",

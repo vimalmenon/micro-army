@@ -46,3 +46,11 @@ The compatibility proxy uses `HESTIA_SVC_URL` (default
 `http://hestia.microservices.svc.cluster.local:8000`). After all consumers and
 ingress routes point to Hestia, the Sophia deployment can be retired. Deployment
 manifests and ingress routing live in the separate homelab-army repository.
+
+### Storage strategy
+
+DynamoDB is the single source of truth for wiki articles (`app="wiki"`) and
+code-analysis findings (`app="code-analysis"`). The repository clone cache
+lives in an emptyDir-backed directory (`CODE_ANALYSIS_CACHE_DIR`, default
+`/var/cache/code-analysis`), so it is ephemeral and rebuildable after a pod
+restart; no PVC is used.
