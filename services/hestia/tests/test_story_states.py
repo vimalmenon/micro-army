@@ -19,6 +19,7 @@ CANONICAL = {
     "Backlog",
     "Todo",
     "Pending",
+    "Grooming",
     "Ready",
     "In Progress",
     "Blocked",
@@ -29,8 +30,8 @@ CANONICAL = {
 }
 
 
-def test_story_states_are_the_ten_canonical_states():
-    assert len(STORY_STATES) == 10
+def test_story_states_are_the_eleven_canonical_states():
+    assert len(STORY_STATES) == 11
     assert len(STORY_STATES) == len(set(STORY_STATES))  # no duplicates
     assert set(STORY_STATES) == CANONICAL
 
@@ -41,6 +42,7 @@ def test_derived_sets_have_expected_members():
         "Backlog",
         "Todo",
         "Pending",
+        "Grooming",
         "Ready",
         "In Progress",
         "Blocked",
