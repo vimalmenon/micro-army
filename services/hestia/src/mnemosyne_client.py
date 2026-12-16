@@ -3,6 +3,7 @@
 import logging
 
 import httpx
+
 from athena_client import UpstreamError
 from config import settings
 
@@ -109,6 +110,23 @@ async def add_comment(identifier: str, body: str) -> dict:
         logger.error(
             "mnemosyne add_comment for %s returned %s", identifier, resp.status_code
         )
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    return resp.json()
+
+
+async def add_label(identifier: str, label: str) -> dict:
+    """Add a label and return the updated issue."""
+    _require_api_key()
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            _url(f"/api/v1/issues/{identifier}/labels"),
+            json={"label": label},
+            headers=_headers(),
+        )
+
+    if not 200 <= resp.status_code < 300:
         raise UpstreamError(f"mnemosyne returned {resp.status_code}")
 
     return resp.json()

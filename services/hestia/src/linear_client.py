@@ -5,6 +5,7 @@ import logging
 import re
 
 import httpx
+
 from athena_client import UpstreamError
 from config import settings
 
@@ -597,3 +598,8 @@ async def update_assignee(identifier: str, user_id: str) -> dict:
         "identifier": node.get("identifier"),
         "assignee": (node.get("assignee") or {}).get("name"),
     }
+
+
+async def add_label(identifier: str, label: str) -> dict:
+    """Reject label writes to the frozen Linear backend."""
+    raise UpstreamError("Linear is frozen read-only; labels cannot be written")

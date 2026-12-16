@@ -35,6 +35,11 @@ async def add_comment(identifier: str, body: str) -> dict:
     return await _selected().add_comment(identifier, body)
 
 
+async def add_label(identifier: str, label: str) -> dict:
+    """Add a label through the selected issue backend."""
+    return await _selected().add_label(identifier, label)
+
+
 async def delete_issue(identifier: str) -> dict:
     return await _selected().delete_issue(identifier)
 
