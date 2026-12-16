@@ -143,6 +143,43 @@ class TestPoBacklog:
         assert epic["stories"] == ["COM-127"]
         assert body["orphans"] == ["COM-1"]
 
+    def test_backlog_exposes_main_story_grouping(self, client):
+        items = [
+            {"identifier": "MAIN-A", "title": "Main A", "parent": None},
+            {
+                "identifier": "A-1",
+                "title": "Child 1",
+                "parent": "MAIN-A",
+                "state": "Done",
+                "priority": 1,
+            },
+            {
+                "identifier": "A-2",
+                "title": "Child 2",
+                "parent": "MAIN-A",
+                "state": "In Progress",
+                "priority": 2,
+            },
+            {"identifier": "ORPHAN", "title": "Standalone", "parent": None},
+        ]
+        with patch("sophia_routes.get_backlog", new=AsyncMock(return_value=items)):
+            resp = client.get("/po/backlog")
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert {"epics", "orphans", "items"} <= body.keys()
+        main_stories = body["main_stories"]
+        assert isinstance(main_stories, list)
+        assert len(main_stories) == 1
+        main_story = main_stories[0]
+        assert main_story["identifier"] == "MAIN-A"
+        assert main_story["total_children"] == 2
+        assert main_story["done_children"] == 1
+        assert main_story["started"] is True
+        assert [
+            (child["identifier"], child["priority"]) for child in main_story["children"]
+        ] == [("A-1", 1), ("A-2", 2)]
+
     def test_backlog_rejects_mutation_methods(self, client):
         for method in ("post", "put", "patch", "delete"):
             assert getattr(client, method)("/po/backlog").status_code == 405

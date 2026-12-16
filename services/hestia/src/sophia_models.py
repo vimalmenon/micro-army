@@ -109,10 +109,27 @@ class BacklogEpic(BaseModel):
     stories: list[str] = []
 
 
+class MainStoryChild(BaseModel):
+    identifier: str
+    title: str
+    state: str | None = None
+    priority: int | None = None
+
+
+class MainStoryGroup(BaseModel):
+    identifier: str
+    title: str
+    children: list[MainStoryChild] = []
+    started: bool = False
+    total_children: int = 0
+    done_children: int = 0
+
+
 class BacklogResponse(BaseModel):
     items: list[BacklogItem]
     epics: list[BacklogEpic] = []
     orphans: list[str] = []
+    main_stories: list[MainStoryGroup] = []
 
 
 class RoadmapStory(BaseModel):
