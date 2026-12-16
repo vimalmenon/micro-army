@@ -64,6 +64,7 @@ from horae_client import (
     set_enabled,
     update_job,
 )
+from integration_routes import router as integration_router
 from issue_client import get_backlog
 from linear_importer import run_import_and_verify
 from log_explorer import search_logs
@@ -353,6 +354,7 @@ app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 app.include_router(sophia_router)
 app.include_router(rag_proxy_router)
+app.include_router(integration_router)
 
 # ─── Scope profile schema validation errors (COM-949) ───
 # Scope profile routes speak one field-level error shape so the admin UI can
