@@ -1,24 +1,42 @@
 """Pythia — lead oracle FastAPI app."""
+
 from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
 
+from config import settings
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-
-from config import settings
 from llm import generate
-from models import GenerateRequest, GenerateResponse, HealthResponse, LeadScoreResponse, LeadStateUpdate
+from models import (
+    GenerateRequest,
+    GenerateResponse,
+    HealthResponse,
+    LeadScoreResponse,
+    LeadStateUpdate,
+)
 from runner import run_pipeline
+from store import get_lead, list_leads, update_lead_state
+
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from store import get_lead, list_leads, update_lead_state
 
 setup_logging("pythia")
 logger = logging.getLogger("pythia")
+
+LEAD_STAGES = ("discovery", "contacted", "qualified", "won", "not_interested")
+
+
+def count_leads_by_stage(leads) -> dict[str, int]:
+    """Return WIP counts per lead stage, zero-filling the known workflow stages."""
+    counts = {stage: 0 for stage in LEAD_STAGES}
+    for lead in leads:
+        state = getattr(lead, "state", None) or "discovery"
+        counts[state] = counts.get(state, 0) + 1
+    return counts
 
 
 @asynccontextmanager
@@ -79,6 +97,14 @@ async def list_all_leads(limit: int = 100):
     """List all leads, newest first."""
     leads = await list_leads(limit=limit)
     return {"leads": leads, "count": len(leads)}
+
+
+@app.get("/leads/stage-count")
+async def get_lead_stage_counts(limit: int = 1000):
+    """Return lead WIP counts grouped by stage (reuses list_leads/Clio)."""
+    leads = await list_leads(limit=limit)
+    counts = count_leads_by_stage(leads)
+    return {"counts": counts, "total": sum(counts.values())}
 
 
 @app.get("/leads/{lead_id}")

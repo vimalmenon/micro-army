@@ -2733,6 +2733,21 @@ async def list_leads(limit: int = 100):
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
 
 
+@app.get(
+    "/leads/stage-count",
+    tags=["leads"],
+    dependencies=[Depends(require_admin)],
+)
+async def lead_stage_counts(limit: int = 1000):
+    """Lead WIP counts by stage — proxies to Pythia."""
+    pythia_url = settings.pythia_svc_url.rstrip("/")
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(
+            f"{pythia_url}/leads/stage-count", params={"limit": limit}
+        )
+    return JSONResponse(content=resp.json(), status_code=resp.status_code)
+
+
 @app.get("/leads/{lead_id}", tags=["leads"], dependencies=[Depends(require_admin)])
 async def get_lead(lead_id: str):
     """Get a single lead by ID — proxies to Pythia."""
