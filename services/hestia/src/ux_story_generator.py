@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 
 from clio_client import put_item
-from linear_client import get_backlog
+from issue_client import get_backlog
 from po import _existing_titles, _is_duplicate_title, create_story, suggest_next
 from pythia_client import generate_text
 from story_states import TERMINAL_STATES as _TERMINAL_STATES

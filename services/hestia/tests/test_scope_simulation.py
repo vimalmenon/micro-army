@@ -127,7 +127,7 @@ def test_simulate_happy_path_persists_only_simulation():
             return_value={"conflicts": [], "warnings": [], "archived_story_ids": []}
         ),
     ), patch.object(
-        scope_simulation.linear_client,
+        scope_simulation.issue_client,
         "get_backlog",
         new=AsyncMock(
             return_value=[

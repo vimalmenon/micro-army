@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from clio_client import put_item, query_items
-from linear_client import get_backlog
+from issue_client import get_backlog
 from po import get_focus
 from scope_audit import ALLOCATION_AUDIT_APP
 from scope_profiles import (

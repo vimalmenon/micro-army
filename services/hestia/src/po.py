@@ -25,13 +25,13 @@ from focus_areas import (
     get_active_focus_feature,
     set_active_focus_area,
 )
-from linear_client import (
+from issue_client import (
     create_issue,
     delete_issue,
     find_user_by_email,
 )
-from linear_client import get_backlog as _linear_get_backlog
-from linear_client import (
+from issue_client import get_backlog as _store_get_backlog
+from issue_client import (
     get_issue,
     update_assignee,
     update_issue,
@@ -150,7 +150,7 @@ _AGENT_VALUES = {"homelab", "macbook", "other"}
 
 async def get_backlog() -> list[dict]:
     """Fetch the Linear backlog, enriched with agent attribution from Clio specs."""
-    items = await _linear_get_backlog()
+    items = await _store_get_backlog()
     if not items:
         return items
     try:
@@ -201,7 +201,7 @@ async def backfill_agent_attribution() -> dict:
     actively worked (Ready/In Progress/Done/Canceled/Archived) are tagged homelab
     (the homelab finisher is the default automated lane); everything else stays null.
     """
-    items = await _linear_get_backlog()
+    items = await _store_get_backlog()
     macbook: list[str] = []
     homelab: list[str] = []
     ambiguous: list[str] = []

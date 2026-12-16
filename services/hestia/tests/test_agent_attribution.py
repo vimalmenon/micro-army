@@ -95,7 +95,7 @@ def test_record_agent_swallows_upstream_errors():
 def test_get_backlog_enriches_items_with_agent_attribution():
     stories = [{"identifier": "COM-1"}, {"identifier": "COM-2"}]
     with (
-        patch("po._linear_get_backlog", new=AsyncMock(return_value=stories)),
+        patch("po._store_get_backlog", new=AsyncMock(return_value=stories)),
         patch(
             "po._agent_attribution_map",
             new=AsyncMock(
@@ -150,7 +150,7 @@ def test_backfill_agent_attribution_tags_known_agents():
         {"identifier": "COM-3", "labels": [], "state": "Backlog"},
     ]
     with (
-        patch("po._linear_get_backlog", new=AsyncMock(return_value=stories)),
+        patch("po._store_get_backlog", new=AsyncMock(return_value=stories)),
         patch("po._record_agent", new=AsyncMock()) as record_agent,
     ):
         result = asyncio.run(backfill_agent_attribution())

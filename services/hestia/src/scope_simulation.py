@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import focus_areas
 import intent_router
-import linear_client
+import issue_client
 import oracle_scope
 import scope_validation
 from athena_client import UpstreamError
@@ -190,7 +190,7 @@ async def simulate_scope_change(
         }
 
     try:
-        backlog = await linear_client.get_backlog()
+        backlog = await issue_client.get_backlog()
     except Exception as exc:
         logger.error("scope simulation could not read the Linear backlog: %s", exc)
         backlog = []

@@ -66,7 +66,7 @@ def test_parse_analysis_defaults_on_non_json():
 def test_analyze_story_without_repo_marks_code_uninspected():
     with (
         patch(
-            "code_analysis.linear_client.get_issue",
+            "code_analysis.issue_client.get_issue",
             new=AsyncMock(
                 return_value={
                     "identifier": "COM-1",
@@ -101,7 +101,7 @@ def test_analyze_story_degrades_when_cache_dir_is_empty():
         tempfile.TemporaryDirectory() as cache_dir,
         patch("code_analysis.settings.code_analysis_cache_dir", cache_dir),
         patch(
-            "code_analysis.linear_client.get_issue",
+            "code_analysis.issue_client.get_issue",
             new=AsyncMock(
                 return_value={
                     "identifier": "COM-1",
@@ -135,7 +135,7 @@ def test_analyze_story_degrades_when_cache_dir_is_empty():
 def test_analyze_story_with_repo_context_marks_code_inspected():
     with (
         patch(
-            "code_analysis.linear_client.get_issue",
+            "code_analysis.issue_client.get_issue",
             new=AsyncMock(
                 return_value={"title": "Fix login", "description": "login broken"}
             ),
@@ -275,7 +275,7 @@ def test_suggest_improvement_stories_returns_persisted_non_duplicates():
             new=AsyncMock(return_value=generated),
         ),
         patch(
-            "code_analysis.linear_client.get_backlog",
+            "code_analysis.issue_client.get_backlog",
             new=AsyncMock(
                 return_value=[{"title": "Improve authentication error handling"}]
             ),
@@ -315,7 +315,7 @@ def test_suggest_improvement_stories_returns_pending_proposal_if_persist_fails(
             new=AsyncMock(return_value=generated),
         ),
         patch(
-            "code_analysis.linear_client.get_backlog", new=AsyncMock(return_value=[])
+            "code_analysis.issue_client.get_backlog", new=AsyncMock(return_value=[])
         ),
         patch(
             "code_analysis.put_item", new=AsyncMock(side_effect=Exception("clio down"))
@@ -426,7 +426,7 @@ def test_analyze_story_includes_topology_in_prompt():
             ),
         ),
         patch(
-            "code_analysis.linear_client.get_issue",
+            "code_analysis.issue_client.get_issue",
             new=AsyncMock(
                 return_value={"title": "Fix login", "description": "login broken"}
             ),
@@ -452,7 +452,7 @@ def test_analyze_story_degrades_when_topology_missing():
             new=AsyncMock(side_effect=Exception("no wiki")),
         ),
         patch(
-            "code_analysis.linear_client.get_issue",
+            "code_analysis.issue_client.get_issue",
             new=AsyncMock(
                 return_value={"title": "Fix login", "description": "login broken"}
             ),
@@ -486,7 +486,7 @@ class TestAnalyzeLoadsStandards:
                 ),
             ),
             patch(
-                "code_analysis.linear_client.get_issue",
+                "code_analysis.issue_client.get_issue",
                 new=AsyncMock(return_value={"title": "t", "description": "d"}),
             ),
             patch(
@@ -515,7 +515,7 @@ class TestAnalyzeLoadsStandards:
                 ),
             ),
             patch(
-                "code_analysis.linear_client.get_issue",
+                "code_analysis.issue_client.get_issue",
                 new=AsyncMock(return_value={"title": "t", "description": "d"}),
             ),
             patch(

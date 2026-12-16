@@ -221,7 +221,7 @@ async def build_impact_preview(
             logger.error("impact preview could not read intent router: %s", exc)
             intent_router = None
     if get_backlog is None:
-        from linear_client import get_backlog as loaded_get_backlog
+        from issue_client import get_backlog as loaded_get_backlog
 
         get_backlog = loaded_get_backlog
 

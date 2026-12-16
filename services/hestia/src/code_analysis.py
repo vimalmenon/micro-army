@@ -8,7 +8,7 @@ import subprocess
 import uuid
 from datetime import datetime, timezone
 
-import linear_client
+import issue_client
 import pythia_client
 from athena_client import UpstreamError, get_article
 from clio_client import get_item, put_item, query_items
@@ -165,7 +165,7 @@ def _parse_analysis(raw: str) -> dict:
 
 
 async def analyze_story(identifier: str, repo_context: str | None = None) -> dict:
-    story = await linear_client.get_issue(identifier)
+    story = await issue_client.get_issue(identifier)
     title = story.get("title") or ""
     text = f"{title}\n{story.get('description') or ''}"
 
@@ -607,7 +607,7 @@ async def suggest_improvement_stories(
     signals = await _gather_code_signals(settings.code_analysis_cache_dir)
 
     backlog = await fail_soft_call(
-        linear_client.get_backlog,
+        issue_client.get_backlog,
         default=[],
         logger=logger,
         message="code_analysis: failed to load backlog for suggestions",
