@@ -8,6 +8,7 @@ VALID_STATES = {
     "Backlog",
     "Todo",
     "In Progress",
+    "Grooming",
     "Ready",
     "Done",
     "Canceled",

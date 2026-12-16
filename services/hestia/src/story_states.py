@@ -11,6 +11,7 @@ STORY_STATES: tuple[str, ...] = (
     "Backlog",
     "Todo",
     "Pending",
+    "Grooming",
     "Ready",
     "In Progress",
     "Blocked",
@@ -24,12 +25,12 @@ TERMINAL_STATES: frozenset[str] = frozenset(
     {"Done", "Canceled", "Duplicate", "Archived"}
 )
 ACTIVE_STATES: frozenset[str] = frozenset(
-    {"Backlog", "Todo", "Pending", "Ready", "In Progress", "Blocked"}
+    {"Backlog", "Todo", "Pending", "Grooming", "Ready", "In Progress", "Blocked"}
 )
 IN_FLIGHT_STATES: frozenset[str] = frozenset({"In Progress", "Todo"})
 DELETABLE_STATES: frozenset[str] = frozenset({"Backlog", "Todo", "Ready"})
 INTAKE_STATES: frozenset[str] = frozenset(
-    {"Backlog", "Todo", "Pending", "Ready", "In Progress", "Blocked"}
+    {"Backlog", "Todo", "Pending", "Grooming", "Ready", "In Progress", "Blocked"}
 )
 # Open, actionable leaf stories eligible for allocation counting — excludes the
 # pre-start Pending/Ready stages.

@@ -8,6 +8,7 @@ from athena_client import UpstreamError
 
 CANONICAL_STATES = {
     "Pending",
+    "Grooming",
     "Ready",
     "Blocked",
     "In Progress",
