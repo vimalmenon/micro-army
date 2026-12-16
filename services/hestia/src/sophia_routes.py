@@ -36,6 +36,7 @@ from design_review_store import (
     list_reviews,
     update_review,
 )
+from designer_agent import run_designer_review
 from fastapi import APIRouter, Depends, HTTPException
 from marker_scan import emit_marker_stories, scan_markers, scan_suppressions
 from oracle import sync_oracle_po
@@ -132,6 +133,8 @@ from sophia_models import (
     DecisionRequest,
     DecisionResponse,
     DeleteStoryResponse,
+    DesignerReviewRunRequest,
+    DesignerReviewRunResponse,
     DesignReview,
     DesignReviewCreateRequest,
     DesignReviewHistoryResponse,
@@ -148,12 +151,12 @@ from sophia_models import (
     FocusRequest,
     FocusResponse,
     IdeaRequest,
+    InProgressItem,
+    InProgressResponse,
     IntentCatalogResponse,
     IntentInfo,
     IntentRouteRequest,
     IntentRouteResponse,
-    InProgressItem,
-    InProgressResponse,
     MarkerEmitResponse,
     MarkerItem,
     MarkerScanResponse,
@@ -879,9 +882,7 @@ async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin))
         )
     return SuggestNextResponse(
         recommendation=snapshot.get("recommendation", ""),
-        backlog=[
-            NextSuggestion(**item) for item in (snapshot.get("backlog") or [])
-        ],
+        backlog=[NextSuggestion(**item) for item in (snapshot.get("backlog") or [])],
         focus_mapped=snapshot.get("focus_mapped", True),
         computed_at=snapshot.get("computed_at"),
         stale=is_stale(snapshot.get("computed_at")),
@@ -1390,6 +1391,29 @@ async def design_review_list():
         items = await list_reviews()
         return DesignReviewListResponse(items=[DesignReview(**item) for item in items])
     except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post(
+    "/designer/review",
+    response_model=DesignerReviewRunResponse,
+    tags=["design-reviews"],
+    dependencies=[Depends(require_admin)],
+    name="designer_review_run",
+)
+async def designer_review_run(body: DesignerReviewRunRequest | None = None):
+    request = body or DesignerReviewRunRequest()
+    try:
+        result = await run_designer_review(
+            limit=request.limit,
+            force=request.force,
+            screenshot_ids=request.screenshot_ids,
+        )
+        return DesignerReviewRunResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        logger.error("designer review run failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
 
 
