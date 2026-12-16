@@ -1,0 +1,99 @@
+name: Build and Push mnemosyne
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: "Version bump for release tag"
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+    paths:
+      - "shared/**"
+      - "services/mnemosyne/**"
+      - ".github/workflows/**"
+      - ".github/actions/**"
+
+jobs:
+  shared-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: shared
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          pip install boto3==1.35.0 pytest==8.3.4 fastapi prometheus-client httpx
+
+      - name: Run shared tests
+        run: |
+          PYTHONPATH=. python -m pytest tests/ -v --tb=short
+
+  test:
+    needs: [shared-test]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/mnemosyne
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest-cov
+
+      - name: Run tests
+        run: |
+          PYTHONPATH=src:../.. python -m pytest tests/ -v --tb=short --junitxml=test-results.xml --cov=src --cov-report=xml --cov-report=term-missing
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upload-test-results
+          path: |
+            services/mnemosyne/test-results.xml
+            services/mnemosyne/coverage.xml
+
+  build:
+    needs: [test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build and push
+        uses: ./.github/actions/service-build
+        with:
+          image_name: mnemosyne
+          dockerfile: services/mnemosyne/Dockerfile
+          build_context: .
+          release_type: ${{ github.event.inputs.release_type || 'patch' }}
+          homelab_deploy_key: ${{ secrets.HOMELAB_DEPLOY_KEY }}
