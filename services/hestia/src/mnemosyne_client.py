@@ -95,6 +95,25 @@ async def update_state(identifier: str, state_name: str) -> dict:
     return {"identifier": data["identifier"], "state": data["state"]}
 
 
+async def add_comment(identifier: str, body: str) -> dict:
+    _require_api_key()
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            _url(f"/api/v1/issues/{identifier}/comments"),
+            json={"body": body},
+            headers=_headers(),
+        )
+
+    if not 200 <= resp.status_code < 300:
+        logger.error(
+            "mnemosyne add_comment for %s returned %s", identifier, resp.status_code
+        )
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    return resp.json()
+
+
 async def delete_issue(identifier: str) -> dict:
     _require_api_key()
 

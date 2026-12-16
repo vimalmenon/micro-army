@@ -31,6 +31,10 @@ async def update_state(identifier: str, state_name: str) -> dict:
     return await _selected().update_state(identifier, state_name)
 
 
+async def add_comment(identifier: str, body: str) -> dict:
+    return await _selected().add_comment(identifier, body)
+
+
 async def delete_issue(identifier: str) -> dict:
     return await _selected().delete_issue(identifier)
 

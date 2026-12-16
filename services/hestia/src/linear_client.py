@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 
 import httpx
 from athena_client import UpstreamError
@@ -316,6 +317,67 @@ async def update_state(identifier: str, state_name: str) -> dict:
     return {
         "identifier": node.get("identifier"),
         "state": (node.get("state") or {}).get("name"),
+    }
+
+
+async def add_comment(identifier: str, body: str) -> dict:
+    if not settings.linear_api_key:
+        raise UpstreamError("LINEAR_API_KEY not set")
+    number = re.search(r"[0-9]+\Z", identifier)
+    if number is None:
+        raise UpstreamError("invalid linear identifier")
+
+    headers = {
+        "Authorization": settings.linear_api_key,
+        "Content-Type": "application/json",
+    }
+    query = (
+        '{ issues(filter: { team: { key: { eq: "COM" } }, '
+        f"number: {{ eq: {int(number.group())} }} }}) {{ nodes {{ id }} }} }}"
+    )
+    mutation = (
+        "mutation($issueId: String!, $body: String!) { "
+        "commentCreate(input: { issueId: $issueId, body: $body }) "
+        "{ success comment { id } } }"
+    )
+
+    def checked_data(resp: httpx.Response) -> dict:
+        if resp.status_code != 200:
+            logger.error(
+                "linear add_comment for %s returned %s", identifier, resp.status_code
+            )
+            raise UpstreamError(f"linear returned {resp.status_code}")
+        payload = resp.json()
+        if payload.get("errors"):
+            logger.error(
+                "linear add_comment for %s returned GraphQL errors", identifier
+            )
+            raise UpstreamError("linear graphql returned errors")
+        return payload.get("data") or {}
+
+    url = "https://api.linear.app/graphql"
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        response = await client.post(url, json={"query": query}, headers=headers)
+        nodes = (checked_data(response).get("issues") or {}).get("nodes")
+        if not nodes:
+            raise UpstreamError(f"issue {identifier} not found")
+        response = await client.post(
+            url,
+            json={
+                "query": mutation,
+                "variables": {"issueId": nodes[0]["id"], "body": body},
+            },
+            headers=headers,
+        )
+        created = checked_data(response).get("commentCreate") or {}
+
+    if created.get("success") is False:
+        logger.error("linear add_comment for %s was rejected", identifier)
+        raise UpstreamError("linear comment creation failed")
+    return {
+        "identifier": identifier,
+        "comment_id": (created.get("comment") or {}).get("id"),
+        "body": body,
     }
 
 
