@@ -9,6 +9,8 @@ from db import get_connection, init_db, table_counts, wal_mode
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from models import (
     AssigneeUpdateRequest,
+    CommentCreateRequest,
+    CommentResponse,
     CreateIssueResponse,
     DeleteIssueResponse,
     HealthResponse,
@@ -18,6 +20,7 @@ from models import (
     IssueListResponse,
     IssueResponse,
     IssueUpdateRequest,
+    LabelAddRequest,
     PriorityUpdateRequest,
     StateUpdateRequest,
     TableCounts,
@@ -209,6 +212,53 @@ async def update_assignee(
         raise _http_error(exc) from exc
 
     return IssueResponse(**service.get_issue(identifier))
+
+
+@app.post(
+    "/api/v1/issues/{identifier}/comments",
+    response_model=CommentResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def add_comment(
+    identifier: str, body: CommentCreateRequest, request: Request
+) -> CommentResponse:
+    author = auth.actor(request) if body.author is None else body.author
+    try:
+        comment = service.add_comment(identifier, body.body, author)
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+
+    return CommentResponse(**comment)
+
+
+@app.post(
+    "/api/v1/issues/{identifier}/labels",
+    response_model=IssueResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def add_label(
+    identifier: str, body: LabelAddRequest, request: Request
+) -> IssueResponse:
+    try:
+        service.add_label(identifier, body.label, auth.actor(request))
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+
+    return await get_issue(identifier)
+
+
+@app.delete(
+    "/api/v1/issues/{identifier}/labels/{label}",
+    response_model=IssueResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def remove_label(identifier: str, label: str, request: Request) -> IssueResponse:
+    try:
+        service.remove_label(identifier, label, auth.actor(request))
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+
+    return await get_issue(identifier)
 
 
 @app.get(

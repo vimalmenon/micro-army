@@ -405,3 +405,83 @@ def test_import_issues_advances_sequence(client: TestClient, headers):
     )
     assert response.status_code == 201
     assert response.json()["identifier"] == "COM-201"
+
+
+def test_add_comment(client: TestClient, headers, monkeypatch):
+    import service
+
+    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    timestamp = "2025-01-03T10:00:00+00:00"
+    monkeypatch.setattr(service, "_iso_now", lambda: timestamp)
+    headers = {**headers, "X-Actor": "Alice"}
+    path = "/api/v1/issues/COM-1/comments"
+
+    response = client.post(path, json={"body": "First comment"}, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": f"COM-1#c{timestamp}",
+        "issue_id": "COM-1",
+        "author": "Alice",
+        "body": "First comment",
+        "created_at": timestamp,
+    }
+
+    second = client.post(
+        path, json={"body": "Second comment", "author": "Bob"}, headers=headers
+    )
+    assert second.status_code == 200
+    assert second.json()["id"] != response.json()["id"]
+    assert second.json()["author"] == "Bob"
+    assert client.get("/health").json()["counts"]["comments"] == 2
+
+
+def test_label_flow(client: TestClient, headers):
+    from config import settings
+    from db import get_connection
+
+    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    headers = {**headers, "X-Actor": "Alice"}
+    path = "/api/v1/issues/COM-1/labels"
+    label = "agent:macbook"
+
+    for _ in range(2):
+        response = client.post(path, json={"label": label}, headers=headers)
+        assert response.status_code == 200
+        assert response.json()["labels"] == [label]
+
+    for _ in range(2):
+        response = client.delete(f"{path}/{label}", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["labels"] == []
+
+    conn = get_connection(settings.db_path)
+    try:
+        rows = conn.execute(
+            "SELECT old_value, new_value, actor FROM issue_history "
+            "WHERE issue_id='COM-1' AND field='label' ORDER BY rowid"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    assert [tuple(row) for row in rows] == [
+        (None, label, "Alice"),
+        (label, None, "Alice"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "comments", {"body": "Comment"}),
+        ("POST", "labels", {"label": "agent:macbook"}),
+        ("DELETE", "labels/agent:macbook", None),
+    ],
+)
+def test_comment_and_label_writes_on_unknown_issue(
+    client: TestClient, headers, method, path, body
+):
+    response = client.request(
+        method, f"/api/v1/issues/COM-999/{path}", json=body, headers=headers
+    )
+    assert response.status_code == 404
+    assert response.json() == {"detail": "issue COM-999 not found"}
