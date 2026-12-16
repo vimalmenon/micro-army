@@ -1,7 +1,7 @@
 # Complete Automate — Application Architecture
 
 > The Complete Automate ecosystem runs on **Olympus**, a 3-node Raspberry Pi k3s
-> cluster. Twelve microservices (each named after a Greek mythological figure) plus
+> cluster. Fourteen microservices (each named after a Greek mythological figure) plus
 > three web apps. Every microservice lives in the `microservices` namespace and talks
 > over Kubernetes DNS: `<name>.microservices.svc.cluster.local:8000`.
 
@@ -15,7 +15,7 @@
                                                │ HTTPS (Cognito auth)
                                                ▼
         ┌───────────────────────────── Hestia (API gateway) ─────────────────────────┐
-        │  proxies Clio + Pythia, health-monitors all services                       │
+        │  proxies Clio + Pythia + rag-orchestrator, health-monitors all services    │
         └───────────────┬──────────────────────────────────┬─────────────────────────┘
                         │                                  │
               ┌─────────▼─────────┐              ┌─────────▼─────────┐
@@ -35,11 +35,15 @@
       ▼
   Atlas (S3)  ◄────── Orpheus (video files) & Athena (attachments)
 
+  rag-orchestrator ──► Athena (search) · Loki (log questions) · Pythia (generation)
+                   └──► Clio (Sophia conversations)
+  Horae ──► Clio (cron-jobs registry) · Hermes (Telegram) · Iris (email)
+
   Standalone / external-facing:
     Atlas   ──► AWS S3          Clio  ──► AWS DynamoDB
     Hermes  ──► Telegram Bot API  Arachne ──► Cloudflare API (+ k8s ingresses)
     Iris    ──► SMTP            Admin (Helios) ──► Hestia + Cognito
-    Sophia  ──► Hestia  ← temporary compatibility proxy for former Sophia routes
+    Sophia  ──► Hestia  ← temporary compatibility proxy; RAG lives in rag-orchestrator
 ```
 
 ## Services
@@ -47,33 +51,40 @@
 ### Clio — Κλειώ (Muse of History) · DynamoDB persistence
 - **What:** The single source of truth for all data — a thin gateway over AWS DynamoDB.
 - **Connects to:** AWS DynamoDB (external).
-- **Connected by:** Angelos, Athena, Hestia, Iris, Orpheus, Pythia (everything persists through Clio).
+- **Connected by:** Angelos, Athena, Argus, Hestia, Horae, Iris, Orpheus, Pythia, rag-orchestrator (everything persists through Clio).
 - **How it works:** Exposes generic `item`/`scan` endpoints keyed by `app` partition; every service routes its reads/writes here instead of talking to DynamoDB directly.
 - **Stack:** Python · FastAPI · boto3 · DynamoDB
 
 ### Atlas — Ἄτλας (Titan who held up the Heavens) · S3 storage
 - **What:** File upload, serving, and management — holds all media assets (images, documents, uploads).
 - **Connects to:** AWS S3 (external).
-- **Connected by:** Athena (wiki attachments), Orpheus (video files).
+- **Connected by:** Athena (wiki attachments), Argus (screenshots), Orpheus (video files).
 - **How it works:** Presigned-URL upload/download against an S3 bucket; other services point users at Atlas for binary content.
+- **Stack:** Python · FastAPI · boto3 · S3
+
+### Argus — Ἄργος (All-Seeing Guardian) · Screenshot library
+- **What:** Stores and lists UI screenshots for the admin dashboard.
+- **Connects to:** Atlas (S3 uploads), Clio (`app="screenshots"` metadata).
+- **Connected by:** the admin dashboard (via Hestia's admin-gated `/api/v1/screenshots`).
+- **How it works:** Uploads a base64 image (or reference URL) tagged with scene + website; the image goes to Atlas S3 and the record to Clio.
 - **Stack:** Python · FastAPI · boto3 · S3
 
 ### Athena — Ἀθηνᾶ (Goddess of Wisdom) · Wiki / knowledge base
 - **What:** Hosts documentation, guides, and knowledge articles — the wisdom of the ecosystem.
 - **Connects to:** Clio (article storage, `app="wiki"`), Atlas (file attachments).
-- **Connected by:** the wiki frontend, and **Hestia** for RAG retrieval.
+- **Connected by:** the wiki frontend and **rag-orchestrator** for RAG retrieval.
 - **How it works:** CRUD + `search` over Markdown articles; read routes are public, write routes require a Cognito `require_user` token.
 - **Stack:** Python · FastAPI · Markdown
 
 ### Pythia — Πυθία (Oracle of Delphi) · AI / LLM
 - **What:** AI-powered insights — lead collection, scoring & enrichment, plus a generic `POST /generate` endpoint.
 - **Connects to:** Clio (storage), DeepSeek (`deepseek-chat` via `api.deepseek.com/v1`) for the LLM.
-- **Connected by:** Angelos (enrich contact messages), Hestia (admin LLM features and RAG answer generation).
+- **Connected by:** Angelos (enrich contact messages), rag-orchestrator (RAG answer generation).
 - **How it works:** Calls the LLM's `chat/completions` through a shared `llm.py`; exposes `POST /generate` so other services can generate answers.
 - **Stack:** Python · FastAPI · DeepSeek · DynamoDB
 
 ### Sophia — Σοφία (Goddess of Wisdom) · Compatibility proxy
-- **What:** Temporarily forwards former Sophia API paths to Hestia.
+- **What:** Temporarily forwards former Sophia API paths to Hestia; RAG now lives in rag-orchestrator, not Hestia.
 - **Connected by:** existing clients including the admin dashboard's `/ask-api/` proxy.
 - **How it works:** Forwards requests and authorization to Hestia until clients and ingress routing migrate.
 
@@ -81,7 +92,7 @@
 - **What:** Processes incoming messages from the marketing-site contact form — validates, stores, routes.
 - **Connects to:** Clio (store messages), Iris (email the team), Pythia (LLM enrichment).
 - **Connected by:** the marketing site (`completeautomate.com`).
-- **How it works:** Accepts a public `POST`, persists via Clio, fires an email via Iris, and optionally enriches/scored via Pythia.
+- **How it works:** Accepts a public `POST`, persists via Clio, fires an email via Iris, and optionally enriches/scores via Pythia.
 - **Stack:** Python · FastAPI · DynamoDB
 
 ### Iris — Ἶρις (Goddess of Messages) · Email delivery
@@ -92,11 +103,18 @@
 - **Stack:** Python · FastAPI · SMTP
 
 ### Hestia — Ἑστία (Goddess of the Hearth) · Backend API gateway
-- **What:** The central API gateway, RAG assistant, product-owner and content workflows, and service-health monitor.
-- **Connects to:** Clio, Athena, Pythia, Loki, Prometheus, Linear, DeepSeek search, and the in-cluster k8s API.
+- **What:** The central API gateway, product-owner and content workflows, and service-health monitor; RAG/LLM orchestration moved to rag-orchestrator, which Hestia proxies.
+- **Connects to:** Clio, Pythia, rag-orchestrator, Prometheus, Linear, DeepSeek search, and the in-cluster k8s API.
 - **Connected by:** the admin dashboard (Helios).
-- **How it works:** Proxies admin requests to Clio/Pythia, searches Athena and generates RAG answers via Pythia, enforces Cognito `require_admin` on privileged routes, and aggregates service health and image tags.
+- **How it works:** Proxies admin requests to Clio/Pythia/rag-orchestrator, enforces Cognito `require_admin` on privileged routes, and aggregates service health and image tags.
 - **Stack:** Python · FastAPI · k8s
+
+### Horae — Ὥραι (Goddesses of the Hours) · Cron-job registry
+- **What:** Owns the Clio `app="cron-jobs"` registry for scheduled jobs.
+- **Connects to:** Clio (the `app="cron-jobs"` registry + audit), Hermes (Telegram reports), Iris (email reports).
+- **Connected by:** registered jobs.
+- **How it works:** Validates cron, timezone, and target configuration; dispatches registered jobs over HTTP (never a shell); reports via Hermes (`POST /send-html`) or Iris (`POST /email`).
+- **Stack:** Python · FastAPI · HTTP
 
 ### Hermes — Ἑρμῆς (Messenger of the Gods) · Telegram messaging
 - **What:** Sends messages to Telegram via the Bot API — notifications and alerts to the team chat.
@@ -104,6 +122,13 @@
 - **Connected by:** the Hermes agent (posts to `/send` / `/send-html`).
 - **How it works:** Thin wrapper over the Telegram Bot API; `POST /send` with a bot token + chat id.
 - **Stack:** Python · FastAPI · Telegram Bot API
+
+### rag-orchestrator — RAG & LLM orchestration
+- **What:** RAG & LLM orchestration, extracted from Hestia.
+- **Connects to:** Athena, Loki, Pythia, Clio.
+- **Connected by:** Hestia, which proxies `/ask` and `/rag/*` with admin gating.
+- **How it works:** Searches Athena, answers log questions via Loki, delegates generation to Pythia, and stores Sophia conversations in Clio.
+- **Stack:** Python · FastAPI
 
 ### Orpheus — Ὀρφεύς (Musician who Charmed All) · YouTube processing
 - **What:** Downloads, processes, and manages YouTube video content — transcribing, summarizing, cataloguing.
