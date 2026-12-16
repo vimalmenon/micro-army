@@ -746,6 +746,7 @@ async def suggest_next(
     active = _coding_pickup_stories(active)
     active = _order_ux_first(active, feature_map)
     active, focus_mapped = await _order_focus_first(active, feature_map=feature_map)
+    active = _prioritize_started_main_children(active, backlog)
     total_available = len(active)
     active = active[:limit]
     backlog_truncated = total_available > limit
@@ -791,6 +792,15 @@ async def suggest_next(
         if has_ux
         else ""
     )
+    started_ids = _started_main_story_ids(backlog)
+    main_story_line = (
+        " Main-story sequencing rule: a started main story (its children are "
+        "already In Progress or Ready) must be finished end-to-end first; "
+        "prefer the remaining children of such a main story before starting a "
+        "different main story or a standalone story."
+        if started_ids
+        else ""
+    )
     prompt = (
         "You are a product owner for the Complete Automate platform."
         f"{_focus_line(await get_focus(user_id))}"
@@ -804,6 +814,7 @@ async def suggest_next(
         "prefer stories with a smaller blast radius (fewer affected files) and lower risk. "
         "Reference story identifiers."
         f"{ux_line}"
+        f"{main_story_line}"
     )
     recommendation = await generate_text(prompt)
 
@@ -1575,6 +1586,33 @@ def main_story_workstream(items: list[dict]) -> dict:
         "orphans": sorted(orphans, key=story_order),
         "started_main_story_ids": sorted(started_ids),
     }
+
+
+def _prioritize_started_main_children(
+    active: list[dict], backlog: list[dict]
+) -> list[dict]:
+    """Rank remaining children of a started main story ahead of other work.
+
+    Outcome 4 of the main-story workstream: the PO finishes one main story
+    end-to-end before moving to the next. A main story is "started" once any
+    child is In Progress or Ready (see _started_main_story_ids); its remaining
+    non-terminal children (the Ready candidates in ``active``) are ranked first
+    so they are picked and finished before a different main story is started.
+    The sort is stable, so within each group the existing ordering (UX-first,
+    focus, priority) is preserved.
+    """
+    started_ids = _started_main_story_ids(backlog)
+    if not started_ids:
+        return active
+    return sorted(
+        active,
+        key=lambda story: (
+            0
+            if story.get("parent") in started_ids
+            and (story.get("state") or "") not in _DONE_STATES
+            else 1
+        ),
+    )
 
 
 async def build_roadmap() -> dict:
