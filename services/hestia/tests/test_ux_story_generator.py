@@ -25,6 +25,25 @@ def test_open_ux_stories_excludes_terminal():
     assert [item["identifier"] for item in result] == ["COM-1"]
 
 
+def test_open_ux_stories_ignores_non_prefixed_stories():
+    backlog = [
+        {"title": "UI/UX polish for dashboard", "state": "Todo"},
+        {"title": "add ux polish", "state": "Todo"},
+        {"title": "UX improvement: dashboard", "state": "Todo"},
+        {"title": "linux networking", "state": "Todo"},
+        {"title": "dashboard", "state": "Todo", "labels": ["ux"]},
+    ]
+
+    assert ux_story_generator.open_ux_stories(backlog) == []
+
+
+def test_has_ux_prefix():
+    assert ux_story_generator._has_ux_prefix("UX: nicer")
+    assert ux_story_generator._has_ux_prefix("  ux: nicer")
+    assert not ux_story_generator._has_ux_prefix("UI/UX dashboard")
+    assert not ux_story_generator._has_ux_prefix("")
+
+
 def test_ensure_ux_prefix():
     assert ux_story_generator.ensure_ux_prefix("Make it nicer") == "UX: Make it nicer"
     assert ux_story_generator.ensure_ux_prefix("UX: nicer") == "UX: nicer"
@@ -53,9 +72,10 @@ def test_parse_candidate_json():
 
 def test_cap_noop_when_at_cap():
     backlog = [
-        {"title": "UX: one", "state": "Todo"},
-        {"title": "UX: two", "state": "Todo"},
-        {"title": "UX: three", "state": "Todo"},
+        {"identifier": "COM-1", "title": "UX: one", "state": "Todo"},
+        {"identifier": "COM-2", "title": "UX: two", "state": "Todo"},
+        {"identifier": "COM-3", "title": "UX: three", "state": "Todo"},
+        {"identifier": "COM-4", "title": "UI/UX dashboard", "state": "Todo"},
     ]
     suggest_next = AsyncMock()
     create_story = AsyncMock()
@@ -67,9 +87,15 @@ def test_cap_noop_when_at_cap():
         patch("ux_story_generator.create_story", new=create_story),
     ):
         result = asyncio.run(ux_story_generator.run_ux_story_generation())
+        del backlog[0]["identifier"]
+        result_without_identifier = asyncio.run(
+            ux_story_generator.run_ux_story_generation()
+        )
 
+    reason = "cap: 3 open UX stories already at cap of 3"
     assert result["created_identifier"] is None
-    assert result["reason"].startswith("cap")
+    assert result["reason"] == f"{reason} (COM-1, COM-2, COM-3)"
+    assert result_without_identifier == {"created_identifier": None, "reason": reason}
     suggest_next.assert_not_awaited()
     create_story.assert_not_awaited()
 
