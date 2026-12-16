@@ -1,9 +1,15 @@
 """Prometheus-backed metrics for the admin dashboard."""
 
 import logging
+import math
+import re
 import time
+from datetime import datetime, timezone
+from typing import Any
 
-from prometheus_api import query_range
+from clio_client import query_items
+from portfolio import get_portfolio
+from prometheus_api import query, query_range
 from service_history import _CONTAINER_NAME
 
 logger = logging.getLogger(__name__)
@@ -149,4 +155,124 @@ async def get_service_metrics(
             "now_ts": now_ts,
             "series": series_states,
         },
+    }
+
+
+ANALYTICS_LEADS_APP = "CA#Lead"
+PYTHIA_LATENCY_PROMQL = (
+    "histogram_quantile(0.95, sum(rate("
+    'http_request_duration_seconds_bucket{namespace="microservices", service="pythia"}[5m])) by (le))'
+)
+
+
+def _analytics_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def aggregate_leads_per_month(leads: list[dict]) -> list[dict]:
+    counts: dict[str, int] = {}
+    for lead in leads:
+        if not isinstance(lead, dict):
+            continue
+        value = lead.get("seen_at") or lead.get("created_at")
+        if isinstance(value, str) and re.match(r"[0-9]{4}-[0-9]{2}", value):
+            month = value[:7]
+            counts[month] = counts.get(month, 0) + 1
+    return [{"month": month, "count": counts[month]} for month in sorted(counts)]
+
+
+def _parse_analytics_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=timezone.utc)
+
+
+def average_lead_response_hours(leads: list[dict]) -> float | None:
+    deltas = []
+    for lead in leads:
+        if not isinstance(lead, dict):
+            continue
+        seen_at = _parse_analytics_timestamp(lead.get("seen_at"))
+        history = lead.get("history")
+        if seen_at is None or not isinstance(history, list):
+            continue
+
+        earliest = None
+        for entry in history:
+            if not isinstance(entry, dict) or entry.get("state") != "contacted":
+                continue
+            contacted_at = _parse_analytics_timestamp(entry.get("at"))
+            if contacted_at is not None and (
+                earliest is None or contacted_at < earliest
+            ):
+                earliest = contacted_at
+        if earliest is not None and earliest >= seen_at:
+            deltas.append((earliest - seen_at).total_seconds() / 3600)
+    return round(sum(deltas) / len(deltas), 2) if deltas else None
+
+
+def _parse_prometheus_scalar(series: list[dict]) -> float | None:
+    if not series or not isinstance(series[0], dict):
+        return None
+    value = series[0].get("value")
+    if not isinstance(value, list) or len(value) < 2:
+        return None
+    try:
+        scalar = float(value[1])
+    except (TypeError, ValueError):
+        return None
+    return scalar if math.isfinite(scalar) else None
+
+
+async def build_analytics() -> dict[str, Any]:
+    degraded: list[str] = []
+    leads: list[dict] = []
+    try:
+        leads = await query_items(ANALYTICS_LEADS_APP)
+    except Exception as exc:
+        logger.error("analytics leads query failed: %s", exc)
+        degraded.append("leads")
+    leads_per_month = aggregate_leads_per_month(leads)
+    lead_response_time_hours = average_lead_response_hours(leads)
+
+    response_time_ms: float | None = None
+    try:
+        series = await query(PYTHIA_LATENCY_PROMQL)
+        seconds = _parse_prometheus_scalar(series)
+        if seconds is not None:
+            response_time_ms = round(seconds * 1000, 2)
+    except Exception as exc:
+        logger.error("analytics response-time query failed: %s", exc)
+        degraded.append("response_time")
+
+    portfolio_value: float | None = None
+    portfolio_currency = "EUR"
+    try:
+        portfolio = await get_portfolio()
+        if isinstance(portfolio, dict):
+            raw_value = portfolio.get("total_value")
+            portfolio_currency = str(portfolio.get("currency") or "EUR")
+        else:
+            raw_value = getattr(portfolio, "total_value", None)
+            portfolio_currency = str(getattr(portfolio, "currency", None) or "EUR")
+        if raw_value is not None:
+            portfolio_value = round(float(raw_value), 2)
+    except Exception as exc:
+        logger.error("analytics portfolio fetch failed: %s", exc)
+        degraded.append("portfolio")
+
+    return {
+        "leads_per_month": leads_per_month,
+        "response_time_ms": response_time_ms,
+        "lead_response_time_hours": lead_response_time_hours,
+        "portfolio_value": portfolio_value,
+        "portfolio_currency": portfolio_currency,
+        "generated_at": _analytics_now(),
+        "degraded": degraded,
     }

@@ -17,6 +17,7 @@ from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
+from analytics_models import AnalyticsResponse
 from athena_client import UpstreamError
 from auth.dependencies import require_admin, require_internal
 from backlog_cleanup import run_cleanup
@@ -69,7 +70,7 @@ from issue_client import get_backlog
 from linear_importer import run_import_and_verify
 from log_explorer import search_logs
 from loki_client import list_app_labels
-from metrics_dashboard import get_service_metrics
+from metrics_dashboard import build_analytics, get_service_metrics
 from models import (
     HealthResponse,
     MessageDeleteResponse,
@@ -482,6 +483,17 @@ async def service_metrics(
 ):
     """Return Prometheus metric timeseries for one service."""
     return await get_service_metrics(name, range, step)
+
+
+@app.get(
+    "/api/v1/analytics",
+    response_model=AnalyticsResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def analytics():
+    """Return business-operations analytics aggregated from Clio KV and Prometheus."""
+    return AnalyticsResponse(**await build_analytics())
 
 
 @app.get(
