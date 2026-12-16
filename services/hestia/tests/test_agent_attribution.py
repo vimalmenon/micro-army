@@ -1,6 +1,8 @@
 import asyncio
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from po import (
     _agent_attribution_map,
     _record_agent,
@@ -54,7 +56,17 @@ def test_pick_story_without_agent_passes_none():
     record_agent.assert_awaited_once_with("COM-1", "picked_by_agent", None)
 
 
-def test_record_agent_writes_existing_specs_item():
+@pytest.mark.parametrize(
+    "agent_field, timestamp_field, timestamp",
+    [
+        ("picked_by_agent", "picked_at", None),
+        ("finished_by_agent", "finished_at", None),
+        ("finished_by_agent", "finished_at", "2026-12-16T08:00:00Z"),
+    ],
+)
+def test_record_agent_writes_existing_specs_item(
+    agent_field, timestamp_field, timestamp
+):
     with (
         patch(
             "po.get_item",
@@ -68,12 +80,58 @@ def test_record_agent_writes_existing_specs_item():
         ),
         patch("po.put_item", new=AsyncMock()) as put_item,
     ):
-        asyncio.run(_record_agent("COM-1", "picked_by_agent", "homelab"))
+        args = ("COM-1", agent_field, "homelab")
+        asyncio.run(
+            _record_agent(*args)
+            if timestamp is None
+            else _record_agent(*args, timestamp)
+        )
 
-    args, kwargs = put_item.call_args
-    assert args == ("po", "specs:COM-1")
-    assert kwargs["picked_by_agent"] == "homelab"
-    assert kwargs["acceptance_criteria"] == "AC"
+    saved = put_item.await_args.kwargs[timestamp_field]
+    assert datetime.fromisoformat(saved).utcoffset() == timedelta(0)
+    if timestamp is not None:
+        assert saved == timestamp
+    put_item.assert_awaited_once_with(
+        "po",
+        "specs:COM-1",
+        acceptance_criteria="AC",
+        **{agent_field: "homelab", timestamp_field: saved},
+    )
+
+
+def test_pick_and_complete_persist_both_attribution_pairs():
+    stored = {"acceptance_criteria": "AC"}
+
+    async def put(app, item_id, **fields):
+        assert (app, item_id) == ("po", "specs:COM-1")
+        stored.clear()
+        stored.update(fields)
+
+    with (
+        patch("po.get_item", new=AsyncMock(side_effect=lambda *_: stored.copy())),
+        patch("po.put_item", new=AsyncMock(side_effect=put)) as put_item,
+        patch("po._ensure_editable", new=AsyncMock()),
+        patch("po.update_state", new=AsyncMock()) as update_state,
+        patch("po._auto_assign_story", new=AsyncMock()),
+        patch("po._audit", new=AsyncMock()),
+        patch("po.record_active_profile_usage", new=AsyncMock()),
+    ):
+        asyncio.run(pick_story("COM-1", agent="homelab"))
+        assert stored["picked_by_agent"] == "homelab"
+        picked_at = stored["picked_at"]
+        asyncio.run(complete_story("COM-1", agent="macbook"))
+
+    assert [call.args for call in update_state.await_args_list] == [
+        ("COM-1", "Ready"),
+        ("COM-1", "Done"),
+    ]
+    assert put_item.await_count == 3  # pickup, completion dates, finish attribution
+    assert stored["picked_at"] == picked_at
+    assert stored["picked_by_agent"] == "homelab"
+    assert stored["finished_by_agent"] == "macbook"
+    assert stored["acceptance_criteria"] == "AC"
+    for field in ("picked_at", "finished_at"):
+        assert datetime.fromisoformat(stored[field]).utcoffset() == timedelta(0)
 
 
 def test_record_agent_ignores_invalid_value():
@@ -103,6 +161,8 @@ def test_get_backlog_enriches_items_with_agent_attribution():
                     "COM-1": {
                         "picked_by_agent": "homelab",
                         "finished_by_agent": None,
+                        "picked_at": "2026-12-16T08:00:00Z",
+                        "finished_at": None,
                     }
                 }
             ),
@@ -111,6 +171,8 @@ def test_get_backlog_enriches_items_with_agent_attribution():
         result = asyncio.run(get_backlog())
 
     assert result[0]["picked_by_agent"] == "homelab"
+    assert result[0]["picked_at"] == "2026-12-16T08:00:00Z"
+    assert result[0]["finished_at"] is None
     assert "picked_by_agent" not in result[1]
 
 
@@ -131,10 +193,14 @@ def test_agent_attribution_map_reads_specs_items():
         "COM-1": {
             "picked_by_agent": "homelab",
             "finished_by_agent": None,
+            "picked_at": None,
+            "finished_at": None,
         },
         "COM-2": {
             "picked_by_agent": None,
             "finished_by_agent": "macbook",
+            "picked_at": None,
+            "finished_at": None,
         },
     }
 
@@ -152,12 +218,19 @@ def test_backfill_agent_attribution_tags_known_agents():
     with (
         patch("po._store_get_backlog", new=AsyncMock(return_value=stories)),
         patch("po._record_agent", new=AsyncMock()) as record_agent,
+        patch(
+            "po.backfill_agent_timestamps",
+            new=AsyncMock(return_value={"timestamps_filled": 2}),
+        ) as backfill,
     ):
         result = asyncio.run(backfill_agent_attribution())
 
     assert result["macbook_count"] == 1
     assert result["homelab_count"] == 1
     assert result["ambiguous_count"] == 1
+    backfill.assert_awaited_once_with()
+    assert result["timestamps"] == {"timestamps_filled": 2}
+    assert result["timestamps_filled"] == 2
     record_agent.assert_any_await("COM-1", "picked_by_agent", "macbook")
     record_agent.assert_any_await("COM-1", "finished_by_agent", "macbook")
     record_agent.assert_any_await("COM-2", "picked_by_agent", "homelab")

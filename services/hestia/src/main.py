@@ -119,6 +119,7 @@ from oracle_scope import (
     rollback_scope,
     set_scope,
 )
+from po import record_state_attribution
 from portfolio import get_portfolio
 from pydantic import BaseModel
 from rag_proxy import router as rag_proxy_router
@@ -275,6 +276,8 @@ from sophia_models import (
     SimulationApplyRequest,
     SimulationRequest,
     SimulationResult,
+    StoryAttributionRequest,
+    StoryAttributionResponse,
     StoryFeatureClassifyRequest,
     StoryFeatureClassifyResponse,
     StoryFeatureRollupResponse,
@@ -1043,6 +1046,24 @@ async def internal_suggest_next_refresh():
 async def internal_in_progress_refresh() -> dict:
     """Service-to-service in-progress-only snapshot refresh (finisher tick, no LLM)."""
     return await refresh_in_progress_snapshot()
+
+
+@app.post(
+    "/api/v1/internal/story-attribution",
+    response_model=StoryAttributionResponse,
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_story_attribution(body: StoryAttributionRequest):
+    """Record agent attribution and timestamp for a finisher-tick state transition."""
+    try:
+        result = await record_state_attribution(
+            body.identifier, body.state, body.agent, body.timestamp
+        )
+        return StoryAttributionResponse(**result)
+    except Exception as exc:
+        logger.error("internal story attribution failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @app.post(

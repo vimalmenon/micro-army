@@ -66,6 +66,7 @@ from po import (
     migrate_legacy_states,
     pending_oracle_approvals,
     pick_story,
+    recent_activity,
     reorder_story,
     set_focus,
     set_priority,
@@ -190,6 +191,8 @@ from sophia_models import (
     QAListResponse,
     QAQuestion,
     ReadinessResponse,
+    RecentActivityItem,
+    RecentActivityResponse,
     ReorderStoryRequest,
     ReorderStoryResponse,
     ReviseRequest,
@@ -920,6 +923,25 @@ async def po_in_progress():
     )
 
 
+@router.get(
+    "/po/recent-activity",
+    response_model=RecentActivityResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_recent_activity(limit: int = 10):
+    """Return recently picked or finished stories with timestamps and agents."""
+    try:
+        data = await recent_activity(limit=limit)
+        return RecentActivityResponse(
+            items=[RecentActivityItem(**item) for item in data.get("items", [])],
+            computed_at=data.get("computed_at"),
+        )
+    except UpstreamError as exc:
+        logger.error("recent activity failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
 @router.post(
     "/po/suggest-improvements",
     response_model=SuggestImprovementsResponse,
@@ -1126,6 +1148,7 @@ async def po_next_decision(body: NextDecisionRequest):
 @router.get(
     "/po/story/{identifier}/specs",
     response_model=StorySpecs,
+    response_model_exclude_unset=True,
     tags=["product-owner"],
     dependencies=[Depends(require_admin)],
 )
@@ -1137,6 +1160,7 @@ async def po_get_story_specs(identifier: str):
 @router.get(
     "/po/specs",
     response_model=list[StorySpecs],
+    response_model_exclude_unset=True,
     tags=["product-owner"],
     dependencies=[Depends(require_admin)],
 )
@@ -1148,6 +1172,7 @@ async def po_list_story_specs():
 @router.post(
     "/po/story/{identifier}/specs",
     response_model=StorySpecs,
+    response_model_exclude_unset=True,
     tags=["product-owner"],
     dependencies=[Depends(require_admin)],
 )
