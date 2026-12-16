@@ -1,9 +1,16 @@
 """Tests for the main-story workstream helpers (po.py)."""
 
+import asyncio
+from unittest.mock import ANY, AsyncMock, call, patch
+
+import pytest
+from athena_client import UpstreamError
 from po import (
     _prioritize_started_main_children,
     _started_main_story_ids,
+    main_story_merge_ready,
     main_story_workstream,
+    pick_main_story,
 )
 
 
@@ -187,3 +194,105 @@ def test_prioritize_started_main_children_leaves_standalone_only_list_unchanged(
     result = _prioritize_started_main_children(active, active)
 
     assert result == active
+
+
+@pytest.mark.parametrize("fail_branch_write", [False, True])
+def test_pick_main_story_orders_children_and_tolerates_branch_write_failure(
+    fail_branch_write, caplog
+):
+    items = [
+        _story("MAIN", parent="MAIN"),
+        _story("CHILD-C", priority="1", parent="MAIN"),
+        _story("CHILD-B", priority=2, parent="MAIN"),
+        _story("CHILD-A", priority=2, parent="MAIN"),
+        _story("CHILD-D", state="Done", priority=1, parent="MAIN"),
+        _story("UNRELATED", priority=1, parent="OTHER"),
+    ]
+    branch_error = RuntimeError("Clio unavailable") if fail_branch_write else None
+
+    with (
+        patch("po.get_backlog", AsyncMock(return_value=items)),
+        patch("po.put_item", AsyncMock(side_effect=branch_error)) as put_item,
+        patch("po.update_state", AsyncMock()) as update_state,
+        patch("po._auto_assign_story", AsyncMock()) as auto_assign,
+        patch("po._record_agent", AsyncMock()) as record_agent,
+        patch("po._audit", AsyncMock()) as audit,
+    ):
+        result = asyncio.run(
+            pick_main_story("MAIN", assignee_email="po@example.com", agent="copilot")
+        )
+
+    child_ids = ["CHILD-D", "CHILD-A", "CHILD-B", "CHILD-C"]
+    picked_ids = ["MAIN", "CHILD-A", "CHILD-B", "CHILD-C"]
+    assert result == {
+        "identifier": "MAIN",
+        "branch": "feat/main",
+        "children": child_ids,
+        "state": "Ready",
+    }
+    put_item.assert_awaited_once_with(
+        "po",
+        "branch:MAIN",
+        identifier="MAIN",
+        branch="feat/main",
+        sub_stories=child_ids,
+        created_at=ANY,
+        updated_at=ANY,
+    )
+    assert update_state.await_args_list == [
+        call(story_id, "Ready") for story_id in picked_ids
+    ]
+    assert auto_assign.await_args_list == [
+        call(story_id, "po@example.com") for story_id in picked_ids
+    ]
+    assert record_agent.await_args_list == [
+        call(story_id, "picked_by_agent", "copilot") for story_id in picked_ids
+    ]
+    assert audit.await_args_list == [
+        call("main_story_pick", story_id) for story_id in picked_ids
+    ]
+    if fail_branch_write:
+        assert "failed to record branch for MAIN: Clio unavailable" in caplog.text
+
+
+def test_pick_main_story_raises_for_unknown_identifier():
+    with (
+        patch(
+            "po.get_backlog",
+            AsyncMock(return_value=[_story("CHILD", parent="MISSING")]),
+        ),
+        patch("po.put_item", AsyncMock()) as put_item,
+        patch("po.update_state", AsyncMock()) as update_state,
+        pytest.raises(UpstreamError, match="^story MISSING not found$"),
+    ):
+        asyncio.run(pick_main_story("MISSING"))
+
+    put_item.assert_not_awaited()
+    update_state.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("states", "ready", "done", "pending"),
+    [
+        (["Done", "Archived"], True, 2, []),
+        (["Done", "Ready", "Blocked"], False, 1, ["CHILD-1", "CHILD-2"]),
+        ([], False, 0, []),
+    ],
+    ids=["all-terminal", "pending-children", "no-children"],
+)
+def test_main_story_merge_ready(states, ready, done, pending):
+    items = [_story("MAIN", parent="MAIN")] + [
+        _story(f"CHILD-{index}", state=state, parent="MAIN")
+        for index, state in enumerate(states)
+    ]
+
+    with patch("po.get_backlog", AsyncMock(return_value=items)):
+        result = asyncio.run(main_story_merge_ready("MAIN"))
+
+    assert result == {
+        "identifier": "MAIN",
+        "ready": ready,
+        "total_children": len(states),
+        "done_children": done,
+        "pending": pending,
+    }
