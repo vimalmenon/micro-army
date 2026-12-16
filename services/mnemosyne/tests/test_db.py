@@ -25,6 +25,8 @@ class TestDatabase:
             "issue_comments",
             "issue_history",
             "issue_labels",
+            "seq",
+            "users",
         }
 
     def test_get_connection_uses_wal_and_row_factory(self, db_path: str):

@@ -1,0 +1,365 @@
+import logging
+from datetime import datetime, timezone
+
+from auth import VALID_STATES
+from db import get_connection
+
+logger = logging.getLogger(__name__)
+
+
+def _iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _next_identifier(conn) -> str:
+    row = conn.execute("SELECT value FROM seq WHERE id='issue-seq'").fetchone()
+    nxt = (row[0] if row else 0) + 1
+    conn.execute("UPDATE seq SET value=? WHERE id='issue-seq'", (nxt,))
+    return f"COM-{nxt}"
+
+
+def build_issue_dict(conn, row) -> dict:
+    labels = conn.execute(
+        "SELECT label FROM issue_labels WHERE issue_id=? ORDER BY label",
+        (row["id"],),
+    ).fetchall()
+    return {
+        "identifier": row["id"],
+        "title": row["title"],
+        "description": row["description"],
+        "created_at": row["created_at"],
+        "started_at": row["started_at"],
+        "completed_at": row["completed_at"],
+        "state": row["state"],
+        "priority": row["priority"],
+        "assignee": row["assignee"] or None,
+        "parent": row["parent_id"] or None,
+        "url": row["url"] or None,
+        "labels": [label["label"] for label in labels],
+    }
+
+
+def list_issues(
+    state: str | None = None, limit: int = 50, offset: int = 0
+) -> dict:
+    conn = get_connection()
+    try:
+        where = " WHERE state = ?" if state is not None else ""
+        params = (state,) if state is not None else ()
+
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM issues{where}", params
+        ).fetchone()[0]
+
+        rows = conn.execute(
+            f"""
+            SELECT id, title, description, state, priority, parent_id, url,
+                   created_at, started_at, completed_at, assignee, linear_id
+            FROM issues{where}
+            ORDER BY created_at DESC, id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (*params, limit, offset),
+        ).fetchall()
+
+        return {
+            "items": [build_issue_dict(conn, row) for row in rows],
+            "total": total,
+            "next_cursor": str(offset + limit)
+            if offset + limit < total
+            else None,
+        }
+    finally:
+        conn.close()
+
+
+def create_issue(
+    title: str,
+    description: str = "",
+    priority: int | None = None,
+    parent_id: str | None = None,
+) -> dict:
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        identifier = _next_identifier(conn)
+
+        conn.execute(
+            """
+            INSERT INTO issues (
+                id, title, description, state, priority, parent_id, url, created_at
+            ) VALUES (?, ?, ?, 'Backlog', ?, ?, NULL, ?)
+            """,
+            (identifier, title, description, priority, parent_id, _iso_now()),
+        )
+
+        conn.execute(
+            """
+            INSERT INTO issue_history (
+                id, issue_id, field, old_value, new_value, actor, at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                f"{identifier}#{_iso_now()}#created",
+                identifier,
+                "created",
+                None,
+                title,
+                "elara",
+                _iso_now(),
+            ),
+        )
+
+        conn.commit()
+        return {"identifier": identifier, "url": None}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _write_history(
+    conn, issue_id: str, field: str, old_value, new_value, actor: str
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO issue_history (
+            id, issue_id, field, old_value, new_value, actor, at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            f"{issue_id}#{_iso_now()}#{field}",
+            issue_id,
+            field,
+            None if old_value is None else str(old_value),
+            None if new_value is None else str(new_value),
+            actor,
+            _iso_now(),
+        ),
+    )
+
+
+def get_issue(identifier: str) -> dict | None:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT id, title, description, state, priority, parent_id, url,
+                   created_at, started_at, completed_at, assignee, linear_id
+            FROM issues
+            WHERE id=?
+            """,
+            (identifier,),
+        ).fetchone()
+        return build_issue_dict(conn, row) if row else None
+    finally:
+        conn.close()
+
+
+def update_issue(
+    identifier: str, title: str | None = None, description: str | None = None
+) -> dict:
+    if title is None and description is None:
+        return {"identifier": identifier}
+
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT title, description FROM issues WHERE id=?",
+            (identifier,),
+        ).fetchone()
+
+        if not row:
+            raise ValueError(f"issue {identifier} not found")
+
+        new_title = row["title"] if title is None else title
+        new_description = (
+            row["description"] if description is None else description
+        )
+
+        conn.execute(
+            "UPDATE issues SET title=?, description=? WHERE id=?",
+            (new_title, new_description, identifier),
+        )
+
+        if title is not None and title != row["title"]:
+            _write_history(
+                conn, identifier, "title", row["title"], title, "elara"
+            )
+
+        if description is not None and description != row["description"]:
+            _write_history(
+                conn,
+                identifier,
+                "description",
+                row["description"],
+                description,
+                "elara",
+            )
+
+        conn.commit()
+        return {"identifier": identifier, "title": new_title}
+    finally:
+        conn.close()
+
+
+def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
+    if state not in VALID_STATES:
+        raise ValueError(f"invalid state '{state}'")
+
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT state, started_at, completed_at FROM issues WHERE id=?",
+            (identifier,),
+        ).fetchone()
+
+        if not row:
+            raise ValueError(f"issue {identifier} not found")
+
+        started_at = row["started_at"]
+        completed_at = row["completed_at"]
+
+        if state in {"In Progress"} and started_at is None:
+            started_at = _iso_now()
+
+        if state in {"Done", "Canceled", "Archived", "Duplicate"}:
+            if completed_at is None:
+                completed_at = _iso_now()
+
+        conn.execute(
+            """
+            UPDATE issues
+            SET state=?, started_at=?, completed_at=?
+            WHERE id=?
+            """,
+            (state, started_at, completed_at, identifier),
+        )
+
+        if row["state"] != state:
+            _write_history(
+                conn, identifier, "state", row["state"], state, actor
+            )
+
+        conn.commit()
+        return {"identifier": identifier, "state": state}
+    finally:
+        conn.close()
+
+
+def update_priority(
+    identifier: str, priority: int, actor: str = "elara"
+) -> dict:
+    if not 0 <= priority <= 4:
+        raise ValueError("priority must be between 0 and 4")
+
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT priority FROM issues WHERE id=?",
+            (identifier,),
+        ).fetchone()
+
+        if not row:
+            raise ValueError(f"issue {identifier} not found")
+
+        conn.execute(
+            "UPDATE issues SET priority=? WHERE id=?",
+            (priority, identifier),
+        )
+
+        if row["priority"] != priority:
+            _write_history(
+                conn,
+                identifier,
+                "priority",
+                row["priority"],
+                priority,
+                actor,
+            )
+
+        conn.commit()
+        return {"identifier": identifier, "priority": priority}
+    finally:
+        conn.close()
+
+
+def delete_issue(identifier: str) -> dict:
+    conn = get_connection()
+    try:
+        cursor = conn.execute(
+            "DELETE FROM issues WHERE id=?",
+            (identifier,),
+        )
+        conn.commit()
+        return {
+            "identifier": identifier,
+            "deleted": cursor.rowcount > 0,
+        }
+    finally:
+        conn.close()
+
+
+def find_user_by_email(email: str) -> dict | None:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT id, name, email
+            FROM users
+            WHERE lower(email) = lower(?)
+            """,
+            (email,),
+        ).fetchone()
+
+        if not row:
+            return None
+
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "email": row["email"],
+        }
+    finally:
+        conn.close()
+
+
+def update_assignee(
+    identifier: str, email: str, actor: str = "elara"
+) -> dict:
+    user = find_user_by_email(email)
+    if not user:
+        raise ValueError(f"user {email} not found")
+
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT assignee FROM issues WHERE id=?",
+            (identifier,),
+        ).fetchone()
+
+        if not row:
+            raise ValueError(f"issue {identifier} not found")
+
+        conn.execute(
+            "UPDATE issues SET assignee=? WHERE id=?",
+            (user["name"], identifier),
+        )
+
+        _write_history(
+            conn,
+            identifier,
+            "assignee",
+            row["assignee"],
+            user["name"],
+            actor,
+        )
+
+        conn.commit()
+        return {
+            "identifier": identifier,
+            "assignee": user["name"],
+        }
+    finally:
+        conn.close()

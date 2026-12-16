@@ -2,10 +2,25 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import auth
+import service
 from config import settings
 from db import get_connection, init_db, table_counts, wal_mode
-from fastapi import FastAPI
-from models import HealthResponse, TableCounts
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from models import (
+    AssigneeUpdateRequest,
+    CreateIssueResponse,
+    DeleteIssueResponse,
+    HealthResponse,
+    IssueCreateRequest,
+    IssueListResponse,
+    IssueResponse,
+    IssueUpdateRequest,
+    PriorityUpdateRequest,
+    StateUpdateRequest,
+    TableCounts,
+    UserResponse,
+)
 
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
@@ -48,3 +63,150 @@ async def health() -> HealthResponse:
         )
     finally:
         conn.close()
+
+
+def _http_error(exc: ValueError) -> HTTPException:
+    status_code = 404 if "not found" in str(exc) else 422
+    return HTTPException(status_code, str(exc))
+
+
+@app.post(
+    "/api/v1/issues",
+    response_model=CreateIssueResponse,
+    status_code=201,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def create_issue(body: IssueCreateRequest) -> CreateIssueResponse:
+    return CreateIssueResponse(
+        **service.create_issue(
+            body.title,
+            body.description,
+            body.priority,
+            body.parent_id,
+        )
+    )
+
+
+@app.get(
+    "/api/v1/issues",
+    response_model=IssueListResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def list_issues(
+    state: str | None = None,
+    limit: int = Query(default=50, ge=1, le=250),
+    offset: int = Query(default=0, ge=0),
+) -> IssueListResponse:
+    data = service.list_issues(state, limit, offset)
+    return IssueListResponse(
+        items=[IssueResponse(**issue) for issue in data["items"]],
+        total=data["total"],
+        next_cursor=data["next_cursor"],
+    )
+
+
+@app.get(
+    "/api/v1/issues/{identifier}",
+    response_model=IssueResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def get_issue(identifier: str) -> IssueResponse:
+    issue = service.get_issue(identifier)
+    if issue is None:
+        raise HTTPException(404, "issue not found")
+    return IssueResponse(**issue)
+
+
+@app.patch(
+    "/api/v1/issues/{identifier}",
+    response_model=IssueResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def update_issue(
+    identifier: str, body: IssueUpdateRequest
+) -> IssueResponse:
+    try:
+        service.update_issue(identifier, body.title, body.description)
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+
+    return IssueResponse(**service.get_issue(identifier))
+
+
+@app.post(
+    "/api/v1/issues/{identifier}/state",
+    response_model=IssueResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def update_state(
+    identifier: str,
+    body: StateUpdateRequest,
+    request: Request,
+) -> IssueResponse:
+    try:
+        service.update_state(identifier, body.state, auth.actor(request))
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+
+    return IssueResponse(**service.get_issue(identifier))
+
+
+@app.post(
+    "/api/v1/issues/{identifier}/priority",
+    response_model=IssueResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def update_priority(
+    identifier: str,
+    body: PriorityUpdateRequest,
+    request: Request,
+) -> IssueResponse:
+    try:
+        service.update_priority(identifier, body.priority, auth.actor(request))
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+
+    return IssueResponse(**service.get_issue(identifier))
+
+
+@app.delete(
+    "/api/v1/issues/{identifier}",
+    response_model=DeleteIssueResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def delete_issue(identifier: str) -> DeleteIssueResponse:
+    return DeleteIssueResponse(**service.delete_issue(identifier))
+
+
+@app.post(
+    "/api/v1/issues/{identifier}/assignee",
+    response_model=IssueResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def update_assignee(
+    identifier: str,
+    body: AssigneeUpdateRequest,
+    request: Request,
+) -> IssueResponse:
+    try:
+        service.update_assignee(
+            identifier,
+            body.email,
+            auth.actor(request),
+        )
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+
+    return IssueResponse(**service.get_issue(identifier))
+
+
+@app.get(
+    "/api/v1/users/by-email",
+    response_model=UserResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def find_user_by_email(email: str) -> UserResponse:
+    user = service.find_user_by_email(email)
+    if user is None:
+        raise HTTPException(404, "user not found")
+    return UserResponse(**user)
