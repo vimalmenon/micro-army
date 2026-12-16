@@ -47,10 +47,10 @@ def render_product_management_map() -> str:
     """Render the Product Management feature map as Markdown."""
     capabilities = [
         "- Backlog / epics / stories / acceptance criteria source of truth -> "
-        "Linear (COM team), read via "
-        "`services/hestia/src/linear_client.py` "
-        "(`get_backlog`, `get_issue`, `create_issue`, `update_state`, "
-        "`update_priority`, `update_assignee`).",
+        "selected issue store via `services/hestia/src/issue_client.py` "
+        "(`mnemosyne_client.py` when ISSUE_STORE=mnemosyne - current homelab "
+        "production; legacy read-only/fallback `linear_client.py` for the COM "
+        "team).",
         "- Story suggestion / ranking / pick / focus orchestration -> "
         "`services/hestia/src/po.py` "
         "(`suggest_next`, `suggest_story`, `suggest_improvements`, `pick_story`, "
@@ -73,9 +73,14 @@ def render_product_management_map() -> str:
         "`services/hestia/src/feature_catalog.py` "
         "(`FEATURE_ROUTES`, `FEATURE_API_ENDPOINTS`).",
         "- Route registration -> `services/hestia/src/sophia_routes.py` "
-        "(APIRouter, `tags=[\"product-owner\"]`, admin-gated via "
+        '(APIRouter, `tags=["product-owner"]`, admin-gated via '
         "`require_admin`).",
         "- Backlog hygiene -> `services/hestia/src/backlog_cleanup.py`.",
+        "- Business Operations independence -> backlog tooling "
+        "(`linear_client.py`, `po.py`) only reads/writes the selected issue "
+        "store via `issue_client.py` and does not import, gate, or block "
+        "Business Operations lead, pipeline, or portfolio delivery; backlog "
+        "tooling does not reference the archived Kanban or analytics stories.",
         "- RAG context line -> `services/hestia/src/rag.py`.",
         "- Oracle progress summaries -> `services/hestia/src/oracle.py` / "
         "`oracle_scope.py`.",
@@ -91,11 +96,12 @@ def render_product_management_map() -> str:
             "",
             "This map reduces discovery time by documenting Product Management "
             "capabilities and their owning services and code paths. It is "
-            "read-only documentation; no Product Owner story actually writes "
-            "status back to Linear - the PO ranks/suggests/picks stories, but "
-            "Linear board transitions are applied by the autonomous "
-            "story-finisher agent, not by this doc or the PO endpoints "
-            "themselves.",
+            "read-only documentation. Product Owner endpoints rank/suggest/pick "
+            "stories through the selected issue store (`ISSUE_STORE`: Mnemosyne "
+            "in current homelab production, legacy Linear fallback); workflow "
+            "transitions are applied by the autonomous story-finisher agent, not "
+            "by this doc. Backlog tooling is independent of Business Operations "
+            "delivery and does not gate lead, pipeline, or portfolio features.",
             "",
             "## Capabilities → Owning service",
             "",

@@ -33,6 +33,8 @@ def test_render_contains_routes_and_headers():
     assert "## API endpoints" in md
     for module_name in (
         "linear_client.py",
+        "issue_client.py",
+        "mnemosyne_client.py",
         "po.py",
         "clio_client.py",
         "feature_classifier.py",
@@ -51,6 +53,11 @@ def test_render_notes_no_linear_writeback():
     assert "Linear" in md
     assert "write" in md.lower()
     assert "read-only" in md
+    assert "ISSUE_STORE" in md
+    assert "Business Operations independence" in md
+    assert "independent of Business Operations" in md
+    assert "COM-135" not in md
+    assert "COM-138" not in md
 
 
 def test_sync_publishes_wiki_article():
