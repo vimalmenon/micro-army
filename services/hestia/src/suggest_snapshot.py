@@ -8,6 +8,9 @@ from clio_client import get_item, put_item
 SUGGEST_SNAPSHOT_ID = "suggest-next-snapshot"
 IN_PROGRESS_SNAPSHOT_ID = "in-progress-snapshot"
 STALE_AFTER_MINUTES = 120
+IN_PROGRESS_DEBOUNCE_SECONDS = 30
+
+_last_in_progress_refresh_at: datetime | None = None
 
 logger = logging.getLogger(__name__)
 
@@ -77,26 +80,60 @@ def is_stale(
         return True
 
 
+async def refresh_in_progress_snapshot() -> dict:
+    """Recompute and persist the in-progress story snapshot without an LLM."""
+    global _last_in_progress_refresh_at
+
+    now = datetime.now(timezone.utc)
+    if (
+        _last_in_progress_refresh_at is not None
+        and (now - _last_in_progress_refresh_at).total_seconds()
+        < IN_PROGRESS_DEBOUNCE_SECONDS
+    ):
+        logger.info("debouncing in-progress snapshot refresh")
+        return {
+            "computed_at": _last_in_progress_refresh_at.isoformat(),
+            "count": None,
+            "debounced": True,
+        }
+
+    try:
+        from po import get_backlog
+
+        backlog = await get_backlog()
+        in_progress = [item for item in backlog if item.get("state") == "In Progress"]
+        in_progress.sort(
+            key=lambda item: (
+                item.get("priority") or 99,
+                item.get("identifier") or "",
+            )
+        )
+        for item in in_progress:
+            item["agent"] = item.get("finished_by_agent") or item.get("picked_by_agent")
+        await save_in_progress_snapshot(in_progress)
+        _last_in_progress_refresh_at = now
+        return {
+            "computed_at": now.isoformat(),
+            "count": len(in_progress),
+            "debounced": False,
+        }
+    except Exception as exc:
+        logger.error("failed to refresh in-progress snapshot: %s", exc)
+        return {
+            "computed_at": None,
+            "count": None,
+            "debounced": False,
+            "error": str(exc),
+        }
+
+
 async def refresh_snapshots() -> dict:
     """Recompute and persist the suggestion and in-progress snapshots."""
-    from po import get_backlog, suggest_next
+    from po import suggest_next
 
     suggest = await suggest_next()
     await save_suggest_snapshot(suggest)
-
-    backlog = await get_backlog()
-    in_progress = [
-        item for item in backlog if item.get("state") == "In Progress"
-    ]
-    in_progress.sort(
-        key=lambda item: (
-            item.get("priority") or 99,
-            item.get("identifier") or "",
-        )
-    )
-    for item in in_progress:
-        item["agent"] = item.get("finished_by_agent") or item.get("picked_by_agent")
-    await save_in_progress_snapshot(in_progress)
+    await refresh_in_progress_snapshot()
 
     return {
         "computed_at": datetime.now(timezone.utc).isoformat(),

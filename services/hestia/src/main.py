@@ -100,7 +100,11 @@ from oracle_parameters import (
     get_parameters,
 )
 from oracle_parameters import list_versions as list_parameter_versions
-from oracle_parameters import rollback_parameter, seed_parameters, set_parameter
+from oracle_parameters import (
+    rollback_parameter,
+    seed_parameters,
+    set_parameter,
+)
 from oracle_scope import (
     ScopeVersionConflict,
     diff_versions,
@@ -265,7 +269,7 @@ from sophia_models import (
     UnifiedSearchRequest,
 )
 from sophia_routes import router as sophia_router
-from suggest_snapshot import refresh_snapshots
+from suggest_snapshot import refresh_in_progress_snapshot, refresh_snapshots
 from telemetry import get_telemetry, record_event
 from unified_search import search_all
 from ux_story_generator import run_ux_story_generation
@@ -971,6 +975,16 @@ async def internal_suggest_next_refresh():
         return await refresh_snapshots()
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/in-progress-refresh",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_in_progress_refresh() -> dict:
+    """Service-to-service in-progress-only snapshot refresh (finisher tick, no LLM)."""
+    return await refresh_in_progress_snapshot()
 
 
 @app.get(

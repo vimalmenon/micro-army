@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 import suggest_snapshot
 from suggest_snapshot import (
     is_stale,
@@ -292,3 +291,125 @@ def test_internal_refresh_error_502(client, headers):
         )
 
     assert response.status_code == 502
+
+
+@pytest.fixture(autouse=True)
+def _reset_in_progress_refresh_state():
+    suggest_snapshot._last_in_progress_refresh_at = None
+    yield
+    suggest_snapshot._last_in_progress_refresh_at = None
+
+
+def test_refresh_in_progress_snapshot_no_llm():
+    captured = []
+    backlog = [
+        {
+            "identifier": "COM-2",
+            "state": "In Progress",
+            "priority": 2,
+            "finished_by_agent": "homelab",
+            "picked_by_agent": None,
+        },
+        {"identifier": "COM-3", "state": "Done", "priority": 1},
+        {
+            "identifier": "COM-1",
+            "state": "In Progress",
+            "priority": None,
+            "finished_by_agent": None,
+            "picked_by_agent": "macbook",
+        },
+    ]
+
+    async def capture_in_progress(items):
+        captured.extend(items)
+
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch(
+            "suggest_snapshot.save_in_progress_snapshot",
+            new=capture_in_progress,
+        ),
+    ):
+        with (
+            patch("po.suggest_next", new=AsyncMock()) as mock_suggest_next,
+            patch("po.analysis_for_story", new=AsyncMock()) as mock_analysis,
+            patch("po.oracle_focus", new=AsyncMock()) as mock_focus,
+            patch("po.generate_text", new=AsyncMock()) as mock_generate,
+        ):
+            summary = asyncio.run(suggest_snapshot.refresh_in_progress_snapshot())
+
+    assert summary["count"] == 2
+    assert [item["identifier"] for item in captured] == ["COM-2", "COM-1"]
+    assert captured[0]["agent"] == "homelab"
+    assert captured[1]["agent"] == "macbook"
+    mock_suggest_next.assert_not_called()
+    mock_analysis.assert_not_called()
+    mock_focus.assert_not_called()
+    mock_generate.assert_not_called()
+
+
+def test_internal_in_progress_refresh_returns_summary(client, headers):
+    summary = {"computed_at": "x", "count": 2, "debounced": False}
+
+    with patch(
+        "src.main.refresh_in_progress_snapshot",
+        new=AsyncMock(return_value=summary),
+    ):
+        response = client.post(
+            "/api/v1/internal/in-progress-refresh",
+            headers=headers,
+        )
+
+    assert response.status_code == 200
+    assert response.json() == summary
+
+
+def test_internal_in_progress_refresh_requires_api_key(client):
+    response = client.post("/api/v1/internal/in-progress-refresh")
+    assert response.status_code == 401
+
+
+def test_in_progress_refresh_debounce():
+    calls = 0
+
+    async def get_backlog():
+        nonlocal calls
+        calls += 1
+        return []
+
+    with (
+        patch("po.get_backlog", new=get_backlog),
+        patch(
+            "suggest_snapshot.save_in_progress_snapshot",
+            new=AsyncMock(return_value={}),
+        ),
+    ):
+        asyncio.run(suggest_snapshot.refresh_in_progress_snapshot())
+        second = asyncio.run(suggest_snapshot.refresh_in_progress_snapshot())
+
+    assert calls == 1
+    assert second["debounced"] is True
+
+
+def test_in_progress_refresh_fail_soft():
+    async def fail_get_backlog():
+        raise RuntimeError("boom")
+
+    with patch("po.get_backlog", new=fail_get_backlog):
+        result = asyncio.run(suggest_snapshot.refresh_in_progress_snapshot())
+
+    assert isinstance(result, dict)
+    assert "error" in result
+
+
+def test_internal_in_progress_refresh_fail_soft_200(client, headers):
+    with patch(
+        "src.main.refresh_in_progress_snapshot",
+        new=AsyncMock(return_value={"error": "boom"}),
+    ):
+        response = client.post(
+            "/api/v1/internal/in-progress-refresh",
+            headers=headers,
+        )
+
+    assert response.status_code == 200
