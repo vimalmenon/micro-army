@@ -4,11 +4,13 @@ from contextlib import asynccontextmanager
 
 import auth
 import service
+from backup import get_backup_status
 from config import settings
 from db import get_connection, init_db, table_counts, wal_mode
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from models import (
     AssigneeUpdateRequest,
+    BackupStatus,
     CommentCreateRequest,
     CommentResponse,
     CreateIssueResponse,
@@ -68,6 +70,17 @@ async def health() -> HealthResponse:
         )
     finally:
         conn.close()
+
+
+@app.get(
+    "/api/v1/backups/status",
+    response_model=BackupStatus,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def backup_status() -> BackupStatus:
+    return BackupStatus(
+        **get_backup_status(settings.backup_dir, settings.backup_max_age_hours)
+    )
 
 
 def _http_error(exc: ValueError) -> HTTPException:
