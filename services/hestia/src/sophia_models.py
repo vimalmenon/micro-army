@@ -1363,6 +1363,8 @@ class ScopeChangeRequest(BaseModel):
     status: str
     requested_by: str = ""
     requested_at: str | None = None
+    created_at: str = ""
+    updated_at: str = ""
     note: str = ""
     base_version: int = 0
     proposed_scope_text: str = ""
@@ -1389,6 +1391,7 @@ class ScopeChangeRequestCreate(BaseModel):
     out_of_scope: list[str] | None = None
     requested_by: str = "admin"
     note: str = ""
+    reviewer: str | None = None
 
 
 class ScopeChangeRequestReview(BaseModel):
