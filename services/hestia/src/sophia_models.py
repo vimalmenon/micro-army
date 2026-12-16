@@ -2315,3 +2315,73 @@ class SecretsListResponse(BaseModel):
     secrets: list[SecretItem] = []
     count: int = 0
     by_path: dict[str, int] = {}
+
+
+# ─── User & role management models ─────────────
+
+# ─── Request models ───
+
+
+class CreateUserRequest(BaseModel):
+    """Payload to create a user with optional initial group memberships."""
+
+    email: str = Field(..., min_length=3, description="Email address for the new user.")
+    temporary_password: str | None = None
+    groups: list[str] = []
+    message_action: Literal["SUPPRESS", "RESEND"] = "SUPPRESS"
+
+
+class RoleAssignmentRequest(BaseModel):
+    """Payload to add a user to or remove a user from a Cognito group."""
+
+    username: str = Field(..., min_length=1, max_length=128)
+    group_name: str = Field(
+        ..., min_length=1, max_length=128, description="Cognito group used as a role."
+    )
+    action: Literal["add", "remove"] = "add"
+
+
+# ─── Response models ───
+
+
+class UserListItem(BaseModel):
+    """A user in the admin list, including Cognito status and group memberships."""
+
+    username: str = Field(..., min_length=1, max_length=128)
+    email: str | None = None
+    status: str = "CONFIRMED"
+    enabled: bool = True
+    groups: list[str] = []
+    created_at: str | None = None
+    last_modified_at: str | None = None
+
+
+class UserListResponse(BaseModel):
+    """Admin user list and total user count."""
+
+    items: list[UserListItem] = []
+    total: int = 0
+
+
+class DeleteUserResponse(BaseModel):
+    """Result of deleting a user."""
+
+    username: str
+    deleted: bool = True
+
+
+class GroupListItem(BaseModel):
+    """A Cognito group in the admin role list."""
+
+    group_name: str = Field(..., min_length=1, max_length=128)
+    description: str = ""
+    precedence: int = 0
+    created_at: str | None = None
+    last_modified_at: str | None = None
+
+
+class GroupListResponse(BaseModel):
+    """Admin role list and total group count."""
+
+    items: list[GroupListItem] = []
+    total: int = 0
