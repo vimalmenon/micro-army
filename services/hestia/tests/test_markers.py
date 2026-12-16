@@ -27,3 +27,14 @@ def test_suppression_markers():
 
 def test_markers_remain_backward_compatible():
     assert code_markers.MARKERS == ("TODO", "FIXME", "HACK", "NotImplemented")
+
+
+def test_marker_groups_are_nonempty_unique_tuples():
+    for markers in (code_markers.MARKERS, code_markers.SUPPRESSION_MARKERS):
+        assert isinstance(markers, tuple)
+        assert markers
+        assert len(set(markers)) == len(markers)
+
+
+def test_marker_groups_are_disjoint():
+    assert set(code_markers.MARKERS).isdisjoint(code_markers.SUPPRESSION_MARKERS)

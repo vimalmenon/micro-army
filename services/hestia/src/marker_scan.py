@@ -61,6 +61,11 @@ def _scan_terms(
                 except (ValueError, TypeError):
                     continue
 
+                if word_boundary and any(
+                    token in text for token in SUPPRESSION_MARKERS
+                ):
+                    continue
+
                 key = (relative_file, line_number)
                 if key in seen:
                     continue

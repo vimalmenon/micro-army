@@ -5,6 +5,21 @@ import marker_scan
 import pytest
 from code_markers import MARKERS, SUPPRESSION_MARKERS
 
+SUPPRESSION_SAMPLES = {
+    "noqa": (".py", "value = 1  # noqa: E501", "# TODO fix me  # noqa: E501"),
+    "type: ignore": (
+        ".py",
+        "value: int = 1  # type: ignore",
+        "# FIXME fix me  # type: ignore",
+    ),
+    "ts-ignore": (".ts", "// @ts-ignore", "// TODO fix me  // @ts-ignore"),
+    "eslint-disable": (
+        ".ts",
+        "// eslint-disable-next-line",
+        "// HACK fix me  // eslint-disable-next-line",
+    ),
+}
+
 
 def test_scan_returns_empty_when_repo_root_invalid():
     assert marker_scan.scan_markers("/nonexistent/path/xyz") == []
@@ -70,6 +85,109 @@ def test_scan_markers_does_not_include_suppressions(tmp_path):
     result = marker_scan.scan_markers(str(tmp_path))
 
     assert [item["marker"] for item in result] == ["TODO"]
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+def test_scan_detects_each_marker(tmp_path, marker):
+    repo = tmp_path / "micro-army"
+    repo.mkdir()
+    text = (
+        "# NotImplemented here"
+        if marker == "NotImplemented"
+        else (f"# {marker} needs attention")
+    )
+    (repo / "sample.py").write_text(f"{text}\n")
+
+    assert marker_scan.scan_markers(str(tmp_path)) == [
+        {
+            "repo": "micro-army",
+            "file": "micro-army/sample.py",
+            "line": 1,
+            "marker": marker,
+            "text": text,
+        }
+    ]
+
+
+@pytest.mark.parametrize("token", SUPPRESSION_MARKERS)
+def test_scan_detects_each_suppression_without_a_marker(tmp_path, token):
+    suffix, text, _ = SUPPRESSION_SAMPLES[token]
+    repo = tmp_path / "micro-army"
+    repo.mkdir()
+    (repo / f"sample{suffix}").write_text(f"{text}\n")
+
+    assert marker_scan.scan_markers(str(tmp_path)) == []
+    assert marker_scan.scan_suppressions(str(tmp_path)) == [
+        {
+            "repo": "micro-army",
+            "file": f"micro-army/sample{suffix}",
+            "line": 1,
+            "marker": token,
+            "text": text,
+        }
+    ]
+
+
+@pytest.mark.parametrize("token", SUPPRESSION_MARKERS)
+def test_scan_suppresses_markers_on_the_same_line(tmp_path, token):
+    suffix, _, text = SUPPRESSION_SAMPLES[token]
+    repo = tmp_path / "micro-army"
+    repo.mkdir()
+    (repo / f"sample{suffix}").write_text(f"{text}\n")
+
+    assert marker_scan.scan_markers(str(tmp_path)) == []
+    (suppression,) = marker_scan.scan_suppressions(str(tmp_path))
+    assert (suppression["marker"], suppression["line"]) == (token, 1)
+
+
+def test_scan_distinguishes_suppressed_and_visible_markers(tmp_path):
+    repo = tmp_path / "micro-army"
+    repo.mkdir()
+    (repo / "mixed.py").write_text(
+        "# TODO suppressed by noqa  # noqa\n"
+        "# FIXME real finding\n"
+        "# HACK suppressed by type ignore  # type: ignore\n"
+        "# NotImplemented visible\n"
+        "# noqa\n"
+    )
+
+    markers = marker_scan.scan_markers(str(tmp_path))
+    assert len(markers) == 2
+    assert {(item["marker"], item["line"]) for item in markers} == {
+        ("FIXME", 2),
+        ("NotImplemented", 4),
+    }
+
+    suppressions = marker_scan.scan_suppressions(str(tmp_path))
+    assert len(suppressions) == 3
+    assert {(item["marker"], item["line"]) for item in suppressions} == {
+        ("noqa", 1),
+        ("type: ignore", 3),
+        ("noqa", 5),
+    }
+
+
+def test_scan_does_not_suppress_markers_on_adjacent_lines(tmp_path):
+    repo = tmp_path / "micro-army"
+    repo.mkdir()
+    (repo / "sample.py").write_text(
+        "# noqa\n# TODO real finding\n# FIXME also real\n# noqa\n"
+    )
+
+    markers = marker_scan.scan_markers(str(tmp_path))
+    assert {(item["marker"], item["line"]) for item in markers} == {
+        ("TODO", 2),
+        ("FIXME", 3),
+    }
+
+
+def test_scan_matches_only_whole_word_markers(tmp_path):
+    repo = tmp_path / "micro-army"
+    repo.mkdir()
+    (repo / "sample.py").write_text("# TODOs only\n# TODO standalone\n")
+
+    markers = marker_scan.scan_markers(str(tmp_path))
+    assert [(item["marker"], item["line"]) for item in markers] == [("TODO", 2)]
 
 
 def test_markers_endpoint_returns_markers_and_suppressions(client, admin_headers):
