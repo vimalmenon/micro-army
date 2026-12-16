@@ -73,6 +73,23 @@ class AssigneeUpdateRequest(BaseModel):
     email: str
 
 
+class CommentCreateRequest(BaseModel):
+    body: str
+    author: str | None = None
+
+
+class CommentResponse(BaseModel):
+    id: str
+    issue_id: str
+    author: str
+    body: str
+    created_at: str
+
+
+class LabelAddRequest(BaseModel):
+    label: str
+
+
 class IssueResponse(BaseModel):
     identifier: str
     title: str

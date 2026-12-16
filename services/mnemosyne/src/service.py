@@ -1,6 +1,6 @@
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from auth import VALID_STATES
 from db import get_connection
@@ -438,5 +438,76 @@ def update_assignee(identifier: str, email: str, actor: str = "elara") -> dict:
             "identifier": identifier,
             "assignee": user["name"],
         }
+    finally:
+        conn.close()
+
+
+def _require_issue(conn, identifier: str) -> None:
+    if not conn.execute("SELECT id FROM issues WHERE id=?", (identifier,)).fetchone():
+        raise ValueError(f"issue {identifier} not found")
+
+
+def add_comment(identifier: str, body: str, author: str) -> dict:
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _require_issue(conn, identifier)
+
+        created_at = _iso_now()
+        timestamp = datetime.fromisoformat(created_at)
+        comment_id = f"{identifier}#c{created_at}"
+        while conn.execute(
+            "SELECT id FROM issue_comments WHERE id=?", (comment_id,)
+        ).fetchone():
+            timestamp += timedelta(microseconds=1)
+            comment_id = f"{identifier}#c{timestamp.isoformat()}"
+
+        conn.execute(
+            """
+            INSERT INTO issue_comments (id, issue_id, author, body, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (comment_id, identifier, author, body, created_at),
+        )
+        conn.commit()
+        return {
+            "id": comment_id,
+            "issue_id": identifier,
+            "author": author,
+            "body": body,
+            "created_at": created_at,
+        }
+    finally:
+        conn.close()
+
+
+def add_label(identifier: str, label: str, actor: str = "elara") -> None:
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _require_issue(conn, identifier)
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO issue_labels (issue_id, label) VALUES (?, ?)",
+            (identifier, label),
+        )
+        if cursor.rowcount > 0:
+            _write_history(conn, identifier, "label", None, label, actor)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def remove_label(identifier: str, label: str, actor: str = "elara") -> None:
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _require_issue(conn, identifier)
+        cursor = conn.execute(
+            "DELETE FROM issue_labels WHERE issue_id=? AND label=?",
+            (identifier, label),
+        )
+        if cursor.rowcount > 0:
+            _write_history(conn, identifier, "label", label, None, actor)
+        conn.commit()
     finally:
         conn.close()
