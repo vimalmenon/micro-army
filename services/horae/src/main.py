@@ -3,17 +3,24 @@ from contextlib import asynccontextmanager
 
 from audit import record_audit
 from config import settings
-from cron_validation import validate_cron_expr, validate_target, validate_timezone
-from fastapi import Depends, FastAPI, HTTPException, Request
+from cron_validation import (
+    build_cron_preview,
+    validate_cron_expr,
+    validate_target,
+    validate_timezone,
+)
+from dispatch import record_run, run_dispatch
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from models import (
     CronJobConfig,
     CronJobListResponse,
+    CronPreviewRequest,
+    CronPreviewResponse,
+    DispatchResponse,
     EnableRequest,
     JobUpdateRequest,
     JobUpdateResponse,
-    DispatchResponse,
 )
-from dispatch import record_run, run_dispatch
 from registry import get_job, list_jobs, seed_registry, set_enabled, update_job
 from reporting import report
 
@@ -69,6 +76,34 @@ async def jobs() -> CronJobListResponse:
     return CronJobListResponse(
         items=[CronJobConfig(**job) for job in await list_jobs()]
     )
+
+
+@app.post(
+    "/api/v1/cron/preview",
+    response_model=CronPreviewResponse,
+    tags=["jobs"],
+)
+async def cron_preview(body: CronPreviewRequest) -> CronPreviewResponse:
+    """Preview a cron expression without changing a job."""
+    try:
+        return CronPreviewResponse(**build_cron_preview(body.cron_expr, body.timezone))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/jobs/preview",
+    response_model=CronPreviewResponse,
+    tags=["jobs"],
+)
+async def jobs_preview(
+    cron_expr: str = Query(...), timezone: str = Query("Asia/Hong_Kong")
+) -> CronPreviewResponse:
+    """Preview a cron expression without changing a job."""
+    try:
+        return CronPreviewResponse(**build_cron_preview(cron_expr, timezone))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/v1/jobs/{name}", response_model=CronJobConfig, tags=["jobs"])

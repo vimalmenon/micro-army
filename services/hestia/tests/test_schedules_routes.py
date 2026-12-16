@@ -1,7 +1,7 @@
 from unittest.mock import AsyncMock, patch
 
 from athena_client import UpstreamError
-
+from horae_client import HoraeValidationError
 
 JOB = {
     "name": "daily",
@@ -62,6 +62,74 @@ def test_update_schedule_forwards_fields(client, headers):
     assert response.status_code == 200
     assert response.json() == {"job": updated}
     mock_update.assert_awaited_once_with("daily", payload)
+
+
+def test_preview_schedule(client, headers):
+    preview = {
+        "cron_expr": "0 10 * * *",
+        "timezone": "Asia/Hong_Kong",
+        "description": "Every day at 10:00",
+        "next_runs": ["2026-01-01T10:00:00+08:00"],
+    }
+    with patch(
+        "src.main.preview_cron",
+        new=AsyncMock(return_value=preview),
+    ) as mock_preview:
+        response = client.post(
+            "/api/v1/schedules/preview",
+            json={"cron_expr": "0 10 * * *", "timezone": "Asia/Hong_Kong"},
+            headers=headers,
+        )
+    assert response.status_code == 200
+    assert response.json()["description"] == "Every day at 10:00"
+    assert response.json()["next_runs"] == preview["next_runs"]
+    mock_preview.assert_awaited_once_with("0 10 * * *", "Asia/Hong_Kong")
+
+
+def test_preview_schedule_validation_error(client, headers):
+    with patch(
+        "src.main.preview_cron",
+        new=AsyncMock(side_effect=HoraeValidationError("cron expression never fires")),
+    ):
+        response = client.post(
+            "/api/v1/schedules/preview",
+            json={"cron_expr": "0 0 31 2 *", "timezone": "UTC"},
+            headers=headers,
+        )
+    assert response.status_code == 400
+    assert "never fires" in response.json()["detail"]
+
+
+def test_preview_schedule_upstream_error(client, headers):
+    with patch(
+        "src.main.preview_cron",
+        new=AsyncMock(side_effect=UpstreamError("horae unavailable")),
+    ):
+        response = client.post(
+            "/api/v1/schedules/preview",
+            json={"cron_expr": "0 * * * *", "timezone": "UTC"},
+            headers=headers,
+        )
+    assert response.status_code == 502
+
+
+def test_update_schedule_validation_error(client, headers):
+    with patch(
+        "src.main.update_job",
+        new=AsyncMock(side_effect=HoraeValidationError("cron expression never fires")),
+    ):
+        response = client.put(
+            "/api/v1/schedules/daily",
+            json={
+                "cron_expr": "0 0 31 2 *",
+                "timezone": "UTC",
+                "target_type": "http",
+                "target": "https://example.com",
+            },
+            headers=headers,
+        )
+    assert response.status_code == 400
+    assert "never fires" in response.json()["detail"]
 
 
 def test_enable_schedule_forwards_enabled(client, headers):

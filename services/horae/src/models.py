@@ -33,6 +33,18 @@ class JobUpdateRequest(BaseModel):
     enabled: bool = True
 
 
+class CronPreviewRequest(BaseModel):
+    cron_expr: str
+    timezone: str = "Asia/Hong_Kong"
+
+
+class CronPreviewResponse(BaseModel):
+    cron_expr: str
+    timezone: str
+    description: str
+    next_runs: list[str] = []
+
+
 class EnableRequest(BaseModel):
     enabled: bool
 

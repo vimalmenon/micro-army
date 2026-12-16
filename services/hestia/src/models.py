@@ -18,11 +18,24 @@ class ScheduleUpdateRequest(BaseModel):
     enabled: bool = True
 
 
+class SchedulePreviewRequest(BaseModel):
+    cron_expr: str
+    timezone: str = "Asia/Hong_Kong"
+
+
+class SchedulePreviewResponse(BaseModel):
+    cron_expr: str
+    timezone: str
+    description: str
+    next_runs: list[str] = []
+
+
 class ScheduleEnableRequest(BaseModel):
     enabled: bool
 
 
 # ─── Messages ────────────────────────────────
+
 
 class MessageDetail(BaseModel):
     id: str
@@ -49,6 +62,7 @@ class MessageDeleteResponse(BaseModel):
 
 
 # ─── Portfolio ───────────────────────────────
+
 
 class PortfolioHolding(BaseModel):
     """A single holding in the stock portfolio."""
@@ -79,6 +93,7 @@ class PortfolioHolding(BaseModel):
 
 class PortfolioResponse(BaseModel):
     """Response for the portfolio endpoint."""
+
     holdings: list[PortfolioHolding]
     total_value: float
     total_pnl: float
