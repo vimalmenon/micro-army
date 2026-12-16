@@ -1,6 +1,10 @@
 """Tests for the main-story workstream helpers (po.py)."""
 
-from po import _started_main_story_ids, main_story_workstream
+from po import (
+    _prioritize_started_main_children,
+    _started_main_story_ids,
+    main_story_workstream,
+)
 
 
 def _story(identifier, state="Todo", priority=None, parent=None):
@@ -125,3 +129,61 @@ def test_main_story_workstream_sorts_only_standalone_leaves_as_orphans():
             "priority": "1",
         },
     ]
+
+
+def test_prioritize_started_main_children_leaves_todo_workstream_order_unchanged():
+    main = _story("PO-1")
+    child = _story("PO-2", parent="PO-1")
+    standalone = _story("PO-3", state="Ready")
+    active = [standalone, child]
+
+    result = _prioritize_started_main_children(active, [main, child, standalone])
+
+    assert result == [standalone, child]
+
+
+def test_prioritize_started_main_children_moves_ready_child_ahead_of_standalone():
+    main = _story("PO-1")
+    sibling = _story("PO-2", state="In Progress", parent="PO-1")
+    child = _story("PO-3", state="Ready", parent="PO-1")
+    standalone = _story("PO-4", state="Ready")
+
+    result = _prioritize_started_main_children(
+        [standalone, child], [main, sibling, child, standalone]
+    )
+
+    assert result == [child, standalone]
+
+
+def test_prioritize_started_main_children_preserves_sibling_order():
+    main = _story("PO-1")
+    first = _story("PO-3", state="Ready", priority=3, parent="PO-1")
+    second = _story("PO-2", state="Ready", priority=1, parent="PO-1")
+    standalone = _story("PO-4", state="Ready")
+
+    result = _prioritize_started_main_children(
+        [standalone, first, second], [main, second, first, standalone]
+    )
+
+    assert result == [first, second, standalone]
+
+
+def test_prioritize_started_main_children_does_not_promote_done_children():
+    main = _story("PO-1")
+    done = _story("PO-2", state="Done", parent="PO-1")
+    ready = _story("PO-3", state="Ready", parent="PO-1")
+    standalone = _story("PO-4", state="Ready")
+
+    result = _prioritize_started_main_children(
+        [standalone, done, ready], [main, done, ready, standalone]
+    )
+
+    assert result == [ready, standalone, done]
+
+
+def test_prioritize_started_main_children_leaves_standalone_only_list_unchanged():
+    active = [_story("PO-2", state="Ready"), _story("PO-1", state="Ready")]
+
+    result = _prioritize_started_main_children(active, active)
+
+    assert result == active
