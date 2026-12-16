@@ -18,6 +18,7 @@ S1 provides:
 Endpoints:
 - `GET /health`
 - `GET /api/v1/jobs`
+- `POST /api/v1/cron/preview` and `GET /api/v1/jobs/preview` — describe a cron expression and return its next five fire times.
 - `GET /api/v1/jobs/{name}`
 - `PUT /api/v1/jobs/{name}`
 - `PATCH /api/v1/jobs/{name}`

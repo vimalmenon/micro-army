@@ -37,6 +37,60 @@ def test_get_missing_job(client) -> None:
     assert client.get("/api/v1/jobs/nope").status_code == 404
 
 
+def test_cron_preview_post(client) -> None:
+    response = client.post(
+        "/api/v1/cron/preview",
+        json={"cron_expr": "0 6 * * *", "timezone": "Asia/Hong_Kong"},
+    )
+    assert response.status_code == 200
+    assert response.json()["description"] == "Every day at 06:00"
+    assert len(response.json()["next_runs"]) == 5
+    assert all("+08:00" in run for run in response.json()["next_runs"])
+
+
+def test_cron_preview_get(client) -> None:
+    response = client.get(
+        "/api/v1/jobs/preview",
+        params={"cron_expr": "0 6 * * *", "timezone": "UTC"},
+    )
+    assert response.status_code == 200
+    assert response.json()["description"] == "Every day at 06:00"
+
+
+def test_cron_preview_rejects_invalid_input(client) -> None:
+    for path, payload in (
+        ("/api/v1/cron/preview", {"cron_expr": "0 0 31 2 *", "timezone": "UTC"}),
+        ("/api/v1/cron/preview", {"cron_expr": "0 6 * * *", "timezone": "Mars"}),
+    ):
+        response = client.post(path, json=payload)
+        assert response.status_code == 400
+    assert (
+        "never fires"
+        in client.get(
+            "/api/v1/jobs/preview",
+            params={"cron_expr": "0 0 31 2 *", "timezone": "UTC"},
+        ).json()["detail"]
+    )
+
+
+def test_update_rejects_never_fire_without_changing_job(client, monkeypatch) -> None:
+    monkeypatch.setattr("main.settings.api_key", "test-key")
+    before = client.get("/api/v1/jobs/story-classifier").json()
+    response = client.put(
+        "/api/v1/jobs/story-classifier",
+        headers={"X-API-Key": "test-key"},
+        json={
+            "cron_expr": "0 0 31 2 *",
+            "timezone": "UTC",
+            "target_type": "service_command",
+            "target": "classify_story_features",
+        },
+    )
+    assert response.status_code == 400
+    assert "never fires" in response.json()["detail"]
+    assert client.get("/api/v1/jobs/story-classifier").json() == before
+
+
 def test_update_job(client, monkeypatch) -> None:
     """A valid job update is persisted."""
     monkeypatch.setattr("main.settings.api_key", "test-key")

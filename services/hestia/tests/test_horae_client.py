@@ -2,13 +2,14 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from athena_client import UpstreamError
 from config import settings
 from horae_client import (
+    HoraeValidationError,
     dispatch_job,
     get_job,
     list_jobs,
+    preview_cron,
     set_enabled,
     update_job,
 )
@@ -64,6 +65,43 @@ def test_get_job_not_found_raises():
             asyncio.run(get_job("missing"))
 
 
+def test_preview_cron_forwards_body_and_headers():
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json.return_value = {"description": "Every hour", "next_runs": []}
+
+    with patch("horae_client.httpx.AsyncClient") as mc:
+        mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=resp)
+        result = asyncio.run(preview_cron("0 * * * *", "UTC"))
+        post_call = mc.return_value.__aenter__.return_value.post.call_args
+
+    assert result["description"] == "Every hour"
+    assert post_call.kwargs["json"] == {"cron_expr": "0 * * * *", "timezone": "UTC"}
+    assert "headers" in post_call.kwargs
+
+
+def test_preview_cron_validation_error():
+    resp = MagicMock()
+    resp.status_code = 400
+    resp.json.return_value = {"detail": "cron expression never fires"}
+
+    with patch("horae_client.httpx.AsyncClient") as mc:
+        mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=resp)
+        with pytest.raises(HoraeValidationError, match="never fires"):
+            asyncio.run(preview_cron("0 0 31 2 *", "UTC"))
+
+
+def test_preview_cron_upstream_error():
+    resp = MagicMock()
+    resp.status_code = 500
+    resp.text = "failed"
+
+    with patch("horae_client.httpx.AsyncClient") as mc:
+        mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=resp)
+        with pytest.raises(UpstreamError, match="preview returned 500"):
+            asyncio.run(preview_cron("0 * * * *", "UTC"))
+
+
 def test_update_job_forwards_body_and_returns_job():
     fields = {
         "cron_expr": "0 9 * * *",
@@ -85,6 +123,17 @@ def test_update_job_forwards_body_and_returns_job():
 
     assert result == {"name": "daily"}
     assert put_call.kwargs["json"] == fields
+
+
+def test_update_job_validation_error():
+    resp = MagicMock()
+    resp.status_code = 400
+    resp.json.return_value = {"detail": "cron expression never fires"}
+
+    with patch("horae_client.httpx.AsyncClient") as mc:
+        mc.return_value.__aenter__.return_value.put = AsyncMock(return_value=resp)
+        with pytest.raises(HoraeValidationError, match="never fires"):
+            asyncio.run(update_job("daily", {}))
 
 
 def test_set_enabled_forwards_enabled():

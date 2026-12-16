@@ -54,9 +54,11 @@ from health_probe_runner import (
     stop_probe_runner,
 )
 from horae_client import (
+    HoraeValidationError,
     dispatch_job,
     get_job,
     list_jobs,
+    preview_cron,
     set_enabled,
     update_job,
 )
@@ -72,6 +74,8 @@ from models import (
     MessageUpdateResponse,
     PortfolioResponse,
     ScheduleEnableRequest,
+    SchedulePreviewRequest,
+    SchedulePreviewResponse,
     ScheduleUpdateRequest,
 )
 from oracle import (
@@ -766,6 +770,24 @@ async def list_schedules_endpoint():
         raise HTTPException(status_code=502, detail=str(exc))
 
 
+@app.post(
+    "/api/v1/schedules/preview",
+    response_model=SchedulePreviewResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def preview_schedule_endpoint(request: SchedulePreviewRequest):
+    """Preview a Horae cron expression."""
+    try:
+        return SchedulePreviewResponse(
+            **await preview_cron(request.cron_expr, request.timezone)
+        )
+    except (HoraeValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
 @app.get(
     "/api/v1/schedules/{name}",
     tags=["system"],
@@ -788,6 +810,8 @@ async def update_schedule_endpoint(name: str, request: ScheduleUpdateRequest):
     """Update a Horae cron job."""
     try:
         return {"job": await update_job(name, request.model_dump())}
+    except (HoraeValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
