@@ -94,13 +94,16 @@ def _http_error(exc: ValueError) -> HTTPException:
     status_code=201,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def create_issue(body: IssueCreateRequest) -> CreateIssueResponse:
+async def create_issue(
+    body: IssueCreateRequest, request: Request
+) -> CreateIssueResponse:
     return CreateIssueResponse(
         **service.create_issue(
             body.title,
             body.description,
             body.priority,
             body.parent_id,
+            actor=auth.actor(request),
         )
     )
 

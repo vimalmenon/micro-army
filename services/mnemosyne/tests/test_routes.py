@@ -49,7 +49,11 @@ def test_create_and_get_issue(client: TestClient, headers):
         headers=headers,
     )
     assert response.status_code == 201
-    assert response.json() == {"identifier": "COM-1", "url": None}
+    assert response.json() == {
+        "identifier": "COM-1",
+        "url": None,
+        "created_by": "elara",
+    }
 
     response = client.get("/api/v1/issues/COM-1", headers=headers)
     assert response.status_code == 200
@@ -69,6 +73,7 @@ def test_create_and_get_issue(client: TestClient, headers):
         "title",
         "description",
         "created_at",
+        "created_by",
         "started_at",
         "completed_at",
         "state",

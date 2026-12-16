@@ -47,6 +47,7 @@ class ImportIssue(BaseModel):
     parent_id: str | None = None
     url: str | None = None
     created_at: str | None = None
+    created_by: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
     assignee: str | None = None
@@ -110,6 +111,7 @@ class IssueResponse(BaseModel):
     labels: list[str] = []
     assignee: str | None
     created_at: str | None
+    created_by: str | None = None
     started_at: str | None
     completed_at: str | None
 
@@ -123,6 +125,7 @@ class IssueListResponse(BaseModel):
 class CreateIssueResponse(BaseModel):
     identifier: str
     url: str | None = None
+    created_by: str | None = None
 
 
 class DeleteIssueResponse(BaseModel):
