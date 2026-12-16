@@ -1,18 +1,20 @@
 """Tests for the AI Product Owner suggestion logic (po.py)."""
 
 import asyncio
+import logging
 import random
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from athena_client import UpstreamError
 from po import (
     _active_stories,
     _format_review_block,
     _is_duplicate_title,
+    _is_ux_story,
     _normalize_title_tokens,
     _order_focus_first,
+    _order_ux_first,
     _parse_improvements,
     create_story,
     create_story_from_input,
@@ -35,6 +37,40 @@ def _mock_on_create_classification():
     """Prevent the synchronous on-create classification from hitting the LLM in tests."""
     with patch("po.classify_story_on_create", new=AsyncMock()):
         yield
+
+
+@pytest.mark.parametrize(
+    ("fields", "feature_map", "expected"),
+    [
+        ({"title": "plain"}, {"COM-1": "UX Designer"}, True),
+        ({"title": "plain"}, {"COM-1": "ux"}, True),
+        ({"title": "plain"}, {"COM-1": "Oracle"}, False),
+        ({"title": " UX: Improve dashboard"}, None, True),
+        ({"title": "plain", "labels": ["UX"]}, None, True),
+        ({"title": "plain", "labels": ["ux"]}, None, True),
+        ({"title": "linux networking", "labels": []}, None, False),
+        ({"title": "Add UX polish"}, None, True),
+        ({}, None, False),
+        ({"labels": 42}, None, False),
+    ],
+)
+def test_is_ux_story(fields, feature_map, expected):
+    assert _is_ux_story({"identifier": "COM-1", **fields}, feature_map) is expected
+
+
+def test_is_ux_story_falls_back_to_labels_if_generator_fails():
+    with patch("ux_story_generator.is_ux_story", side_effect=RuntimeError):
+        assert _is_ux_story({"title": "plain", "labels": [" UX "]})
+
+
+def test_order_ux_first_preserves_relative_order():
+    active = [
+        {"title": "Feature high", "priority": 1},
+        {"title": "UX: high", "priority": 2},
+        {"title": "Feature low", "priority": 3},
+        {"title": "UX: low", "priority": 4},
+    ]
+    assert _order_ux_first(active) == [active[i] for i in (1, 3, 0, 2)]
 
 
 class TestActiveStories:
@@ -481,6 +517,150 @@ class TestSuggestNext:
             result = asyncio.run(suggest_next())
 
         assert result["backlog"][0]["identifier"] == "COM-152"
+
+
+class TestUxFirstSuggestNext:
+    @pytest.fixture(autouse=True)
+    def _mock_suggestion_dependencies(self):
+        with (
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+            patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
+            patch("po.get_focus", new=AsyncMock(return_value=None)),
+            patch("po.oracle_focus", new=AsyncMock(return_value={})),
+            patch("po.get_allocations", new=AsyncMock(return_value=None)),
+        ):
+            yield
+
+    @staticmethod
+    def _story(identifier, title, priority, **fields):
+        return {
+            "identifier": identifier,
+            "title": title,
+            "priority": priority,
+            "state": "Backlog",
+            "parent": "COM-100",
+            **fields,
+        }
+
+    @staticmethod
+    def _suggest(backlog, list_features, recommendation, **kwargs):
+        generate_text = AsyncMock(return_value=recommendation)
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.list_story_features", new=list_features),
+            patch("po.generate_text", new=generate_text),
+        ):
+            result = asyncio.run(suggest_next(**kwargs))
+        list_features.assert_awaited_once()
+        return (
+            [story["identifier"] for story in result["backlog"]],
+            generate_text.call_args.args[0],
+        )
+
+    @pytest.mark.parametrize(
+        ("title", "labels", "feature_map"),
+        [
+            ("UX: improve navigation", [], {}),
+            ("Make dashboard calmer", [], {"COM-2": "UX Designer"}),
+            ("Polish spacing", ["ux"], {}),
+        ],
+    )
+    def test_ux_story_ahead_of_higher_priority_feature(
+        self, title, labels, feature_map
+    ):
+        backlog = [
+            self._story("COM-1", "Core feature", 1),
+            self._story("COM-2", title, 4, labels=labels),
+        ]
+        ids, prompt = self._suggest(
+            backlog, AsyncMock(return_value=feature_map), "Recommend COM-1 next"
+        )
+        assert ids == ["COM-2", "COM-1"]
+        assert "UX-first rule" in prompt and "ahead of any feature" in prompt
+
+    def test_blocked_ux_story_not_promoted(self):
+        backlog = [
+            self._story("COM-1", "UX: blocked", 1, state="Blocked"),
+            self._story("COM-2", "Core feature", 2),
+        ]
+        ids, prompt = self._suggest(
+            backlog, AsyncMock(return_value={}), "Recommend COM-1 next"
+        )
+        assert ids == ["COM-2"]
+        assert "UX-first rule" not in prompt
+
+    def test_no_ux_backlog_order_unchanged(self):
+        backlog = [
+            self._story("COM-1", "Low feature", 4),
+            self._story("COM-2", "Core feature", 1),
+            self._story("COM-4", "Another feature", 3),
+            self._story("COM-3", "Medium feature", 3),
+        ]
+        ids, prompt = self._suggest(
+            backlog, AsyncMock(return_value={}), "Pick the most important story."
+        )
+        assert ids == ["COM-2", "COM-3", "COM-4", "COM-1"]
+        assert "UX-first rule" not in prompt
+
+    @pytest.mark.parametrize(
+        ("title", "labels"),
+        [("UX: fix spacing", []), ("Polish spacing", ["ux"])],
+        ids=["title-prefix", "ux-label"],
+    )
+    def test_feature_map_failure_falls_back_to_ux_metadata(self, title, labels, caplog):
+        backlog = [
+            self._story("COM-1", "Core feature", 1),
+            self._story("COM-2", title, 4, labels=labels),
+        ]
+        list_features = AsyncMock(side_effect=RuntimeError("clio unavailable"))
+        with caplog.at_level(logging.WARNING):
+            ids, _ = self._suggest(backlog, list_features, "Recommend COM-1")
+        assert ids[0] == "COM-2"
+        assert "failed to load story features" in caplog.text
+
+    def test_ux_stories_sort_by_priority_among_themselves(self):
+        backlog = [
+            self._story("COM-1", "UX: low", 4),
+            self._story("COM-2", "Core", 1),
+            self._story("COM-3", "UX: high", 2),
+            self._story("COM-4", "Adjust tokens", 3, labels=["ux"]),
+        ]
+        ids, _ = self._suggest(
+            backlog, AsyncMock(return_value={}), "Recommend COM-1 next"
+        )
+        assert ids == ["COM-3", "COM-4", "COM-1", "COM-2"]
+
+    def test_focus_reorders_within_ux_and_feature_groups(self):
+        backlog = [
+            self._story("COM-1", "Other feature", 1),
+            self._story("COM-2", "Focus feature", 2),
+            self._story("COM-3", "UX: other", 3),
+            self._story("COM-4", "UX: focus", 4),
+        ]
+        list_features = AsyncMock(
+            return_value={"COM-2": "Product Owner", "COM-4": "Product Owner"}
+        )
+        with (
+            patch("po.get_active_focus_area", new=AsyncMock(return_value="PO")),
+            patch("po.get_active_focus_feature", new=AsyncMock(return_value=None)),
+        ):
+            ids, _ = self._suggest(backlog, list_features, "Recommend COM-2 next")
+        assert ids == ["COM-4", "COM-3", "COM-2", "COM-1"]
+
+    def test_weighted_pick_cannot_promote_feature_over_ux(self):
+        backlog = [
+            self._story("COM-1", "[admin] Core feature", 1),
+            self._story("COM-2", "UX: spacing", 4),
+        ]
+        allocations = {"admin": 95, "vimalmenon": 3, "completeautomate": 2}
+        with patch("po.get_allocations", new=AsyncMock(return_value=allocations)):
+            ids, _ = self._suggest(
+                backlog,
+                AsyncMock(return_value={}),
+                "Recommend COM-1",
+                rng=random.Random(0),
+            )
+        assert ids == ["COM-2", "COM-1"]
 
 
 class TestSuggestImprovements:
