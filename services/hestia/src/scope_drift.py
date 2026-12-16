@@ -3,7 +3,7 @@
 import logging
 
 from feature_classifier import list_story_features, match_feature
-from linear_client import get_backlog
+from issue_client import get_backlog
 from oracle_scope import get_scope
 from scope_profiles import list_profiles
 from story_states import ACTIVE_STATES

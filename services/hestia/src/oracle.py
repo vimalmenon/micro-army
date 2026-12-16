@@ -11,7 +11,7 @@ from config import settings
 from fail_soft import fail_soft_call
 from feature_classifier import rollup_story_features
 from focus_areas import get_active_focus_area
-from linear_client import get_backlog
+from issue_client import get_backlog
 from oracle_parameters import (
     MAX_PARAMETERS,
     PARAMETERS_APP,

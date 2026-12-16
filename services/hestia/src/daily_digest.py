@@ -8,7 +8,7 @@ from shared.correlation import correlation_headers
 
 from alert_center import get_alerts
 from config import settings
-from linear_client import get_backlog
+from issue_client import get_backlog
 from pythia_client import generate_text
 from po import get_focus
 from release_notes import get_release_notes

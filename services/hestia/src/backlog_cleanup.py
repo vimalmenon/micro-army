@@ -13,7 +13,7 @@ guard defaults to the safe side:
 import logging
 
 import oracle
-from linear_client import delete_issue, get_backlog, update_priority
+from issue_client import delete_issue, get_backlog, update_priority
 from po import _is_duplicate_title, _normalize_title_tokens, get_focus
 from story_states import DELETABLE_STATES
 

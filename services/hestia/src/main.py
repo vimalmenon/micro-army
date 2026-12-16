@@ -62,7 +62,7 @@ from horae_client import (
     set_enabled,
     update_job,
 )
-from linear_client import get_backlog
+from issue_client import get_backlog
 from linear_importer import run_import_and_verify
 from log_explorer import search_logs
 from loki_client import list_app_labels
