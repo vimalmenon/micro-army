@@ -46,7 +46,7 @@ from scope_profiles import (
     get_allocations,
     record_active_profile_usage,
 )
-from story_states import ACTIVE_STATES, TERMINAL_STATES
+from story_states import ACTIVE_STATES, TERMINAL_STATES, normalize_state
 from title_prefix import parse_profile_tag
 
 logger = logging.getLogger(__name__)
@@ -154,6 +154,34 @@ _TEMPLATE_SECTIONS: list[tuple[str, str]] = [
 _PRIORITY_LABELS = {0: "None", 1: "Urgent", 2: "High", 3: "Medium", 4: "Low"}
 
 _AGENT_VALUES = {"homelab", "macbook", "other"}
+_AGENT_TIMESTAMP_FIELDS = {
+    "picked_by_agent": "picked_at",
+    "finished_by_agent": "finished_at",
+}
+_ATTRIBUTION_FIELDS = (*_AGENT_TIMESTAMP_FIELDS, *_AGENT_TIMESTAMP_FIELDS.values())
+# Backfill sentinel when attribution exists but no historical timestamp is available.
+UNKNOWN_ATTRIBUTION_TIMESTAMP = "1970-01-01T00:00:00Z"
+
+
+def build_attribution_fields(
+    field: str, value: str | None, timestamp: str | None = None
+) -> dict:
+    if field not in _AGENT_TIMESTAMP_FIELDS or value not in _AGENT_VALUES:
+        return {}
+    return {field: value, _AGENT_TIMESTAMP_FIELDS[field]: timestamp or _now_iso()}
+
+
+def build_state_attribution_fields(
+    state_name: str, agent: str | None, timestamp: str | None = None
+) -> dict:
+    state = normalize_state(state_name)
+    if agent not in _AGENT_VALUES:
+        return {}
+    if state == "In Progress":
+        return build_attribution_fields("picked_by_agent", agent, timestamp)
+    if state in {"Done", "Canceled", "Archived"}:
+        return build_attribution_fields("finished_by_agent", agent, timestamp)
+    return {}
 
 
 async def get_backlog() -> list[dict]:
@@ -169,45 +197,176 @@ async def get_backlog() -> list[dict]:
     for item in items:
         attribution = agent_map.get(item.get("identifier"))
         if attribution:
-            item["picked_by_agent"] = attribution.get("picked_by_agent")
-            item["finished_by_agent"] = attribution.get("finished_by_agent")
+            item.update(
+                {field: attribution.get(field) for field in _ATTRIBUTION_FIELDS}
+            )
     return items
 
 
+async def recent_activity(limit: int = 10) -> dict:
+    """Return the latest attributed stories, ordered by most recent event."""
+    try:
+        limit = max(1, min(50, int(limit)))
+    except (TypeError, ValueError, OverflowError):
+        limit = 10
+
+    def latest_event(item: dict) -> str:
+        timestamps = (item.get(field) for field in _AGENT_TIMESTAMP_FIELDS.values())
+        return (
+            max((ts for ts in timestamps if isinstance(ts, str) and ts), default="")
+            or item.get("completed_at")
+            or item.get("started_at")
+            or ""
+        )
+
+    stories = [
+        item
+        for item in await get_backlog()
+        if any(item.get(field) for field in _ATTRIBUTION_FIELDS)
+    ]
+    stories.sort(key=lambda item: item["identifier"])
+    stories.sort(key=latest_event, reverse=True)
+
+    items = []
+    for story in stories[:limit]:
+        picked_at = story.get("picked_at") or None
+        finished_at = story.get("finished_at") or None
+        picked_by = story.get("picked_by_agent")
+        finished_by = story.get("finished_by_agent")
+        items.append(
+            {
+                "identifier": story["identifier"],
+                "title": story["title"],
+                "state": story.get("state"),
+                "priority": story.get("priority"),
+                "picked_at": picked_at,
+                "finished_at": finished_at,
+                "picked_by_agent": picked_by,
+                "finished_by_agent": finished_by,
+                "agent": finished_by or picked_by,
+                "event": "finished" if finished_at else "picked" if picked_at else None,
+                "url": story.get("url"),
+            }
+        )
+    return {"items": items, "computed_at": _now_iso()}
+
+
 async def _agent_attribution_map() -> dict[str, dict]:
-    """Read all specs items once and map identifier -> {picked_by_agent, finished_by_agent}."""
+    """Read all specs items once and map identifiers to attribution and timestamps."""
     result: dict[str, dict] = {}
     for item in await query_items("po", id_prefix="specs:"):
         item_id = item.get("id", "")
         if not item_id.startswith("specs:"):
             continue
         result[item_id[len("specs:") :]] = {
-            "picked_by_agent": item.get("picked_by_agent"),
-            "finished_by_agent": item.get("finished_by_agent"),
+            field: item.get(field) for field in _ATTRIBUTION_FIELDS
         }
     return result
 
 
-async def _record_agent(identifier: str, field: str, value: str | None) -> None:
-    """Persist an agent attribution field on a story's specs item, fail-soft."""
-    if value not in _AGENT_VALUES:
-        return
+async def _write_spec_fields(identifier: str, fields: dict) -> None:
+    """Merge attribution fields into the story's specs item, fail-soft."""
     try:
-        existing = await get_item("po", f"specs:{identifier}") or {}
-        existing[field] = value
+        existing = {**(await get_item("po", f"specs:{identifier}") or {}), **fields}
         existing.pop("app", None)
         existing.pop("id", None)
         await put_item("po", f"specs:{identifier}", **existing)
     except Exception as exc:  # noqa: BLE001 — attribution is best-effort
-        logger.warning("failed to record %s for %s: %s", field, identifier, exc)
+        logger.warning("failed to record attribution for %s: %s", identifier, exc)
+
+
+async def _record_agent(
+    identifier: str, field: str, value: str | None, timestamp: str | None = None
+) -> None:
+    """Persist agent attribution and its timestamp together."""
+    fields = build_attribution_fields(field, value, timestamp)
+    if fields:
+        await _write_spec_fields(identifier, fields)
+
+
+async def record_state_attribution(
+    identifier: str, state_name: str, agent: str | None, timestamp: str | None = None
+) -> dict:
+    fields = build_state_attribution_fields(state_name, agent, timestamp)
+    if fields:
+        await _write_spec_fields(identifier, fields)
+    return {
+        "identifier": identifier,
+        "state": normalize_state(state_name),
+        "fields": fields,
+    }
+
+
+async def backfill_agent_timestamps() -> dict:
+    """Fill missing attribution timestamps without overwriting existing ones."""
+    counts = dict.fromkeys(
+        (
+            "updated",
+            "timestamps_filled",
+            "skipped_existing",
+            "skipped_no_agent",
+            "sentinel_count",
+            "errors",
+        ),
+        0,
+    )
+    pairs = (
+        ("picked_by_agent", ("updated_at", "updatedAt", "started_at")),
+        ("finished_by_agent", ("updated_at", "updatedAt", "completed_at")),
+    )
+    for item in await query_items("po", id_prefix="specs:"):
+        item_id = item.get("id", "")
+        if not item_id.startswith("specs:"):
+            continue
+        if not any(item.get(field) for field in _AGENT_TIMESTAMP_FIELDS):
+            counts["skipped_no_agent"] += 1
+            continue
+        updates = {}
+        for agent_field, fallback_keys in pairs:
+            if not item.get(agent_field):
+                continue
+            timestamp_field = _AGENT_TIMESTAMP_FIELDS[agent_field]
+            if item.get(timestamp_field):
+                counts["skipped_existing"] += 1
+                continue
+            candidates = (item.get(key) for key in fallback_keys)
+            timestamp = next(
+                (ts for ts in candidates if isinstance(ts, str) and ts.strip()), None
+            )
+            if timestamp is None:
+                timestamp = UNKNOWN_ATTRIBUTION_TIMESTAMP
+                counts["sentinel_count"] += 1
+                logger.warning(
+                    "po: backfill %s %s using sentinel %s",
+                    item_id,
+                    agent_field,
+                    timestamp,
+                )
+            updates[timestamp_field] = timestamp
+        if not updates:
+            continue
+        payload = {**item, **updates}
+        payload.pop("app", None)
+        payload.pop("id")
+        try:
+            await put_item("po", item_id, **payload)
+        except Exception as exc:  # noqa: BLE001 — continue with the remaining rows
+            logger.warning("po: failed to backfill timestamps for %s: %s", item_id, exc)
+            counts["errors"] += 1
+            continue
+        counts["updated"] += 1
+        counts["timestamps_filled"] += len(updates)
+    return counts
 
 
 async def backfill_agent_attribution() -> dict:
-    """Idempotent one-off backfill of agent attribution for existing stories.
+    """One-off backfill of agent attribution for existing stories.
 
     macbook-labelled stories are tagged macbook; non-macbook stories that are
     actively worked (Ready/In Progress/Done/Canceled/Archived) are tagged homelab
     (the homelab finisher is the default automated lane); everything else stays null.
+    Attribution writes stamp the current time; only the timestamp-only backfill
+    preserves existing timestamps on reruns.
     """
     items = await _store_get_backlog()
     macbook: list[str] = []
@@ -232,6 +391,13 @@ async def backfill_agent_attribution() -> dict:
             homelab.append(identifier)
         else:
             ambiguous.append(identifier)
+    try:
+        timestamp_summary = await backfill_agent_timestamps()
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 — attribution backfill still returns its summary
+        logger.warning("po: agent timestamp backfill failed: %s", exc)
+        timestamp_summary = {}
     return {
         "macbook_count": len(macbook),
         "homelab_count": len(homelab),
@@ -239,6 +405,8 @@ async def backfill_agent_attribution() -> dict:
         "macbook": macbook,
         "homelab": homelab,
         "ambiguous": ambiguous,
+        "timestamps": timestamp_summary,
+        "timestamps_filled": timestamp_summary.get("timestamps_filled", 0),
     }
 
 
@@ -932,7 +1100,7 @@ async def pick_story(
     assignee_email: str | None = None,
     agent: str | None = None,
 ) -> dict:
-    """Claim a backlog story into the Ready queue.
+    """Claim a backlog story into the Ready queue, recording the agent and pickup timestamp.
 
     Entering Ready does NOT stamp a start date — Linear's native startedAt is
     set only when the story is next moved to In Progress (actively worked).
@@ -950,7 +1118,7 @@ async def pick_story(
 
 
 async def complete_story(identifier: str, agent: str | None = None) -> dict:
-    """Move a backlog story to Done and record its completion date."""
+    """Move a story to Done and record its completion date and agent finish timestamp."""
     await _ensure_editable(identifier)
     await update_state(identifier, "Done")
     await _record_story_dates(
@@ -1730,18 +1898,19 @@ async def set_focus(user_id: str, focus: str) -> dict:
 
 async def get_story_specs(identifier: str) -> dict:
     """Return a story's acceptance criteria + test notes (defaults to "")."""
-    item = await get_item("po", f"specs:{identifier}")
+    item = await get_item("po", f"specs:{identifier}") or {}
     return {
         "identifier": identifier,
-        "acceptance_criteria": (item or {}).get("acceptance_criteria", ""),
-        "test_notes": (item or {}).get("test_notes", ""),
-        "copilot_prompt": (item or {}).get("copilot_prompt", ""),
-        "blocked_by": _parse_blocked_by((item or {}).get("blocked_by")),
-        "rollback_steps": _parse_blocked_by((item or {}).get("rollback_steps")),
-        "test_evidence": _parse_blocked_by((item or {}).get("test_evidence")),
-        "failure_handling": (item or {}).get("failure_handling", ""),
-        "started_at": (item or {}).get("started_at"),
-        "completed_at": (item or {}).get("completed_at"),
+        "acceptance_criteria": item.get("acceptance_criteria", ""),
+        "test_notes": item.get("test_notes", ""),
+        "copilot_prompt": item.get("copilot_prompt", ""),
+        "blocked_by": _parse_blocked_by(item.get("blocked_by")),
+        "rollback_steps": _parse_blocked_by(item.get("rollback_steps")),
+        "test_evidence": _parse_blocked_by(item.get("test_evidence")),
+        "failure_handling": item.get("failure_handling", ""),
+        "started_at": item.get("started_at"),
+        "completed_at": item.get("completed_at"),
+        **{field: item[field] for field in _ATTRIBUTION_FIELDS if field in item},
     }
 
 
@@ -1762,6 +1931,9 @@ async def set_story_specs(
     existing = await get_item("po", f"specs:{identifier}") or {}
     started_at = existing.get("started_at")
     completed_at = existing.get("completed_at")
+    attribution = {
+        field: existing[field] for field in _ATTRIBUTION_FIELDS if field in existing
+    }
     await put_item(
         "po",
         f"specs:{identifier}",
@@ -1774,6 +1946,7 @@ async def set_story_specs(
         test_evidence=evidence,
         started_at=started_at,
         completed_at=completed_at,
+        **attribution,
     )
     return {
         "identifier": identifier,
@@ -1786,6 +1959,7 @@ async def set_story_specs(
         "test_evidence": evidence,
         "started_at": started_at,
         "completed_at": completed_at,
+        **attribution,
     }
 
 
@@ -1818,6 +1992,9 @@ async def list_story_specs() -> list[dict]:
                 "failure_handling": item.get("failure_handling", ""),
                 "started_at": item.get("started_at"),
                 "completed_at": item.get("completed_at"),
+                **{
+                    field: item[field] for field in _ATTRIBUTION_FIELDS if field in item
+                },
             }
         )
     return specs

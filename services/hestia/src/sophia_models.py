@@ -98,6 +98,8 @@ class BacklogItem(BaseModel):
     sort_order: int | None = None
     picked_by_agent: Literal["homelab", "macbook", "other"] | None = None
     finished_by_agent: Literal["homelab", "macbook", "other"] | None = None
+    picked_at: str | None = None
+    finished_at: str | None = None
 
 
 class BacklogEpic(BaseModel):
@@ -313,6 +315,10 @@ class StorySpecs(BaseModel):
     failure_handling: str = ""
     started_at: str | None = None
     completed_at: str | None = None
+    picked_by_agent: Literal["homelab", "macbook", "other"] | None = None
+    finished_by_agent: Literal["homelab", "macbook", "other"] | None = None
+    picked_at: str | None = None
+    finished_at: str | None = None
 
     @field_validator("blocked_by", mode="before")
     @classmethod
@@ -445,6 +451,38 @@ class InProgressResponse(BaseModel):
     items: list[InProgressItem]
     computed_at: str | None = None
     stale: bool = False
+
+
+class RecentActivityItem(BaseModel):
+    identifier: str
+    title: str
+    state: str | None = None
+    priority: int | None = None
+    picked_at: str | None = None
+    finished_at: str | None = None
+    picked_by_agent: Literal["homelab", "macbook", "other"] | None = None
+    finished_by_agent: Literal["homelab", "macbook", "other"] | None = None
+    agent: Literal["homelab", "macbook", "other"] | None = None
+    event: str | None = None
+    url: str | None = None
+
+
+class RecentActivityResponse(BaseModel):
+    items: list[RecentActivityItem] = []
+    computed_at: str | None = None
+
+
+class StoryAttributionRequest(BaseModel):
+    identifier: str
+    state: str
+    agent: str | None = None
+    timestamp: str | None = None
+
+
+class StoryAttributionResponse(BaseModel):
+    identifier: str
+    state: str
+    fields: dict[str, str] = {}
 
 
 class ImprovementItem(BaseModel):
