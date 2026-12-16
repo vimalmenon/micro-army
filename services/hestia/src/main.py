@@ -122,6 +122,18 @@ from scope_allocation_job import list_proposals as list_allocation_proposals
 from scope_allocation_job import reject_proposal as reject_allocation_proposal
 from scope_approval import ScopeDriftError, approve_simulation, reject_simulation
 from scope_audit import list_audit_events, record_parameter_change
+from scope_change_lifecycle import (
+    ReviewerRequiredError,
+    TransitionConflictError,
+    list_decision_records,
+    transition_change_request,
+)
+from scope_change_models import (
+    ScopeChangeTransitionRequest,
+    ScopeChangeTransitionResponse,
+    ScopeDecisionListResponse,
+    ScopeDecisionRecord,
+)
 from scope_change_request import (
     approve_change_request,
     create_change_request,
@@ -1823,12 +1835,80 @@ async def create_oracle_scope_change_request(
             body.out_of_scope,
             body.requested_by,
             body.note,
+            body.reviewer,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return ScopeChangeRequest(**result)
+
+
+@app.post(
+    "/api/v1/oracle/scope/change-requests/{request_id}/transition",
+    response_model=ScopeChangeTransitionResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+@app.post(
+    "/api/v1/scope-changes/{request_id}/transition",
+    response_model=ScopeChangeTransitionResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def transition_oracle_scope_change_request(
+    request_id: str, body: ScopeChangeTransitionRequest
+) -> ScopeChangeTransitionResponse:
+    target = body.to_status or body.status
+    if not target:
+        raise HTTPException(status_code=400, detail="to_status is required")
+    try:
+        result = await transition_change_request(
+            request_id, target, reviewer=body.reviewer, rationale=body.rationale
+        )
+    except TransitionConflictError as exc:
+        raise HTTPException(status_code=409, detail=exc.to_detail()) from exc
+    except ReviewerRequiredError as exc:
+        raise HTTPException(status_code=400, detail=exc.to_detail()) from exc
+    except UpstreamError as exc:
+        if "not found" in str(exc).lower():
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("scope transition failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeChangeTransitionResponse(**result)
+
+
+@app.get(
+    "/api/v1/oracle/scope/change-requests/{request_id}/decisions",
+    response_model=ScopeDecisionListResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+@app.get(
+    "/api/v1/scope-changes/{request_id}/decisions",
+    response_model=ScopeDecisionListResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def list_oracle_scope_change_decisions(
+    request_id: str,
+) -> ScopeDecisionListResponse:
+    try:
+        request = await get_change_request(request_id)
+        if request is None:
+            raise HTTPException(status_code=404, detail="change request not found")
+        items = await list_decision_records(request_id)
+        return ScopeDecisionListResponse(
+            request_id=request_id,
+            items=[ScopeDecisionRecord(**item) for item in items],
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("scope decision listing failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.get(

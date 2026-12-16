@@ -63,8 +63,9 @@ async def create_change_request(
     out_of_scope: list[str] | None = None,
     requested_by: str = "admin",
     note: str = "",
+    reviewer: str | None = None,
 ) -> dict:
-    """Create and persist a pending Oracle scope change request."""
+    """Create and persist a draft Oracle scope change request."""
     if not isinstance(proposed_scope_text, str) or not proposed_scope_text.strip():
         raise ValueError("proposed_scope_text is required")
 
@@ -80,12 +81,14 @@ async def create_change_request(
         else [value for value in out_of_scope if isinstance(value, str)]
     )
 
-    request_id = f"scr-{uuid.uuid4().hex[:12]}"
+    now = _now()
     doc = {
-        "id": request_id,
-        "status": "pending",
+        "id": (request_id := f"scr-{uuid.uuid4().hex[:12]}"),
+        "status": "Draft",
         "requested_by": requested_by,
-        "requested_at": _now(),
+        "requested_at": now,
+        "created_at": now,
+        "updated_at": now,
         "note": note,
         "base_version": current["version"],
         "proposed_scope_text": proposed_scope_text,
@@ -99,7 +102,9 @@ async def create_change_request(
             proposed_in,
             proposed_out,
         ),
-        "reviewer": None,
+        "reviewer": (
+            reviewer.strip() if isinstance(reviewer, str) and reviewer.strip() else None
+        ),
         "reviewed_at": None,
         "review_note": None,
         "applied_version": None,
@@ -370,8 +375,8 @@ async def preview_change_request_impact(request_id: str) -> dict:
     request = await get_change_request(request_id)
     if request is None:
         raise UpstreamError("change request not found")
-    if request["status"] != "pending":
-        raise ValueError(f"change request is {request['status']}, not pending")
+    if request["status"] not in {"pending", "Draft", "Submitted", "Under Review"}:
+        raise ValueError(f"change request is {request['status']}, not active")
 
     current = await get_scope()
     return await build_impact_preview(

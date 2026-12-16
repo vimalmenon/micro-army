@@ -25,7 +25,7 @@ def test_create_requires_text():
             asyncio.run(scr.create_change_request(""))
 
 
-def test_create_builds_pending_with_diff():
+def test_create_builds_draft_with_diff():
     put_item = AsyncMock(return_value={})
     with patch.object(
         scr, "get_scope", new=AsyncMock(return_value=_scope(text="old"))
@@ -34,7 +34,9 @@ def test_create_builds_pending_with_diff():
             scr.create_change_request("new scope", in_scope=["a", "c"])
         )
 
-    assert result["status"] == "pending"
+    assert result["status"] == "Draft"
+    assert result["created_at"] == result["requested_at"]
+    assert result["updated_at"] == result["requested_at"]
     assert result["base_version"] == 1
     assert result["proposed_scope_text"] == "new scope"
     assert result["diff"]["scope_text"]["changed"] is True
@@ -191,7 +193,7 @@ def test_preview_non_pending_request_raises():
         scr,
         "get_change_request",
         new=AsyncMock(return_value={"status": "approved"}),
-    ), pytest.raises(ValueError, match="not pending"):
+    ), pytest.raises(ValueError, match="not active"):
         asyncio.run(scr.preview_change_request_impact("scr-1"))
 
 
