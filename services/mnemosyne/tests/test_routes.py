@@ -151,6 +151,18 @@ def test_update_state(client: TestClient, headers):
     assert response.status_code == 422
 
 
+def test_update_state_accepts_grooming(client: TestClient, headers):
+    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+
+    response = client.post(
+        "/api/v1/issues/COM-1/state",
+        json={"state": "Grooming"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["state"] == "Grooming"
+
+
 def test_update_priority(client: TestClient, headers):
     client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
 
