@@ -173,14 +173,18 @@ async def analyze_story(identifier: str, repo_context: str | None = None) -> dic
         code_evidence = repo_context
         code_inspected = True
     else:
-        hits = _grep_repos(settings.code_analysis_repo_root, _keywords(text))
+        hits = _grep_repos(settings.code_analysis_cache_dir, _keywords(text))
         code_evidence = "\n".join(hits)
         code_inspected = bool(hits)
-        if not settings.code_analysis_repo_root or not os.path.isdir(
-            settings.code_analysis_repo_root
-        ):
+        if not code_inspected:
+            cache_dir_note = (
+                f" at {settings.code_analysis_cache_dir}"
+                if settings.code_analysis_cache_dir
+                else ""
+            )
             code_evidence = (
-                "(no local repo checkout available; " "set CODE_ANALYSIS_REPO_ROOT)"
+                f"(code-analysis clone cache empty or unavailable{cache_dir_note}; "
+                "set CODE_ANALYSIS_CACHE_DIR to an emptyDir-backed repo checkout)"
             )
 
     topology_article = await fail_soft_call(
@@ -421,7 +425,7 @@ async def review_story(draft_story: dict) -> dict:
     )
     standards = standards_text or "(standards unavailable)"
 
-    hits = _grep_repos(settings.code_analysis_repo_root, _keywords(text))
+    hits = _grep_repos(settings.code_analysis_cache_dir, _keywords(text))
     code_evidence = "\n".join(hits) or "(no code evidence)"
 
     prompt = (
@@ -600,7 +604,7 @@ async def suggest_improvement_stories(
         (topology_article.get("content") or "")[:3000] if topology_article else ""
     )
 
-    signals = await _gather_code_signals(settings.code_analysis_repo_root)
+    signals = await _gather_code_signals(settings.code_analysis_cache_dir)
 
     backlog = await fail_soft_call(
         linear_client.get_backlog,
