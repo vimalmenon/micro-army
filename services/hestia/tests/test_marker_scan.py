@@ -1,14 +1,17 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
 import marker_scan
-from code_markers import MARKERS
+import pytest
+from code_markers import MARKERS, SUPPRESSION_MARKERS
 
 
 def test_scan_returns_empty_when_repo_root_invalid():
     assert marker_scan.scan_markers("/nonexistent/path/xyz") == []
+
+
+def test_scan_suppressions_returns_empty_when_repo_root_invalid():
+    assert marker_scan.scan_suppressions("/nonexistent/path/xyz") == []
 
 
 def test_scan_parses_grep_output(tmp_path):
@@ -20,6 +23,98 @@ def test_scan_parses_grep_output(tmp_path):
 
     assert any(m["marker"] == MARKERS[0] and m["file"].endswith("a.py") for m in result)
     assert all({"repo", "file", "line", "marker", "text"} <= m.keys() for m in result)
+
+
+def test_scan_suppressions_parses_grep_output(tmp_path):
+    micro_army = tmp_path / "micro-army"
+    web = tmp_path / "web"
+    micro_army.mkdir()
+    web.mkdir()
+    (micro_army / "a.py").write_text(
+        "value = 1  # noqa: E501\nother: int = 1  # type: ignore\n"
+    )
+    (web / "b.ts").write_text("// @ts-ignore\n")
+
+    result = marker_scan.scan_suppressions(str(tmp_path))
+
+    assert {item["marker"] for item in result} >= {"noqa", "type: ignore", "ts-ignore"}
+    assert all(item["marker"] in SUPPRESSION_MARKERS for item in result)
+    assert all(
+        {"repo", "file", "line", "marker", "text"} <= item.keys() for item in result
+    )
+    assert any(
+        item["repo"] == "micro-army"
+        and item["file"].endswith("a.py")
+        and item["marker"] == "noqa"
+        for item in result
+    )
+    assert any(
+        item["repo"] == "micro-army"
+        and item["file"].endswith("a.py")
+        and item["marker"] == "type: ignore"
+        for item in result
+    )
+    assert any(
+        item["repo"] == "web"
+        and item["file"].endswith("b.ts")
+        and item["marker"] == "ts-ignore"
+        for item in result
+    )
+
+
+def test_scan_markers_does_not_include_suppressions(tmp_path):
+    repo = tmp_path / "micro-army"
+    repo.mkdir()
+    (repo / "a.py").write_text("# TODO fix\n# noqa\n")
+
+    result = marker_scan.scan_markers(str(tmp_path))
+
+    assert [item["marker"] for item in result] == ["TODO"]
+
+
+def test_markers_endpoint_returns_markers_and_suppressions(client, admin_headers):
+    marker = {
+        "repo": "micro-army",
+        "file": "a.py",
+        "line": 1,
+        "marker": "TODO",
+        "text": "x",
+    }
+    suppression = {
+        "repo": "web",
+        "file": "b.ts",
+        "line": 2,
+        "marker": "ts-ignore",
+        "text": "y",
+    }
+    with (
+        patch("sophia_routes.scan_markers", return_value=[marker]),
+        patch("sophia_routes.scan_suppressions", return_value=[suppression]),
+    ):
+        response = client.get("/api/v1/code/markers", headers=admin_headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["count"] == 1
+    assert body["items"] == [marker]
+    assert body["suppressions"] == [suppression]
+
+
+def test_markers_endpoint_requires_admin(client, non_admin_headers):
+    with patch("sophia_routes.scan_markers", return_value=[]):
+        response = client.get("/api/v1/code/markers", headers=non_admin_headers)
+
+    assert response.status_code == 403
+
+
+def test_markers_endpoint_allows_admin(client, admin_headers):
+    with (
+        patch("sophia_routes.scan_markers", return_value=[]),
+        patch("sophia_routes.scan_suppressions", return_value=[]),
+    ):
+        response = client.get("/api/v1/code/markers", headers=admin_headers)
+
+    assert response.status_code == 200
 
 
 def test_marker_story_title_format():

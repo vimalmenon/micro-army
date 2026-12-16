@@ -2,7 +2,7 @@ import logging
 import os
 import subprocess
 
-from code_markers import MARKERS
+from code_markers import MARKERS, SUPPRESSION_MARKERS
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -11,7 +11,9 @@ REPOS = ("micro-army", "web")
 MAX_MARKERS = 100
 
 
-def scan_markers(repo_root: str | None = None) -> list[dict]:
+def _scan_terms(
+    repo_root: str | None, terms: tuple[str, ...], *, word_boundary: bool
+) -> list[dict]:
     repo_root = repo_root or settings.code_analysis_repo_root
     if not os.path.isdir(repo_root):
         return []
@@ -20,14 +22,14 @@ def scan_markers(repo_root: str | None = None) -> list[dict]:
     seen = set()
     for repo in REPOS:
         path = os.path.join(repo_root, repo)
-        for marker in MARKERS:
+        for marker in terms:
             if len(markers) >= MAX_MARKERS:
                 return markers
             try:
                 result = subprocess.run(
                     [
                         "grep",
-                        "-rnwF",
+                        "-rnwF" if word_boundary else "-rnF",
                         "--include=*.py",
                         "--include=*.ts",
                         "--include=*.tsx",
@@ -77,6 +79,14 @@ def scan_markers(repo_root: str | None = None) -> list[dict]:
                     return markers
 
     return markers
+
+
+def scan_markers(repo_root: str | None = None) -> list[dict]:
+    return _scan_terms(repo_root, MARKERS, word_boundary=True)
+
+
+def scan_suppressions(repo_root: str | None = None) -> list[dict]:
+    return _scan_terms(repo_root, SUPPRESSION_MARKERS, word_boundary=False)
 
 
 def marker_story_title(marker: dict) -> str:
