@@ -227,6 +227,37 @@ class TestOrderFocusFirst:
 
 
 class TestSuggestNext:
+    @pytest.mark.parametrize(("count", "truncated"), [(7, True), (2, False)])
+    def test_returns_backlog_truncated_and_total_available(self, count, truncated):
+        backlog = [
+            {
+                "identifier": f"COM-{149 + i}",
+                "title": f"S1.{i + 1}",
+                "parent": "COM-146",
+                "state": "Ready",
+                "priority": 2,
+            }
+            for i in range(count)
+        ]
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.list_story_features", new=AsyncMock(return_value={})),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value="Pick COM-149 next because..."),
+            ),
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+            patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
+            patch("po.get_focus", new=AsyncMock(return_value=None)),
+            patch("po.oracle_focus", new=AsyncMock(return_value={})),
+            patch("po.get_allocations", new=AsyncMock(return_value=None)),
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert result["total_available"] == count
+        assert result["backlog_truncated"] is truncated
+        assert len(result["backlog"]) == min(count, 5)
+
     def test_returns_recommendation_and_backlog(self):
         backlog = [
             {

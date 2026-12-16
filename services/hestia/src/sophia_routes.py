@@ -895,6 +895,8 @@ async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin))
             focus_mapped=True,
             computed_at=None,
             stale=True,
+            backlog_truncated=False,
+            total_available=0,
         )
     return SuggestNextResponse(
         recommendation=snapshot.get("recommendation", ""),
@@ -902,6 +904,8 @@ async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin))
         focus_mapped=snapshot.get("focus_mapped", True),
         computed_at=snapshot.get("computed_at"),
         stale=is_stale(snapshot.get("computed_at")),
+        backlog_truncated=snapshot.get("backlog_truncated", False),
+        total_available=snapshot.get("total_available", 0),
     )
 
 
