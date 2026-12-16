@@ -64,6 +64,7 @@ from po import (
     group_backlog,
     list_story_specs,
     main_story_merge_ready,
+    main_story_workstream,
     migrate_legacy_states,
     pending_oracle_approvals,
     pick_main_story,
@@ -483,6 +484,7 @@ async def po_backlog():
     items = await attach_story_order(items)
     parent_ids = {item.get("parent") for item in items if item.get("parent")}
     grouping = group_backlog(items)
+    workstream = main_story_workstream(items)
     return BacklogResponse(
         items=[
             BacklogItem(**{**item, "deletable": is_deletable(item, parent_ids)})
@@ -490,6 +492,7 @@ async def po_backlog():
         ],
         epics=grouping["epics"],
         orphans=grouping["orphans"],
+        main_stories=workstream["main_stories"],
     )
 
 
