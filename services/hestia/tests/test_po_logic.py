@@ -710,6 +710,26 @@ class TestUxFirstSuggestNext:
         assert result["backlog"] == []
         generate_text.assert_not_awaited()
 
+    def test_default_limit_is_five(self):
+        backlog = [
+            self._story(f"COM-{index}", f"Story {index}", index)
+            for index in range(20, 0, -1)
+        ]
+        ids, _ = self._suggest(backlog, AsyncMock(return_value={}), "Pick one.")
+        assert len(ids) == 5
+        assert ids == ["COM-1", "COM-2", "COM-3", "COM-4", "COM-5"]
+
+    def test_limit_20_returns_top_20_in_priority_order(self):
+        backlog = [
+            self._story(f"COM-{index}", f"Story {index}", index)
+            for index in range(25, 0, -1)
+        ]
+        ids, _ = self._suggest(
+            backlog, AsyncMock(return_value={}), "Pick one.", limit=20
+        )
+        assert len(ids) == 20
+        assert ids == [f"COM-{index}" for index in range(1, 21)]
+
 
 class TestSuggestImprovements:
     def test_returns_improvements(self):
