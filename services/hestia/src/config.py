@@ -46,6 +46,16 @@ class Settings:
     log_lookback: str = field(default_factory=lambda: os.getenv("LOG_LOOKBACK", "1h"))
     log_limit: int = field(default_factory=lambda: int(os.getenv("LOG_LIMIT", "50")))
     linear_api_key: str = field(default_factory=lambda: os.getenv("LINEAR_API_KEY", ""))
+    issue_store: str = field(default_factory=lambda: os.getenv("ISSUE_STORE", "linear"))
+    mnemosyne_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "MNEMOSYNE_SVC_URL",
+            "http://mnemosyne.microservices.svc.cluster.local:8000",
+        )
+    )
+    mnemosyne_api_key: str = field(
+        default_factory=lambda: os.getenv("MNEMOSYNE_API_KEY", "")
+    )
     classify_batch: int = field(
         default_factory=lambda: int(os.getenv("CLASSIFY_BATCH", "40"))
     )

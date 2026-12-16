@@ -14,8 +14,17 @@ def client(monkeypatch, db_path: str) -> Generator[TestClient, None, None]:
     import config
 
     monkeypatch.setattr(config.settings, "db_path", db_path)
+    monkeypatch.setattr(config.settings, "api_key", "test-api-key")
 
     from main import app
 
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def headers() -> dict[str, str]:
+    return {
+        "X-API-Key": "test-api-key",
+        "Content-Type": "application/json",
+    }

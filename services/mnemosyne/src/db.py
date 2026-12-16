@@ -54,6 +54,19 @@ CREATE TABLE IF NOT EXISTS issue_labels (
     FOREIGN KEY(issue_id) REFERENCES issues(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS seq (
+    id TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+);
+
+INSERT OR IGNORE INTO seq (id, value) VALUES ('issue-seq', 0);
+
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    email TEXT UNIQUE
+);
+
 CREATE INDEX IF NOT EXISTS idx_issues_state ON issues(state);
 CREATE INDEX IF NOT EXISTS idx_issues_parent_id ON issues(parent_id);
 CREATE INDEX IF NOT EXISTS idx_issue_comments_issue_id ON issue_comments(issue_id);
@@ -61,6 +74,7 @@ CREATE INDEX IF NOT EXISTS idx_issue_history_issue_id_at
     ON issue_history(issue_id, at);
 CREATE INDEX IF NOT EXISTS idx_issue_labels_label ON issue_labels(label);
 CREATE INDEX IF NOT EXISTS idx_issue_labels_issue_id ON issue_labels(issue_id);
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 """
 
 

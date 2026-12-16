@@ -1,0 +1,222 @@
+"""Mnemosyne REST client for issue management."""
+
+import logging
+
+import httpx
+
+from athena_client import UpstreamError
+from config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def _headers() -> dict[str, str]:
+    return {
+        "X-API-Key": settings.mnemosyne_api_key,
+        "Content-Type": "application/json",
+    }
+
+
+def _url(path: str) -> str:
+    return f"{settings.mnemosyne_svc_url.rstrip('/')}{path}"
+
+
+def _require_api_key() -> None:
+    if not settings.mnemosyne_api_key:
+        raise UpstreamError("MNEMOSYNE_API_KEY not set")
+
+
+async def get_backlog() -> list[dict]:
+    if not settings.mnemosyne_api_key:
+        logger.warning("MNEMOSYNE_API_KEY not set; returning empty backlog")
+        return []
+
+    items: list[dict] = []
+    offset = 0
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        while True:
+            resp = await client.get(
+                _url("/api/v1/issues"),
+                params={"limit": 250, "offset": offset},
+                headers=_headers(),
+            )
+            if not 200 <= resp.status_code < 300:
+                raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+            data = resp.json()
+            items.extend(data.get("items", []))
+            next_cursor = data.get("next_cursor")
+            if next_cursor is None:
+                return items
+            offset = next_cursor
+
+
+async def create_issue(
+    title: str,
+    description: str = "",
+    priority: int | None = None,
+    parent_id: str | None = None,
+) -> dict:
+    _require_api_key()
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            _url("/api/v1/issues"),
+            json={
+                "title": title,
+                "description": description,
+                "priority": priority,
+                "parent_id": parent_id,
+            },
+            headers=_headers(),
+        )
+
+    if not 200 <= resp.status_code < 300:
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    data = resp.json()
+    return {"identifier": data["identifier"], "url": data.get("url")}
+
+
+async def update_state(identifier: str, state_name: str) -> dict:
+    _require_api_key()
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            _url(f"/api/v1/issues/{identifier}/state"),
+            json={"state": state_name},
+            headers=_headers(),
+        )
+
+    if not 200 <= resp.status_code < 300:
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    data = resp.json()
+    return {"identifier": data["identifier"], "state": data["state"]}
+
+
+async def delete_issue(identifier: str) -> dict:
+    _require_api_key()
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.delete(
+            _url(f"/api/v1/issues/{identifier}"),
+            headers=_headers(),
+        )
+
+    if not 200 <= resp.status_code < 300:
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    data = resp.json()
+    return {"identifier": data["identifier"], "deleted": data["deleted"]}
+
+
+async def get_issue(identifier: str) -> dict:
+    _require_api_key()
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(
+            _url(f"/api/v1/issues/{identifier}"),
+            headers=_headers(),
+        )
+
+    if resp.status_code == 404:
+        raise UpstreamError(f"issue {identifier} not found")
+    if not 200 <= resp.status_code < 300:
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    data = resp.json()
+    return {
+        "identifier": data["identifier"],
+        "title": data["title"],
+        "description": data["description"],
+        "created_at": data.get("created_at"),
+        "state": data["state"],
+        "assignee_id": None,
+        "assignee": data.get("assignee"),
+    }
+
+
+async def update_issue(
+    identifier: str,
+    title: str | None = None,
+    description: str | None = None,
+) -> dict:
+    _require_api_key()
+
+    if title is None and description is None:
+        return {"identifier": identifier}
+
+    payload = {}
+    if title is not None:
+        payload["title"] = title
+    if description is not None:
+        payload["description"] = description
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.patch(
+            _url(f"/api/v1/issues/{identifier}"),
+            json=payload,
+            headers=_headers(),
+        )
+
+    if not 200 <= resp.status_code < 300:
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    data = resp.json()
+    return {"identifier": data["identifier"], "title": data["title"]}
+
+
+async def update_priority(identifier: str, priority: int) -> dict:
+    _require_api_key()
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            _url(f"/api/v1/issues/{identifier}/priority"),
+            json={"priority": priority},
+            headers=_headers(),
+        )
+
+    if not 200 <= resp.status_code < 300:
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    data = resp.json()
+    return {"identifier": data["identifier"], "priority": data["priority"]}
+
+
+async def find_user_by_email(email: str) -> dict:
+    _require_api_key()
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(
+            _url("/api/v1/users/by-email"),
+            params={"email": email},
+            headers=_headers(),
+        )
+
+    if resp.status_code == 404:
+        return {}
+    if not 200 <= resp.status_code < 300:
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    data = resp.json()
+    return {"id": data["id"], "name": data["name"], "email": data["email"]}
+
+
+async def update_assignee(identifier: str, user_id: str) -> dict:
+    """Mnemosyne's user id equals the user's email."""
+    _require_api_key()
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            _url(f"/api/v1/issues/{identifier}/assignee"),
+            json={"email": user_id},
+            headers=_headers(),
+        )
+
+    if not 200 <= resp.status_code < 300:
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+
+    data = resp.json()
+    return {"identifier": data["identifier"], "assignee": data["assignee"]}
