@@ -10,12 +10,24 @@ def test_health(client) -> None:
 
 
 def test_list_jobs(client) -> None:
-    """The seeded registry contains four jobs."""
+    """The seeded registry contains ten jobs."""
     response = client.get("/api/v1/jobs")
     assert response.status_code == 200
     items = response.json()["items"]
     assert isinstance(items, list)
-    assert len(items) == 4
+    assert len(items) == 10
+    assert {item["name"] for item in items} == {
+        "story-classifier",
+        "oracle-po-sync",
+        "scope-drift",
+        "backlog-cleanup",
+        "grooming-pass",
+        "mnemosyne-backup",
+        "mnemosyne-restore-check",
+        "oracle-parameter-review",
+        "suggest-next-refresh",
+        "ux-story-generator",
+    }
     for item in items:
         assert item["name"]
         assert item["cron_expr"]
@@ -23,6 +35,36 @@ def test_list_jobs(client) -> None:
         assert item["target"]
         assert item["reporting_medium"]
         assert item["enabled"] is True
+
+
+def test_k8s_only_jobs_registered_with_manifest_metadata(client) -> None:
+    response = client.get("/api/v1/jobs")
+    assert response.status_code == 200
+    jobs = {item["name"]: item for item in response.json()["items"]}
+
+    for name, cron_expr, target in (
+        ("grooming-pass", "*/25 * * * *", "grooming_pass"),
+        ("mnemosyne-backup", "0 3 * * *", "mnemosyne_backup"),
+        ("mnemosyne-restore-check", "0 4 * * 0", "mnemosyne_restore_check"),
+        ("oracle-parameter-review", "0 3 * * *", "oracle_parameter_review"),
+        ("suggest-next-refresh", "15 * * * *", "suggest_next_refresh"),
+        ("ux-story-generator", "0 */3 * * *", "ux_story_generator"),
+    ):
+        job = jobs[name]
+        assert job["cron_expr"] == cron_expr
+        assert job["timezone"] == "Asia/Hong_Kong"
+        assert job["enabled"] is True
+        assert job["target_type"] == "service_command"
+        assert job["target"] == target
+        assert job["reporting_medium"] == "none"
+        assert job["reporting_target"] is None
+        assert job["last_run_at"] is None
+        assert job["last_status"] is None
+        assert job["last_duration_ms"] is None
+
+        response = client.get(f"/api/v1/jobs/{name}")
+        assert response.status_code == 200
+        assert response.json()["name"] == name
 
 
 def test_get_job(client) -> None:

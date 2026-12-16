@@ -79,7 +79,16 @@ def test_validate_timezone() -> None:
 
 def test_validate_target() -> None:
     """Targets are validated against their target-type allowlists."""
-    assert validate_target("service_command", "classify_story_features") is None
+    for command in (
+        "classify_story_features",
+        "grooming_pass",
+        "mnemosyne_backup",
+        "mnemosyne_restore_check",
+        "oracle_parameter_review",
+        "suggest_next_refresh",
+        "ux_story_generator",
+    ):
+        assert validate_target("service_command", command) is None
     assert validate_target("service_command", "rm -rf /")
     assert (
         validate_target(
