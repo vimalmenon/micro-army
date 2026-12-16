@@ -235,6 +235,12 @@ class Settings:
             "INFISICAL_SERVICE_ACCOUNT_NAMESPACE", "microservices"
         )
     )
+    linear_import_sleep: float = field(
+        default_factory=lambda: float(os.getenv("LINEAR_IMPORT_SLEEP", "0.2"))
+    )
+    linear_import_retry_backoff: float = field(
+        default_factory=lambda: float(os.getenv("LINEAR_IMPORT_RETRY_BACKOFF", "1.0"))
+    )
 
 
 settings = Settings()

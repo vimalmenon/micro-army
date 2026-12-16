@@ -63,6 +63,7 @@ from horae_client import (
     update_job,
 )
 from linear_client import get_backlog
+from linear_importer import run_import_and_verify
 from log_explorer import search_logs
 from loki_client import list_app_labels
 from metrics_dashboard import get_service_metrics
@@ -105,7 +106,11 @@ from oracle_parameters import (
     get_parameters,
 )
 from oracle_parameters import list_versions as list_parameter_versions
-from oracle_parameters import rollback_parameter, seed_parameters, set_parameter
+from oracle_parameters import (
+    rollback_parameter,
+    seed_parameters,
+    set_parameter,
+)
 from oracle_scope import (
     ScopeVersionConflict,
     diff_versions,
@@ -1040,6 +1045,19 @@ async def internal_suggest_next_refresh():
 async def internal_in_progress_refresh() -> dict:
     """Service-to-service in-progress-only snapshot refresh (finisher tick, no LLM)."""
     return await refresh_in_progress_snapshot()
+
+
+@app.post(
+    "/api/v1/internal/import-linear",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_import_linear():
+    """Service-to-service Linear -> Mnemosyne import + verification (one-shot Job)."""
+    try:
+        return await run_import_and_verify()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @app.get(

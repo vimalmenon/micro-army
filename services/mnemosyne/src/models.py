@@ -23,6 +23,39 @@ class IssueCreateRequest(BaseModel):
     parent_id: str | None = None
 
 
+class ImportComment(BaseModel):
+    author: str | None = None
+    body: str = ""
+    created_at: str | None = None
+
+
+class ImportIssue(BaseModel):
+    identifier: str
+    title: str
+    description: str = ""
+    state: str = "Backlog"
+    priority: int | None = Field(default=None, ge=0, le=4)
+    parent_id: str | None = None
+    url: str | None = None
+    created_at: str | None = None
+    started_at: str | None = None
+    completed_at: str | None = None
+    assignee: str | None = None
+    linear_id: str | None = None
+    labels: list[str] = []
+    comments: list[ImportComment] = []
+
+
+class ImportRequest(BaseModel):
+    issues: list[ImportIssue]
+
+
+class ImportResponse(BaseModel):
+    imported: int
+    updated: int
+    total: int
+
+
 class IssueUpdateRequest(BaseModel):
     title: str | None = None
     description: str | None = None

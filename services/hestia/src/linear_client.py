@@ -1,9 +1,9 @@
 """Linear client — read the COM backlog for the AI Product Owner."""
 
+import asyncio
 import logging
 
 import httpx
-
 from athena_client import UpstreamError
 from config import settings
 
@@ -29,6 +29,121 @@ query {
   }
 }
 """
+
+IMPORT_QUERY = """
+query($cursor: String) {
+  issues(filter: { team: { key: { eq: "COM" } } }, first: 100, after: $cursor) {
+    nodes {
+      id
+      identifier
+      title
+      description
+      createdAt
+      startedAt
+      completedAt
+      state { name }
+      priority
+      assignee { name }
+      parent { identifier }
+      url
+      labels { nodes { name } }
+      comments { nodes { body user { name } createdAt } }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+
+def _normalize_import_issue(n: dict) -> dict:
+    return {
+        "identifier": n.get("identifier"),
+        "title": n.get("title"),
+        "description": n.get("description"),
+        "created_at": n.get("createdAt"),
+        "started_at": n.get("startedAt"),
+        "completed_at": n.get("completedAt"),
+        "state": (n.get("state") or {}).get("name"),
+        "priority": n.get("priority"),
+        "assignee": (n.get("assignee") or {}).get("name"),
+        "parent": (n.get("parent") or {}).get("identifier"),
+        "url": n.get("url"),
+        "labels": [
+            name
+            for label in ((n.get("labels") or {}).get("nodes") or [])
+            if isinstance(name := label.get("name"), str)
+        ],
+        "linear_id": n.get("id"),
+        "comments": [
+            {
+                "author": (comment.get("user") or {}).get("name"),
+                "body": comment.get("body"),
+                "created_at": comment.get("createdAt"),
+            }
+            for comment in ((n.get("comments") or {}).get("nodes") or [])
+        ],
+    }
+
+
+async def fetch_issues_page(
+    cursor: str | None = None, max_retries: int = 3
+) -> tuple[list[dict], str | None, bool]:
+    """Fetch one page of COM issues for import."""
+    if not settings.linear_api_key:
+        logger.warning("LINEAR_API_KEY not set; returning empty issue page")
+        return [], None, False
+
+    headers = {
+        "Authorization": settings.linear_api_key,
+        "Content-Type": "application/json",
+    }
+    attempt = 0
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        while True:
+            resp = await client.post(
+                "https://api.linear.app/graphql",
+                json={"query": IMPORT_QUERY, "variables": {"cursor": cursor}},
+                headers=headers,
+            )
+            status = resp.status_code
+            if (status == 429 or 500 <= status < 600) and attempt < max_retries:
+                await asyncio.sleep(settings.linear_import_retry_backoff * (2**attempt))
+                attempt += 1
+                continue
+            break
+
+    if status != 200:
+        logger.error("linear returned %s: %s", status, resp.text[:300])
+        raise UpstreamError(f"linear returned {status}")
+
+    data = resp.json()
+    if data.get("errors"):
+        logger.error("linear graphql errors: %s", data["errors"])
+        raise UpstreamError("linear graphql returned errors")
+
+    issues = (data.get("data") or {}).get("issues")
+    if issues is None:
+        logger.error("linear graphql response missing issues")
+        raise UpstreamError("linear graphql response missing issues")
+
+    page_info = issues.get("pageInfo") or {}
+    return (
+        [_normalize_import_issue(n) for n in (issues.get("nodes") or [])],
+        page_info.get("endCursor"),
+        bool(page_info.get("hasNextPage")),
+    )
+
+
+async def fetch_all_issues() -> list[dict]:
+    """Fetch all COM issue pages for import."""
+    issues: list[dict] = []
+    cursor: str | None = None
+    while True:
+        page, cursor, has_next = await fetch_issues_page(cursor)
+        issues.extend(page)
+        if not has_next or cursor is None:
+            return issues
+        await asyncio.sleep(settings.linear_import_sleep)
 
 
 async def get_backlog() -> list[dict]:

@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime, timezone
 
 from auth import VALID_STATES
@@ -39,17 +40,15 @@ def build_issue_dict(conn, row) -> dict:
     }
 
 
-def list_issues(
-    state: str | None = None, limit: int = 50, offset: int = 0
-) -> dict:
+def list_issues(state: str | None = None, limit: int = 50, offset: int = 0) -> dict:
     conn = get_connection()
     try:
         where = " WHERE state = ?" if state is not None else ""
         params = (state,) if state is not None else ()
 
-        total = conn.execute(
-            f"SELECT COUNT(*) FROM issues{where}", params
-        ).fetchone()[0]
+        total = conn.execute(f"SELECT COUNT(*) FROM issues{where}", params).fetchone()[
+            0
+        ]
 
         rows = conn.execute(
             f"""
@@ -65,9 +64,7 @@ def list_issues(
         return {
             "items": [build_issue_dict(conn, row) for row in rows],
             "total": total,
-            "next_cursor": str(offset + limit)
-            if offset + limit < total
-            else None,
+            "next_cursor": str(offset + limit) if offset + limit < total else None,
         }
     finally:
         conn.close()
@@ -112,6 +109,96 @@ def create_issue(
 
         conn.commit()
         return {"identifier": identifier, "url": None}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def import_issues(issues: list[dict]) -> dict:
+    """Upsert a batch of full-fidelity issues (idempotent by identifier).
+
+    Preserves state/priority/parent/url/timestamps/assignee/linear_id verbatim,
+    and deterministically replaces labels and comments for each issue so a
+    re-run of the same payload leaves the database unchanged.
+    """
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        imported = updated = max_number = 0
+
+        for issue in issues:
+            identifier = issue["identifier"]
+            if conn.execute(
+                "SELECT id FROM issues WHERE id=?", (identifier,)
+            ).fetchone():
+                updated += 1
+            else:
+                imported += 1
+
+            conn.execute(
+                """
+                INSERT INTO issues (
+                    id, title, description, state, priority, parent_id, url,
+                    created_at, started_at, completed_at, assignee, linear_id
+                ) VALUES (
+                    :identifier, :title, :description, :state, :priority,
+                    :parent_id, :url, :created_at, :started_at, :completed_at,
+                    :assignee, :linear_id
+                )
+                ON CONFLICT(id) DO UPDATE SET
+                    title=excluded.title,
+                    description=excluded.description,
+                    state=excluded.state,
+                    priority=excluded.priority,
+                    parent_id=excluded.parent_id,
+                    url=excluded.url,
+                    created_at=excluded.created_at,
+                    started_at=excluded.started_at,
+                    completed_at=excluded.completed_at,
+                    assignee=excluded.assignee,
+                    linear_id=excluded.linear_id
+                """,
+                issue,
+            )
+
+            conn.execute("DELETE FROM issue_labels WHERE issue_id=?", (identifier,))
+            conn.executemany(
+                "INSERT INTO issue_labels (issue_id, label) VALUES (?, ?)",
+                ((identifier, label) for label in sorted(set(issue["labels"]))),
+            )
+
+            conn.execute("DELETE FROM issue_comments WHERE issue_id=?", (identifier,))
+            conn.executemany(
+                """
+                INSERT INTO issue_comments (id, issue_id, author, body, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    (
+                        f"{identifier}#{index}",
+                        identifier,
+                        comment.get("author"),
+                        comment.get("body", ""),
+                        comment.get("created_at"),
+                    )
+                    for index, comment in enumerate(issue["comments"])
+                ),
+            )
+
+            match = re.fullmatch(r"COM-(\d+)", identifier)
+            if match:
+                max_number = max(max_number, int(match[1]))
+
+        if max_number:
+            conn.execute(
+                "UPDATE seq SET value=MAX(value, ?) WHERE id='issue-seq'",
+                (max_number,),
+            )
+
+        conn.commit()
+        return {"imported": imported, "updated": updated, "total": len(issues)}
     except Exception:
         conn.rollback()
         raise
@@ -174,9 +261,7 @@ def update_issue(
             raise ValueError(f"issue {identifier} not found")
 
         new_title = row["title"] if title is None else title
-        new_description = (
-            row["description"] if description is None else description
-        )
+        new_description = row["description"] if description is None else description
 
         conn.execute(
             "UPDATE issues SET title=?, description=? WHERE id=?",
@@ -184,9 +269,7 @@ def update_issue(
         )
 
         if title is not None and title != row["title"]:
-            _write_history(
-                conn, identifier, "title", row["title"], title, "elara"
-            )
+            _write_history(conn, identifier, "title", row["title"], title, "elara")
 
         if description is not None and description != row["description"]:
             _write_history(
@@ -238,9 +321,7 @@ def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
         )
 
         if row["state"] != state:
-            _write_history(
-                conn, identifier, "state", row["state"], state, actor
-            )
+            _write_history(conn, identifier, "state", row["state"], state, actor)
 
         conn.commit()
         return {"identifier": identifier, "state": state}
@@ -248,9 +329,7 @@ def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
         conn.close()
 
 
-def update_priority(
-    identifier: str, priority: int, actor: str = "elara"
-) -> dict:
+def update_priority(identifier: str, priority: int, actor: str = "elara") -> dict:
     if not 0 <= priority <= 4:
         raise ValueError("priority must be between 0 and 4")
 
@@ -325,9 +404,7 @@ def find_user_by_email(email: str) -> dict | None:
         conn.close()
 
 
-def update_assignee(
-    identifier: str, email: str, actor: str = "elara"
-) -> dict:
+def update_assignee(identifier: str, email: str, actor: str = "elara") -> dict:
     user = find_user_by_email(email)
     if not user:
         raise ValueError(f"user {email} not found")
