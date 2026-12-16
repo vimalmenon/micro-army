@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from dataclasses import dataclass, field
@@ -9,6 +10,11 @@ from logging import getLogger
 from typing import Any, cast
 
 import httpx
+
+try:
+    import boto3
+except ModuleNotFoundError:  # pragma: no cover - covered via patched client tests
+    boto3 = None
 
 try:
     from jose import jwk, jws
@@ -205,3 +211,73 @@ class CognitoJWTVerifier:
 
 # Singleton — reused across requests
 verifier = CognitoJWTVerifier()
+
+
+def _admin_client():
+    if boto3 is None:
+        raise RuntimeError("boto3 is required for Cognito admin operations")
+    return boto3.client("cognito-idp", region_name=settings.cognito_region)
+
+
+def _pool_id() -> str:
+    if not settings.cognito_user_pool_id:
+        raise RuntimeError("cognito_user_pool_id is not configured")
+    return settings.cognito_user_pool_id
+
+
+async def _call_admin(method_name: str, **kwargs):
+    client = _admin_client()
+    method = getattr(client, method_name)
+    return await asyncio.to_thread(method, **kwargs)
+
+
+async def list_users(limit: int = 60, next_token: str | None = None) -> dict:
+    params: dict[str, str | int] = {"UserPoolId": _pool_id(), "Limit": limit}
+    if next_token:
+        params["PaginationToken"] = next_token
+    return await _call_admin("list_users", **params)
+
+
+async def create_user(
+    email: str, temporary_password: str | None = None, message_action: str = "SUPPRESS"
+) -> dict:
+    params: dict[str, Any] = {
+        "UserPoolId": _pool_id(),
+        "Username": email,
+        "UserAttributes": [{"Name": "email", "Value": email}],
+        "MessageAction": message_action,
+    }
+    if temporary_password:
+        params["TemporaryPassword"] = temporary_password
+    return await _call_admin("admin_create_user", **params)
+
+
+async def delete_user(username: str) -> dict:
+    return await _call_admin(
+        "admin_delete_user", UserPoolId=_pool_id(), Username=username
+    )
+
+
+async def list_groups(limit: int = 60, next_token: str | None = None) -> dict:
+    params: dict[str, str | int] = {"UserPoolId": _pool_id(), "Limit": limit}
+    if next_token:
+        params["PaginationToken"] = next_token
+    return await _call_admin("list_groups", **params)
+
+
+async def add_user_to_group(username: str, group_name: str) -> dict:
+    return await _call_admin(
+        "admin_add_user_to_group",
+        UserPoolId=_pool_id(),
+        Username=username,
+        GroupName=group_name,
+    )
+
+
+async def remove_user_from_group(username: str, group_name: str) -> dict:
+    return await _call_admin(
+        "admin_remove_user_from_group",
+        UserPoolId=_pool_id(),
+        Username=username,
+        GroupName=group_name,
+    )
