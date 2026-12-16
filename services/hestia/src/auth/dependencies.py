@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import Depends, Header, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-
 from auth.cognito import CognitoClaims, verifier
 from config import settings
+from fastapi import Depends, Header, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 bearer_scheme = HTTPBearer(
     description="AWS Cognito ID token (JWT)",
@@ -109,3 +108,18 @@ async def require_internal(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid or missing internal API key",
         )
+
+
+async def require_admin_strict(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> CognitoClaims:
+    """Require an admin for destructive user/role operations with no dev bypass."""
+    if settings.cognito_user_pool_id and settings.cognito_app_client_id:
+        claims = await require_admin(credentials)
+        if claims is not None:
+            return claims
+
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Admin user management requires Cognito configuration",
+    )

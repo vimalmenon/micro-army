@@ -15,6 +15,7 @@ from urllib.parse import quote as url_quote
 import httpx
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
+from admin_routes import router as admin_router
 from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
@@ -356,6 +357,7 @@ app.add_route("/metrics", metrics_handler, include_in_schema=False)
 app.include_router(sophia_router)
 app.include_router(rag_proxy_router)
 app.include_router(integration_router)
+app.include_router(admin_router)
 
 # ─── Scope profile schema validation errors (COM-949) ───
 # Scope profile routes speak one field-level error shape so the admin UI can
