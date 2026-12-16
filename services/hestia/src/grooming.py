@@ -5,11 +5,13 @@ effort == "S" AND affected_files <= 3. Runs on a 25-minute CronJob via
 POST /internal/grooming/pass; additive only (finisher and suggest_next untouched).
 """
 
+import json
 import logging
 
 from code_analysis import get_analysis
 from grooming_models import GroomingPassResponse, GroomingStoryResult
-from issue_client import add_comment, get_backlog, update_state
+from issue_client import add_comment, add_label, create_issue, get_backlog, update_state
+from pythia_client import generate_text
 from story_states import normalize_state
 
 logger = logging.getLogger(__name__)
@@ -198,3 +200,149 @@ async def run_grooming_pass() -> dict:
         elif result.decision == "blocked":
             response.blocked += 1
     return response.model_dump()
+
+
+SPLIT_EPIC_LABEL = "split-epic"
+ARCHIVED_STATE = "Archived"
+
+
+def is_small_child(child: dict) -> bool:
+    """Check that the child has a title and meets Apollo's smallness rule."""
+    if not isinstance(child, dict):
+        return False
+    title = child.get("title")
+    return isinstance(title, str) and bool(title.strip()) and is_small(child)
+
+
+def partition_children(children: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Separate valid and rejected child specs, preserving their order."""
+    valid, rejected = [], []
+    for child in children:
+        if is_small_child(child):
+            valid.append(child)
+        else:
+            rejected.append(child)
+    return valid, rejected
+
+
+SPLIT_SYSTEM_PROMPT = """Decompose the oversized story into small child stories.
+Return a strict JSON array. Each object must have exactly these keys:
+"title" (string), "description" (string), "effort" (the string "S"), and
+"affected_files" (an array of strings naming at most 3 affected files).
+Every child must meet both limits: effort "S" and at most 3 affected files.
+Return only the JSON array, with no prose or Markdown fences."""
+
+
+def parse_split_plan(raw: str) -> list[dict]:
+    """Parse a JSON split plan, accepting fenced output and keeping only objects."""
+    try:
+        if isinstance(raw, str):
+            raw = raw.strip()
+            if raw.startswith("```") and raw.endswith("```"):
+                raw = raw[3:-3].strip().removeprefix("json").strip()
+        plan = json.loads(raw)
+    except (ValueError, json.JSONDecodeError, TypeError):
+        return []
+    return (
+        [child for child in plan if isinstance(child, dict)]
+        if isinstance(plan, list)
+        else []
+    )
+
+
+async def plan_split(story: dict, analysis: dict | None) -> list[dict]:
+    """Ask Pythia for a split plan using the story and Apollo analysis."""
+    prompt = (
+        f"Title: {story.get('title') or ''}\n"
+        f"Description: {story.get('description') or ''}\n"
+    )
+    if analysis is None:
+        prompt += "Apollo analysis is unavailable."
+    else:
+        prompt += (
+            f"Apollo affected files: {analysis.get('affected_files')}\n"
+            f"Apollo notes: {analysis.get('notes') or ''}"
+        )
+    raw = await generate_text(prompt, system=SPLIT_SYSTEM_PROMPT)
+    return parse_split_plan(raw)
+
+
+async def split_story(parent: dict, children: list[dict]) -> dict:
+    """Create small children in Todo, then archive and label their parent."""
+    identifier = str(parent.get("identifier") or "")
+    state = normalize_state(parent.get("state"))
+    labels = set(parent.get("labels") or [])
+    if state == ARCHIVED_STATE or SPLIT_EPIC_LABEL in labels:
+        return {
+            "identifier": identifier,
+            "created": [],
+            "rejected": [],
+            "archived": False,
+            "skipped": True,
+            "reason": "already split",
+        }
+
+    valid, rejected = partition_children(children)
+    rejected_titles = []
+    for child in rejected:
+        title = child.get("title") if isinstance(child, dict) else None
+        rejected_titles.append(str(title or "").strip() or "untitled")
+
+    created = []
+    priority = parent.get("priority")
+    for child in valid:
+        issue = await create_issue(
+            child["title"].strip(), child.get("description") or "", priority, identifier
+        )
+        child_id = issue["identifier"]
+        await update_state(child_id, TODO_STATE)
+        created.append(child_id)
+        logger.info("split: created child %s of %s in Todo", child_id, identifier)
+
+    if not created:
+        return {
+            "identifier": identifier,
+            "created": [],
+            "rejected": rejected_titles,
+            "archived": False,
+            "skipped": False,
+            "reason": "no small children to create",
+        }
+
+    await update_state(identifier, ARCHIVED_STATE)
+    await add_label(identifier, SPLIT_EPIC_LABEL)
+    return {
+        "identifier": identifier,
+        "created": created,
+        "rejected": rejected_titles,
+        "archived": True,
+        "skipped": False,
+    }
+
+
+async def run_split_pass() -> dict:
+    """Plan and execute splits for Grooming stories, isolating per-story failures."""
+    backlog = await get_backlog()
+    results = []
+    for story in backlog:
+        if (
+            not isinstance(story, dict)
+            or normalize_state(story.get("state")) != GROOMING_STATE
+        ):
+            continue
+
+        identifier = str(story.get("identifier") or "")
+        try:
+            analysis = await get_analysis(identifier)
+            children = await plan_split(story, analysis)
+            outcome = await split_story(story, children)
+        except Exception as exc:
+            logger.error("split: story %s failed: %s", identifier, exc)
+            outcome = {"identifier": identifier, "error": str(exc)}
+        results.append(outcome)
+
+    return {
+        "total": len(results),
+        "split": sum(bool(outcome.get("created")) for outcome in results),
+        "results": results,
+    }
