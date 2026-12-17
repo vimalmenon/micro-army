@@ -70,8 +70,8 @@ def test_build_pick_reason_variants():
 
 def test_suggest_next_allocation_weighted_ready_only_reasoning():
     backlog = [
-        _story("COM-A", "[admin] Story A", priority=3),
-        _story("COM-B", "[vimalmenon] Story B", priority=2),
+        _story("COM-A", "[admin] Story A", parent="MAIN", priority=3),
+        _story("COM-B", "[vimalmenon] Story B", parent="MAIN", priority=2),
     ]
 
     result = _suggest(backlog, "Recommend COM-B", WEIGHTED_ALLOCATIONS)
@@ -89,7 +89,7 @@ def test_suggest_next_allocation_weighted_ready_only_reasoning():
 
 def test_suggest_next_ready_only_gate_and_pick_reason():
     backlog = [
-        _story("COM-1", "Ready story"),
+        _story("COM-1", "Ready story", parent="MAIN"),
         *(
             _story(f"COM-{index}", "Ineligible story", state=state)
             for index, state in enumerate(("Todo", "Backlog", "In Progress", None), 2)
@@ -108,20 +108,16 @@ def test_suggest_next_ready_only_gate_and_pick_reason():
     )
 
 
-def test_suggest_next_sequencing_conflict_flagged():
+def test_suggest_next_excludes_non_compliant_orphan_story():
     backlog = [
         _story("MAIN-A", "Main story A", state="In Progress"),
         _story("MAIN-A-1", "Child story", parent="MAIN-A"),
-        _story("COM-STANDALONE", "[admin] Other story"),
+        _story("COM-ORPHAN", "[admin] Orphan story"),
     ]
 
-    result = _suggest(backlog, "Pick COM-STANDALONE", WEIGHTED_ALLOCATIONS)
+    result = _suggest(backlog, "Pick COM-ORPHAN", WEIGHTED_ALLOCATIONS)
 
-    assert result["backlog"][0]["identifier"] == "COM-STANDALONE"
-    assert result["sequencing_conflict"] is True
-    assert result["allocation_weighted"] is True
-    assert "sequencing conflict flagged" in result["pick_reason"]
-    assert "no sequencing conflict" not in result["pick_reason"]
+    assert [story["identifier"] for story in result["backlog"]] == ["MAIN-A-1"]
 
 
 def test_suggest_next_no_sequencing_conflict_when_pick_is_started_main_child():
@@ -140,23 +136,12 @@ def test_suggest_next_no_sequencing_conflict_when_pick_is_started_main_child():
 
 
 def test_suggest_next_ux_reason_follows_the_final_pick():
-    ux = _story("COM-UX", "UX: Review onboarding")
-    backlog = [
-        _story("MAIN-A", "Main story A", state="In Progress"),
-        _story("MAIN-A-1", "Child story", parent="MAIN-A"),
-        ux,
-    ]
+    ux = _story("COM-UX", "UX: Review onboarding", parent="MAIN-UX")
 
-    result = _suggest(backlog)
-
-    assert [s["identifier"] for s in result["backlog"]] == ["MAIN-A-1", "COM-UX"]
-    assert result["allocation_weighted"] is False
-    assert "UX story prioritized" not in result["pick_reason"]
-    assert result["pick_reason"].endswith("no sequencing conflict")
-
-    result = _suggest([_story("COM-OTHER", "Other story"), ux])
+    result = _suggest([_story("COM-OTHER", "Other story", parent="MAIN-OTHER"), ux])
 
     assert result["backlog"][0]["identifier"] == "COM-UX"
+    assert result["allocation_weighted"] is False
     assert "UX story prioritized" in result["pick_reason"]
 
 
@@ -259,13 +244,13 @@ def test_build_ranking_factors():
 
 
 def test_suggest_next_attaches_ranking_factors_to_each_backlog_item():
-    admin_story = _story("COM-1", "[admin] Story A")
+    admin_story = _story("COM-1", "[admin] Story A", parent="MAIN")
     admin_story["created_at"] = (
         datetime.now(timezone.utc) - timedelta(days=3)
     ).isoformat()
 
     result = _suggest(
-        [admin_story, _story("COM-2", "Plain story")],
+        [admin_story, _story("COM-2", "Plain story", parent="MAIN")],
         allocations=WEIGHTED_ALLOCATIONS,
     )
 
@@ -278,7 +263,10 @@ def test_suggest_next_attaches_ranking_factors_to_each_backlog_item():
 
 
 def test_focus_factor_uses_focus_that_ordered_the_limited_backlog():
-    backlog = [_story("COM-1", "Oracle task"), _story("COM-2", "PO task")]
+    backlog = [
+        _story("COM-1", "Oracle task", parent="MAIN"),
+        _story("COM-2", "PO task", parent="MAIN"),
+    ]
     feature = "Product Owner"
 
     async def generate(*args):
@@ -365,3 +353,29 @@ def test_focus_feature_returns_none_when_explicit_lookup_raises_and_no_match():
     ):
         assert asyncio.run(_focus_feature_fail_soft()) is None
         match_feature.assert_called_once_with("UX")
+
+
+def test_structure_compliant_stories_keeps_sub_story_and_drops_orphan():
+    from po import _structure_compliant_stories
+
+    items = [
+        {
+            "identifier": "SUB-1",
+            "title": "Child",
+            "state": "Ready",
+            "parent": "MAIN",
+            "priority": 2,
+        },
+        {
+            "identifier": "ORPHAN",
+            "title": "Orphan",
+            "state": "Ready",
+            "parent": None,
+            "priority": 1,
+        },
+    ]
+    children_by_parent = {"MAIN": [items[0]]}
+
+    kept = _structure_compliant_stories(items, children_by_parent)
+
+    assert [item["identifier"] for item in kept] == ["SUB-1"]

@@ -603,6 +603,23 @@ def _coding_pickup_stories(items: list[dict]) -> list[dict]:
     return ready
 
 
+def _structure_compliant_stories(
+    items: list[dict], children_by_parent: dict[str, list[dict]]
+) -> list[dict]:
+    """Keep only stories that pass structural validation."""
+    return [
+        item
+        for item in items
+        if validate_story_structure(
+            item,
+            sub_stories=children_by_parent.get(
+                (item.get("identifier") or "").strip(), []
+            ),
+            acceptance_criteria=story_acceptance_criteria(item),
+        ).compliant
+    ]
+
+
 def _backlog_text(items: list[dict]) -> str:
     lines = []
     for s in items:
@@ -892,6 +909,8 @@ async def suggest_next(
     feature_map = await _load_story_features_fail_soft()
     started_ids = _started_main_story_ids(backlog)
     active = _active_stories(backlog, feature_map)
+    children_by_parent, _ = _readiness_links(backlog)
+    active = _structure_compliant_stories(active, children_by_parent)
     active = _coding_pickup_stories(active)
     active = _order_ux_first(active, feature_map)
     active, focus_mapped, focus_feature = await _order_focus_first(
