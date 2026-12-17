@@ -31,6 +31,18 @@ async def update_state(identifier: str, state_name: str) -> dict:
     return await _selected().update_state(identifier, state_name)
 
 
+async def record_qa_review(
+    identifier: str,
+    verdict: str,
+    findings: str = "",
+    evidence: list[str] | str | None = None,
+    reviewer: str = "quality-analyst",
+) -> dict:
+    return await _selected().record_qa_review(
+        identifier, verdict, findings, evidence, reviewer
+    )
+
+
 async def add_comment(identifier: str, body: str) -> dict:
     return await _selected().add_comment(identifier, body)
 

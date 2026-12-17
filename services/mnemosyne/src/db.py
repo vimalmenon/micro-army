@@ -24,7 +24,12 @@ CREATE TABLE IF NOT EXISTS issues (
     started_at TEXT,
     completed_at TEXT,
     assignee TEXT,
-    linear_id TEXT
+    linear_id TEXT,
+    qa_verdict TEXT,
+    qa_findings TEXT NOT NULL DEFAULT '',
+    qa_evidence TEXT NOT NULL DEFAULT '[]',
+    qa_reviewed_at TEXT,
+    qa_reviewer TEXT
 );
 
 CREATE TABLE IF NOT EXISTS issue_comments (
@@ -110,10 +115,24 @@ def ensure_created_by_column(conn: sqlite3.Connection) -> None:
         """)
 
 
+def ensure_qa_review_columns(conn: sqlite3.Connection) -> None:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(issues)")}
+    for name, definition in {
+        "qa_verdict": "TEXT",
+        "qa_findings": "TEXT NOT NULL DEFAULT ''",
+        "qa_evidence": "TEXT NOT NULL DEFAULT '[]'",
+        "qa_reviewed_at": "TEXT",
+        "qa_reviewer": "TEXT",
+    }.items():
+        if name not in columns:
+            conn.execute(f"ALTER TABLE issues ADD COLUMN {name} {definition}")
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     """Create the database schema."""
     conn.executescript(SCHEMA)
     ensure_created_by_column(conn)
+    ensure_qa_review_columns(conn)
 
 
 def init_db(db_path: str | None = None) -> None:

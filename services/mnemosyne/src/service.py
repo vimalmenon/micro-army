@@ -1,6 +1,8 @@
+import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 from auth import VALID_STATES
 from db import get_connection
@@ -25,6 +27,14 @@ def build_issue_dict(conn, row) -> dict:
         "SELECT label FROM issue_labels WHERE issue_id=? ORDER BY label",
         (row["id"],),
     ).fetchall()
+    try:
+        evidence = json.loads(row["qa_evidence"])
+    except (ValueError, TypeError):
+        evidence = []
+    if not isinstance(evidence, list) or not all(
+        isinstance(link, str) for link in evidence
+    ):
+        evidence = []
     return {
         "identifier": row["id"],
         "title": row["title"],
@@ -39,6 +49,11 @@ def build_issue_dict(conn, row) -> dict:
         "parent": row["parent_id"] or None,
         "url": row["url"] or None,
         "labels": [label["label"] for label in labels],
+        "qa_verdict": row["qa_verdict"],
+        "qa_findings": row["qa_findings"],
+        "qa_evidence": evidence,
+        "qa_reviewed_at": row["qa_reviewed_at"],
+        "qa_reviewer": row["qa_reviewer"],
     }
 
 
@@ -55,7 +70,8 @@ def list_issues(state: str | None = None, limit: int = 50, offset: int = 0) -> d
         rows = conn.execute(
             f"""
             SELECT id, title, description, state, priority, parent_id, url,
-                   created_at, created_by, started_at, completed_at, assignee, linear_id
+                   created_at, created_by, started_at, completed_at, assignee,
+                   qa_verdict, qa_findings, qa_evidence, qa_reviewed_at, qa_reviewer
             FROM issues{where}
             ORDER BY created_at DESC, id DESC
             LIMIT ? OFFSET ?
@@ -123,9 +139,8 @@ def create_issue(
 def import_issues(issues: list[dict]) -> dict:
     """Upsert a batch of full-fidelity issues (idempotent by identifier).
 
-    Preserves state/priority/parent/url/timestamps/assignee/linear_id verbatim,
-    and deterministically replaces labels and comments for each issue so a
-    re-run of the same payload leaves the database unchanged.
+    Preserves historical states on insert; existing issues must pass the Done
+    gate on state changes. Deterministically replaces labels and comments.
     """
     conn = get_connection()
     try:
@@ -134,9 +149,12 @@ def import_issues(issues: list[dict]) -> dict:
 
         for issue in issues:
             identifier = issue["identifier"]
-            if conn.execute(
-                "SELECT id FROM issues WHERE id=?", (identifier,)
-            ).fetchone():
+            row = conn.execute(
+                "SELECT state, qa_verdict FROM issues WHERE id=?", (identifier,)
+            ).fetchone()
+            if row:
+                _require_done_sign_off(row, issue["state"])
+                _invalidate_qa_review(conn, identifier, row["state"], issue["state"])
                 updated += 1
             else:
                 imported += 1
@@ -239,7 +257,8 @@ def get_issue(identifier: str) -> dict | None:
         row = conn.execute(
             """
             SELECT id, title, description, state, priority, parent_id, url,
-                   created_at, created_by, started_at, completed_at, assignee, linear_id
+                   created_at, created_by, started_at, completed_at, assignee,
+                   qa_verdict, qa_findings, qa_evidence, qa_reviewed_at, qa_reviewer
             FROM issues
             WHERE id=?
             """,
@@ -293,19 +312,45 @@ def update_issue(
         conn.close()
 
 
+def _require_done_sign_off(row, state: str) -> None:
+    if state == "Done" and row["state"] != "Done":
+        if row["state"] != "In Review":
+            raise ValueError("story must be In Review with QA sign-off before Done")
+        if row["qa_verdict"] != "pass":
+            raise ValueError("QA sign-off (pass) is required before Done")
+
+
+def _invalidate_qa_review(conn, identifier: str, previous: str, state: str) -> None:
+    if previous != state and (state == "In Review" or previous == "Done"):
+        conn.execute(
+            """
+            UPDATE issues
+            SET qa_verdict=NULL, qa_findings='', qa_evidence='[]',
+                qa_reviewed_at=NULL, qa_reviewer=NULL
+            WHERE id=?
+            """,
+            (identifier,),
+        )
+
+
 def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
     if state not in VALID_STATES:
         raise HTTPException(status_code=400, detail=f"invalid state '{state}'")
 
     conn = get_connection()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT state, started_at, completed_at FROM issues WHERE id=?",
+            "SELECT state, started_at, completed_at, qa_verdict FROM issues WHERE id=?",
             (identifier,),
         ).fetchone()
 
         if not row:
             raise ValueError(f"issue {identifier} not found")
+
+        _require_done_sign_off(row, state)
+        if row["state"] == state == "Done":
+            return {"identifier": identifier, "state": state}
 
         started_at = row["started_at"]
         completed_at = row["completed_at"]
@@ -327,10 +372,99 @@ def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
         )
 
         if row["state"] != state:
+            _invalidate_qa_review(conn, identifier, row["state"], state)
             _write_history(conn, identifier, "state", row["state"], state, actor)
 
         conn.commit()
         return {"identifier": identifier, "state": state}
+    finally:
+        conn.close()
+
+
+def _is_http_url(value: str) -> bool:
+    try:
+        url = urlparse(value)
+    except ValueError:
+        return False
+    return url.scheme in {"http", "https"} and bool(url.netloc)
+
+
+def record_qa_review(
+    identifier: str,
+    verdict: str,
+    findings: str = "",
+    evidence: list[str] | tuple[str, ...] | str | None = None,
+    reviewer: str | None = "elara",
+) -> dict:
+    verdict = verdict.strip().lower()
+    if verdict not in {"pass", "fail"}:
+        raise ValueError("verdict must be 'pass' or 'fail'")
+
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT state, qa_verdict FROM issues WHERE id=?", (identifier,)
+        ).fetchone()
+        if not row:
+            raise ValueError(f"issue {identifier} not found")
+        if row["state"] != "In Review":
+            raise ValueError("issue must be In Review for QA review")
+
+        if isinstance(evidence, str):
+            evidence = re.split(r"[,\n]", evidence)
+        links = evidence if evidence is not None else []
+        if not isinstance(links, (list, tuple)) or not all(
+            isinstance(link, str) for link in links
+        ):
+            raise ValueError("QA evidence must be absolute http(s) URLs")
+        clean_evidence = [link for value in links if (link := value.strip())]
+        if not all(_is_http_url(link) for link in clean_evidence):
+            raise ValueError("QA evidence must be absolute http(s) URLs")
+        clean_findings = findings.strip()
+        if verdict == "pass" and not clean_evidence:
+            raise ValueError("evidence is required for QA pass")
+        if verdict == "fail" and not clean_findings:
+            raise ValueError("findings are required for QA fail")
+
+        reviewed_at = _iso_now()
+        reviewer = (reviewer or "elara").strip() or "elara"
+        state = "Done" if verdict == "pass" else "In Progress"
+        conn.execute(
+            """
+            UPDATE issues
+            SET qa_verdict=?, qa_findings=?, qa_evidence=?, qa_reviewed_at=?,
+                qa_reviewer=?, state=?, started_at=COALESCE(started_at, ?),
+                completed_at=COALESCE(completed_at, ?)
+            WHERE id=?
+            """,
+            (
+                verdict,
+                clean_findings,
+                json.dumps(clean_evidence),
+                reviewed_at,
+                reviewer,
+                state,
+                reviewed_at,
+                reviewed_at if verdict == "pass" else None,
+                identifier,
+            ),
+        )
+        _write_history(conn, identifier, "state", row["state"], state, reviewer)
+        if row["qa_verdict"] != verdict:
+            _write_history(
+                conn, identifier, "qa_verdict", row["qa_verdict"], verdict, reviewer
+            )
+        conn.commit()
+        return {
+            "identifier": identifier,
+            "state": state,
+            "verdict": verdict,
+            "findings": clean_findings,
+            "evidence": clean_evidence,
+            "reviewed_at": reviewed_at,
+            "reviewer": reviewer,
+        }
     finally:
         conn.close()
 

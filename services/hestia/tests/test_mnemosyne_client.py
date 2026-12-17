@@ -2,6 +2,7 @@ import asyncio
 import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import issue_client
 import linear_client
 import mnemosyne_client
@@ -17,6 +18,7 @@ from sophia_models import BacklogItem
         "get_backlog",
         "create_issue",
         "update_state",
+        "record_qa_review",
         "delete_issue",
         "get_issue",
         "update_issue",
@@ -199,6 +201,83 @@ def test_update_state(monkeypatch):
         result = asyncio.run(mnemosyne_client.update_state("COM-1", "In Progress"))
 
     assert result == {"identifier": "COM-1", "state": "In Progress"}
+
+
+@pytest.mark.parametrize(
+    "evidence", [None, "https://ci.example.com/42", ["https://ci.example.com/42"]]
+)
+def test_record_qa_review_posts_payload_and_returns_response(monkeypatch, evidence):
+    monkeypatch.setattr(settings, "mnemosyne_api_key", "test-key")
+    monkeypatch.setattr(settings, "mnemosyne_svc_url", "http://mnemosyne.test/")
+    data = {"identifier": "COM-1", "verdict": "fail", "state": "In Progress"}
+    post = AsyncMock(return_value=httpx.Response(200, json=data))
+    with patch("mnemosyne_client.httpx.AsyncClient") as client:
+        client.return_value.__aenter__.return_value.post = post
+        result = asyncio.run(
+            mnemosyne_client.record_qa_review("COM-1", "fail", "Fix retries", evidence)
+        )
+    assert result == data
+    post.assert_awaited_once_with(
+        "http://mnemosyne.test/api/v1/issues/COM-1/qa-review",
+        json={
+            "verdict": "fail",
+            "findings": "Fix retries",
+            "evidence": evidence or [],
+            "reviewer": "quality-analyst",
+        },
+        headers={"X-API-Key": "test-key", "Content-Type": "application/json"},
+    )
+
+
+@pytest.mark.parametrize(
+    "response, error",
+    [
+        (
+            httpx.Response(422, json={"detail": "issue must be In Review"}),
+            "422.*In Review",
+        ),
+        (httpx.Response(503), "mnemosyne returned 503$"),
+        (httpx.ConnectError("unavailable"), "QA review request failed: unavailable"),
+    ],
+)
+def test_record_qa_review_raises_upstream_error(monkeypatch, response, error):
+    monkeypatch.setattr(settings, "mnemosyne_api_key", "test-key")
+    with patch("mnemosyne_client.httpx.AsyncClient") as client:
+        client.return_value.__aenter__.return_value.post = (
+            AsyncMock(side_effect=response)
+            if isinstance(response, Exception)
+            else AsyncMock(return_value=response)
+        )
+        with pytest.raises(UpstreamError, match=error):
+            asyncio.run(mnemosyne_client.record_qa_review("COM-1", "pass"))
+
+
+def test_record_qa_review_requires_api_key(monkeypatch):
+    monkeypatch.setattr(settings, "mnemosyne_api_key", "")
+    with pytest.raises(UpstreamError, match="MNEMOSYNE_API_KEY not set"):
+        asyncio.run(mnemosyne_client.record_qa_review("COM-1", "pass"))
+
+
+@pytest.mark.parametrize("store", ["mnemosyne", "linear"])
+def test_record_qa_review_dispatches_to_selected_store(monkeypatch, store):
+    monkeypatch.setattr(settings, "issue_store", store)
+    backend = mnemosyne_client if store == "mnemosyne" else linear_client
+    result = {"identifier": "COM-1", "verdict": "fail"}
+    mock = AsyncMock(return_value=result)
+    monkeypatch.setattr(backend, "record_qa_review", mock)
+    args = ("COM-1", "fail", "Fix retries", ["https://ci.example.com/42"], "qa-agent")
+    assert asyncio.run(issue_client.record_qa_review(*args)) == result
+    mock.assert_awaited_once_with(*args)
+
+
+def test_linear_qa_review_fallback_needs_no_api_key_or_network(monkeypatch):
+    monkeypatch.setattr(settings, "linear_api_key", "")
+    with patch("linear_client.httpx.AsyncClient") as client:
+        assert asyncio.run(linear_client.record_qa_review("COM-1", "pass")) == {
+            "identifier": "COM-1",
+            "verdict": "pass",
+        }
+    client.assert_not_called()
 
 
 def test_delete_issue(monkeypatch):
