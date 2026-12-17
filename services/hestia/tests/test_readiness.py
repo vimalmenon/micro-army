@@ -78,7 +78,10 @@ def _backlog() -> list[dict]:
 
 
 def test_ready_story_with_full_description_and_active_epic():
-    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=_backlog())),
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])),
+    ):
         result = asyncio.run(backlog_readiness())
     story = next(story for story in result["stories"] if story["identifier"] == "COM-101")
     assert story["missing_sections"] == []
@@ -87,7 +90,10 @@ def test_ready_story_with_full_description_and_active_epic():
 
 
 def test_story_missing_sections_reports_missing_keys():
-    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=_backlog())),
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])),
+    ):
         result = asyncio.run(backlog_readiness())
     story = next(story for story in result["stories"] if story["identifier"] == "COM-102")
     assert story["missing_sections"] == [
@@ -99,7 +105,10 @@ def test_story_missing_sections_reports_missing_keys():
 
 
 def test_orphan_is_not_epic_linked_or_ready():
-    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=_backlog())),
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])),
+    ):
         result = asyncio.run(backlog_readiness())
     story = next(story for story in result["stories"] if story["identifier"] == "COM-103")
     assert story["epic_linked"] is False
@@ -107,7 +116,10 @@ def test_orphan_is_not_epic_linked_or_ready():
 
 
 def test_terminal_stories_and_epic_headers_are_excluded():
-    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=_backlog())),
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])),
+    ):
         result = asyncio.run(backlog_readiness())
     identifiers = [story["identifier"] for story in result["stories"]]
     assert identifiers == ["COM-101", "COM-102", "COM-103"]
@@ -117,13 +129,19 @@ def test_terminal_stories_and_epic_headers_are_excluded():
 
 
 def test_summary_totals_add_up():
-    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=_backlog())),
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])),
+    ):
         result = asyncio.run(backlog_readiness())
     assert result["summary"] == {"total": 3, "ready": 1, "needs_work": 2}
 
 
 def test_stories_include_readiness_checklists():
-    with patch("po.get_backlog", new=AsyncMock(return_value=_backlog())):
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=_backlog())),
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])),
+    ):
         result = asyncio.run(backlog_readiness())
 
     ready_story = next(
@@ -132,6 +150,6 @@ def test_stories_include_readiness_checklists():
     incomplete_story = next(
         story for story in result["stories"] if story["identifier"] == "COM-102"
     )
-    assert len(ready_story["checklist"]) == 4
+    assert len(ready_story["checklist"]) == 6
     assert ready_story["checklist"]
     assert any(not item["passed"] for item in incomplete_story["checklist"])

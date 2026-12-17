@@ -80,6 +80,10 @@ _ACTIVE_STATES = set(ACTIVE_STATES)
 REVIEW_STATE = "In Review"
 QA_AGENT = "quality-analyst"
 QA_VERDICTS = {"pass", "fail"}
+
+
+class NotReadyError(UpstreamError):
+    """Raised when a story does not meet its Definition of Ready."""
 _QA_REVIEW_FIELDS = [
     "qa_verdict",
     "qa_findings",
@@ -1523,6 +1527,24 @@ async def main_story_merge_ready(identifier: str) -> dict:
     }
 
 
+async def _definition_of_ready_checklist(identifier: str, story: dict) -> dict:
+    backlog = await get_backlog()
+    full_story = next((item for item in backlog if item.get("identifier") == identifier), story)
+    specs = await _load_story_specs_item(identifier) or {}
+    children = [
+        item
+        for item in backlog
+        if item.get("parent") == identifier and item.get("identifier") != identifier
+    ]
+    blocker_states = {
+        item.get("identifier"): normalize_state(item.get("state") or "")
+        for item in backlog
+    }
+    return readiness_checklist(
+        full_story, specs=specs, children=children, blocker_states=blocker_states
+    )
+
+
 async def transition_story(identifier: str, state: str) -> dict:
     """Move a story to a non-terminal workflow state (Pending/Ready/Blocked/...)."""
     state = (state or "").strip()
@@ -1550,6 +1572,16 @@ async def transition_story(identifier: str, state: str) -> dict:
                 },
                 remove_fields=_QA_REVIEW_FIELDS,
             )
+        if state == "Ready":
+            checklist = await _definition_of_ready_checklist(identifier, story)
+            unmet = [item for item in checklist["items"] if not item["passed"]]
+            if unmet:
+                raise NotReadyError(
+                    "story is not ready; unmet requirements: "
+                    + "; ".join(
+                        f"{item['label']} — {item['reason']}" for item in unmet
+                    )
+                )
         await update_state(identifier, state)
         await _audit("story_transition", identifier, detail=f"state={state}")
     return {"identifier": identifier, "state": state}
@@ -2192,6 +2224,7 @@ async def backlog_readiness() -> dict:
     state_by_id = {
         item.get("identifier"): (item.get("state") or "") for item in backlog
     }
+    specs_by_id = {spec["identifier"]: spec for spec in await list_story_specs()}
     stories: list[dict] = []
 
     for item in backlog:
@@ -2210,6 +2243,16 @@ async def backlog_readiness() -> dict:
         parent = item.get("parent")
         parent_state = state_by_id.get(parent) if parent else None
         linked = bool(parent) and parent_state not in _DONE_STATES
+        checklist = readiness_checklist(
+            item,
+            specs=specs_by_id.get(ident),
+            children=[
+                c
+                for c in backlog
+                if c.get("parent") == ident and c.get("identifier") != ident
+            ],
+            blocker_states=state_by_id,
+        )
         stories.append(
             {
                 "identifier": ident,
@@ -2219,8 +2262,8 @@ async def backlog_readiness() -> dict:
                 "missing_sections": missing,
                 "parent": parent,
                 "epic_linked": linked,
-                "ready": (not missing) and linked,
-                "checklist": readiness_checklist(item)["items"],
+                "ready": (not missing) and linked and checklist["ready"],
+                "checklist": checklist["items"],
                 "url": item.get("url"),
             }
         )

@@ -95,6 +95,18 @@ def test_complete_story_rejects_missing_qa_sign_off(state, specs, error):
     update_state.assert_not_awaited()
 
 
+def _ready_backlog() -> list[dict]:
+    return [
+        {
+            "identifier": "COM-1",
+            "description": "## 2. Acceptance Criteria\nAC\n## 3. Test Plan\nTests",
+            "parent": "COM-0",
+            "priority": 2,
+            "state": "Backlog",
+        }
+    ]
+
+
 def test_transition_accepts_each_active_state():
     for state in po._ACTIVE_STATES:
         with (
@@ -102,6 +114,7 @@ def test_transition_accepts_each_active_state():
                 "po.get_issue",
                 new=AsyncMock(return_value={"title": "T", "state": "In Progress"}),
             ),
+            patch("po.get_backlog", new=AsyncMock(return_value=_ready_backlog())),
             patch(
                 "po.get_item_strict",
                 new=AsyncMock(return_value={"acceptance_criteria": "AC"}),

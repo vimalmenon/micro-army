@@ -9,9 +9,68 @@ from athena_client import UpstreamError
 from po import create_story, transition_story
 
 
+def _ready_backlog() -> list[dict]:
+    return [
+        {
+            "identifier": "COM-1",
+            "title": "T",
+            "state": "Backlog",
+            "description": "## 2. Acceptance Criteria\nAC\n## 3. Test Plan\nTests",
+            "parent": "COM-0",
+            "priority": 2,
+        }
+    ]
+
+
 def test_transition_story_moves_to_ready():
     with (
-        patch("po._ensure_editable", new=AsyncMock()),
+        patch(
+            "po._ensure_editable",
+            new=AsyncMock(return_value={"title": "T", "state": "Backlog"}),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=_ready_backlog())),
+        patch("po._load_story_specs_item", new=AsyncMock(return_value={})),
+        patch("po.update_state", new=AsyncMock()) as update_state,
+        patch("po._audit", new=AsyncMock()),
+    ):
+        result = asyncio.run(transition_story("COM-1", "Ready"))
+
+    assert result == {"identifier": "COM-1", "state": "Ready"}
+    update_state.assert_awaited_once_with("COM-1", "Ready")
+
+
+def test_transition_to_ready_rejects_unready_story():
+    story = {
+        "identifier": "COM-1",
+        "title": "T",
+        "state": "Backlog",
+        "description": "",
+        "parent": None,
+        "priority": None,
+    }
+    with (
+        patch(
+            "po._ensure_editable",
+            new=AsyncMock(return_value={"title": "T", "state": "Backlog"}),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=[story])),
+        patch("po._load_story_specs_item", new=AsyncMock(return_value={})),
+        patch("po.update_state", new=AsyncMock()) as update_state,
+        pytest.raises(po.NotReadyError, match="unmet requirements"),
+    ):
+        asyncio.run(transition_story("COM-1", "Ready"))
+
+    update_state.assert_not_awaited()
+
+
+def test_transition_to_ready_accepts_ready_story():
+    with (
+        patch(
+            "po._ensure_editable",
+            new=AsyncMock(return_value={"title": "T", "state": "Backlog"}),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=_ready_backlog())),
+        patch("po._load_story_specs_item", new=AsyncMock(return_value={})),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._audit", new=AsyncMock()),
     ):
@@ -86,6 +145,7 @@ def test_transition_story_accepts_every_active_state(state):
             "po.get_item_strict",
             new=AsyncMock(return_value={"acceptance_criteria": "AC"}),
         ),
+        patch("po.get_backlog", new=AsyncMock(return_value=_ready_backlog())),
         patch("po.update_item_fields", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._audit", new=AsyncMock()),
@@ -122,13 +182,19 @@ def test_transition_to_review_rejects_unready_stories(current, criteria, error):
 def test_transition_story_propagates_update_state_failure():
     update_state = AsyncMock(side_effect=UpstreamError("boom"))
     with (
-        patch("po._ensure_editable", new=AsyncMock()),
+        patch(
+            "po._ensure_editable",
+            new=AsyncMock(return_value={"title": "T", "state": "Backlog"}),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=_ready_backlog())),
+        patch("po._load_story_specs_item", new=AsyncMock(return_value={})),
         patch("po.update_state", new=update_state),
         patch("po._audit", new=AsyncMock()) as audit,
     ):
-        with pytest.raises(UpstreamError):
+        with pytest.raises(UpstreamError, match="boom"):
             asyncio.run(transition_story("COM-1", "Ready"))
 
+    update_state.assert_awaited_once_with("COM-1", "Ready")
     audit.assert_not_awaited()
 
 
