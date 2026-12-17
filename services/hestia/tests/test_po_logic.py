@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from athena_client import UpstreamError
 from po import (
+    ANALYSIS_TOP_N,
     _active_stories,
     _format_review_block,
     _is_duplicate_title,
@@ -227,6 +228,9 @@ class TestOrderFocusFirst:
 
 
 class TestSuggestNext:
+    def test_analysis_top_n(self):
+        assert ANALYSIS_TOP_N == 5
+
     @pytest.mark.parametrize(("count", "truncated"), [(7, True), (2, False)])
     def test_returns_backlog_truncated_and_total_available(self, count, truncated):
         backlog = [
@@ -239,6 +243,11 @@ class TestSuggestNext:
             }
             for i in range(count)
         ]
+        analyses = {
+            "COM-150": {"affected_files": [f"file{i}.py" for i in range(10)]},
+            "COM-151": {"analysis_truncated": False},
+            "COM-152": {"analysis_truncated": True},
+        }
         with (
             patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
             patch("po.list_story_features", new=AsyncMock(return_value={})),
@@ -246,7 +255,12 @@ class TestSuggestNext:
                 "po.generate_text",
                 new=AsyncMock(return_value="Pick COM-149 next because..."),
             ),
-            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+            patch(
+                "po.analysis_for_story",
+                new=AsyncMock(
+                    side_effect=lambda story: analyses.get(story["identifier"])
+                ),
+            ),
             patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
             patch("po.get_focus", new=AsyncMock(return_value=None)),
             patch("po.oracle_focus", new=AsyncMock(return_value={})),
@@ -257,6 +271,14 @@ class TestSuggestNext:
         assert result["total_available"] == count
         assert result["backlog_truncated"] is truncated
         assert len(result["backlog"]) == min(count, 5)
+        flags = {
+            story["identifier"]: story["analysis_truncated"]
+            for story in result["backlog"]
+        }
+        assert flags == {
+            story["identifier"]: story["identifier"] == "COM-152"
+            for story in backlog[:5]
+        }
 
     def test_returns_recommendation_and_backlog(self):
         backlog = [
