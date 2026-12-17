@@ -252,25 +252,40 @@ def test_pick_story_rejects_story_failing_definition_of_ready():
     update_state.assert_not_awaited()
 
 
-def test_create_story_accepts_active_intake_state():
+def test_create_story_accepts_active_intake_state(split_store):
     with (
         patch(
             "po.review_and_refine_story",
-            new=AsyncMock(return_value={"description": "d"}),
+            new=AsyncMock(
+                return_value={"description": _ready_backlog()[0]["description"]}
+            ),
         ),
         patch(
             "po.create_issue",
             new=AsyncMock(return_value={"identifier": "COM-1"}),
         ),
         patch("po.classify_story_on_create", new=AsyncMock()),
-        patch("po._require_ready", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._audit", new=AsyncMock()),
     ):
-        result = asyncio.run(create_story("T", state="Ready"))
+        result = asyncio.run(
+            create_story("T", priority=2, parent_id="COM-0", state="Ready")
+        )
 
     update_state.assert_awaited_once_with("COM-1", "Ready")
     assert result["state"] == "Ready"
+
+
+def test_create_story_rejects_unready_draft_before_persisting():
+    with (
+        patch("po.review_and_refine_story", new=AsyncMock(return_value={})),
+        patch("po.create_issue", new=AsyncMock()) as create,
+        patch("po.classify_story_on_create", new=AsyncMock()) as classify,
+        pytest.raises(NotReadyError, match="Story breakdown"),
+    ):
+        asyncio.run(create_story("Unready main story", state="Ready"))
+    create.assert_not_awaited()
+    classify.assert_not_awaited()
 
 
 def test_decide_next_pick_swallows_definition_of_ready_rejection():

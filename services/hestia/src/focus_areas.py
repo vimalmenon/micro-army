@@ -105,10 +105,10 @@ async def get_active_focus_area() -> str | None:
     return (await list_focus_areas())["active"]
 
 
-async def get_active_focus_feature() -> str | None:
-    """Return the explicit canonical feature for the active focus, or None."""
+async def get_active_focus_feature(focus: str | None = None) -> str | None:
+    """Return the explicit feature for the supplied or currently active focus."""
     state = await list_focus_areas()
-    return state["features"].get(state["active"]) if state["active"] else None
+    return state["features"].get(focus or state["active"])
 
 
 async def set_active_focus_area(name: str, feature: str | None = None) -> dict:

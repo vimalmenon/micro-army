@@ -37,7 +37,18 @@ async def record_qa_review(
     findings: str = "",
     evidence: list[str] | str | None = None,
     reviewer: str = "quality-analyst",
+    *,
+    submission_token: str | None = None,
 ) -> dict:
+    if settings.issue_store == "mnemosyne":
+        return await _selected().record_qa_review(
+            identifier,
+            verdict,
+            findings,
+            evidence,
+            reviewer,
+            submission_token=submission_token,
+        )
     return await _selected().record_qa_review(
         identifier, verdict, findings, evidence, reviewer
     )

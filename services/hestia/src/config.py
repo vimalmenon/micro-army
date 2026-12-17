@@ -56,6 +56,9 @@ class Settings:
     mnemosyne_api_key: str = field(
         default_factory=lambda: os.getenv("MNEMOSYNE_API_KEY", "")
     )
+    mnemosyne_qa_api_key: str = field(
+        default_factory=lambda: os.getenv("MNEMOSYNE_QA_API_KEY", "")
+    )
     classify_batch: int = field(
         default_factory=lambda: int(os.getenv("CLASSIFY_BATCH", "40"))
     )

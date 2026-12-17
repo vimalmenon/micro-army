@@ -10,13 +10,18 @@ po.main_story_workstream rather than archived or labeled split-epic.
 import json
 import logging
 import re
+from contextlib import asynccontextmanager
+from time import time
+from uuid import uuid4
 
-from code_analysis import get_analysis
+from athena_client import UpstreamError
+from clio_client import ClioConflictError, query_items, update_item_fields
+from code_analysis import analyze_story, get_analysis
 from grooming_models import GroomingPassResponse, GroomingStoryResult, SplitPassResponse
 from issue_client import add_comment, create_issue, get_backlog, update_state
 from pythia_client import generate_text
 from readiness import story_acceptance_criteria
-from story_states import normalize_state
+from story_states import STORY_STATES, normalize_state
 from story_structure import validate_story_structure
 
 logger = logging.getLogger(__name__)
@@ -96,18 +101,20 @@ def format_clarification_comment(questions: list[str]) -> str:
     )
 
 
-def structure_violations(story: dict, children=None) -> list[dict]:
+def structure_violations(story: dict, children=None, specs=None) -> list[dict]:
     result = validate_story_structure(
         story,
         sub_stories=children,
-        acceptance_criteria=story_acceptance_criteria(story),
+        acceptance_criteria=story_acceptance_criteria(story, specs),
     )
     return [violation.model_dump() for violation in result.violations]
 
 
-def classify_story(story: dict, analysis: dict | None, *, children=None) -> dict:
+def classify_story(
+    story: dict, analysis: dict | None, *, children=None, specs=None
+) -> dict:
     state = normalize_state(story.get("state"))
-    violations = structure_violations(story, children)
+    violations = structure_violations(story, children, specs)
     result = {
         "identifier": str(story.get("identifier") or ""),
         "title": str(story.get("title") or ""),
@@ -165,29 +172,50 @@ def classify_story(story: dict, analysis: dict | None, *, children=None) -> dict
 
 async def run_grooming_pass() -> dict:
     backlog = await get_backlog()
+    specs_by_id = {
+        item["id"].removeprefix("specs:"): item
+        for item in await query_items("po", id_prefix="specs:", strict=True)
+        if item.get("id", "").startswith("specs:")
+    }
     children_by_parent: dict[str, list[dict]] = {}
     for story in backlog:
         parent = story.get("parent") if isinstance(story, dict) else None
-        if isinstance(parent, str) and parent.strip():
+        if (
+            isinstance(parent, str)
+            and parent.strip()
+            and parent.strip() != str(story.get("identifier") or "").strip()
+        ):
             children_by_parent.setdefault(parent.strip(), []).append(story)
 
     response = GroomingPassResponse(total=len(backlog))
     for story in backlog:
         state = normalize_state(story.get("state")) if isinstance(story, dict) else ""
-        if state not in (TODO_STATE, GROOMING_STATE):
+        if not isinstance(story, dict) or (
+            state in STORY_STATES and state not in (TODO_STATE, GROOMING_STATE)
+        ):
             response.skipped += 1
             continue
 
         identifier = str(story.get("identifier") or "")
+        result = None
+        current_state = state
         try:
-            analysis = await get_analysis(identifier)
+            analysis = (
+                await get_analysis(identifier)
+                if state in (TODO_STATE, GROOMING_STATE)
+                else None
+            )
             result = GroomingStoryResult(
                 **classify_story(
-                    story, analysis, children=children_by_parent.get(identifier, [])
+                    story,
+                    analysis,
+                    children=children_by_parent.get(identifier, []),
+                    specs=specs_by_id.get(identifier),
                 )
             )
             if result.new_state != state:
                 await update_state(identifier, result.new_state)
+                current_state = result.new_state
                 logger.info(
                     "grooming: %s %s -> %s (%s)",
                     identifier,
@@ -210,10 +238,12 @@ async def run_grooming_pass() -> dict:
                     identifier=identifier,
                     title=str(story.get("title") or ""),
                     previous_state=state,
-                    new_state=state,
+                    new_state=current_state,
                     decision="error",
                     reason=f"error: {exc}",
                     error=str(exc),
+                    structure_compliant=result.structure_compliant if result else None,
+                    structure_violations=result.structure_violations if result else [],
                 )
             )
             response.errors += 1
@@ -228,6 +258,8 @@ async def run_grooming_pass() -> dict:
             response.unchanged += 1
         elif result.decision == "blocked":
             response.blocked += 1
+        elif result.decision == "skipped":
+            response.skipped += 1
     try:
         split_result = await run_split_pass()
     except Exception as exc:
@@ -239,6 +271,71 @@ async def run_grooming_pass() -> dict:
 
 SPLIT_EPIC_LABEL = "split-epic"
 ARCHIVED_STATE = "Archived"
+_SPLIT_APP = "grooming-split"
+_SPLIT_LEASE_SECONDS = 600
+
+
+async def _checkpoint_split(identifier: str, owner: str, **fields) -> dict:
+    return await update_item_fields(
+        _SPLIT_APP,
+        identifier,
+        {**fields, "split_owner_expires_at": int(time()) + _SPLIT_LEASE_SECONDS},
+        condition_expression="split_owner = :owner",
+        condition_attr_values={":owner": owner},
+    )
+
+
+@asynccontextmanager
+async def claim_split_parent(identifier: str):
+    owner = uuid4().hex
+
+    async def acquire():
+        now = int(time())
+        return await update_item_fields(
+            _SPLIT_APP,
+            identifier,
+            {
+                "split_owner": owner,
+                "split_owner_expires_at": now + _SPLIT_LEASE_SECONDS,
+            },
+            condition_expression=(
+                "attribute_not_exists(split_owner) OR split_owner = :owner "
+                "OR attribute_not_exists(split_owner_expires_at) OR split_owner_expires_at <= :now"
+            ),
+            condition_attr_values={":owner": owner, ":now": now},
+        )
+
+    release = True
+    try:
+        try:
+            try:
+                progress = await acquire()
+            except ClioConflictError:
+                raise
+            except UpstreamError:
+                # Retry with the same owner if Clio committed but lost the reply.
+                progress = await acquire()
+        except ClioConflictError:
+            release = False
+            progress = None
+        yield progress
+    finally:
+        if release:
+            try:
+                await update_item_fields(
+                    _SPLIT_APP,
+                    identifier,
+                    {},
+                    remove_fields=["split_owner", "split_owner_expires_at"],
+                    condition_expression="split_owner = :owner",
+                    condition_attr_values={":owner": owner},
+                )
+            except ClioConflictError:
+                pass  # The claim was never acquired or has already been replaced.
+            except UpstreamError:
+                logger.warning(
+                    "split: could not release claim for %s", identifier, exc_info=True
+                )
 
 
 def is_small_child(child: dict) -> bool:
@@ -363,7 +460,12 @@ def _skipped_split(
 
 
 async def split_story(
-    parent: dict, children: list[dict], existing_children: list[str] | None = None
+    parent: dict,
+    children: list[dict],
+    existing_children: list[str] | None = None,
+    *,
+    progress: dict | None = None,
+    siblings: list[dict] | None = None,
 ) -> dict:
     """Create small Todo children; PO groups them under the unchanged main story."""
     identifier = str(parent.get("identifier") or "")
@@ -382,40 +484,152 @@ async def split_story(
 
     created = []
     priority = parent.get("priority")
-    for child in valid:
-        issue = await create_issue(
-            child["title"].strip(), child_description(child), priority, identifier
-        )
-        child_id = issue["identifier"]
-        await update_state(child_id, TODO_STATE)
+    child_ids = dict((progress or {}).get("child_ids", {}))
+    prepared = list((progress or {}).get("prepared", []))
+    siblings_by_id = {item["identifier"]: item for item in siblings or []}
+    for index, child in enumerate(valid):
+        position = str(index)
+        title, description = child["title"].strip(), child_description(child)
+        child_id = child_ids.get(position)
+        if child_id in prepared:
+            continue
+        if progress is not None:
+            await _checkpoint_split(identifier, progress["split_owner"])
+        existing = siblings_by_id.get(child_id)
+        if not child_id:
+            # Recover a creation whose response or checkpoint was lost.
+            existing = next(
+                (
+                    sibling
+                    for identifier_, sibling in siblings_by_id.items()
+                    if identifier_ not in child_ids.values()
+                    and sibling.get("title") == title
+                    and sibling.get("description") == description
+                ),
+                None,
+            )
+            if existing is None:
+                issue = await create_issue(title, description, priority, identifier)
+                child_id = issue["identifier"]
+            else:
+                child_id = existing["identifier"]
+            child_ids[position] = child_id
+            if progress is not None:
+                await _checkpoint_split(
+                    identifier, progress["split_owner"], child_ids=child_ids
+                )
+        analysis = await get_analysis(child_id)
+        if not analysis or analysis.get("code_inspected") is False:
+            analysis = await analyze_story(child_id, require_storage=True)
+        if analysis.get("code_inspected") is False:
+            raise UpstreamError(
+                f"code inspection incomplete for split child {child_id}"
+            )
+        if progress is not None:
+            await _checkpoint_split(identifier, progress["split_owner"])
+        if existing is None or normalize_state(existing.get("state")) in {
+            "",
+            "Backlog",
+            "Pending",
+            "Triage",
+        }:
+            await update_state(child_id, TODO_STATE)
+        prepared.append(child_id)
+        if progress is not None:
+            await _checkpoint_split(
+                identifier, progress["split_owner"], prepared=prepared
+            )
         created.append(child_id)
-        logger.info("split: created child %s of %s in Todo", child_id, identifier)
+        logger.info("split: prepared child %s of %s in Todo", child_id, identifier)
 
     outcome = {
         "identifier": identifier,
         "created": created,
         "rejected": rejected_titles,
         "archived": False,
-        "main_story": bool(created),
+        "main_story": bool(child_ids),
         "skipped": False,
     }
-    if not created:
+    if not child_ids:
         outcome["reason"] = "no small children to create"
     return outcome
+
+
+async def _split_family(identifier: str) -> tuple[dict | None, list[dict]]:
+    backlog = await get_backlog()
+    parent = next(
+        (item for item in backlog if item.get("identifier") == identifier), None
+    )
+    siblings = [
+        item
+        for item in backlog
+        if item.get("parent") == identifier
+        and item.get("identifier")
+        and item["identifier"] != identifier
+    ]
+    return parent, siblings
+
+
+async def _split_with_claim(story: dict) -> dict:
+    identifier = story["identifier"]
+    if SPLIT_EPIC_LABEL in (story.get("labels") or []):
+        return _skipped_split(identifier, "already split")
+    async with claim_split_parent(identifier) as progress:
+        if progress is None:
+            return _skipped_split(identifier, "split in progress")
+        current, siblings = await _split_family(identifier)
+        if not current or normalize_state(current.get("state")) != GROOMING_STATE:
+            return _skipped_split(identifier, "parent no longer in Grooming")
+        if progress.get("split_done"):
+            if siblings:
+                return _skipped_split(
+                    identifier,
+                    "already has children",
+                    sorted(item["identifier"] for item in siblings),
+                )
+            progress = await _checkpoint_split(
+                identifier,
+                progress["split_owner"],
+                split_done=False,
+                split_plan=None,
+                child_ids={},
+                prepared=[],
+            )
+        plan = progress.get("split_plan")
+        if siblings and plan is None:
+            return _skipped_split(
+                identifier,
+                "already has children",
+                sorted(item["identifier"] for item in siblings),
+            )
+        if plan is None:
+            analysis = await get_analysis(identifier)
+            plan = await plan_split(current, analysis)
+            current, siblings = await _split_family(identifier)
+            if not current or normalize_state(current.get("state")) != GROOMING_STATE:
+                return _skipped_split(identifier, "parent no longer in Grooming")
+            if siblings:
+                return _skipped_split(
+                    identifier,
+                    "already has children",
+                    sorted(item["identifier"] for item in siblings),
+                )
+            if partition_children(plan)[0]:
+                await _checkpoint_split(
+                    identifier, progress["split_owner"], split_plan=plan
+                )
+        outcome = await split_story(current, plan, progress=progress, siblings=siblings)
+        if outcome["main_story"]:
+            await _checkpoint_split(
+                identifier, progress["split_owner"], split_done=True
+            )
+        return outcome
 
 
 async def run_split_pass(backlog: list[dict] | None = None) -> dict:
     """Split Grooming stories without children, isolating per-story failures."""
     if backlog is None:
         backlog = await get_backlog()
-    children_by_parent: dict[str, list[str]] = {}
-    for item in backlog:
-        if isinstance(item, dict):
-            parent = item.get("parent")
-            child_id = item.get("identifier")
-            if parent and child_id and parent != child_id:
-                children_by_parent.setdefault(parent, []).append(child_id)
-
     results = []
     for story in backlog:
         if (
@@ -425,18 +639,8 @@ async def run_split_pass(backlog: list[dict] | None = None) -> dict:
             continue
 
         identifier = str(story.get("identifier") or "")
-        existing_children = children_by_parent.get(identifier)
-        if existing_children:
-            results.append(
-                _skipped_split(
-                    identifier, "already has children", sorted(existing_children)
-                )
-            )
-            continue
         try:
-            analysis = await get_analysis(identifier)
-            children = await plan_split(story, analysis)
-            outcome = await split_story(story, children)
+            outcome = await _split_with_claim(story)
         except Exception as exc:
             logger.error("split: story %s failed: %s", identifier, exc)
             outcome = {"identifier": identifier, "error": str(exc)}

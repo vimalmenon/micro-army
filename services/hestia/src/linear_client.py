@@ -11,8 +11,8 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 BACKLOG_QUERY = """
-query {
-  issues(filter: { team: { key: { eq: "COM" } } }, first: 250) {
+query($cursor: String) {
+  issues(filter: { team: { key: { eq: "COM" } } }, first: 250, after: $cursor) {
     nodes {
       identifier
       title
@@ -27,6 +27,7 @@ query {
       url
       labels { nodes { name } }
     }
+    pageInfo { hasNextPage endCursor }
   }
 }
 """
@@ -161,23 +162,34 @@ async def get_backlog() -> list[dict]:
         "Authorization": settings.linear_api_key,
         "Content-Type": "application/json",
     }
+    nodes = []
+    cursor = None
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(
-            "https://api.linear.app/graphql",
-            json={"query": BACKLOG_QUERY},
-            headers=headers,
-        )
+        while True:
+            resp = await client.post(
+                "https://api.linear.app/graphql",
+                json={"query": BACKLOG_QUERY, "variables": {"cursor": cursor}},
+                headers=headers,
+            )
+            if resp.status_code != 200:
+                logger.error(
+                    "linear returned %s: %s", resp.status_code, resp.text[:300]
+                )
+                raise UpstreamError(f"linear returned {resp.status_code}")
+            data = resp.json()
+            if data.get("errors"):
+                logger.error("linear graphql errors: %s", data["errors"])
+                raise UpstreamError("linear graphql returned errors")
+            page = (data.get("data") or {}).get("issues") or {}
+            nodes.extend(page.get("nodes", []))
+            page_info = page.get("pageInfo") or {}
+            if not page_info.get("hasNextPage"):
+                break
+            next_cursor = page_info.get("endCursor")
+            if not next_cursor or next_cursor == cursor:
+                raise UpstreamError("linear backlog returned an invalid cursor")
+            cursor = next_cursor
 
-    if resp.status_code != 200:
-        logger.error("linear returned %s: %s", resp.status_code, resp.text[:300])
-        raise UpstreamError(f"linear returned {resp.status_code}")
-
-    data = resp.json()
-    if data.get("errors"):
-        logger.error("linear graphql errors: %s", data["errors"])
-        raise UpstreamError("linear graphql returned errors")
-
-    nodes = (data.get("data") or {}).get("issues", {}).get("nodes", [])
     return [
         {
             "identifier": n.get("identifier"),

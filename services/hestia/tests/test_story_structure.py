@@ -103,6 +103,17 @@ def test_main_story_rejects_duplicate_child_ids(children):
     assert len(result.violations) == 1
 
 
+def test_main_story_rejects_duplicate_child_identifiers_child_key():
+    result = validate_story_structure(
+        {
+            "identifier": "COM-1",
+            "children": ["COM-2", " COM-2 "],
+            "acceptance_criteria": "AC",
+        }
+    )
+    assert_blocking(result, {"invalid_child_linkage": "sub_stories"})
+
+
 @pytest.mark.parametrize(
     "parent", [{"parent": "COM-1"}, {"parent_id": "  COM-1  "}, {"parent": "com-2"}]
 )

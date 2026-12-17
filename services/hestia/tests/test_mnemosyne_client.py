@@ -18,7 +18,6 @@ from sophia_models import BacklogItem
         "get_backlog",
         "create_issue",
         "update_state",
-        "record_qa_review",
         "delete_issue",
         "get_issue",
         "update_issue",
@@ -28,8 +27,23 @@ from sophia_models import BacklogItem
     ],
 )
 def test_function_signatures_match(name):
-    assert str(inspect.signature(getattr(linear_client, name))) == str(
-        inspect.signature(getattr(mnemosyne_client, name))
+    linear = inspect.signature(getattr(linear_client, name))
+    mnemosyne = inspect.signature(getattr(mnemosyne_client, name))
+    extras = {
+        "get_backlog": {"strict"},
+        "update_issue": {
+            "invalidate_qa",
+            "qa_specs_revision",
+            "expected_qa_specs_revision",
+        },
+    }.get(name, set())
+    assert set(mnemosyne.parameters) - set(linear.parameters) == extras
+    for key in extras:
+        param = mnemosyne.parameters[key]
+        assert param.kind == inspect.Parameter.KEYWORD_ONLY
+        assert param.default is not inspect.Parameter.empty
+    assert linear == mnemosyne.replace(
+        parameters=[p for p in mnemosyne.parameters.values() if p.name not in extras]
     )
 
 
@@ -121,6 +135,50 @@ def test_get_backlog_paginates(monkeypatch):
     assert [item["identifier"] for item in items] == ["COM-1", "COM-2"]
 
 
+def test_linear_backlog_includes_children_from_later_pages(monkeypatch):
+    monkeypatch.setattr(linear_client.settings, "linear_api_key", "test-key")
+    post = AsyncMock(
+        side_effect=[
+            MagicMock(
+                status_code=200,
+                json=lambda: {
+                    "data": {
+                        "issues": {
+                            "nodes": [{"identifier": "COM-1"}],
+                            "pageInfo": {"hasNextPage": True, "endCursor": "next"},
+                        }
+                    }
+                },
+            ),
+            MagicMock(
+                status_code=200,
+                json=lambda: {
+                    "data": {
+                        "issues": {
+                            "nodes": [
+                                {
+                                    "identifier": "COM-2",
+                                    "parent": {"identifier": "COM-1"},
+                                }
+                            ],
+                            "pageInfo": {"hasNextPage": False},
+                        }
+                    }
+                },
+            ),
+        ]
+    )
+    with patch("linear_client.httpx.AsyncClient") as mock_client:
+        mock_client.return_value.__aenter__.return_value.post = post
+        items = asyncio.run(linear_client.get_backlog())
+
+    assert post.call_args.kwargs["json"]["variables"] == {"cursor": "next"}
+    assert [(item["identifier"], item["parent"]) for item in items] == [
+        ("COM-1", None),
+        ("COM-2", "COM-1"),
+    ]
+
+
 def test_get_issue_shape_parity(monkeypatch):
     monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
     response = MagicMock(
@@ -150,6 +208,7 @@ def test_get_issue_shape_parity(monkeypatch):
         "description",
         "created_at",
         "created_by",
+        "completed_at",
         "state",
         "assignee_id",
         "assignee",
@@ -208,13 +267,16 @@ def test_update_state(monkeypatch):
 )
 def test_record_qa_review_posts_payload_and_returns_response(monkeypatch, evidence):
     monkeypatch.setattr(settings, "mnemosyne_api_key", "test-key")
+    monkeypatch.setattr(settings, "mnemosyne_qa_api_key", "qa-key")
     monkeypatch.setattr(settings, "mnemosyne_svc_url", "http://mnemosyne.test/")
     data = {"identifier": "COM-1", "verdict": "fail", "state": "In Progress"}
     post = AsyncMock(return_value=httpx.Response(200, json=data))
     with patch("mnemosyne_client.httpx.AsyncClient") as client:
         client.return_value.__aenter__.return_value.post = post
         result = asyncio.run(
-            mnemosyne_client.record_qa_review("COM-1", "fail", "Fix retries", evidence)
+            mnemosyne_client.record_qa_review(
+                "COM-1", "fail", "Fix retries", evidence, submission_token="version"
+            )
         )
     assert result == data
     post.assert_awaited_once_with(
@@ -224,8 +286,13 @@ def test_record_qa_review_posts_payload_and_returns_response(monkeypatch, eviden
             "findings": "Fix retries",
             "evidence": evidence or [],
             "reviewer": "quality-analyst",
+            "submission_token": "version",
         },
-        headers={"X-API-Key": "test-key", "Content-Type": "application/json"},
+        headers={
+            "X-API-Key": "test-key",
+            "Content-Type": "application/json",
+            "X-QA-API-Key": "qa-key",
+        },
     )
 
 
@@ -242,6 +309,7 @@ def test_record_qa_review_posts_payload_and_returns_response(monkeypatch, eviden
 )
 def test_record_qa_review_raises_upstream_error(monkeypatch, response, error):
     monkeypatch.setattr(settings, "mnemosyne_api_key", "test-key")
+    monkeypatch.setattr(settings, "mnemosyne_qa_api_key", "qa-key")
     with patch("mnemosyne_client.httpx.AsyncClient") as client:
         client.return_value.__aenter__.return_value.post = (
             AsyncMock(side_effect=response)
@@ -249,7 +317,11 @@ def test_record_qa_review_raises_upstream_error(monkeypatch, response, error):
             else AsyncMock(return_value=response)
         )
         with pytest.raises(UpstreamError, match=error):
-            asyncio.run(mnemosyne_client.record_qa_review("COM-1", "pass"))
+            asyncio.run(
+                mnemosyne_client.record_qa_review(
+                    "COM-1", "pass", submission_token="version"
+                )
+            )
 
 
 def test_record_qa_review_requires_api_key(monkeypatch):
@@ -266,8 +338,12 @@ def test_record_qa_review_dispatches_to_selected_store(monkeypatch, store):
     mock = AsyncMock(return_value=result)
     monkeypatch.setattr(backend, "record_qa_review", mock)
     args = ("COM-1", "fail", "Fix retries", ["https://ci.example.com/42"], "qa-agent")
-    assert asyncio.run(issue_client.record_qa_review(*args)) == result
-    mock.assert_awaited_once_with(*args)
+    assert (
+        asyncio.run(issue_client.record_qa_review(*args, submission_token="version"))
+        == result
+    )
+    kwargs = {"submission_token": "version"} if store == "mnemosyne" else {}
+    mock.assert_awaited_once_with(*args, **kwargs)
 
 
 def test_linear_qa_review_fallback_needs_no_api_key_or_network(monkeypatch):

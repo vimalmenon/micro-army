@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
-from story_structure import StoryStructure, validate_story_structure
+from story_structure import StoryStructure, structure_children, validate_story_structure
 
 _TERMINAL_STATES = {"Done", "Canceled", "Duplicate", "Archived"}
 _STRUCTURE_LABELS = {
@@ -71,12 +71,15 @@ def readiness_checklist(story, specs=None, children=None, blocker_states=None):
     """
     if isinstance(story, StoryStructure):
         story = story.model_dump(exclude_unset=True)
+    structure_story = StoryStructure.model_validate(story)
+    children = structure_children(structure_story, children)
     specs = specs or {}
     blocker_states = blocker_states or {}
     identifier = story.get("identifier")
     description = story.get("description") or ""
     text = description.lower()
-    parent = story.get("parent")
+    parent = structure_story.parent
+    story_id = structure_story.identifier.strip()
     priority = story.get("priority")
     blockers = specs.get("blocked_by") or []
     if isinstance(blockers, str):
@@ -89,11 +92,12 @@ def readiness_checklist(story, specs=None, children=None, blocker_states=None):
         or _has_test_plan(description)
         or "testable" in text
     )
-    has_breakdown = bool(parent) or (
-        bool(identifier)
+    has_breakdown = bool(parent and parent != story_id) or (
+        bool(story_id)
         and any(
-            child.get("parent") == identifier and child.get("identifier") != identifier
-            for child in children or []
+            child.identifier.strip() not in ("", story_id)
+            and child.parent in (None, story_id)
+            for child in children
         )
     )
 
@@ -152,7 +156,6 @@ def readiness_checklist(story, specs=None, children=None, blocker_states=None):
         }
         for key, label, passed, success, failure in checks
     ]
-    structure_story = story if identifier is not None else {**story, "identifier": ""}
     structure = validate_story_structure(
         structure_story, sub_stories=children, acceptance_criteria=acceptance_criteria
     )

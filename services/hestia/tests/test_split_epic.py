@@ -41,11 +41,13 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             "update_state",
             "get_backlog",
             "get_analysis",
+            "analyze_story",
             "plan_split",
         )
     }
     for name, mock in mocks.items():
         monkeypatch.setattr(grooming, name, mock)
+    mocks["get_analysis"].return_value = analysis(code_inspected=True)
     mocks["add_label"] = AsyncMock()
     monkeypatch.setattr(issue_client, "add_label", mocks["add_label"])
     return SimpleNamespace(**mocks)
@@ -282,6 +284,7 @@ def test_split_pass_filters_backlog_and_isolates_story_failures(
     upstream: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    split_store,
 ) -> None:
     first = story("A", " grooming ")
     failing = story("B", "Grooming")
@@ -297,8 +300,8 @@ def test_split_pass_filters_backlog_and_isolates_story_failures(
     upstream.get_analysis.side_effect = [first_analysis, failing_analysis, None]
     first_plan, failing_plan = [child("Small")], [child("Other")]
     upstream.plan_split.side_effect = [first_plan, failing_plan, []]
-    first_result = {"identifier": "A", "created": ["A-1"]}
-    last_result = {"identifier": "C", "created": []}
+    first_result = {"identifier": "A", "created": ["A-1"], "main_story": True}
+    last_result = {"identifier": "C", "created": [], "main_story": False}
     split_story = AsyncMock(
         side_effect=[first_result, UpstreamError("store down"), last_result]
     )
@@ -306,17 +309,17 @@ def test_split_pass_filters_backlog_and_isolates_story_failures(
 
     result = asyncio.run(grooming.run_split_pass())
 
-    upstream.get_backlog.assert_awaited_once_with()
+    assert upstream.get_backlog.await_count == 7
     assert upstream.get_analysis.await_args_list == [call(i) for i in "ABC"]
     assert upstream.plan_split.await_args_list == [
         call(first, first_analysis),
         call(failing, failing_analysis),
         call(last, None),
     ]
-    assert split_story.await_args_list == [
-        call(first, first_plan),
-        call(failing, failing_plan),
-        call(last, []),
+    assert [entry.args for entry in split_story.await_args_list] == [
+        (first, first_plan),
+        (failing, failing_plan),
+        (last, []),
     ]
     assert result == {
         "total": 3,
@@ -330,7 +333,9 @@ def test_split_pass_filters_backlog_and_isolates_story_failures(
     assert "split: story B failed: store down" in caplog.text
 
 
-def test_split_pass_rerun_skips_parent_without_planning_again(upstream, monkeypatch):
+def test_split_pass_rerun_skips_parent_without_planning_again(
+    upstream, monkeypatch, split_store
+):
     parent = story("P", "Grooming", parent="P")
     backlog = [parent]
 
@@ -347,7 +352,7 @@ def test_split_pass_rerun_skips_parent_without_planning_again(upstream, monkeypa
     monkeypatch.setattr(grooming, "split_story", split_story)
 
     first = asyncio.run(grooming.run_split_pass(backlog=list(backlog)))
-    upstream.get_backlog.assert_not_awaited()
+    assert upstream.get_backlog.await_count == 2
     assert first["split"] == 1
     assert first["results"][0]["created"] == ["B", "A"]
 
@@ -367,7 +372,145 @@ def test_split_pass_rerun_skips_parent_without_planning_again(upstream, monkeypa
             }
         ],
     }
-    upstream.get_analysis.assert_awaited_once_with("P")
     upstream.plan_split.assert_awaited_once_with(parent, analysis("M"))
     split_story.assert_awaited_once()
     assert upstream.create_issue.await_count == 2
+
+    backlog[:] = [parent, story("B", parent="OTHER")]
+    upstream.plan_split.return_value = [child("C")]
+    assert asyncio.run(grooming.run_split_pass())["results"][0]["created"] == ["C"]
+    assert upstream.plan_split.await_count == 2
+
+
+@pytest.mark.parametrize("failure", ["create", "state"])
+def test_split_serializes_and_resumes_partial_plan(upstream, split_store, failure):
+    parent = story("P", "Grooming")
+    backlog = {"P": parent}
+    upstream.get_backlog.side_effect = lambda: [
+        item.copy() for item in backlog.values()
+    ]
+    upstream.get_analysis.return_value = analysis()
+
+    async def run():
+        planning, release = asyncio.Event(), asyncio.Event()
+        failed = False
+
+        async def plan(*args):
+            planning.set()
+            await release.wait()
+            return [child("A"), child("B")]
+
+        async def create(title, description, priority, parent_id):
+            nonlocal failed
+            if title == "B" and failure == "create" and not failed:
+                failed = True
+                raise UpstreamError("create failed")
+            assert title not in backlog
+            backlog[title] = story(
+                title, "Backlog", title=title, description=description, parent=parent_id
+            )
+            return {"identifier": title}
+
+        async def move(identifier, state):
+            nonlocal failed
+            if identifier == "A" and failure == "state" and not failed:
+                failed = True
+                raise UpstreamError("state failed")
+            backlog[identifier]["state"] = state
+
+        upstream.plan_split.side_effect = plan
+        upstream.create_issue.side_effect = create
+        upstream.update_state.side_effect = move
+        first = asyncio.create_task(grooming.run_split_pass())
+        await asyncio.wait_for(planning.wait(), timeout=1)
+        overlap = await grooming.run_split_pass([parent])
+        assert overlap["results"][0]["reason"] == "split in progress"
+        release.set()
+        assert (await first)["results"][0]["error"] == f"{failure} failed"
+        assert (await grooming.run_split_pass())["split"] == 1
+        assert all(backlog[child_id]["state"] == "Todo" for child_id in ("A", "B"))
+        upstream.plan_split.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_split_retries_incomplete_inspection_without_recreating_child(
+    upstream, split_store
+):
+    parent = story("P", "Grooming")
+    upstream.get_backlog.return_value = [parent]
+    upstream.plan_split.return_value = [child("A")]
+    upstream.create_issue.return_value = {"identifier": "A"}
+    incomplete = analysis(code_inspected=False)
+    upstream.get_analysis.side_effect = [analysis("M"), None, incomplete]
+    upstream.analyze_story.side_effect = [incomplete, analysis(code_inspected=True)]
+
+    first = asyncio.run(grooming.run_split_pass([parent]))
+    assert "inspection incomplete" in first["results"][0]["error"]
+    upstream.update_state.assert_not_awaited()
+    assert "prepared" not in split_store[("grooming-split", "P")]
+    assert asyncio.run(grooming.run_split_pass([parent]))["split"] == 1
+    upstream.create_issue.assert_awaited_once()
+    upstream.update_state.assert_awaited_once_with("A", "Todo")
+
+
+def test_split_skips_children_created_during_planning(upstream, split_store):
+    parent = story("P", "Grooming")
+    upstream.get_backlog.side_effect = [[parent], [parent, story("A", parent="P")]]
+    upstream.plan_split.return_value = [child("B")]
+    result = asyncio.run(grooming.run_split_pass([parent]))
+    assert result["results"][0]["existing_children"] == ["A"]
+    upstream.create_issue.assert_not_awaited()
+
+
+def test_split_recovers_lost_acquisition_and_abandoned_release(
+    upstream, split_store, monkeypatch
+):
+    parent = story("P", "Grooming")
+    upstream.plan_split.return_value = [child("A")]
+    backlog = [parent]
+    upstream.get_backlog.side_effect = lambda: list(backlog)
+
+    async def create(title, description, priority, parent_id):
+        backlog.append(story("A", parent=parent_id, description=description))
+        return {"identifier": "A"}
+
+    upstream.create_issue.side_effect = create
+    update = grooming.update_item_fields
+    lost_reply = True
+    fail_release = True
+
+    async def flaky(*args, **kwargs):
+        nonlocal lost_reply
+        if kwargs.get("remove_fields") and fail_release:
+            raise UpstreamError("release unavailable")
+        result = await update(*args, **kwargs)
+        if lost_reply:
+            lost_reply = False
+            raise UpstreamError("acquisition reply lost")
+        return result
+
+    monkeypatch.setattr(grooming, "update_item_fields", flaky)
+    assert asyncio.run(grooming.run_split_pass([parent]))["split"] == 1
+    progress = split_store[("grooming-split", "P")]
+    assert progress["split_owner"]
+    progress["split_owner_expires_at"] = 0
+    fail_release = False
+    retry = asyncio.run(grooming.run_split_pass([parent]))
+    assert retry["results"][0]["existing_children"] == ["A"]
+    assert "split_owner" not in progress
+    upstream.create_issue.assert_awaited_once()
+
+
+def test_manual_child_creation_honors_split_claim(upstream, split_store, monkeypatch):
+    monkeypatch.setattr(po, "review_and_refine_story", AsyncMock(return_value={}))
+    create = AsyncMock()
+    monkeypatch.setattr(po, "create_issue", create)
+
+    async def run():
+        async with grooming.claim_split_parent("P"):
+            with pytest.raises(UpstreamError, match="split in progress"):
+                await po.create_story("Child", parent_id="P")
+
+    asyncio.run(run())
+    create.assert_not_awaited()

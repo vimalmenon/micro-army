@@ -9,6 +9,10 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 
+class IssueNotFoundError(UpstreamError):
+    pass
+
+
 def _headers() -> dict[str, str]:
     return {
         "X-API-Key": settings.mnemosyne_api_key,
@@ -25,8 +29,10 @@ def _require_api_key() -> None:
         raise UpstreamError("MNEMOSYNE_API_KEY not set")
 
 
-async def get_backlog() -> list[dict]:
+async def get_backlog(*, strict: bool = False) -> list[dict]:
     if not settings.mnemosyne_api_key:
+        if strict:
+            _require_api_key()
         logger.warning("MNEMOSYNE_API_KEY not set; returning empty backlog")
         return []
 
@@ -101,8 +107,16 @@ async def record_qa_review(
     findings: str = "",
     evidence: list[str] | str | None = None,
     reviewer: str = "quality-analyst",
+    *,
+    submission_token: str | None = None,
 ) -> dict:
     _require_api_key()
+    if not settings.mnemosyne_qa_api_key or (
+        settings.mnemosyne_qa_api_key == settings.mnemosyne_api_key
+    ):
+        raise UpstreamError("a distinct MNEMOSYNE_QA_API_KEY is required")
+    if not submission_token:
+        raise UpstreamError("QA submission token is required")
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -113,8 +127,9 @@ async def record_qa_review(
                     "findings": findings,
                     "evidence": evidence or [],
                     "reviewer": reviewer,
+                    "submission_token": submission_token,
                 },
-                headers=_headers(),
+                headers={**_headers(), "X-QA-API-Key": settings.mnemosyne_qa_api_key},
             )
     except httpx.RequestError as exc:
         raise UpstreamError(f"mnemosyne QA review request failed: {exc}") from exc
@@ -182,14 +197,17 @@ async def delete_issue(identifier: str) -> dict:
 async def get_issue(identifier: str) -> dict:
     _require_api_key()
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(
-            _url(f"/api/v1/issues/{identifier}"),
-            headers=_headers(),
-        )
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                _url(f"/api/v1/issues/{identifier}"),
+                headers=_headers(),
+            )
+    except httpx.HTTPError as exc:
+        raise UpstreamError(f"Mnemosyne issue lookup failed: {exc}") from exc
 
     if resp.status_code == 404:
-        raise UpstreamError(f"issue {identifier} not found")
+        raise IssueNotFoundError(f"issue {identifier} not found")
     if not 200 <= resp.status_code < 300:
         raise UpstreamError(f"mnemosyne returned {resp.status_code}")
 
@@ -203,6 +221,8 @@ async def get_issue(identifier: str) -> dict:
         "state": data["state"],
         "assignee_id": None,
         "assignee": data.get("assignee"),
+        "completed_at": data.get("completed_at"),
+        **{key: value for key, value in data.items() if key.startswith("qa_")},
     }
 
 
@@ -210,10 +230,19 @@ async def update_issue(
     identifier: str,
     title: str | None = None,
     description: str | None = None,
+    *,
+    invalidate_qa: bool = False,
+    qa_specs_revision: str | None = None,
+    expected_qa_specs_revision: str | None = None,
 ) -> dict:
     _require_api_key()
 
-    if title is None and description is None:
+    if (
+        title is None
+        and description is None
+        and not invalidate_qa
+        and qa_specs_revision is None
+    ):
         return {"identifier": identifier}
 
     payload = {}
@@ -221,18 +250,39 @@ async def update_issue(
         payload["title"] = title
     if description is not None:
         payload["description"] = description
+    if invalidate_qa:
+        payload["invalidate_qa"] = True
+    if qa_specs_revision is not None:
+        payload["qa_specs_revision"] = qa_specs_revision
+        payload["expected_qa_specs_revision"] = expected_qa_specs_revision
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.patch(
-            _url(f"/api/v1/issues/{identifier}"),
-            json=payload,
-            headers=_headers(),
-        )
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.patch(
+                _url(f"/api/v1/issues/{identifier}"),
+                json=payload,
+                headers=_headers(),
+            )
+    except httpx.HTTPError as exc:
+        raise UpstreamError(f"Mnemosyne issue update failed: {exc}") from exc
 
+    if resp.status_code == 404:
+        raise IssueNotFoundError(f"issue {identifier} not found")
     if not 200 <= resp.status_code < 300:
         raise UpstreamError(f"mnemosyne returned {resp.status_code}")
 
     data = resp.json()
+    if (
+        qa_specs_revision is not None
+        and data.get("qa_specs_revision") != qa_specs_revision
+    ):
+        raise UpstreamError("Mnemosyne did not confirm the specs publication revision")
+    if invalidate_qa and (
+        data.get("state") == "In Review"
+        or data.get("qa_submission_token") is not None
+        or data.get("qa_verdict") is not None
+    ):
+        raise UpstreamError("Mnemosyne did not invalidate the QA submission")
     return {"identifier": data["identifier"], "title": data["title"]}
 
 

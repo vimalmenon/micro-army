@@ -34,7 +34,7 @@ _Children = Annotated[list["StoryStructure"], BeforeValidator(_normalize_childre
 class StoryStructure(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    identifier: str
+    identifier: str = ""
     title: str = ""
     state: str = Field(
         default="Backlog", validation_alias=AliasChoices("state", "status")
@@ -49,6 +49,11 @@ class StoryStructure(BaseModel):
     )
     specs: dict[str, Any] | None = None
 
+    @field_validator("identifier", "title", "state", mode="before")
+    @classmethod
+    def _normalize_null_text(cls, value: Any) -> Any:
+        return "" if value is None else value
+
     @field_validator("parent")
     @classmethod
     def _normalize_parent(cls, value: str | None) -> str | None:
@@ -56,6 +61,12 @@ class StoryStructure(BaseModel):
 
 
 _children_adapter = TypeAdapter(_Children)
+
+
+def structure_children(story: StoryStructure, children=None) -> list[StoryStructure]:
+    if children is None:
+        return story.sub_stories
+    return _children_adapter.validate_python(children)
 
 
 class StoryStructureViolation(BaseModel):
@@ -115,11 +126,7 @@ def validate_story_structure(
                 )
             )
     else:
-        children = (
-            story.sub_stories
-            if sub_stories is None
-            else _children_adapter.validate_python(sub_stories)
-        )
+        children = structure_children(story, sub_stories)
         if not children:
             violations.append(
                 StoryStructureViolation(
@@ -160,8 +167,10 @@ def validate_story_structure(
             else:
                 seen_child_ids.add(child_id)
 
-            if child_id == identifier or (
-                child.parent is not None and child.parent != identifier
+            if (
+                not child_id
+                or child_id == identifier
+                or (child.parent is not None and child.parent != identifier)
             ):
                 violations.append(
                     StoryStructureViolation(

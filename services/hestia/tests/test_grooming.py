@@ -186,6 +186,8 @@ def upstream(monkeypatch):
     }
     for name, mock in mocks.items():
         monkeypatch.setattr(grooming, name, mock)
+    mocks["query_items"] = AsyncMock(return_value=[])
+    monkeypatch.setattr(grooming, "query_items", mocks["query_items"])
     return SimpleNamespace(**mocks)
 
 
@@ -261,24 +263,32 @@ def test_mixed_backlog(upstream, split_pass):
 
 
 @pytest.mark.usefixtures("split_pass")
-def test_grooming_pass_validates_main_story_with_children_from_backlog(upstream):
+@pytest.mark.parametrize("saved_criteria", [False, True])
+def test_grooming_pass_validates_main_story_with_children_from_backlog(
+    upstream, saved_criteria
+):
     upstream.get_backlog.return_value = [
         story("P", description="## Test Plan\nRun the test"),
-        story("C", state="In Review", parent="P"),
+        story("C", state=None, title=None, parent="P"),
     ]
     upstream.get_analysis.return_value = analysis()
+    if saved_criteria:
+        upstream.query_items.return_value = [
+            {"id": "specs:P", "acceptance_criteria": "Check output"}
+        ]
 
     result = asyncio.run(grooming.run_grooming_pass())
 
     assert result["unchanged"] == result["skipped"] == 1
     assert result["blocked"] == result["errors"] == 0
-    [main] = result["results"]
+    main, child = result["results"]
     assert main["identifier"] == "P"
-    assert main["structure_compliant"] is False
-    [violation] = main["structure_violations"]
-    assert violation["code"] == "missing_acceptance_criteria"
-    assert violation["field"] == "acceptance_criteria"
-    assert violation["blocking"] is True
+    assert main["structure_compliant"] is saved_criteria
+    assert [v["code"] for v in main["structure_violations"]] == (
+        [] if saved_criteria else ["missing_acceptance_criteria"]
+    )
+    assert [v["code"] for v in child["structure_violations"]] == ["invalid_state"]
+    upstream.query_items.assert_awaited_once()
     upstream.update_state.assert_not_awaited()
 
 
@@ -378,7 +388,10 @@ def test_story_failures_do_not_stop_the_pass(upstream, caplog):
         result["results"], ["analysis down", "linear down", "comments down"]
     ):
         assert r["decision"] == "error"
-        assert r["new_state"] == r["previous_state"] == "Todo"
+        assert r["previous_state"] == "Todo"
+        assert r["new_state"] == ("Blocked" if error == "comments down" else "Todo")
+        assert r["structure_compliant"] is (None if error == "analysis down" else False)
+        assert bool(r["structure_violations"]) == (error != "analysis down")
         assert r["error"] == error
         assert f"story {r['identifier']} failed: {error}" in caplog.text
     assert result["results"][-1]["decision"] == "flagged"
@@ -410,12 +423,27 @@ def test_split_failure_preserves_classification_report(upstream, split_pass, cap
     assert "grooming: split pass failed: split backlog down" in caplog.text
 
 
-def test_non_small_todo_is_split_in_same_grooming_cycle(upstream, real_split):
-    upstream.get_backlog.side_effect = [
-        [story("P", priority=2)],
-        [story("P", "Grooming", priority=2)],
+def test_split_children_have_analysis_in_next_cycle(
+    upstream, real_split, split_store, monkeypatch
+):
+    backlog = {"P": story("P", priority=2)}
+    analyses = {"P": analysis("M")}
+    upstream.get_backlog.side_effect = lambda: [
+        item.copy() for item in backlog.values()
     ]
-    upstream.get_analysis.return_value = analysis("M")
+    upstream.get_analysis.side_effect = analyses.get
+    upstream.update_state.side_effect = lambda identifier, state: backlog[
+        identifier
+    ].update(state=state)
+
+    async def analyze(identifier, *, require_storage):
+        assert require_storage
+        assert backlog[identifier]["state"] == "Backlog"
+        analyses[identifier] = analysis(code_inspected=True)
+        return analyses[identifier]
+
+    monkeypatch.setattr(grooming, "analyze_story", analyze)
+
     real_split.plan_split.return_value = [
         {
             "title": "Small change",
@@ -425,13 +453,23 @@ def test_non_small_todo_is_split_in_same_grooming_cycle(upstream, real_split):
             "acceptance_criteria": ["The focused test passes."],
         }
     ]
-    real_split.create_issue.return_value = {"identifier": "P-1"}
+    async def create(title, description, priority, parent):
+        backlog["P-1"] = story(
+            "P-1",
+            "Backlog",
+            title=title,
+            description=description,
+            priority=priority,
+            parent=parent,
+        )
+        return {"identifier": "P-1"}
+
+    real_split.create_issue.side_effect = create
 
     result = asyncio.run(grooming.run_grooming_pass())
 
     assert result["flagged"] == 1
     assert result["results"][0]["new_state"] == "Grooming"
-    assert upstream.get_backlog.await_args_list == [call(), call()]
     real_split.create_issue.assert_awaited_once_with(
         "Small change",
         "First scope\n\n## Acceptance criteria\n- The focused test passes.",
@@ -458,6 +496,11 @@ def test_non_small_todo_is_split_in_same_grooming_cycle(upstream, real_split):
         ],
         "error": None,
     }
+    second = asyncio.run(grooming.run_grooming_pass())
+    generated = next(r for r in second["results"] if r["identifier"] == "P-1")
+    assert generated["decision"] == "unchanged"
+    assert second["split"]["split"] == 0
+    real_split.create_issue.assert_awaited_once()
 
 
 def test_grooming_does_not_import_po_or_snapshot():

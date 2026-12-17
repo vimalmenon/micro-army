@@ -1,7 +1,7 @@
 """Tests for per-story acceptance criteria, test notes, Copilot prompt, and dependency tracking."""
 
 import asyncio
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 from po import _parse_blocked_by, get_story_specs, list_story_specs, set_story_specs
 
@@ -284,6 +284,7 @@ def test_set_story_specs_updates_only_spec_fields():
             "rollback_steps": [],
             "failure_handling": "",
             "test_evidence": [],
+            "specs_revision": ANY,
         },
         remove_fields=[
             "qa_verdict",

@@ -69,6 +69,9 @@ class ImportResponse(BaseModel):
 class IssueUpdateRequest(BaseModel):
     title: str | None = None
     description: str | None = None
+    invalidate_qa: bool = False
+    qa_specs_revision: str | None = None
+    expected_qa_specs_revision: str | None = None
 
 
 class StateUpdateRequest(BaseModel):
@@ -77,6 +80,7 @@ class StateUpdateRequest(BaseModel):
 
 class QAReviewRequest(BaseModel):
     verdict: str
+    submission_token: str = Field(min_length=1)
     findings: str = ""
     evidence: list[str] | str | None = None
     reviewer: str | None = None
@@ -136,6 +140,8 @@ class IssueResponse(BaseModel):
     qa_evidence: list[str] = []
     qa_reviewed_at: str | None = None
     qa_reviewer: str | None = None
+    qa_submission_token: str | None = None
+    qa_specs_revision: str | None = None
 
 
 class IssueListResponse(BaseModel):

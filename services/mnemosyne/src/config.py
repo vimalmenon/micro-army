@@ -11,6 +11,9 @@ class Settings:
         default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000"))
     )
     api_key: str = field(default_factory=lambda: os.getenv("API_KEY", ""))
+    qa_api_key: str = field(
+        default_factory=lambda: os.getenv("MNEMOSYNE_QA_API_KEY", "")
+    )
     backup_dir: str = field(
         default_factory=lambda: os.getenv("MNEMOSYNE_BACKUP_DIR", "/data/backups")
     )

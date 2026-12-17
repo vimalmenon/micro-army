@@ -11,9 +11,9 @@ import random
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from urllib.parse import urlparse
 
 import httpx
+import mnemosyne_client
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import (
     ClioConflictError,
@@ -60,6 +60,8 @@ from scope_profiles import (
 )
 from story_states import ACTIVE_STATES, TERMINAL_STATES, normalize_state
 from title_prefix import parse_profile_tag
+
+from shared.qa_evidence import is_http_url
 
 logger = logging.getLogger(__name__)
 
@@ -462,12 +464,17 @@ async def backfill_agent_attribution() -> dict:
 
 
 async def _audit(
-    action_type: str, identifier: str, detail: str = "", *, timestamp: str | None = None
+    action_type: str,
+    identifier: str,
+    detail: str = "",
+    *,
+    timestamp: str | None = None,
+    event_id: str | None = None,
 ) -> None:
     try:
         await put_item(
             "actions",
-            f"story-{uuid.uuid4().hex[:12]}",
+            event_id or f"story-{uuid.uuid4().hex[:12]}",
             action_type=action_type,
             target=identifier,
             message=detail,
@@ -743,10 +750,10 @@ async def _story_template_text() -> str:
 
 async def _order_focus_first(
     active: list[dict], feature_map: dict | None = None
-) -> tuple[list[dict], bool]:
+) -> tuple[list[dict], bool, str | None]:
     """Reorder stories matching the active focus feature first within each UX group.
 
-    Returns (ordered_stories, focus_mapped). focus_mapped is False when an active
+    Returns (ordered_stories, focus_mapped, feature). focus_mapped is False when an active
     focus could not be resolved to a canonical feature (explicit feature, then
     alias/substring match, then fallback to no reordering).
     """
@@ -755,17 +762,11 @@ async def _order_focus_first(
     except Exception:
         focus = None
     if not focus:
-        return active, True
-    feature = None
-    try:
-        feature = await get_active_focus_feature()
-    except Exception:
-        feature = None
-    if not feature:
-        feature = match_feature(focus)
+        return active, True, None
+    feature = await _focus_feature_fail_soft(focus)
     if not feature:
         logger.warning("active focus %r did not map to a canonical feature", focus)
-        return active, False
+        return active, False, None
     features = (
         await _load_story_features_fail_soft() if feature_map is None else feature_map
     )
@@ -778,6 +779,7 @@ async def _order_focus_first(
             ),
         ),
         True,
+        feature,
     )
 
 
@@ -828,14 +830,14 @@ def _age_days(created_at: str | None) -> int | None:
     return max(0, (datetime.now(timezone.utc) - created).days)
 
 
-async def _focus_feature_fail_soft() -> str | None:
+async def _focus_feature_fail_soft(focus: str | None = None) -> str | None:
     """Resolve the active focus to a canonical feature, if available."""
     try:
-        focus = await get_active_focus_area()
+        focus = focus or await get_active_focus_area()
         if not focus:
             return None
         try:
-            feature = await get_active_focus_feature()
+            feature = await get_active_focus_feature(focus)
         except Exception as exc:  # noqa: BLE001 - fall back to matching the focus area
             logger.warning("po: failed to look up explicit focus feature: %s", exc)
             feature = None
@@ -884,7 +886,9 @@ async def suggest_next(
     active = _active_stories(backlog, feature_map)
     active = _coding_pickup_stories(active)
     active = _order_ux_first(active, feature_map)
-    active, focus_mapped = await _order_focus_first(active, feature_map=feature_map)
+    active, focus_mapped, focus_feature = await _order_focus_first(
+        active, feature_map=feature_map
+    )
     active = _prioritize_started_main_children(active, backlog, started_ids=started_ids)
     total_available = len(active)
     active = active[:limit]
@@ -969,7 +973,6 @@ async def suggest_next(
         logger.error("po: get_allocations failed, using defaults: %s", exc)
         allocations = dict(DEFAULT_ALLOCATIONS)
     allocations = _normalize_allocations(allocations)
-    focus_feature = await _focus_feature_fail_soft()
 
     backlog_out = [
         {
@@ -1255,15 +1258,38 @@ async def create_story(
         {"title": title, "description": description}
     )
     description = refined.get("description") or description
-    created = await create_issue(title, description, priority, parent_id)
+    if state == "Ready":
+        _check_ready(
+            readiness_checklist(
+                {
+                    "title": title,
+                    "description": description,
+                    "priority": priority,
+                    "parent": parent_id,
+                    "state": state,
+                },
+                specs={"acceptance_criteria": acceptance_criteria},
+            )
+        )
+    if parent_id:
+        from grooming import claim_split_parent
+
+        async with claim_split_parent(parent_id) as progress:
+            if progress is None or (
+                progress.get("split_plan") and not progress.get("split_done")
+            ):
+                raise UpstreamError(
+                    f"split in progress for parent {parent_id}; retry later"
+                )
+            created = await create_issue(title, description, priority, parent_id)
+    else:
+        created = await create_issue(title, description, priority, parent_id)
     if acceptance_criteria.strip():
         await _try_write_spec_fields(
             created["identifier"], {"acceptance_criteria": acceptance_criteria.strip()}
         )
     await classify_story_on_create(created["identifier"], title, description)
     if state:
-        if state == "Ready":
-            await _require_ready(created["identifier"], created)
         await update_state(created["identifier"], state)
         created["state"] = state
     await _audit("story_create", created["identifier"], title)
@@ -1332,98 +1358,137 @@ def _has_acceptance_criteria(story: dict, specs: dict) -> bool:
     return any(section[1].strip() for section in sections)
 
 
-def _is_http_url(value: str) -> bool:
-    try:
-        url = urlparse(value)
-    except ValueError:
-        return False
-    return url.scheme in {"http", "https"} and bool(url.netloc)
-
-
 async def submit_qa_review(
     identifier: str,
     verdict: str,
     findings: str = "",
     evidence: list[str] | str | None = None,
     agent: str = QA_AGENT,
+    *,
+    submission_token: str | None = None,
 ) -> dict:
     """Record an independent QA verdict and advance or return the story."""
     verdict = verdict.strip().lower()
     if verdict not in QA_VERDICTS:
         raise UpstreamError("verdict must be 'pass' or 'fail'")
     async with _get_review_lock(identifier):
-        story = await _ensure_editable(identifier)
-        if normalize_state(story.get("state")) != REVIEW_STATE:
+        versioned = settings.issue_store == "mnemosyne"
+        story = await get_issue(identifier)
+        if not story.get("title"):
+            raise UpstreamError(f"story {identifier} not found")
+        item = await _load_story_specs_item(identifier) or {}
+        mnemosyne_token = story.get("qa_submission_token") if versioned else None
+        if versioned:
+            if (
+                not mnemosyne_token
+                or _specs_submission_token(story, item) != submission_token
+            ):
+                raise UpstreamError(
+                    "QA submission has changed or is missing; reload story specs"
+                )
+        # A submission token identifies a revision; it does not authenticate a Clio verdict.
+        saved = story if versioned else item
+        has_review = bool(saved.get("qa_verdict"))
+        state = "Done" if verdict == "pass" else "In Progress"
+        current_state = normalize_state(story.get("state"))
+        if current_state != REVIEW_STATE and not (
+            has_review and current_state == state
+        ):
             raise UpstreamError("story must be In Review for QA review")
         reviewer = (agent or QA_AGENT).strip() or QA_AGENT
-        if any(
-            isinstance(assignee, str)
-            and assignee.strip().casefold() == reviewer.casefold()
-            for assignee in (story.get("assignee"), story.get("assignee_email"))
-        ):
-            raise UpstreamError("QA reviewer cannot be the story implementer/assignee")
-        item = await _load_story_specs_item(identifier) or {}
-        if not _has_acceptance_criteria(story, item):
-            raise UpstreamError("acceptance criteria are required for QA review")
+        if not has_review:
+            if any(
+                isinstance(assignee, str)
+                and assignee.strip().casefold() == reviewer.casefold()
+                for assignee in (story.get("assignee"), story.get("assignee_email"))
+            ):
+                raise UpstreamError(
+                    "QA reviewer cannot be the story implementer/assignee"
+                )
+            if not _has_acceptance_criteria(story, item):
+                raise UpstreamError("acceptance criteria are required for QA review")
         clean_findings = (findings or "").strip()
         if isinstance(evidence, str):
             evidence = evidence.replace("\n", ",")
         clean_evidence = _parse_blocked_by(evidence)
         if verdict == "pass" and not clean_evidence:
             raise UpstreamError("evidence is required for QA pass")
-        if not all(_is_http_url(link) for link in clean_evidence):
+        if not all(is_http_url(link) for link in clean_evidence):
             raise UpstreamError("QA evidence must be absolute http(s) URLs")
         if verdict == "fail" and not clean_findings:
             raise UpstreamError("findings are required for QA fail")
 
-        now = _now_iso()
-        fields = {
+        review_fields = {
             "qa_verdict": verdict,
             "qa_findings": clean_findings,
             "qa_evidence": clean_evidence,
-            "qa_reviewed_at": now,
             "qa_reviewer": reviewer,
         }
-        if verdict == "pass" and not item.get("finished_by_agent"):
-            picked_by = item.get("picked_by_agent")
-            fields["finished_by_agent"] = (
-                picked_by if picked_by in _AGENT_VALUES else "homelab"
-            )
-            fields["finished_at"] = now
-
-        submission_token = item.get("qa_submission_token") or ""
-        condition = "attribute_not_exists(qa_verdict)"
-        condition_values = None
-        if submission_token:
-            condition = "qa_submission_token = :expected_token"
-            condition_values = {":expected_token": submission_token}
-        try:
-            await update_item_fields(
-                "po",
-                f"specs:{identifier}",
-                fields,
-                remove_fields=["qa_submission_token"],
-                condition_expression=condition,
-                condition_attr_values=condition_values,
-            )
-        except ClioConflictError as exc:
+        if has_review and any(
+            saved.get(key) != value for key, value in review_fields.items()
+        ):
             raise UpstreamError(
-                "concurrent QA review already committed for this submission; reload story"
-            ) from exc
-
-        state = "Done" if verdict == "pass" else "In Progress"
-        await record_qa_review(
-            identifier, verdict, clean_findings, clean_evidence, reviewer
-        )
-        await update_state(identifier, state)
-        detail = f"verdict={verdict}"
-        if verdict == "pass":
-            await _record_story_dates(
-                identifier, completed_at=now, start_if_missing=True
+                "a different QA review already exists for this submission"
             )
+        if versioned:
+            assert mnemosyne_token is not None
+            result = await record_qa_review(
+                identifier,
+                verdict,
+                clean_findings,
+                clean_evidence,
+                reviewer,
+                submission_token=mnemosyne_token,
+            )
+            if result.get("state") != state or not result.get("reviewed_at"):
+                raise UpstreamError("Mnemosyne returned an incomplete QA review")
+            now = result["reviewed_at"]
+            await _finalize_mnemosyne_review(
+                identifier,
+                item,
+                {**review_fields, "qa_reviewed_at": now},
+                mnemosyne_token,
+            )
+        elif not has_review:
+            now = _now_iso()
+            fields = {**review_fields, "qa_reviewed_at": now}
+            if verdict == "pass" and not item.get("finished_by_agent"):
+                fields.update(_qa_finish_fields(item, now))
+            condition, values = _revision_condition(item, "qa_submission_token")
+            revision, revision_values = _revision_condition(item, "specs_revision")
+            try:
+                await update_item_fields(
+                    "po",
+                    f"specs:{identifier}",
+                    fields,
+                    condition_expression=f"{condition} AND attribute_not_exists(qa_verdict) AND {revision}",
+                    condition_attr_values={**values, **revision_values} or None,
+                )
+            except ClioConflictError as exc:
+                raise UpstreamError(
+                    "concurrent QA review already committed for this submission; reload story"
+                ) from exc
         else:
-            detail += f" findings={clean_findings[:300]}"
-        await _audit(f"story_qa_{verdict}", identifier, detail=detail, timestamp=now)
+            now = saved["qa_reviewed_at"]
+        if not versioned:
+            result = await record_qa_review(
+                identifier, verdict, clean_findings, clean_evidence, reviewer
+            )
+            if (
+                result.get("state") != state
+                and normalize_state(story.get("state")) != state
+            ):
+                await update_state(identifier, state)
+            detail = f"verdict={verdict}"
+            if verdict == "pass":
+                await _record_story_dates(
+                    identifier, completed_at=now, start_if_missing=True
+                )
+            else:
+                detail += f" findings={clean_findings[:300]}"
+            await _audit(
+                f"story_qa_{verdict}", identifier, detail=detail, timestamp=now
+            )
     return {
         "identifier": identifier,
         "state": state,
@@ -1435,23 +1500,89 @@ async def submit_qa_review(
     }
 
 
+def _qa_finish_fields(item: dict, reviewed_at: str, agent: str | None = None) -> dict:
+    if agent not in _AGENT_VALUES:
+        agent = item.get("picked_by_agent")
+    return {
+        "finished_by_agent": agent if agent in _AGENT_VALUES else "homelab",
+        "finished_at": reviewed_at,
+    }
+
+
+async def _finalize_mnemosyne_review(
+    identifier: str, item: dict, review: dict, token: str, agent: str | None = None
+) -> None:
+    verdict = review["qa_verdict"]
+    reviewed_at = review["qa_reviewed_at"]
+    detail = f"verdict={verdict}"
+    if verdict == "pass":
+        fields = {"completed_at": reviewed_at}
+        if not item.get("started_at"):
+            fields["started_at"] = reviewed_at
+        if not item.get("finished_by_agent"):
+            fields.update(_qa_finish_fields(item, reviewed_at, agent))
+    else:
+        fields = {}
+        findings = review.get("qa_findings") or ""
+        detail += f" findings={findings[:300]}"
+    condition, values = _revision_condition(item, "specs_revision")
+    await update_item_fields(
+        "po",
+        f"specs:{identifier}",
+        {**fields, **review, "qa_submission_token": token},
+        remove_fields=["completed_at"] if verdict == "fail" else None,
+        condition_expression=condition,
+        condition_attr_values=values or None,
+    )
+    await _audit(
+        f"story_qa_{verdict}",
+        identifier,
+        detail=detail,
+        timestamp=reviewed_at,
+        event_id=f"story-qa-{identifier}-{token}",
+    )
+
+
 async def complete_story(identifier: str, agent: str | None = None) -> dict:
     """Complete an approved story and record its completion and finish attribution."""
     async with _get_review_lock(identifier):
+        if settings.issue_store == "mnemosyne":
+            item = await _load_story_specs_item(identifier) or {}
+            story = await get_issue(identifier)
+            token = story.get("qa_submission_token")
+            if (
+                not token
+                or story.get("qa_verdict") != "pass"
+                or normalize_state(story.get("state")) != "Done"
+                or not story.get("qa_reviewed_at")
+            ):
+                raise UpstreamError(
+                    "QA sign-off required for the current submission before Done"
+                )
+            await _finalize_mnemosyne_review(
+                identifier,
+                item,
+                {field: story.get(field) for field in _QA_REVIEW_FIELDS},
+                token,
+                agent,
+            )
+            await _audit("story_complete", identifier)
+            return {"identifier": identifier, "state": "Done"}
         story = await _ensure_editable(identifier)
         if normalize_state(story.get("state")) != REVIEW_STATE:
             raise UpstreamError("story must be In Review with QA sign-off before Done")
         item = await _load_story_specs_item(identifier) or {}
         if item.get("qa_verdict") != "pass":
             raise UpstreamError("QA sign-off required before Done")
-        await record_qa_review(
+        result = await record_qa_review(
             identifier,
             "pass",
             item.get("qa_findings") or "",
             item.get("qa_evidence") or [],
             item.get("qa_reviewer") or QA_AGENT,
         )
-        await update_state(identifier, "Done")
+        if result.get("state") != "Done":
+            await update_state(identifier, "Done")
         await _record_story_dates(
             identifier, completed_at=_now_iso(), start_if_missing=True
         )
@@ -1489,6 +1620,29 @@ async def pick_main_story(
         key=story_order,
     )
     child_ids = [child["identifier"] for child in children]
+    eligible = [
+        main_story,
+        *(
+            child
+            for child in children
+            if normalize_state(child.get("state"))
+            not in (_DONE_STATES | {REVIEW_STATE})
+        ),
+    ]
+    children_by_parent, blocker_states = _readiness_links(items)
+    specs_by_id = {
+        spec["identifier"]: spec for spec in await list_story_specs(strict=True)
+    }
+    for story in eligible:
+        story_id = story["identifier"]
+        _check_ready(
+            readiness_checklist(
+                story,
+                specs_by_id.get(story_id),
+                children_by_parent.get(story_id.strip(), []),
+                blocker_states,
+            )
+        )
     branch = f"feat/{identifier.lower()}"
     try:
         await put_item(
@@ -1503,13 +1657,8 @@ async def pick_main_story(
     except Exception as exc:  # noqa: BLE001 — branch recording is best-effort
         logger.warning("failed to record branch for %s: %s", identifier, exc)
 
-    for story in [main_story, *children]:
+    for story in eligible:
         story_id = story["identifier"]
-        if story_id != identifier and normalize_state(story.get("state")) in (
-            _DONE_STATES | {REVIEW_STATE}
-        ):
-            continue
-        await _require_ready(story_id, story)
         await update_state(story_id, "Ready")
         await _auto_assign_story(story_id, assignee_email)
         await _record_agent(story_id, "picked_by_agent", agent)
@@ -1550,22 +1699,20 @@ async def _definition_of_ready_checklist(identifier: str, story: dict) -> dict:
         (item for item in backlog if item.get("identifier") == identifier), story
     )
     specs = await _load_story_specs_item(identifier) or {}
-    children = [
-        item
-        for item in backlog
-        if item.get("parent") == identifier and item.get("identifier") != identifier
-    ]
-    blocker_states = {
-        item.get("identifier"): normalize_state(item.get("state") or "")
-        for item in backlog
-    }
+    children_by_parent, blocker_states = _readiness_links(backlog)
     return readiness_checklist(
-        full_story, specs=specs, children=children, blocker_states=blocker_states
+        full_story,
+        specs=specs,
+        children=children_by_parent.get(identifier.strip(), []),
+        blocker_states=blocker_states,
     )
 
 
 async def _require_ready(identifier: str, story: dict) -> None:
-    checklist = await _definition_of_ready_checklist(identifier, story)
+    _check_ready(await _definition_of_ready_checklist(identifier, story))
+
+
+def _check_ready(checklist: dict) -> None:
     unmet = [item for item in checklist["items"] if not item["passed"]]
     if unmet:
         raise NotReadyError(
@@ -1592,14 +1739,17 @@ async def transition_story(identifier: str, state: str) -> dict:
                 raise UpstreamError(
                     "acceptance criteria are required before moving to In Review"
                 )
+            fields = {"submitted_for_review_at": _now_iso()}
+            remove_fields = [*_QA_REVIEW_FIELDS]
+            if settings.issue_store == "mnemosyne":
+                remove_fields.append("qa_submission_token")
+            else:
+                fields["qa_submission_token"] = uuid.uuid4().hex
             await update_item_fields(
                 "po",
                 f"specs:{identifier}",
-                {
-                    "submitted_for_review_at": _now_iso(),
-                    "qa_submission_token": uuid.uuid4().hex,
-                },
-                remove_fields=_QA_REVIEW_FIELDS,
+                fields,
+                remove_fields=remove_fields,
             )
         if state == "Ready":
             await _require_ready(identifier, story)
@@ -2240,27 +2390,32 @@ async def build_traceability() -> dict:
     }
 
 
+def _readiness_links(backlog: list[dict]) -> tuple[dict, dict]:
+    children_by_parent: dict[str, list[dict]] = {}
+    blocker_states = {}
+    for item in backlog:
+        identifier = item.get("identifier")
+        blocker_states[identifier] = normalize_state(item.get("state"))
+        parent = (item.get("parent") or "").strip()
+        if parent and parent != (identifier or "").strip():
+            children_by_parent.setdefault(parent, []).append(item)
+    return children_by_parent, blocker_states
+
+
 async def backlog_readiness() -> dict:
     """Build backlog-health readiness from template completeness and epic linkage."""
     backlog = await get_backlog()
-    children_by_parent: dict[str, list[dict]] = {}
-    for item in backlog:
-        if parent := item.get("parent"):
-            children_by_parent.setdefault(parent, []).append(item)
-    state_by_id = {
-        item.get("identifier"): (item.get("state") or "") for item in backlog
+    children_by_parent, blocker_states = _readiness_links(backlog)
+    specs_by_id = {
+        spec["identifier"]: spec for spec in await list_story_specs(strict=True)
     }
-    blocker_states = {
-        identifier: normalize_state(state) for identifier, state in state_by_id.items()
-    }
-    specs_by_id = {spec["identifier"]: spec for spec in await list_story_specs()}
     stories: list[dict] = []
 
     for item in backlog:
         ident = item.get("identifier")
-        if ident in children_by_parent:
+        if {"epic", "split-epic"}.intersection(item.get("labels") or []):
             continue
-        state = item.get("state") or ""
+        state = blocker_states[ident]
         if state in _DONE_STATES:
             continue
         desc = item.get("description") or ""
@@ -2270,9 +2425,13 @@ async def backlog_readiness() -> dict:
             if marker.lower() not in desc.lower()
         ]
         parent = item.get("parent")
-        parent_state = state_by_id.get(parent) if parent else None
-        children = children_by_parent.get(ident, [])
-        linked = bool(children) or (bool(parent) and parent_state not in _DONE_STATES)
+        parent_id = (parent or "").strip()
+        story_id = (ident or "").strip()
+        parent_state = blocker_states.get(parent_id)
+        children = children_by_parent.get(story_id, [])
+        linked = bool(children) or (
+            bool(parent_id) and parent_id != story_id and parent_state not in _DONE_STATES
+        )
         checklist = readiness_checklist(
             item,
             specs=specs_by_id.get(ident),
@@ -2281,8 +2440,8 @@ async def backlog_readiness() -> dict:
         )
         stories.append(
             {
-                "identifier": ident,
-                "title": item.get("title"),
+                "identifier": ident or "",
+                "title": item.get("title") or "",
                 "state": state,
                 "priority": item.get("priority"),
                 "missing_sections": missing,
@@ -2501,9 +2660,36 @@ async def _load_story_specs_item(identifier: str) -> dict | None:
     return await get_item_strict("po", f"specs:{identifier}")
 
 
+def _revision_condition(item: dict, field: str) -> tuple[str, dict]:
+    if field not in item:
+        return f"attribute_not_exists({field})", {}
+    return f"{field} = :{field}", {f":{field}": item[field]}
+
+
+def _overlay_mnemosyne_qa(specs: dict, story: dict) -> None:
+    specs.update({field: story.get(field) for field in _QA_REVIEW_FIELDS})
+    specs["qa_findings"] = story.get("qa_findings") or ""
+    specs["qa_evidence"] = story.get("qa_evidence") or []
+    specs["completed_at"] = story.get("completed_at")
+
+
+def _specs_submission_token(story: dict, item: dict) -> str | None:
+    token = story.get("qa_submission_token")
+    revision = item.get("specs_revision")
+    # Bind the reviewer's snapshot to Clio's criteria as well as Mnemosyne's submission.
+    return f"{token}:{revision}" if token and revision else token
+
+
 async def get_story_specs(identifier: str) -> dict:
     """Return a story's specs and QA review."""
-    return _story_specs(identifier, await _load_story_specs_item(identifier) or {})
+    item = await _load_story_specs_item(identifier) or {}
+    specs = _story_specs(identifier, item)
+    if settings.issue_store == "mnemosyne":
+        story = await get_issue(identifier)
+        _overlay_mnemosyne_qa(specs, story)
+        specs["qa_submission_token"] = _specs_submission_token(story, item)
+        specs["qa_story_description"] = story.get("description")
+    return specs
 
 
 async def set_story_specs(
@@ -2527,13 +2713,61 @@ async def set_story_specs(
         "test_evidence": _parse_blocked_by(test_evidence),
     }
     async with _get_review_lock(identifier):
+        if settings.issue_store == "mnemosyne":
+            return await _publish_mnemosyne_specs(identifier, fields)
         item = await update_item_fields(
             "po",
             f"specs:{identifier}",
-            fields,
+            {**fields, "specs_revision": uuid.uuid4().hex},
             remove_fields=[*_QA_REVIEW_FIELDS, "qa_submission_token"],
         )
         return _story_specs(identifier, item)
+
+
+async def _publish_mnemosyne_specs(identifier: str, fields: dict) -> dict:
+    original = await _load_story_specs_item(identifier) or {}
+    story = await get_issue(identifier)
+    revision = original.get("specs_revision")
+    published = story.get("qa_specs_revision")
+    specs = _story_specs(identifier, original)
+    if all(specs[key] == value for key, value in fields.items()):
+        if revision and published == f"pending:{revision}":
+            await mnemosyne_client.update_issue(
+                identifier,
+                qa_specs_revision=revision,
+                expected_qa_specs_revision=published,
+            )
+        elif published not in (None, revision):
+            raise UpstreamError(
+                "story specs publication in progress; retry the same edit"
+            )
+        _overlay_mnemosyne_qa(specs, story)
+        specs["qa_submission_token"] = _specs_submission_token(story, original)
+        return specs
+
+    # An identical retry can finish an interrupted publication, but cannot overwrite a newer edit.
+    next_revision = uuid.uuid5(
+        uuid.NAMESPACE_OID, json.dumps([revision, fields], sort_keys=True)
+    ).hex
+    pending = f"pending:{next_revision}"
+    if published not in (None, revision, pending):
+        raise UpstreamError("story specs publication in progress; retry the same edit")
+    await mnemosyne_client.update_issue(
+        identifier, qa_specs_revision=pending, expected_qa_specs_revision=published
+    )
+    condition, values = _revision_condition(original, "specs_revision")
+    item = await update_item_fields(
+        "po",
+        f"specs:{identifier}",
+        {**fields, "specs_revision": next_revision},
+        remove_fields=[*_QA_REVIEW_FIELDS, "qa_submission_token"],
+        condition_expression=condition,
+        condition_attr_values=values or None,
+    )
+    await mnemosyne_client.update_issue(
+        identifier, qa_specs_revision=next_revision, expected_qa_specs_revision=pending
+    )
+    return _story_specs(identifier, item)
 
 
 def _parse_blocked_by(value) -> list[str]:
@@ -2546,14 +2780,22 @@ def _parse_blocked_by(value) -> list[str]:
     return []
 
 
-async def list_story_specs() -> list[dict]:
-    items = await query_items("po", id_prefix="specs:")
+async def list_story_specs(*, strict: bool = False) -> list[dict]:
+    kwargs = {"strict": True} if strict else {}
+    items = await query_items("po", id_prefix="specs:", **kwargs)
     specs = []
     for item in items:
         item_id = item.get("id", "")
         if not item_id.startswith("specs:"):
             continue
         specs.append(_story_specs(item_id[len("specs:") :], item))
+    if specs and settings.issue_store == "mnemosyne":
+        stories = {
+            story["identifier"]: story
+            for story in await mnemosyne_client.get_backlog(strict=True)
+        }
+        for spec in specs:
+            _overlay_mnemosyne_qa(spec, stories.get(spec["identifier"], {}))
     return specs
 
 

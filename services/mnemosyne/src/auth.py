@@ -27,5 +27,15 @@ async def require_api_key(request: Request) -> None:
         raise HTTPException(status_code=401, detail="invalid or missing API key")
 
 
+async def require_qa_api_key(request: Request) -> None:
+    key = request.headers.get("x-qa-api-key", "")
+    if (
+        not settings.qa_api_key
+        or settings.qa_api_key == settings.api_key
+        or not hmac.compare_digest(key.encode(), settings.qa_api_key.encode())
+    ):
+        raise HTTPException(status_code=401, detail="invalid or missing QA API key")
+
+
 def actor(request) -> str:
     return request.headers.get("x-actor", "elara")

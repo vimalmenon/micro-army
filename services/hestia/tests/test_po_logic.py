@@ -158,7 +158,7 @@ class TestOrderFocusFirst:
         ]
 
         with patch("po.get_active_focus_area", new=AsyncMock(return_value=None)):
-            assert asyncio.run(_order_focus_first(active)) == (active, True)
+            assert asyncio.run(_order_focus_first(active)) == (active, True, None)
 
     def test_explicit_feature_orders_first_and_mapped(self):
         active = [
@@ -806,7 +806,8 @@ class TestDetectDrift:
 
 
 class TestCreateStory:
-    def test_creates_issue(self):
+
+    def test_creates_issue(self, split_store):
         with (
             patch(
                 "po.create_issue",
@@ -823,7 +824,7 @@ class TestCreateStory:
 
         assert result["identifier"] == "COM-157"
 
-    def test_state_transitions_after_create(self):
+    def test_state_transitions_after_create(self, split_store):
         with (
             patch(
                 "po.create_issue",
@@ -959,7 +960,7 @@ def test_review_and_refine_story_fails_soft_on_apollo_error():
     assert result == {"title": "T", "description": "D"}
 
 
-def test_create_story_persists_apollo_review_block():
+def test_create_story_persists_apollo_review_block(split_store):
     with (
         patch(
             "po.review_and_refine_story",
@@ -980,7 +981,7 @@ def test_create_story_persists_apollo_review_block():
     assert "## Apollo review" in create_mock.await_args.args[1]
 
 
-def test_create_story_fails_soft_when_review_errors():
+def test_create_story_fails_soft_when_review_errors(split_store):
     with (
         patch(
             "po.review_and_refine_story",
@@ -1132,14 +1133,20 @@ class TestDecideNext:
 
         with (
             patch(
+                "po.get_issue",
+                new=AsyncMock(return_value={"title": "Title", "state": "Backlog"}),
+            ),
+            patch("po._require_ready", new=AsyncMock()),
+            patch(
                 "po.update_state",
                 new=AsyncMock(side_effect=UpstreamError("linear down")),
-            ),
+            ) as update,
             patch("po.record_decision", new=AsyncMock()) as rec,
         ):
             result = asyncio.run(decide_next("COM-127", "Title", "pick"))
         # fail-soft: returns normally, decision still recorded
         assert result["decision"] == "pick"
+        update.assert_awaited_once_with("COM-127", "Ready")
         rec.assert_awaited_once()
 
 

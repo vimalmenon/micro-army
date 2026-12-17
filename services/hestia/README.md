@@ -54,3 +54,11 @@ code-analysis findings (`app="code-analysis"`). The repository clone cache
 lives in an emptyDir-backed directory (`CODE_ANALYSIS_CACHE_DIR`, default
 `/var/cache/code-analysis`), so it is ephemeral and rebuildable after a pod
 restart; no PVC is used.
+
+Grooming stores its split plan, progress, and exclusive `split_owner` claim in
+Clio under `app="grooming-split"` and the parent story ID. Failed attempts resume
+the saved plan. An abandoned claim expires after 10 minutes, letting a later
+pass resume without manual cleanup.
+
+Backlog readiness excludes headers labeled `epic` or `split-epic`. Having child
+stories alone does not exclude a main story from readiness checks.

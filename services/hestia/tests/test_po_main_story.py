@@ -6,13 +6,13 @@ from unittest.mock import ANY, AsyncMock, call, patch
 import pytest
 from athena_client import UpstreamError
 from po import (
+    NotReadyError,
     _prioritize_started_main_children,
     _started_main_story_ids,
     main_story_merge_ready,
     main_story_workstream,
     pick_main_story,
 )
-
 
 def _story(identifier, state="Todo", priority=None, parent=None):
     return {
@@ -216,7 +216,8 @@ def test_pick_main_story_orders_children_and_tolerates_branch_write_failure(
     with (
         patch("po.get_backlog", AsyncMock(return_value=items)),
         patch("po.put_item", AsyncMock(side_effect=branch_error)) as put_item,
-        patch("po._require_ready", new=AsyncMock()),
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])),
+        patch("po._check_ready"),
         patch("po.update_state", AsyncMock()) as update_state,
         patch("po._auto_assign_story", AsyncMock()) as auto_assign,
         patch("po._record_agent", AsyncMock()) as record_agent,
@@ -269,6 +270,31 @@ def test_pick_main_story_rejects_review_before_recording_branch():
         asyncio.run(pick_main_story("MAIN"))
     put_item.assert_not_awaited()
     update_state.assert_not_awaited()
+
+
+def test_pick_main_story_preflights_every_child_using_one_snapshot():
+    description = (
+        "## Acceptance criteria\nAC\n## Test Plan\nTest\n## Dependencies\nNone"
+    )
+    items = [
+        {**_story("MAIN", priority=2), "description": description},
+        {**_story("A", priority=1, parent="MAIN"), "description": description},
+        {**_story("B", parent="MAIN"), "description": description},
+    ]
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=items)) as backlog,
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])) as specs,
+        patch("po.put_item", new=AsyncMock()) as branch,
+        patch("po.update_state", new=AsyncMock()) as state,
+        patch("po._auto_assign_story", new=AsyncMock()) as assign,
+        pytest.raises(NotReadyError, match="Sized"),
+    ):
+        asyncio.run(pick_main_story("MAIN"))
+    backlog.assert_awaited_once()
+    specs.assert_awaited_once()
+    branch.assert_not_awaited()
+    state.assert_not_awaited()
+    assign.assert_not_awaited()
 
 
 def test_pick_main_story_raises_for_unknown_identifier():
