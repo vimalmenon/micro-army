@@ -13,6 +13,8 @@ class GroomingStoryResult(BaseModel):
     small: bool = False
     questions: list[str] = Field(default_factory=list)
     error: str | None = None
+    structure_compliant: bool = True
+    structure_violations: list[dict] = Field(default_factory=list)
 
 
 class SplitPassResponse(BaseModel):

@@ -145,6 +145,34 @@ def test_classify_story_skips_out_of_scope_states(state):
     assert f"'{state or 'unknown'}' is outside grooming scope" in result["reason"]
 
 
+@pytest.mark.parametrize(
+    ("fields", "expected_codes"),
+    [
+        ({}, {"unparented_story", "missing_acceptance_criteria"}),
+        ({"parent": "P"}, set()),
+        ({"children": ["C"], "description": "## 2. Acceptance Criteria\nWorks"}, set()),
+        ({"sub_stories": ["C"], "specs": {"acceptance_criteria": ["Works"]}}, set()),
+    ],
+)
+def test_classify_story_reports_structure_without_changing_decision(
+    fields, expected_codes
+):
+    result = grooming.classify_story(story("A", **fields), analysis())
+    assert result["decision"] == "unchanged"
+    assert result["new_state"] == "Todo"
+    assert result["structure_compliant"] is (not expected_codes)
+    violations = result["structure_violations"]
+    assert {violation["code"] for violation in violations} == expected_codes
+    assert all(violation["blocking"] for violation in violations)
+
+
+def test_in_review_is_structurally_valid_even_when_skipped_by_grooming():
+    result = grooming.classify_story(story("A", "In Review", parent="P"), None)
+    assert result["decision"] == "skipped"
+    assert result["structure_compliant"] is True
+    assert result["structure_violations"] == []
+
+
 @pytest.fixture
 def upstream(monkeypatch):
     mocks = {
@@ -225,6 +253,28 @@ def test_mixed_backlog(upstream, split_pass):
     ]
     assert "effort=M" in result["results"][1]["reason"]
     assert "affected_files=4" in result["results"][2]["reason"]
+
+
+@pytest.mark.usefixtures("split_pass")
+def test_grooming_pass_validates_main_story_with_children_from_backlog(upstream):
+    upstream.get_backlog.return_value = [
+        story("P", description="## Test Plan\nRun the test"),
+        story("C", state="In Review", parent="P"),
+    ]
+    upstream.get_analysis.return_value = analysis()
+
+    result = asyncio.run(grooming.run_grooming_pass())
+
+    assert result["unchanged"] == result["skipped"] == 1
+    assert result["blocked"] == result["errors"] == 0
+    [main] = result["results"]
+    assert main["identifier"] == "P"
+    assert main["structure_compliant"] is False
+    [violation] = main["structure_violations"]
+    assert violation["code"] == "missing_acceptance_criteria"
+    assert violation["field"] == "acceptance_criteria"
+    assert violation["blocking"] is True
+    upstream.update_state.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("split_pass")

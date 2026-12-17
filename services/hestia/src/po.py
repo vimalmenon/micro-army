@@ -85,6 +85,8 @@ QA_VERDICTS = {"pass", "fail"}
 
 class NotReadyError(UpstreamError):
     """Raised when a story does not meet its Definition of Ready."""
+
+
 _QA_REVIEW_FIELDS = [
     "qa_verdict",
     "qa_findings",
@@ -1544,7 +1546,9 @@ async def main_story_merge_ready(identifier: str) -> dict:
 
 async def _definition_of_ready_checklist(identifier: str, story: dict) -> dict:
     backlog = await get_backlog()
-    full_story = next((item for item in backlog if item.get("identifier") == identifier), story)
+    full_story = next(
+        (item for item in backlog if item.get("identifier") == identifier), story
+    )
     specs = await _load_story_specs_item(identifier) or {}
     children = [
         item
@@ -2239,7 +2243,10 @@ async def build_traceability() -> dict:
 async def backlog_readiness() -> dict:
     """Build backlog-health readiness from template completeness and epic linkage."""
     backlog = await get_backlog()
-    parent_ids = {item.get("parent") for item in backlog if item.get("parent")}
+    children_by_parent: dict[str, list[dict]] = {}
+    for item in backlog:
+        if parent := item.get("parent"):
+            children_by_parent.setdefault(parent, []).append(item)
     state_by_id = {
         item.get("identifier"): (item.get("state") or "") for item in backlog
     }
@@ -2251,7 +2258,7 @@ async def backlog_readiness() -> dict:
 
     for item in backlog:
         ident = item.get("identifier")
-        if ident in parent_ids:
+        if ident in children_by_parent:
             continue
         state = item.get("state") or ""
         if state in _DONE_STATES:
@@ -2264,15 +2271,12 @@ async def backlog_readiness() -> dict:
         ]
         parent = item.get("parent")
         parent_state = state_by_id.get(parent) if parent else None
-        linked = bool(parent) and parent_state not in _DONE_STATES
+        children = children_by_parent.get(ident, [])
+        linked = bool(children) or (bool(parent) and parent_state not in _DONE_STATES)
         checklist = readiness_checklist(
             item,
             specs=specs_by_id.get(ident),
-            children=[
-                c
-                for c in backlog
-                if c.get("parent") == ident and c.get("identifier") != ident
-            ],
+            children=children,
             blocker_states=blocker_states,
         )
         stories.append(

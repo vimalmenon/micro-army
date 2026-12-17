@@ -1792,6 +1792,7 @@ class ReadinessChecklistItem(BaseModel):
     label: str
     passed: bool = False
     reason: str = ""
+    blocking: bool = True
 
 
 class ReadinessStory(BaseModel):
