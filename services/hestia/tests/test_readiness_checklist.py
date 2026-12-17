@@ -98,3 +98,17 @@ def test_no_blockers_passes_when_all_blockers_are_terminal():
         },
     )
     assert _item(result, "no_blockers")["passed"] is True
+
+
+def test_empty_test_plan_section_does_not_count_as_testable():
+    result = readiness_checklist(
+        {"identifier": "COM-100", "description": "## 3. Test Plan\n"}
+    )
+    assert _item(result, "testable")["passed"] is False
+
+
+def test_nonblank_test_plan_section_counts_as_testable():
+    result = readiness_checklist(
+        {"identifier": "COM-100", "description": "## 3. Test Plan\nRun the tests"}
+    )
+    assert _item(result, "testable")["passed"] is True

@@ -76,7 +76,7 @@ def test_pick_story_allows_active():
     ), patch(
         "po.update_state",
         new=AsyncMock(return_value={"identifier": "COM-1", "state": "Ready"}),
-    ) as upd:
+    ) as upd, patch("po._require_ready", new=AsyncMock()):
         result = asyncio.run(pick_story("COM-1"))
     assert result["state"] == "Ready"
     upd.assert_awaited_once_with("COM-1", "Ready")

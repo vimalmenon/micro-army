@@ -12,6 +12,17 @@ _ACCEPTANCE_CRITERIA_SECTION = re.compile(
 )
 
 
+_TEST_PLAN_SECTION = re.compile(
+    r"^[ \t]*##(?:[ \t]+\d+\.)?[ \t]+test[ \t]+plan[ \t]*\r?\n"
+    r"(.*?)(?=^[ \t]*#{1,2}[ \t]|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+
+
+def _has_test_plan(description: str) -> bool:
+    return any(section[1].strip() for section in _TEST_PLAN_SECTION.finditer(description))
+
+
 def readiness_checklist(story, specs=None, children=None, blocker_states=None):
     """Return the six Definition-of-Ready checks for a story.
 
@@ -37,9 +48,9 @@ def readiness_checklist(story, specs=None, children=None, blocker_states=None):
         for section in _ACCEPTANCE_CRITERIA_SECTION.finditer(description)
     )
     testable = (
-        "test plan" in text
+        bool((specs.get("test_notes") or "").strip())
+        or _has_test_plan(description)
         or "testable" in text
-        or bool((specs.get("test_notes") or "").strip())
     )
     has_breakdown = bool(parent) or (
         bool(identifier)

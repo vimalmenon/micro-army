@@ -39,6 +39,7 @@ def test_canonical_set_matches_active_plus_done():
 def test_pick_story_targets_ready():
     with (
         patch("po._ensure_editable", new=AsyncMock(return_value={"state": "Backlog"})),
+        patch("po._require_ready", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._record_story_dates", new=AsyncMock()),
         patch("po._auto_assign_story", new=AsyncMock()),

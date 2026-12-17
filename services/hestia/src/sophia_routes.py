@@ -1045,6 +1045,9 @@ async def po_create_story(body: CreateStoryRequest):
             body.acceptance_criteria,
             body.state,
         )
+    except NotReadyError as exc:
+        logger.warning("story not ready: %s", exc)
+        raise HTTPException(status_code=409, detail=str(exc))
     except UpstreamError as exc:
         logger.error("upstream error creating story: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -1231,6 +1234,9 @@ async def po_pick_story(
             assignee_email=claims.email if claims else None,
             agent=agent,
         )
+    except NotReadyError as exc:
+        logger.warning("story not ready: %s", exc)
+        raise HTTPException(status_code=409, detail=str(exc))
     except UpstreamError as exc:
         logger.error("story pick failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -1254,6 +1260,9 @@ async def po_pick_main_story(
             assignee_email=claims.email if claims else None,
             agent=agent,
         )
+    except NotReadyError as exc:
+        logger.warning("story not ready: %s", exc)
+        raise HTTPException(status_code=409, detail=str(exc))
     except UpstreamError as exc:
         logger.error("main story pick failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
