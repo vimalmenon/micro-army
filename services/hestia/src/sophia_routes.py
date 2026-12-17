@@ -3,6 +3,7 @@
 import logging
 
 import blog_pipeline
+import httpx
 import intent_router
 import rag_client
 import script_pipeline
@@ -39,6 +40,7 @@ from design_review_store import (
 from designer_agent import run_designer_review
 from fastapi import APIRouter, Depends, HTTPException
 from marker_scan import emit_marker_stories, scan_markers, scan_suppressions
+from mnemosyne_client import IssueNotFoundError
 from oracle import sync_oracle_po
 from phases import is_valid_phase
 from po import (
@@ -1177,7 +1179,12 @@ async def po_next_decision(body: NextDecisionRequest):
 )
 async def po_get_story_specs(identifier: str):
     """Return a story's acceptance criteria + test notes."""
-    return StorySpecs(**(await get_story_specs(identifier)))
+    try:
+        return StorySpecs(**(await get_story_specs(identifier)))
+    except IssueNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get(
@@ -1189,7 +1196,10 @@ async def po_get_story_specs(identifier: str):
 )
 async def po_list_story_specs():
     """Return every story's persisted specs (for dependency flags in the backlog)."""
-    return [StorySpecs(**spec) for spec in await list_story_specs()]
+    try:
+        return [StorySpecs(**spec) for spec in await list_story_specs(strict=True)]
+    except (UpstreamError, httpx.HTTPError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post(
@@ -1201,20 +1211,22 @@ async def po_list_story_specs():
 )
 async def po_set_story_specs(identifier: str, body: StorySpecsRequest):
     """Persist a story's acceptance criteria + test notes."""
-    return StorySpecs(
-        **(
-            await set_story_specs(
-                identifier,
-                body.acceptance_criteria,
-                body.test_notes,
-                body.copilot_prompt,
-                body.blocked_by,
-                body.rollback_steps,
-                body.failure_handling,
-                body.test_evidence,
-            )
+    try:
+        specs = await set_story_specs(
+            identifier,
+            body.acceptance_criteria,
+            body.test_notes,
+            body.copilot_prompt,
+            body.blocked_by,
+            body.rollback_steps,
+            body.failure_handling,
+            body.test_evidence,
         )
-    )
+    except IssueNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return StorySpecs(**specs)
 
 
 @router.post(

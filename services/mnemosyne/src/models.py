@@ -69,6 +69,7 @@ class ImportResponse(BaseModel):
 class IssueUpdateRequest(BaseModel):
     title: str | None = None
     description: str | None = None
+    invalidate_qa: bool = False
 
 
 class StateUpdateRequest(BaseModel):

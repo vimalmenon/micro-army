@@ -439,7 +439,8 @@ def test_split_children_have_analysis_in_next_cycle(
     async def analyze(identifier, *, require_storage):
         assert require_storage
         assert backlog[identifier]["state"] == "Backlog"
-        analyses[identifier] = analysis()
+        analyses[identifier] = analysis(code_inspected=True)
+        return analyses[identifier]
 
     monkeypatch.setattr(grooming, "analyze_story", analyze)
 

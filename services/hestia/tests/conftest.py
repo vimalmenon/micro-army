@@ -47,13 +47,17 @@ def split_store(monkeypatch):
         condition_attr_values=None
     ):
         item = items.setdefault((app, identifier), {})
-        if (
-            condition_expression == "attribute_not_exists(split_owner)"
-            and "split_owner" in item
+        if condition_expression and condition_expression.startswith(
+            "attribute_not_exists(split_owner)"
         ):
-            raise ClioConflictError("already claimed")
+            if (
+                item.get("split_owner") not in (None, condition_attr_values[":owner"])
+                and item.get("split_owner_expires_at", 0) > condition_attr_values[":now"]
+            ):
+                raise ClioConflictError("already claimed")
         if condition_expression == "split_owner = :owner":
-            assert item["split_owner"] == condition_attr_values[":owner"]
+            if item.get("split_owner") != condition_attr_values[":owner"]:
+                raise ClioConflictError("claim lost")
         item.update(deepcopy(fields))
         for field in remove_fields:
             item.pop(field, None)

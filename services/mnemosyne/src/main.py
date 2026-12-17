@@ -160,7 +160,9 @@ async def get_issue(identifier: str) -> IssueResponse:
 )
 async def update_issue(identifier: str, body: IssueUpdateRequest) -> IssueResponse:
     try:
-        service.update_issue(identifier, body.title, body.description)
+        service.update_issue(
+            identifier, body.title, body.description, invalidate_qa=body.invalidate_qa
+        )
     except ValueError as exc:
         raise _http_error(exc) from exc
 

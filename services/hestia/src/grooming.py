@@ -10,8 +10,11 @@ po.main_story_workstream rather than archived or labeled split-epic.
 import json
 import logging
 import re
+from contextlib import asynccontextmanager
+from time import time
 from uuid import uuid4
 
+from athena_client import UpstreamError
 from clio_client import ClioConflictError, query_items, update_item_fields
 from code_analysis import analyze_story, get_analysis
 from grooming_models import GroomingPassResponse, GroomingStoryResult, SplitPassResponse
@@ -269,6 +272,70 @@ async def run_grooming_pass() -> dict:
 SPLIT_EPIC_LABEL = "split-epic"
 ARCHIVED_STATE = "Archived"
 _SPLIT_APP = "grooming-split"
+_SPLIT_LEASE_SECONDS = 600
+
+
+async def _checkpoint_split(identifier: str, owner: str, **fields) -> dict:
+    return await update_item_fields(
+        _SPLIT_APP,
+        identifier,
+        {**fields, "split_owner_expires_at": int(time()) + _SPLIT_LEASE_SECONDS},
+        condition_expression="split_owner = :owner",
+        condition_attr_values={":owner": owner},
+    )
+
+
+@asynccontextmanager
+async def claim_split_parent(identifier: str):
+    owner = uuid4().hex
+
+    async def acquire():
+        now = int(time())
+        return await update_item_fields(
+            _SPLIT_APP,
+            identifier,
+            {
+                "split_owner": owner,
+                "split_owner_expires_at": now + _SPLIT_LEASE_SECONDS,
+            },
+            condition_expression=(
+                "attribute_not_exists(split_owner) OR split_owner = :owner "
+                "OR attribute_not_exists(split_owner_expires_at) OR split_owner_expires_at <= :now"
+            ),
+            condition_attr_values={":owner": owner, ":now": now},
+        )
+
+    release = True
+    try:
+        try:
+            try:
+                progress = await acquire()
+            except ClioConflictError:
+                raise
+            except UpstreamError:
+                # Retry with the same owner if Clio committed but lost the reply.
+                progress = await acquire()
+        except ClioConflictError:
+            release = False
+            progress = None
+        yield progress
+    finally:
+        if release:
+            try:
+                await update_item_fields(
+                    _SPLIT_APP,
+                    identifier,
+                    {},
+                    remove_fields=["split_owner", "split_owner_expires_at"],
+                    condition_expression="split_owner = :owner",
+                    condition_attr_values={":owner": owner},
+                )
+            except ClioConflictError:
+                pass  # The claim was never acquired or has already been replaced.
+            except UpstreamError:
+                logger.warning(
+                    "split: could not release claim for %s", identifier, exc_info=True
+                )
 
 
 def is_small_child(child: dict) -> bool:
@@ -426,6 +493,8 @@ async def split_story(
         child_id = child_ids.get(position)
         if child_id in prepared:
             continue
+        if progress is not None:
+            await _checkpoint_split(identifier, progress["split_owner"])
         existing = siblings_by_id.get(child_id)
         if not child_id:
             # Recover a creation whose response or checkpoint was lost.
@@ -446,11 +515,18 @@ async def split_story(
                 child_id = existing["identifier"]
             child_ids[position] = child_id
             if progress is not None:
-                await update_item_fields(
-                    _SPLIT_APP, identifier, {"child_ids": child_ids}
+                await _checkpoint_split(
+                    identifier, progress["split_owner"], child_ids=child_ids
                 )
-        if not await get_analysis(child_id):
-            await analyze_story(child_id, require_storage=True)
+        analysis = await get_analysis(child_id)
+        if not analysis or analysis.get("code_inspected") is False:
+            analysis = await analyze_story(child_id, require_storage=True)
+        if analysis.get("code_inspected") is False:
+            raise UpstreamError(
+                f"code inspection incomplete for split child {child_id}"
+            )
+        if progress is not None:
+            await _checkpoint_split(identifier, progress["split_owner"])
         if existing is None or normalize_state(existing.get("state")) in {
             "",
             "Backlog",
@@ -460,7 +536,9 @@ async def split_story(
             await update_state(child_id, TODO_STATE)
         prepared.append(child_id)
         if progress is not None:
-            await update_item_fields(_SPLIT_APP, identifier, {"prepared": prepared})
+            await _checkpoint_split(
+                identifier, progress["split_owner"], prepared=prepared
+            )
         created.append(child_id)
         logger.info("split: prepared child %s of %s in Todo", child_id, identifier)
 
@@ -477,42 +555,37 @@ async def split_story(
     return outcome
 
 
+async def _split_family(identifier: str) -> tuple[dict | None, list[dict]]:
+    backlog = await get_backlog()
+    parent = next(
+        (item for item in backlog if item.get("identifier") == identifier), None
+    )
+    siblings = [
+        item
+        for item in backlog
+        if item.get("parent") == identifier
+        and item.get("identifier")
+        and item["identifier"] != identifier
+    ]
+    return parent, siblings
+
+
 async def _split_with_claim(story: dict) -> dict:
     identifier = story["identifier"]
     if SPLIT_EPIC_LABEL in (story.get("labels") or []):
         return _skipped_split(identifier, "already split")
-    owner = uuid4().hex
-    try:
-        progress = await update_item_fields(
-            _SPLIT_APP,
-            identifier,
-            {"split_owner": owner},
-            condition_expression="attribute_not_exists(split_owner)",
-        )
-    except ClioConflictError:
-        return _skipped_split(identifier, "split in progress")
-
-    try:
+    async with claim_split_parent(identifier) as progress:
+        if progress is None:
+            return _skipped_split(identifier, "split in progress")
         if progress.get("split_done"):
             return _skipped_split(
                 identifier,
                 "already has children",
                 sorted(progress.get("child_ids", {}).values()),
             )
-        current_backlog = await get_backlog()
-        current = next(
-            (item for item in current_backlog if item.get("identifier") == identifier),
-            None,
-        )
+        current, siblings = await _split_family(identifier)
         if not current or normalize_state(current.get("state")) != GROOMING_STATE:
             return _skipped_split(identifier, "parent no longer in Grooming")
-        siblings = [
-            item
-            for item in current_backlog
-            if item.get("parent") == identifier
-            and item.get("identifier")
-            and item["identifier"] != identifier
-        ]
         plan = progress.get("split_plan")
         if siblings and plan is None:
             return _skipped_split(
@@ -523,21 +596,25 @@ async def _split_with_claim(story: dict) -> dict:
         if plan is None:
             analysis = await get_analysis(identifier)
             plan = await plan_split(current, analysis)
+            current, siblings = await _split_family(identifier)
+            if not current or normalize_state(current.get("state")) != GROOMING_STATE:
+                return _skipped_split(identifier, "parent no longer in Grooming")
+            if siblings:
+                return _skipped_split(
+                    identifier,
+                    "already has children",
+                    sorted(item["identifier"] for item in siblings),
+                )
             if partition_children(plan)[0]:
-                await update_item_fields(_SPLIT_APP, identifier, {"split_plan": plan})
+                await _checkpoint_split(
+                    identifier, progress["split_owner"], split_plan=plan
+                )
         outcome = await split_story(current, plan, progress=progress, siblings=siblings)
         if outcome["main_story"]:
-            await update_item_fields(_SPLIT_APP, identifier, {"split_done": True})
+            await _checkpoint_split(
+                identifier, progress["split_owner"], split_done=True
+            )
         return outcome
-    finally:
-        await update_item_fields(
-            _SPLIT_APP,
-            identifier,
-            {},
-            remove_fields=["split_owner"],
-            condition_expression="split_owner = :owner",
-            condition_attr_values={":owner": owner},
-        )
 
 
 async def run_split_pass(backlog: list[dict] | None = None) -> dict:

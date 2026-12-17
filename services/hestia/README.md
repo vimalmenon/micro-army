@@ -57,8 +57,8 @@ restart; no PVC is used.
 
 Grooming stores its split plan, progress, and exclusive `split_owner` claim in
 Clio under `app="grooming-split"` and the parent story ID. Failed attempts resume
-the saved plan. If a worker is killed before releasing its claim, confirm it is
-no longer running before removing only `split_owner` so the next pass can resume.
+the saved plan. An abandoned claim expires after 10 minutes, letting a later
+pass resume without manual cleanup.
 
 Backlog readiness excludes headers labeled `epic` or `split-epic`. Having child
 stories alone does not exclude a main story from readiness checks.

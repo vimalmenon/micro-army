@@ -244,6 +244,35 @@ def test_reopening_done_requires_fresh_sign_off(client, headers, issue):
     )
 
 
+def test_reopening_through_another_terminal_state_clears_completion(
+    client, headers, issue
+):
+    _move(client, headers, "In Review")
+    assert _review(client, headers, evidence=[EVIDENCE]).status_code == 200
+    assert _move(client, headers, "Canceled").json()["completed_at"] is not None
+    assert _move(client, headers, "In Progress").json()["completed_at"] is None
+
+
+@pytest.mark.parametrize("signed_off", [False, True])
+def test_specs_edit_revokes_authoritative_submission(
+    client, headers, issue, signed_off
+):
+    token = _move(client, headers, "In Review").json()["qa_submission_token"]
+    if signed_off:
+        assert _review(client, headers, evidence=[EVIDENCE]).status_code == 200
+    response = client.patch(ISSUE, headers=headers, json={"invalidate_qa": True})
+    assert response.status_code == 200
+    assert response.json().items() >= EMPTY_REVIEW.items()
+    assert response.json()["state"] == ("Done" if signed_off else "In Progress")
+    assert response.json()["qa_submission_token"] is None
+    assert (
+        _review(
+            client, headers, evidence=[EVIDENCE], submission_token=token
+        ).status_code
+        == 422
+    )
+
+
 @pytest.mark.parametrize("completed_at", ["2025-01-03T10:00:00Z", None])
 def test_imported_done_is_untouched(client, headers, db_path, completed_at):
     payload = {

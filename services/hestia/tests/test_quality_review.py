@@ -8,6 +8,7 @@ import sophia_routes
 from athena_client import UpstreamError
 from auth.cognito import CognitoClaims
 from clio_client import ClioConflictError
+from mnemosyne_client import IssueNotFoundError
 from sophia_models import StorySpecs
 
 IDENTIFIER = "COM-1"
@@ -184,12 +185,13 @@ def test_submit_review_persists_verdict_and_moves_story(
         f"specs:{IDENTIFIER}",
         fields,
         condition_expression=(
-            "qa_submission_token = :expected_token AND attribute_not_exists(qa_verdict)"
+            "qa_submission_token = :qa_submission_token AND attribute_not_exists(qa_verdict)"
             if verdict == "pass"
             else "attribute_not_exists(qa_submission_token) AND attribute_not_exists(qa_verdict)"
-        ),
+        )
+        + " AND attribute_not_exists(specs_revision)",
         condition_attr_values=(
-            {":expected_token": "submitted"} if verdict == "pass" else None
+            {":qa_submission_token": "submitted"} if verdict == "pass" else None
         ),
     )
     workflow["record_qa_review"].assert_awaited_once_with(
@@ -218,7 +220,7 @@ def test_submit_review_persists_verdict_and_moves_story(
     "state, criteria, verdict, evidence, error",
     [
         ("In Review", "AC", "maybe", EVIDENCE, "verdict must be 'pass' or 'fail'"),
-        ("Done", "AC", "pass", EVIDENCE, "not editable"),
+        ("Done", "AC", "pass", EVIDENCE, "must be In Review"),
         ("In Progress", "AC", "pass", EVIDENCE, "story must be In Review"),
         ("In Review", "", "pass", EVIDENCE, "acceptance criteria are required"),
         ("In Review", "AC", "pass", " , \n ", "evidence is required"),
@@ -314,11 +316,34 @@ def test_concurrent_reviews_recheck_story_after_lock(workflow):
         workflow["get_issue"].assert_awaited_once()
         release.set()
         assert (await review)["state"] == "Done"
-        with pytest.raises(UpstreamError, match="not editable"):
+        with pytest.raises(UpstreamError, match="must be In Review"):
             await other
         workflow["update_item_fields"].assert_awaited_once()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("state", ["Done", "In Progress"])
+def test_linear_saved_pass_retry_does_not_close_reopened_issue(workflow, state):
+    workflow["get_issue"].return_value["state"] = state
+    workflow["get_item_strict"].return_value.update(
+        qa_verdict="pass",
+        qa_findings="",
+        qa_evidence=[EVIDENCE],
+        qa_reviewer="quality-analyst",
+        qa_reviewed_at=NOW,
+    )
+    if state == "Done":
+        assert (
+            asyncio.run(po.submit_qa_review(IDENTIFIER, "pass", evidence=EVIDENCE))[
+                "reviewed_at"
+            ]
+            == NOW
+        )
+    else:
+        with pytest.raises(UpstreamError, match="must be In Review"):
+            asyncio.run(po.submit_qa_review(IDENTIFIER, "pass", evidence=EVIDENCE))
+    workflow["update_state"].assert_not_awaited()
 
 
 def test_complete_retries_state_transition_after_saved_pass(workflow):
@@ -362,6 +387,7 @@ def test_mnemosyne_qa_retries_delivery_and_finalization(
     issue = workflow["get_issue"].return_value
     issue["qa_submission_token"] = "submission"
     item = workflow["get_item_strict"].return_value
+    item["specs_revision"] = "revision"
     workflow["update_item_fields"].side_effect = (
         lambda app, key, fields, **kw: item.update(fields)
     )
@@ -372,7 +398,14 @@ def test_mnemosyne_qa_retries_delivery_and_finalization(
     ):
         assert submission_token == "submission"
         if committed or workflow["record_qa_review"].await_count == 2:
-            issue["state"] = state
+            issue.update(
+                state=state,
+                qa_verdict=verdict,
+                qa_findings=findings,
+                qa_evidence=evidence,
+                qa_reviewer=reviewer,
+                qa_reviewed_at=NOW,
+            )
         if workflow["record_qa_review"].await_count == 1:
             raise UpstreamError("QA response unavailable")
         return {"state": state, "reviewed_at": NOW, "findings": findings}
@@ -386,7 +419,7 @@ def test_mnemosyne_qa_retries_delivery_and_finalization(
                 verdict,
                 "Findings",
                 [EVIDENCE],
-                submission_token="submission",
+                submission_token="submission:revision",
             )
         )
 
@@ -394,12 +427,49 @@ def test_mnemosyne_qa_retries_delivery_and_finalization(
         submit()
     workflow["_audit"].assert_not_awaited()
     assert "completed_at" not in item
-    result = asyncio.run(po.complete_story(IDENTIFIER)) if use_complete else submit()
+    result = (
+        asyncio.run(po.complete_story(IDENTIFIER, agent="macbook"))
+        if use_complete
+        else submit()
+    )
     assert result["state"] == state
     assert item.get("completed_at") == (NOW if verdict == "pass" else None)
-    assert workflow["record_qa_review"].await_count == 2
+    assert workflow["update_item_fields"].await_args.kwargs[
+        "condition_attr_values"
+    ] == {":specs_revision": "revision"}
+    assert workflow["record_qa_review"].await_count == (1 if use_complete else 2)
     workflow["update_state"].assert_not_awaited()
-    workflow["_audit"].assert_awaited_once()
+    if use_complete:
+        assert item["finished_by_agent"] == "macbook"
+        assert workflow["_audit"].await_args_list[-1] == call(
+            "story_complete", IDENTIFIER
+        )
+    else:
+        workflow["_audit"].assert_awaited_once()
+
+
+def test_mnemosyne_does_not_trust_matching_pending_clio_pass(workflow, monkeypatch):
+    monkeypatch.setattr(po.settings, "issue_store", "mnemosyne")
+    workflow["get_issue"].return_value.update(
+        qa_submission_token="current", assignee="quality-analyst"
+    )
+    workflow["get_item_strict"].return_value.update(
+        qa_submission_token="current",
+        qa_verdict="pass",
+        qa_evidence=[EVIDENCE],
+        qa_findings="",
+        qa_reviewer="quality-analyst",
+        qa_reviewed_at=NOW,
+    )
+    with pytest.raises(UpstreamError, match="current submission"):
+        asyncio.run(po.complete_story(IDENTIFIER))
+    with pytest.raises(UpstreamError, match="cannot be the story implementer"):
+        asyncio.run(
+            po.submit_qa_review(
+                IDENTIFIER, "pass", evidence=EVIDENCE, submission_token="current"
+            )
+        )
+    workflow["record_qa_review"].assert_not_awaited()
 
 
 def test_mnemosyne_rejects_stale_reviews_after_direct_resubmission(
@@ -438,6 +508,83 @@ def test_story_specs_reads_mnemosyne_feedback_instead_of_stale_clio_verdict(
     assert specs["qa_findings"] == "Fix retries"
     assert specs["qa_evidence"] == []
     assert specs["qa_submission_token"] == "current"
+
+
+def test_review_relevant_specs_edit_revokes_submission_before_writing(
+    workflow, monkeypatch
+):
+    monkeypatch.setattr(po.settings, "issue_store", "mnemosyne")
+    issue = workflow["get_issue"].return_value
+    issue["qa_submission_token"] = "old"
+    invalidate = AsyncMock(
+        side_effect=lambda *args, **kwargs: issue.update(
+            qa_submission_token=None, state="In Progress"
+        )
+    )
+    monkeypatch.setattr(po.mnemosyne_client, "update_issue", invalidate)
+
+    def write(app, key, fields, **kwargs):
+        assert issue["qa_submission_token"] is None
+        assert fields["specs_revision"]
+        return fields
+
+    workflow["update_item_fields"].side_effect = write
+    asyncio.run(po.set_story_specs(IDENTIFIER, acceptance_criteria="New criteria"))
+    invalidate.assert_awaited_once_with(IDENTIFIER, invalidate_qa=True)
+    with pytest.raises(UpstreamError, match="submission has changed"):
+        asyncio.run(
+            po.submit_qa_review(
+                IDENTIFIER, "pass", evidence=EVIDENCE, submission_token="old"
+            )
+        )
+    workflow["record_qa_review"].assert_not_awaited()
+
+
+def test_list_story_specs_uses_authoritative_reviews(monkeypatch):
+    monkeypatch.setattr(po.settings, "issue_store", "mnemosyne")
+    monkeypatch.setattr(
+        po,
+        "query_items",
+        AsyncMock(
+            return_value=[
+                {"id": f"specs:{IDENTIFIER}", "qa_verdict": "pass"},
+                {"id": "specs:COM-2", "qa_verdict": "pass"},
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        po.mnemosyne_client,
+        "get_backlog",
+        AsyncMock(
+            return_value=[
+                {
+                    "identifier": IDENTIFIER,
+                    "qa_verdict": "fail",
+                    "qa_findings": "Fix retries",
+                },
+            ]
+        ),
+    )
+    first, deleted = asyncio.run(po.list_story_specs())
+    assert (first["qa_verdict"], first["qa_findings"]) == ("fail", "Fix retries")
+    assert deleted["qa_verdict"] is None
+
+
+@pytest.mark.parametrize(
+    "error, status",
+    [
+        (IssueNotFoundError("missing"), 404),
+        (UpstreamError("Mnemosyne unavailable"), 502),
+    ],
+)
+def test_story_specs_maps_authoritative_lookup_errors(
+    client, admin_headers, workflow, monkeypatch, error, status
+):
+    monkeypatch.setattr(po.settings, "issue_store", "mnemosyne")
+    workflow["get_issue"].side_effect = error
+    response = client.get(f"/po/story/{IDENTIFIER}/specs", headers=admin_headers)
+    assert response.status_code == status
+    assert response.json()["detail"] == str(error)
 
 
 @pytest.mark.parametrize("operation", ["submit", "complete"])

@@ -282,15 +282,20 @@ def get_issue(identifier: str) -> dict | None:
 
 
 def update_issue(
-    identifier: str, title: str | None = None, description: str | None = None
+    identifier: str,
+    title: str | None = None,
+    description: str | None = None,
+    *,
+    invalidate_qa: bool = False,
 ) -> dict:
-    if title is None and description is None:
+    if title is None and description is None and not invalidate_qa:
         return {"identifier": identifier}
 
     conn = get_connection()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT title, description FROM issues WHERE id=?",
+            "SELECT title, description, state FROM issues WHERE id=?",
             (identifier,),
         ).fetchone()
 
@@ -318,6 +323,16 @@ def update_issue(
                 "elara",
             )
 
+        if invalidate_qa or new_description != row["description"]:
+            _reset_qa_review(conn, identifier)
+            if row["state"] == "In Review":
+                conn.execute(
+                    "UPDATE issues SET state='In Progress' WHERE id=?", (identifier,)
+                )
+                _write_history(
+                    conn, identifier, "state", "In Review", "In Progress", "elara"
+                )
+
         conn.commit()
         return {"identifier": identifier, "title": new_title}
     finally:
@@ -332,19 +347,28 @@ def _require_done_sign_off(row, state: str) -> None:
             raise ValueError("QA sign-off (pass) is required before Done")
 
 
+def _reset_qa_review(conn, identifier: str, token: str | None = None) -> None:
+    conn.execute(
+        """
+        UPDATE issues
+        SET qa_verdict=NULL, qa_findings='', qa_evidence='[]',
+            qa_reviewed_at=NULL, qa_reviewer=NULL, qa_submission_token=?
+        WHERE id=?
+        """,
+        (token, identifier),
+    )
+
+
 def _invalidate_qa_review(conn, identifier: str, previous: str, state: str) -> None:
     if previous != state and (
         state == "In Review" or previous in {"Done", "In Review"}
     ):
-        conn.execute(
-            """
-            UPDATE issues
-            SET qa_verdict=NULL, qa_findings='', qa_evidence='[]',
-                qa_reviewed_at=NULL, qa_reviewer=NULL, qa_submission_token=?
-            WHERE id=?
-            """,
-            (uuid4().hex if state == "In Review" else None, identifier),
+        _reset_qa_review(
+            conn, identifier, uuid4().hex if state == "In Review" else None
         )
+
+
+_TERMINAL_STATES = {"Done", "Canceled", "Archived", "Duplicate"}
 
 
 def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
@@ -368,18 +392,13 @@ def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
 
         started_at = row["started_at"]
         completed_at = row["completed_at"]
-        if row["state"] == "Done" and state not in {
-            "Done",
-            "Canceled",
-            "Archived",
-            "Duplicate",
-        }:
+        if row["state"] in _TERMINAL_STATES and state not in _TERMINAL_STATES:
             completed_at = None
 
         if state in {"In Progress", "In Review"} and started_at is None:
             started_at = _iso_now()
 
-        if state in {"Done", "Canceled", "Archived", "Duplicate"}:
+        if state in _TERMINAL_STATES:
             if completed_at is None:
                 completed_at = _iso_now()
 
