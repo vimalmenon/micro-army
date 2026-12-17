@@ -45,6 +45,7 @@ from oracle import sync_oracle_po
 from phases import is_valid_phase
 from po import (
     QA_AGENT,
+    NotReadyError,
     attach_story_order,
     backfill_agent_attribution,
     backlog_readiness,
@@ -69,7 +70,6 @@ from po import (
     main_story_merge_ready,
     main_story_workstream,
     migrate_legacy_states,
-    NotReadyError,
     pending_oracle_approvals,
     pick_main_story,
     pick_story,
@@ -78,6 +78,7 @@ from po import (
     set_focus,
     set_priority,
     set_story_specs,
+    story_structure_compliance,
     submit_qa_review,
     suggest_focus,
     suggest_improvements,
@@ -216,6 +217,7 @@ from sophia_models import (
     StatusMigrationReport,
     StorySpecs,
     StorySpecsRequest,
+    StoryStructureComplianceResponse,
     SuggestFocusResponse,
     SuggestImprovementsResponse,
     SuggestNextResponse,
@@ -549,6 +551,29 @@ async def po_readiness():
         logger.error("upstream error computing readiness: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return ReadinessResponse(**result)
+
+
+@router.get(
+    "/po/story-structure/compliance",
+    response_model=StoryStructureComplianceResponse,
+    tags=["product-owner"],
+    name="po_story_structure_compliance",
+    dependencies=[Depends(require_admin)],
+)
+@router.get(
+    "/po/story-structure",
+    response_model=StoryStructureComplianceResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    include_in_schema=False,
+)
+async def po_story_structure_compliance():
+    try:
+        result = await story_structure_compliance()
+    except UpstreamError as exc:
+        logger.error("upstream error reading story-structure compliance: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return StoryStructureComplianceResponse(**result)
 
 
 @router.get(

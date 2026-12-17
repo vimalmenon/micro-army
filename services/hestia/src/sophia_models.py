@@ -1823,6 +1823,12 @@ class ReadinessResponse(BaseModel):
     summary: ReadinessSummary
 
 
+class StoryStructureComplianceResponse(BaseModel):
+    total: int = 0
+    missing_acceptance_criteria: int = 0
+    unparented: int = 0
+
+
 class CoverageGapItem(BaseModel):
     identifier: str
     title: str

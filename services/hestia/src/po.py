@@ -52,13 +52,14 @@ from issue_client import (
 )
 from oracle import list_proposals, oracle_focus
 from pythia_client import generate_text
-from readiness import readiness_checklist
+from readiness import readiness_checklist, story_acceptance_criteria
 from scope_profiles import (
     DEFAULT_ALLOCATIONS,
     get_allocations,
     record_active_profile_usage,
 )
 from story_states import ACTIVE_STATES, TERMINAL_STATES, normalize_state
+from story_structure import StoryStructure, structure_children, validate_story_structure
 from title_prefix import parse_profile_tag
 
 from shared.qa_evidence import is_http_url
@@ -2478,6 +2479,40 @@ async def backlog_readiness() -> dict:
             "ready": ready_count,
             "needs_work": len(stories) - ready_count,
         },
+    }
+
+
+async def story_structure_compliance() -> dict:
+    """Count story-structure violations across the entire backlog."""
+    backlog = await get_backlog()
+    specs_by_id = {
+        spec["identifier"]: spec for spec in await list_story_specs(strict=True)
+    }
+    children_by_parent: dict[str, list[dict]] = {}
+    for item in backlog:
+        identifier = str(item.get("identifier") or "").strip()
+        parent = str(item.get("parent") or "").strip()
+        if parent and parent != identifier:
+            children_by_parent.setdefault(parent, []).append(item)
+
+    total = missing_acceptance_criteria = unparented = 0
+    for item in backlog:
+        story = StoryStructure.model_validate(item)
+        identifier = story.identifier.strip()
+        children = structure_children(story, children_by_parent.get(identifier, []))
+        criteria = story_acceptance_criteria(item, specs_by_id.get(identifier))
+        result = validate_story_structure(
+            story, sub_stories=children, acceptance_criteria=criteria
+        )
+        codes = {violation.code for violation in result.blocking_violations}
+        total += 1
+        missing_acceptance_criteria += "missing_acceptance_criteria" in codes
+        unparented += "unparented_story" in codes
+
+    return {
+        "total": total,
+        "missing_acceptance_criteria": missing_acceptance_criteria,
+        "unparented": unparented,
     }
 
 
