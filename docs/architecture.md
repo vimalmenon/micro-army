@@ -1,7 +1,7 @@
 # Complete Automate — Application Architecture
 
 > The Complete Automate ecosystem runs on **Olympus**, a 3-node Raspberry Pi k3s
-> cluster. Fourteen microservices (each named after a Greek mythological figure) plus
+> cluster. Fifteen microservices (each named after a Greek mythological figure) plus
 > three web apps. Every microservice lives in the `microservices` namespace and talks
 > over Kubernetes DNS: `<name>.microservices.svc.cluster.local:8000`.
 
@@ -101,6 +101,13 @@
 - **Connected by:** Angelos, Hestia.
 - **How it works:** Renders and sends email over SMTP, records the send in Clio.
 - **Stack:** Python · FastAPI · SMTP
+
+### Mnemosyne — Μνημοσύνη (Titaness of Memory) · Issue store
+- **What:** NFS-backed SQLite issue store for the COM team backlog and stories, replacing Linear (frozen read-only after the 2026-12-16 cutover).
+- **Connects to:** NFS (PVC `mnemosyne-data`, with the SQLite database at `/data/mnemosyne.db` and nightly snapshots in `/data/backups`).
+- **Connected by:** Hestia, which reads and writes issues at `http://mnemosyne.microservices.svc.cluster.local:8000` when `ISSUE_STORE=mnemosyne`.
+- **How it works:** API-key-gated CRUD at `/api/v1/issues`, with per-issue `/state`, `/priority`, `/assignee`, `/labels`, and `/comments` endpoints. Each issue has a title, description, priority, state, parent, assignee, labels, and a `linear_id` tracking the migrated Linear issue. `mnemosyne-backup` (`0 3 * * *`) takes nightly SQLite snapshots with 14-day retention; `mnemosyne-restore-check` (`0 4 * * 0`) verifies restores weekly. An optional off-PVC copy can fail without failing the backup.
+- **Stack:** Python · FastAPI · SQLite · NFS
 
 ### Hestia — Ἑστία (Goddess of the Hearth) · Backend API gateway
 - **What:** The central API gateway, product-owner and content workflows, and service-health monitor; RAG/LLM orchestration moved to rag-orchestrator, which Hestia proxies.
