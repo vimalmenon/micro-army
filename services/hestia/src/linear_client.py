@@ -5,7 +5,6 @@ import logging
 import re
 
 import httpx
-
 from athena_client import UpstreamError
 from config import settings
 
@@ -263,6 +262,17 @@ async def create_issue(
 
     node = (data.get("data") or {}).get("issueCreate", {}).get("issue", {})
     return {"identifier": node.get("identifier"), "url": node.get("url")}
+
+
+async def record_qa_review(
+    identifier: str,
+    verdict: str,
+    findings: str = "",
+    evidence: list[str] | str | None = None,
+    reviewer: str = "quality-analyst",
+) -> dict:
+    """Keep the verdict in Clio specs when using the frozen legacy Linear store."""
+    return {"identifier": identifier, "verdict": verdict}
 
 
 async def update_state(identifier: str, state_name: str) -> dict:

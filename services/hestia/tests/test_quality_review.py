@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import ANY, AsyncMock
+from unittest.mock import ANY, AsyncMock, Mock, call
 
 import httpx
 import po
@@ -22,6 +22,7 @@ def workflow(monkeypatch):
         "get_issue": AsyncMock(return_value={"title": "T", "state": " in review "}),
         "get_item_strict": AsyncMock(return_value={"acceptance_criteria": "AC"}),
         "update_item_fields": AsyncMock(),
+        "record_qa_review": AsyncMock(),
         "update_state": AsyncMock(),
         "_record_story_dates": AsyncMock(),
         "_audit": AsyncMock(),
@@ -151,6 +152,9 @@ def test_submit_review_persists_verdict_and_moves_story(
         if verdict == "pass"
         else None
     )
+    writes = Mock()
+    for name in ("update_item_fields", "record_qa_review", "update_state"):
+        writes.attach_mock(workflow[name], name)
     result = asyncio.run(
         po.submit_qa_review(
             IDENTIFIER, f" {verdict.upper()} ", findings, evidence, agent
@@ -189,7 +193,15 @@ def test_submit_review_persists_verdict_and_moves_story(
             {":expected_token": "submitted"} if verdict == "pass" else None
         ),
     )
+    workflow["record_qa_review"].assert_awaited_once_with(
+        IDENTIFIER, verdict, findings.strip(), links, reviewer
+    )
     workflow["update_state"].assert_awaited_once_with(IDENTIFIER, state)
+    assert [entry[0] for entry in writes.mock_calls] == [
+        "update_item_fields",
+        "record_qa_review",
+        "update_state",
+    ]
     if verdict == "pass":
         workflow["_record_story_dates"].assert_awaited_once_with(
             IDENTIFIER, completed_at=NOW, start_if_missing=True
@@ -241,6 +253,7 @@ def test_review_clio_failure_does_not_move_story(workflow, operation, error, mes
     workflow[operation].side_effect = error
     with pytest.raises(UpstreamError, match=message):
         asyncio.run(po.submit_qa_review(IDENTIFIER, "pass", evidence=EVIDENCE))
+    workflow["record_qa_review"].assert_not_awaited()
     workflow["update_state"].assert_not_awaited()
     workflow["_audit"].assert_not_awaited()
 
@@ -313,13 +326,40 @@ def test_complete_retries_state_transition_after_saved_pass(workflow):
     )
     workflow["update_state"].side_effect = [UpstreamError("state update failed"), None]
     with pytest.raises(UpstreamError, match="state update failed"):
-        asyncio.run(po.submit_qa_review(IDENTIFIER, "pass", evidence=EVIDENCE))
+        asyncio.run(
+            po.submit_qa_review(IDENTIFIER, "pass", "Verified", EVIDENCE, "reviewer")
+        )
+    writes = Mock()
+    for name in ("record_qa_review", "update_state"):
+        writes.attach_mock(workflow[name], name)
     assert (
         asyncio.run(po.complete_story(IDENTIFIER, agent="macbook"))["state"] == "Done"
     )
+    assert writes.mock_calls == [
+        call.record_qa_review(IDENTIFIER, "pass", "Verified", [EVIDENCE], "reviewer"),
+        call.update_state(IDENTIFIER, "Done"),
+    ]
     workflow["update_item_fields"].assert_awaited_once()
     workflow["_record_story_dates"].assert_awaited_once()
     workflow["_audit"].assert_awaited_once_with("story_complete", IDENTIFIER)
+
+
+@pytest.mark.parametrize("operation", ["submit", "complete"])
+def test_record_qa_error_stops_before_state_dates_and_audit(workflow, operation):
+    workflow["record_qa_review"].side_effect = UpstreamError("Mnemosyne unavailable")
+    workflow["get_item_strict"].return_value.update(
+        qa_verdict="pass", qa_evidence=[EVIDENCE]
+    )
+    with pytest.raises(UpstreamError, match="Mnemosyne unavailable"):
+        if operation == "submit":
+            asyncio.run(po.submit_qa_review(IDENTIFIER, "pass", evidence=EVIDENCE))
+        else:
+            asyncio.run(po.complete_story(IDENTIFIER))
+    if operation == "submit":
+        workflow["update_item_fields"].assert_awaited_once()
+    workflow["record_qa_review"].assert_awaited_once()
+    for name in ("update_state", "_record_story_dates", "_audit"):
+        workflow[name].assert_not_awaited()
 
 
 @pytest.mark.parametrize(

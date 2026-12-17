@@ -1,0 +1,269 @@
+from contextlib import closing
+from datetime import datetime
+
+import pytest
+from db import get_connection, init_schema
+
+ISSUES = "/api/v1/issues"
+ISSUE = f"{ISSUES}/COM-1"
+QA_URL = f"{ISSUE}/qa-review"
+STATE_URL = f"{ISSUE}/state"
+EVIDENCE = "https://ci.example.com/runs/42"
+EMPTY_REVIEW = {
+    "qa_verdict": None,
+    "qa_findings": "",
+    "qa_evidence": [],
+    "qa_reviewed_at": None,
+    "qa_reviewer": None,
+}
+
+
+@pytest.fixture
+def issue(client, headers):
+    assert (
+        client.post(ISSUES, json={"title": "QA gate"}, headers=headers).status_code
+        == 201
+    )
+
+
+def _move(client, headers, state):
+    return client.post(STATE_URL, json={"state": state}, headers=headers)
+
+
+def _review(client, headers, verdict="pass", **fields):
+    return client.post(QA_URL, json={"verdict": verdict, **fields}, headers=headers)
+
+
+def _history(db_path):
+    with closing(get_connection(db_path)) as conn:
+        rows = conn.execute(
+            "SELECT field, old_value, new_value, actor FROM issue_history "
+            "WHERE issue_id='COM-1' ORDER BY rowid"
+        ).fetchall()
+    return [tuple(row) for row in rows]
+
+
+@pytest.mark.parametrize("state", ["Backlog", "In Progress", "In Review"])
+def test_direct_done_requires_qa(client, headers, issue, db_path, state):
+    assert _move(client, headers, state).status_code == 200
+    before = client.get(ISSUE, headers=headers).json()
+    history = _history(db_path)
+
+    response = _move(client, headers, "Done")
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        "QA sign-off (pass) is required before Done"
+        if state == "In Review"
+        else "story must be In Review with QA sign-off before Done"
+    )
+    assert before["state"] == state
+    assert before["completed_at"] is None
+    assert client.get(ISSUE, headers=headers).json() == before
+    assert _history(db_path) == history
+
+
+def test_qa_review_requires_key_and_existing_issue(client, headers):
+    assert _review(client, {}).status_code == 401
+    response = _review(client, headers, evidence=[EVIDENCE])
+    assert response.status_code == 404
+    assert response.json()["detail"] == "issue COM-1 not found"
+
+
+@pytest.mark.parametrize(
+    "state, payload, detail",
+    [
+        (
+            "In Progress",
+            {"evidence": [EVIDENCE]},
+            "issue must be In Review for QA review",
+        ),
+        ("In Review", {"verdict": "maybe"}, "verdict must be 'pass' or 'fail'"),
+        ("In Review", {"evidence": " , \n "}, "evidence is required for QA pass"),
+        ("In Review", {"evidence": ["ftp://ci.example.com/42"]}, "bad URL"),
+        ("In Review", {"evidence": ["/runs/42"]}, "bad URL"),
+        ("In Review", {"evidence": ["looks good"]}, "bad URL"),
+        ("In Review", {"evidence": ["http://[bad"]}, "bad URL"),
+        (
+            "In Review",
+            {"verdict": "fail", "findings": " "},
+            "findings are required for QA fail",
+        ),
+        (
+            "In Review",
+            {"verdict": "fail", "findings": "Fix it", "evidence": ["bad"]},
+            "bad URL",
+        ),
+    ],
+)
+def test_invalid_qa_review_leaves_issue_untouched(
+    client, headers, issue, db_path, state, payload, detail
+):
+    before = _move(client, headers, state).json()
+    history = _history(db_path)
+    response = _review(client, headers, **payload)
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        "QA evidence must be absolute http(s) URLs" if detail == "bad URL" else detail
+    )
+    assert client.get(ISSUE, headers=headers).json() == before
+    assert _history(db_path) == history
+
+
+def test_pass_persists_review_and_completes_atomically(client, headers, issue, db_path):
+    second_link = "http://example.com/verify"
+    review_state = _move(client, headers, "In Review").json()
+    response = _review(
+        client,
+        headers,
+        verdict=" PASS ",
+        findings=" All criteria verified ",
+        evidence=f" {EVIDENCE},\n {second_link}, ",
+        reviewer=" analyst ",
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result == {
+        "identifier": "COM-1",
+        "state": "Done",
+        "verdict": "pass",
+        "findings": "All criteria verified",
+        "evidence": [EVIDENCE, second_link],
+        "reviewed_at": result["reviewed_at"],
+        "reviewer": "analyst",
+    }
+    assert datetime.fromisoformat(result["reviewed_at"]).tzinfo is not None
+    done = client.get(ISSUE, headers=headers).json()
+    assert done["state"] == "Done"
+    assert done["started_at"] == review_state["started_at"]
+    assert done["completed_at"] == result["reviewed_at"]
+    assert all(
+        done[f"qa_{field}"] == result[field]
+        for field in ("verdict", "findings", "evidence", "reviewed_at", "reviewer")
+    )
+    history = _history(db_path)
+    assert history[-2:] == [
+        ("state", "In Review", "Done", "analyst"),
+        ("qa_verdict", None, "pass", "analyst"),
+    ]
+    response = _move(client, headers, "Done")
+    assert response.status_code == 200
+    assert response.json() == done
+    assert _history(db_path) == history
+
+
+def test_fail_persists_feedback_until_resubmission(client, headers, issue, db_path):
+    assert _move(client, headers, "In Review").status_code == 200
+    response = _review(
+        client, {**headers, "X-Actor": "qa-agent"}, "fail", findings=" Fix retries "
+    )
+    assert response.status_code == 200
+    assert response.json()["state"] == "In Progress"
+    failed = client.get(ISSUE, headers=headers).json()
+    assert (
+        failed.items()
+        >= {
+            "state": "In Progress",
+            "completed_at": None,
+            "qa_verdict": "fail",
+            "qa_findings": "Fix retries",
+            "qa_evidence": [],
+            "qa_reviewer": "qa-agent",
+            "qa_reviewed_at": response.json()["reviewed_at"],
+        }.items()
+    )
+    history = _history(db_path)
+    assert history[-2:] == [
+        ("state", "In Review", "In Progress", "qa-agent"),
+        ("qa_verdict", None, "fail", "qa-agent"),
+    ]
+    assert _move(client, headers, "Done").status_code == 422
+    assert _move(client, headers, "In Progress").json() == failed
+    assert _history(db_path) == history
+    assert _move(client, headers, "In Review").json().items() >= EMPTY_REVIEW.items()
+    assert _move(client, headers, "Done").status_code == 422
+
+
+def test_reopening_done_requires_fresh_sign_off(client, headers, issue):
+    _move(client, headers, "In Review")
+    first = _review(client, headers, evidence=[EVIDENCE])
+    assert first.status_code == 200
+    assert _move(client, headers, "In Progress").json().items() >= EMPTY_REVIEW.items()
+    assert _move(client, headers, "In Review").status_code == 200
+    assert _move(client, headers, "Done").status_code == 422
+    fresh_link = "https://ci.example.com/runs/43"
+    fresh = _review(client, headers, evidence=[fresh_link])
+    assert fresh.status_code == 200
+    assert fresh.json()["state"] == "Done"
+    assert client.get(ISSUE, headers=headers).json()["qa_evidence"] == [fresh_link]
+
+
+@pytest.mark.parametrize("completed_at", ["2025-01-03T10:00:00Z", None])
+def test_imported_done_is_untouched(client, headers, db_path, completed_at):
+    payload = {
+        "identifier": "COM-1",
+        "title": "Historical issue",
+        "state": "Done",
+        "completed_at": completed_at,
+    }
+    response = client.post(
+        f"{ISSUES}/import", json={"issues": [payload]}, headers=headers
+    )
+    assert response.status_code == 200
+    before = client.get(ISSUE, headers=headers).json()
+    assert (
+        before.items()
+        >= {"state": "Done", "completed_at": completed_at, **EMPTY_REVIEW}.items()
+    )
+    response = _move(client, headers, "Done")
+    assert response.status_code == 200
+    assert response.json() == before
+    assert _history(db_path) == []
+
+
+def test_import_cannot_close_existing_issue_without_review(client, headers, issue):
+    payload = {"identifier": "COM-1", "title": "QA gate", "state": "Done"}
+    response = client.post(
+        f"{ISSUES}/import", json={"issues": [payload]}, headers=headers
+    )
+    assert response.status_code == 422
+    assert client.get(ISSUE, headers=headers).json()["state"] == "Backlog"
+
+
+@pytest.mark.parametrize(
+    "evidence", ["not JSON", '{"url":"https://example.com"}', "[42]"]
+)
+def test_unreadable_saved_evidence_defaults_to_empty(
+    client, headers, issue, db_path, evidence
+):
+    with closing(get_connection(db_path)) as conn, conn:
+        conn.execute("UPDATE issues SET qa_evidence=? WHERE id='COM-1'", (evidence,))
+    assert client.get(ISSUE, headers=headers).json()["qa_evidence"] == []
+
+
+def test_init_schema_migrates_done_story_without_qa_columns(db_path):
+    with closing(get_connection(db_path)) as conn, conn:
+        conn.execute("""
+            CREATE TABLE issues (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL,
+                parent_id TEXT, created_by TEXT, completed_at TEXT
+            )
+            """)
+        conn.execute(
+            "INSERT INTO issues VALUES ('COM-1', 'Historical issue', 'Done', "
+            "NULL, 'elara', '2025-01-03T10:00:00Z')"
+        )
+        init_schema(conn)
+        init_schema(conn)
+        row = conn.execute(
+            "SELECT state, completed_at, qa_verdict, qa_findings, qa_evidence, "
+            "qa_reviewed_at, qa_reviewer FROM issues WHERE id='COM-1'"
+        ).fetchone()
+        assert tuple(row) == (
+            "Done",
+            "2025-01-03T10:00:00Z",
+            None,
+            "",
+            "[]",
+            None,
+            None,
+        )

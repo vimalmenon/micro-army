@@ -44,6 +44,7 @@ from issue_client import (
 from issue_client import get_backlog as _store_get_backlog
 from issue_client import (
     get_issue,
+    record_qa_review,
     update_assignee,
     update_issue,
     update_priority,
@@ -1402,6 +1403,9 @@ async def submit_qa_review(
             ) from exc
 
         state = "Done" if verdict == "pass" else "In Progress"
+        await record_qa_review(
+            identifier, verdict, clean_findings, clean_evidence, reviewer
+        )
         await update_state(identifier, state)
         detail = f"verdict={verdict}"
         if verdict == "pass":
@@ -1431,6 +1435,13 @@ async def complete_story(identifier: str, agent: str | None = None) -> dict:
         item = await _load_story_specs_item(identifier) or {}
         if item.get("qa_verdict") != "pass":
             raise UpstreamError("QA sign-off required before Done")
+        await record_qa_review(
+            identifier,
+            "pass",
+            item.get("qa_findings") or "",
+            item.get("qa_evidence") or [],
+            item.get("qa_reviewer") or QA_AGENT,
+        )
         await update_state(identifier, "Done")
         await _record_story_dates(
             identifier, completed_at=_now_iso(), start_if_missing=True

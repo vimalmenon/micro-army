@@ -75,6 +75,23 @@ class StateUpdateRequest(BaseModel):
     state: str
 
 
+class QAReviewRequest(BaseModel):
+    verdict: str
+    findings: str = ""
+    evidence: list[str] | str | None = None
+    reviewer: str | None = None
+
+
+class QAReviewResponse(BaseModel):
+    identifier: str
+    state: str
+    verdict: str
+    findings: str
+    evidence: list[str]
+    reviewed_at: str
+    reviewer: str
+
+
 class PriorityUpdateRequest(BaseModel):
     priority: int = Field(ge=0, le=4)
 
@@ -114,6 +131,11 @@ class IssueResponse(BaseModel):
     created_by: str | None = None
     started_at: str | None
     completed_at: str | None
+    qa_verdict: str | None = None
+    qa_findings: str = ""
+    qa_evidence: list[str] = []
+    qa_reviewed_at: str | None = None
+    qa_reviewer: str | None = None
 
 
 class IssueListResponse(BaseModel):

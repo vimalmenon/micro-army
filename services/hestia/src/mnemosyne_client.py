@@ -95,6 +95,38 @@ async def update_state(identifier: str, state_name: str) -> dict:
     return {"identifier": data["identifier"], "state": data["state"]}
 
 
+async def record_qa_review(
+    identifier: str,
+    verdict: str,
+    findings: str = "",
+    evidence: list[str] | str | None = None,
+    reviewer: str = "quality-analyst",
+) -> dict:
+    _require_api_key()
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(
+                _url(f"/api/v1/issues/{identifier}/qa-review"),
+                json={
+                    "verdict": verdict,
+                    "findings": findings,
+                    "evidence": evidence or [],
+                    "reviewer": reviewer,
+                },
+                headers=_headers(),
+            )
+    except httpx.RequestError as exc:
+        raise UpstreamError(f"mnemosyne QA review request failed: {exc}") from exc
+
+    if not 200 <= resp.status_code < 300:
+        detail = resp.text.strip()
+        message = f"mnemosyne returned {resp.status_code}"
+        raise UpstreamError(f"{message}: {detail}" if detail else message)
+
+    return resp.json()
+
+
 async def add_comment(identifier: str, body: str) -> dict:
     _require_api_key()
 

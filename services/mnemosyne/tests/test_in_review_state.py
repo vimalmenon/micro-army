@@ -32,6 +32,16 @@ def test_review_starts_issue_records_history_and_can_complete(client, headers, d
     assert [item["identifier"] for item in response.json()["items"]] == ["COM-1"]
 
     response = client.post(url, json={"state": "Done"}, headers=headers)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "QA sign-off (pass) is required before Done"
+
+    response = client.post(
+        f"{issues}/COM-1/qa-review",
+        json={"verdict": "pass", "evidence": ["https://ci.example.com/42"]},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    response = client.post(url, json={"state": "Done"}, headers=headers)
     assert response.status_code == 200
     done = response.json()
     assert done["state"] == "Done"

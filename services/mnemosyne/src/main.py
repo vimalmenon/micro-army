@@ -24,6 +24,8 @@ from models import (
     IssueUpdateRequest,
     LabelAddRequest,
     PriorityUpdateRequest,
+    QAReviewRequest,
+    QAReviewResponse,
     StateUpdateRequest,
     TableCounts,
     UserResponse,
@@ -114,9 +116,11 @@ async def create_issue(
     dependencies=[Depends(auth.require_api_key)],
 )
 async def import_issues(body: ImportRequest) -> ImportResponse:
-    return ImportResponse(
-        **service.import_issues([i.model_dump() for i in body.issues])
-    )
+    try:
+        result = service.import_issues([i.model_dump() for i in body.issues])
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+    return ImportResponse(**result)
 
 
 @app.get(
@@ -179,6 +183,24 @@ async def update_state(
         raise _http_error(exc) from exc
 
     return IssueResponse(**service.get_issue(identifier))
+
+
+@app.post(
+    "/api/v1/issues/{identifier}/qa-review",
+    response_model=QAReviewResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def record_qa_review(
+    identifier: str, body: QAReviewRequest, request: Request
+) -> QAReviewResponse:
+    reviewer = body.reviewer or auth.actor(request)
+    try:
+        result = service.record_qa_review(
+            identifier, body.verdict, body.findings, body.evidence, reviewer
+        )
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+    return QAReviewResponse(**result)
 
 
 @app.post(
