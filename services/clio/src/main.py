@@ -64,7 +64,7 @@ async def health():
 
 
 @app.get("/{table}/item/{app}", response_model=ItemResponse, tags=["items"])
-async def get_item(
+def get_item(
     table: str = Path(..., description="DynamoDB table name"),
     app: str = Path(..., description="Partition key value (app)"),
     id: str | None = None,
@@ -77,7 +77,7 @@ async def get_item(
 
 
 @app.post("/{table}/item", response_model=ItemResponse, tags=["items"])
-async def put_item(
+def put_item(
     table: str,
     item: dict,
 ):
@@ -86,7 +86,7 @@ async def put_item(
 
 
 @app.put("/{table}/item", response_model=ItemResponse, tags=["items"])
-async def update_item(
+def update_item(
     table: str,
     body: UpdateRequest,
 ):
@@ -103,7 +103,7 @@ async def update_item(
 
 
 @app.delete("/{table}/item/{app}", response_model=DeleteResponse, tags=["items"])
-async def delete_item(
+def delete_item(
     table: str,
     app: str,
     id: str | None = None,
@@ -117,7 +117,7 @@ async def delete_item(
 
 
 @app.post("/{table}/query", response_model=ItemListResponse, tags=["items"])
-async def query_items(
+def query_items(
     table: str,
     body: QueryRequest,
 ):
@@ -134,7 +134,7 @@ async def query_items(
 
 
 @app.post("/{table}/scan", response_model=ItemListResponse, tags=["items"])
-async def scan_items(
+def scan_items(
     table: str,
     body: ScanRequest,
 ):
