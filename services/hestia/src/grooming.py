@@ -627,16 +627,6 @@ async def _split_with_claim(story: dict) -> dict:
             analysis = await get_analysis(identifier)
             if not isinstance(analysis, dict):
                 return _skipped_split(identifier, "analysis unavailable")
-            files = analysis.get("affected_files")
-            if analysis.get("code_inspected") is True and (
-                not isinstance(files, list)
-                or not files
-                or all("*" in str(path) for path in files)
-            ):
-                return _skipped_split(
-                    identifier,
-                    "no concrete affected files; premise may be hallucinated",
-                )
             plan = await plan_split(current, analysis)
             current, siblings = await _split_family(identifier)
             if not current or normalize_state(current.get("state")) != GROOMING_STATE:
