@@ -4,6 +4,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from config import settings
 from pydantic import ValidationError
 
 from push import (
@@ -314,3 +315,57 @@ def test_custom_notification_request_rejects_whitespace():
 def test_custom_notification_request_enforces_max_length():
     with pytest.raises(ValidationError):
         CustomNotificationRequest(title="Title", body="x" * 1001)
+
+
+def test_custom_notification_request_accepts_optional_message_id():
+    """Parse a supplied message ID and default an omitted one to None."""
+    request = CustomNotificationRequest(
+        title="T", body="B", url=None, message_id="msg-1"
+    )
+    assert request.message_id == "msg-1"
+    assert CustomNotificationRequest(title="T", body="B").message_id is None
+
+
+def test_push_send_accepts_service_key(client, monkeypatch, _cognito_configured):
+    """Accept service-key auth even when Cognito is configured."""
+    monkeypatch.setattr(settings, "api_key", "svc-key")
+    with (
+        patch("sophia_routes.send_notification", new=AsyncMock(return_value={})) as send,
+        patch(
+            "sophia_routes.record_notification",
+            new=AsyncMock(return_value={"id": "ntf:1"}),
+        ) as record,
+    ):
+        response = client.post(
+            "/push/send",
+            headers={"X-API-Key": settings.api_key},
+            json={"title": "T", "body": "B", "message_id": "msg-1"},
+        )
+
+    assert response.status_code == 200
+    send.assert_awaited_once_with("T", "B", None)
+    record.assert_awaited_once_with("T", "B", "angelos")
+
+
+def test_push_send_accepts_admin_token(client, admin_headers):
+    """Keep Bearer-token access and record the admin's identity."""
+    with (
+        patch("sophia_routes.send_notification", new=AsyncMock(return_value={})),
+        patch(
+            "sophia_routes.record_notification",
+            new=AsyncMock(return_value={"id": "ntf:1"}),
+        ) as record,
+    ):
+        response = client.post(
+            "/push/send", headers=admin_headers, json={"title": "T", "body": "B"}
+        )
+
+    assert response.status_code == 200
+    record.assert_awaited_once_with("T", "B", "vimal.webs@gmail.com")
+
+
+def test_push_send_requires_auth(client, _cognito_configured):
+    """Reject missing credentials when Cognito is configured."""
+    response = client.post("/push/send", json={"title": "T", "body": "B"})
+
+    assert response.status_code == 401
