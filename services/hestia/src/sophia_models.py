@@ -454,6 +454,10 @@ class SuggestNextResponse(BaseModel):
     stale: bool = False
     backlog_truncated: bool = False
     total_available: int = 0
+    pick_reason: str = ""
+    allocation_weighted: bool = False
+    ready_only: bool = False
+    sequencing_conflict: bool = False
 
 
 class InProgressItem(BaseModel):

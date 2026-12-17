@@ -913,6 +913,10 @@ async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin))
         stale=is_stale(snapshot.get("computed_at")),
         backlog_truncated=snapshot.get("backlog_truncated", False),
         total_available=snapshot.get("total_available", 0),
+        pick_reason=snapshot.get("pick_reason", ""),
+        allocation_weighted=bool(snapshot.get("allocation_weighted", False)),
+        ready_only=bool(snapshot.get("ready_only", False)),
+        sequencing_conflict=bool(snapshot.get("sequencing_conflict", False)),
     )
 
 
