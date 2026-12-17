@@ -3,9 +3,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
+import pytest
+
 import grooming
 import issue_client
-import pytest
 from athena_client import UpstreamError
 
 
@@ -96,6 +97,23 @@ def test_clarification_validates_sizing_fields():
     assert "valid effort size" in effort
     assert "affected_files list" in files
     assert grooming.clarification_questions({}, analysis("M", 4)) == []
+
+
+def test_clarification_flags_empty_affected_files():
+    [question] = grooming.clarification_questions({}, analysis(code_inspected=True))
+    assert "no affected files" in question
+
+
+def test_clarification_flags_glob_only_affected_files():
+    [question] = grooming.clarification_questions(
+        {},
+        {
+            "effort": "S",
+            "code_inspected": True,
+            "affected_files": ["web/apps/admin/src/**/*.tsx", "components/**/*.tsx"],
+        },
+    )
+    assert "glob" in question
 
 
 def test_clarification_comment():
@@ -361,8 +379,8 @@ def test_story_failures_do_not_stop_the_pass(upstream, caplog):
         story("D"),
     ]
     upstream.list_analyses.return_value = [
-        analysis("M", identifier="B", code_inspected=True),
-        analysis("M", identifier="D", code_inspected=True),
+        analysis("M", identifier="B", code_inspected=True, files=1),
+        analysis("M", identifier="D", code_inspected=True, files=1),
     ]
     upstream.update_state.side_effect = [UpstreamError("linear down"), None, None]
     upstream.add_comment.side_effect = UpstreamError("comments down")
@@ -403,7 +421,9 @@ def test_backlog_failure_propagates(upstream):
 
 def test_split_failure_preserves_classification_report(upstream, split_pass, caplog):
     upstream.get_backlog.return_value = [story("P")]
-    upstream.list_analyses.return_value = [analysis("M", identifier="P", code_inspected=True)]
+    upstream.list_analyses.return_value = [
+        analysis("M", identifier="P", code_inspected=True, files=1)
+    ]
     split_pass.side_effect = UpstreamError("split backlog down")
 
     result = asyncio.run(grooming.run_grooming_pass())
@@ -439,7 +459,7 @@ def test_split_children_have_analysis_in_next_cycle(
     async def analyze(identifier, *, require_storage):
         assert require_storage
         assert backlog[identifier]["state"] == "Backlog"
-        analyses[identifier] = analysis(code_inspected=True)
+        analyses[identifier] = analysis(code_inspected=True, files=1)
         return analyses[identifier]
 
     monkeypatch.setattr(grooming, "analyze_story", analyze)
@@ -453,6 +473,7 @@ def test_split_children_have_analysis_in_next_cycle(
             "acceptance_criteria": ["The focused test passes."],
         }
     ]
+
     async def create(title, description, priority, parent):
         backlog["P-1"] = story(
             "P-1",
