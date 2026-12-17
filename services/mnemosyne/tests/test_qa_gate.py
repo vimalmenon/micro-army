@@ -69,6 +69,27 @@ def test_direct_done_requires_qa(client, headers, issue, db_path, state):
     assert _history(db_path) == history
 
 
+def test_stale_expected_state_preserves_issue_qa_and_history(
+    client, headers, issue, db_path
+):
+    assert _move(client, headers, "In Review").status_code == 200
+    assert _review(client, headers, evidence=[EVIDENCE]).status_code == 200
+    before = client.get(ISSUE, headers=headers).json()
+    history = _history(db_path)
+    assert before["state"] == "Done"
+    assert before["qa_verdict"] == "pass"
+
+    response = client.post(
+        STATE_URL, json={"state": "Todo", "expected_state": "Blocked"}, headers=headers
+    )
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "issue COM-1 is in state 'Done', expected 'Blocked'"
+    }
+    assert client.get(ISSUE, headers=headers).json() == before
+    assert _history(db_path) == history
+
+
 def test_qa_review_requires_key_and_existing_issue(client, headers):
     assert _review(client, {}).status_code == 401
     response = client.post(

@@ -419,7 +419,16 @@ def _invalidate_qa_review(conn, identifier: str, previous: str, state: str) -> N
 _TERMINAL_STATES = {"Done", "Canceled", "Archived", "Duplicate"}
 
 
-def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
+class StateConflictError(ValueError):
+    pass
+
+
+def update_state(
+    identifier: str,
+    state: str,
+    actor: str = "elara",
+    expected_state: str | None = None,
+) -> dict:
     if state not in VALID_STATES:
         raise HTTPException(status_code=400, detail=f"invalid state '{state}'")
 
@@ -434,6 +443,10 @@ def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
 
         if not row:
             raise ValueError(f"issue {identifier} not found")
+        if expected_state is not None and row["state"] != expected_state:
+            raise StateConflictError(
+                f"issue {identifier} is in state {row['state']!r}, expected {expected_state!r}"
+            )
 
         _require_done_sign_off(row, state)
         _require_specs_published(row, state)
@@ -687,6 +700,23 @@ def update_assignee(identifier: str, email: str, actor: str = "elara") -> dict:
 def _require_issue(conn, identifier: str) -> None:
     if not conn.execute("SELECT id FROM issues WHERE id=?", (identifier,)).fetchone():
         raise ValueError(f"issue {identifier} not found")
+
+
+def list_comments(identifier: str) -> list[dict]:
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN")
+        _require_issue(conn, identifier)
+        rows = conn.execute(
+            """
+            SELECT id, issue_id, author, body, created_at
+            FROM issue_comments WHERE issue_id=? ORDER BY created_at ASC, id ASC
+            """,
+            (identifier,),
+        )
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
 
 
 def add_comment(identifier: str, body: str, author: str) -> dict:
