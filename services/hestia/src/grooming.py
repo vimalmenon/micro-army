@@ -89,6 +89,24 @@ def clarification_questions(story: dict, analysis: dict | None) -> list[str]:
             questions.append(
                 "Apollo analysis does not report an affected_files list; confirm scope before grooming or splitting."
             )
+        elif (
+            analysis.get("code_inspected") is True
+            and isinstance(files, list)
+            and not files
+        ):
+            questions.append(
+                "Apollo inspected the code but found no affected files for this story; "
+                "its target files or components may not exist. Confirm the target or cancel the story."
+            )
+        elif (
+            analysis.get("code_inspected") is True
+            and isinstance(files, list)
+            and all("*" in str(path) for path in files)
+        ):
+            questions.append(
+                "Apollo reported only glob/pattern paths with no concrete files; "
+                "confirm the exact affected files before grooming or splitting."
+            )
     return list(dict.fromkeys(questions))
 
 
@@ -609,6 +627,16 @@ async def _split_with_claim(story: dict) -> dict:
             analysis = await get_analysis(identifier)
             if not isinstance(analysis, dict):
                 return _skipped_split(identifier, "analysis unavailable")
+            files = analysis.get("affected_files")
+            if analysis.get("code_inspected") is True and (
+                not isinstance(files, list)
+                or not files
+                or all("*" in str(path) for path in files)
+            ):
+                return _skipped_split(
+                    identifier,
+                    "no concrete affected files; premise may be hallucinated",
+                )
             plan = await plan_split(current, analysis)
             current, siblings = await _split_family(identifier)
             if not current or normalize_state(current.get("state")) != GROOMING_STATE:
@@ -631,7 +659,9 @@ async def _split_with_claim(story: dict) -> dict:
         return outcome
 
 
-async def run_split_pass(backlog: list[dict] | None = None, *, limit: int | None = None) -> dict:
+async def run_split_pass(
+    backlog: list[dict] | None = None, *, limit: int | None = None
+) -> dict:
     """Split Grooming stories without children, isolating per-story failures."""
     if backlog is None:
         backlog = await get_backlog()
