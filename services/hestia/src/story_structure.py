@@ -1,0 +1,184 @@
+"""Pure validation of Hestia story structure."""
+
+from collections.abc import Mapping, Sequence
+from typing import Annotated, Any, Literal
+
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    field_validator,
+)
+from story_states import STORY_STATES, TERMINAL_STATES, normalize_state
+
+
+def _normalize_children(value: Any) -> Any:
+    if value is None:
+        return []
+    if isinstance(value, (str, Mapping, StoryStructure)):
+        value = [value]
+    if isinstance(value, Sequence):
+        return [
+            {"identifier": child} if isinstance(child, str) else child
+            for child in value
+        ]
+    return value
+
+
+_Children = Annotated[list["StoryStructure"], BeforeValidator(_normalize_children)]
+
+
+class StoryStructure(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    identifier: str
+    title: str = ""
+    state: str = Field(
+        default="Backlog", validation_alias=AliasChoices("state", "status")
+    )
+    parent: str | None = Field(
+        default=None, validation_alias=AliasChoices("parent", "parent_id")
+    )
+    acceptance_criteria: str | list[str] | None = None
+    sub_stories: _Children = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("sub_stories", "children", "sub_story_ids"),
+    )
+    specs: dict[str, Any] | None = None
+
+    @field_validator("parent")
+    @classmethod
+    def _normalize_parent(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+
+_children_adapter = TypeAdapter(_Children)
+
+
+class StoryStructureViolation(BaseModel):
+    code: str
+    message: str
+    field: str | None = None
+    blocking: bool = True
+
+
+class StoryStructureResult(BaseModel):
+    identifier: str
+    role: Literal["main", "sub-story"]
+    state: str
+    state_valid: bool
+    terminal: bool
+    compliant: bool
+    violations: list[StoryStructureViolation]
+
+    @property
+    def blocking_violations(self) -> list[StoryStructureViolation]:
+        return [violation for violation in self.violations if violation.blocking]
+
+
+def _has_acceptance_criteria(value: object) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    return isinstance(value, (list, tuple)) and any(
+        isinstance(criterion, str) and criterion.strip() for criterion in value
+    )
+
+
+def validate_story_structure(
+    story: StoryStructure | Mapping[str, Any],
+    *,
+    sub_stories: (
+        Sequence[StoryStructure | Mapping[str, Any] | str]
+        | StoryStructure
+        | Mapping[str, Any]
+        | str
+        | None
+    ) = None,
+    acceptance_criteria: str | list[str] | tuple[str, ...] | None = None,
+) -> StoryStructureResult:
+    """Validate one story and its immediate child links without resolving IDs."""
+    story = StoryStructure.model_validate(story)
+    identifier = story.identifier.strip()
+    role: Literal["main", "sub-story"] = "sub-story" if story.parent else "main"
+    violations: list[StoryStructureViolation] = []
+
+    if role == "sub-story":
+        if story.parent == identifier:
+            violations.append(
+                StoryStructureViolation(
+                    code="invalid_parent",
+                    field="parent",
+                    message=f"Story {story.identifier!r} cannot be its own parent.",
+                )
+            )
+    else:
+        children = (
+            story.sub_stories
+            if sub_stories is None
+            else _children_adapter.validate_python(sub_stories)
+        )
+        if not children:
+            violations.append(
+                StoryStructureViolation(
+                    code="unparented_story",
+                    field="sub_stories",
+                    message="Story has no parent and no sub-stories.",
+                )
+            )
+
+        criteria = acceptance_criteria
+        if criteria is None:
+            criteria = story.acceptance_criteria
+            if criteria is None and story.specs is not None:
+                criteria = story.specs.get("acceptance_criteria")
+        if not _has_acceptance_criteria(criteria):
+            violations.append(
+                StoryStructureViolation(
+                    code="missing_acceptance_criteria",
+                    field="acceptance_criteria",
+                    message="A main story requires non-empty acceptance criteria.",
+                )
+            )
+
+        for child in children:
+            if child.identifier.strip() == identifier or (
+                child.parent is not None and child.parent != identifier
+            ):
+                violations.append(
+                    StoryStructureViolation(
+                        code="invalid_child_linkage",
+                        field="sub_stories",
+                        message=(
+                            f"Invalid linkage for child {child.identifier!r}; "
+                            f"expected a distinct child of {story.identifier!r}."
+                        ),
+                    )
+                )
+
+    state = normalize_state(story.state)
+    state_valid = state in STORY_STATES
+    if not state_valid:
+        violations.append(
+            StoryStructureViolation(
+                code="invalid_state",
+                field="state",
+                message=f"Invalid story state: {state!r}.",
+            )
+        )
+
+    return StoryStructureResult(
+        identifier=story.identifier,
+        role=role,
+        state=state,
+        state_valid=state_valid,
+        terminal=state in TERMINAL_STATES,
+        compliant=not any(violation.blocking for violation in violations),
+        violations=violations,
+    )
+
+
+validate_story = validate_story_structure
+validate_structure = validate_story_structure
