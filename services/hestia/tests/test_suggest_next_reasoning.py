@@ -1,10 +1,15 @@
 import asyncio
 import random
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from po import build_pick_reason, suggest_next
+from po import (
+    _focus_feature_fail_soft,
+    build_pick_reason,
+    build_ranking_factors,
+    suggest_next,
+)
 
 WEIGHTED_ALLOCATIONS = {"admin": 95, "vimalmenon": 3, "completeautomate": 2}
 EMPTY_REASONING = {
@@ -212,3 +217,120 @@ def test_suggest_next_route_missing_reasoning_fields_fail_soft(
     body = response.json()
     assert body["stale"] is not snapshot_exists
     assert {key: body[key] for key in EMPTY_REASONING} == EMPTY_REASONING
+
+
+def test_build_ranking_factors():
+    story = _story("COM-1", "[admin] Story A", parent="MAIN-A")
+    story["created_at"] = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+
+    assert build_ranking_factors(
+        story,
+        feature_map={"COM-1": "some-feature"},
+        started_ids={"MAIN-A"},
+        allocations=WEIGHTED_ALLOCATIONS,
+        focus_feature="some-feature",
+        ux=True,
+    ) == {
+        "ux": True,
+        "focus_match": True,
+        "started_main_story": True,
+        "ready": True,
+        "profile": "admin",
+        "allocation_weight": WEIGHTED_ALLOCATIONS["admin"],
+        "age_days": 2,
+    }
+
+    assert build_ranking_factors(
+        _story("COM-2", "Plain story"),
+        feature_map={},
+        started_ids=set(),
+        allocations=WEIGHTED_ALLOCATIONS,
+        focus_feature=None,
+        ux=False,
+    ) == {
+        "ux": False,
+        "focus_match": False,
+        "started_main_story": False,
+        "ready": True,
+        "profile": None,
+        "allocation_weight": None,
+        "age_days": None,
+    }
+
+
+def test_suggest_next_attaches_ranking_factors_to_each_backlog_item():
+    admin_story = _story("COM-1", "[admin] Story A")
+    admin_story["created_at"] = (
+        datetime.now(timezone.utc) - timedelta(days=3)
+    ).isoformat()
+
+    result = _suggest(
+        [admin_story, _story("COM-2", "Plain story")],
+        allocations=WEIGHTED_ALLOCATIONS,
+    )
+
+    first, second = result["backlog"]
+    assert first["factors"]["profile"] == "admin"
+    assert first["factors"]["allocation_weight"] == WEIGHTED_ALLOCATIONS["admin"]
+    assert first["factors"]["ux"] is False
+    assert first["factors"]["age_days"] == 3
+    assert second["factors"]["profile"] is None
+
+
+@pytest.mark.parametrize("include_factors", [True, False], ids=["current", "legacy"])
+def test_suggest_next_route_returns_ranking_factors(
+    client, admin_headers, include_factors
+):
+    factors = {
+        "ux": False,
+        "focus_match": True,
+        "started_main_story": False,
+        "ready": True,
+        "profile": "admin",
+        "allocation_weight": WEIGHTED_ALLOCATIONS["admin"],
+        "age_days": 3,
+    }
+    item = {"identifier": "COM-1", "title": "[admin] Story A"}
+    if include_factors:
+        item["factors"] = factors
+    snapshot = {
+        "recommendation": "Pick COM-1 to finish the release.",
+        "backlog": [item],
+        "computed_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    with patch(
+        "sophia_routes.load_suggest_snapshot", new=AsyncMock(return_value=snapshot)
+    ):
+        response = client.post("/po/suggest-next", headers=admin_headers)
+
+    assert response.status_code == 200
+    assert response.json()["backlog"][0]["factors"] == (
+        factors if include_factors else None
+    )
+
+
+def test_focus_feature_falls_back_when_explicit_lookup_raises():
+    with (
+        patch("po.get_active_focus_area", new=AsyncMock(return_value="UX")),
+        patch(
+            "po.get_active_focus_feature",
+            new=AsyncMock(side_effect=RuntimeError("boom")),
+        ),
+        patch("po.match_feature", return_value="UX Designer") as match_feature,
+    ):
+        assert asyncio.run(_focus_feature_fail_soft()) == "UX Designer"
+        match_feature.assert_called_once_with("UX")
+
+
+def test_focus_feature_returns_none_when_explicit_lookup_raises_and_no_match():
+    with (
+        patch("po.get_active_focus_area", new=AsyncMock(return_value="UX")),
+        patch(
+            "po.get_active_focus_feature",
+            new=AsyncMock(side_effect=RuntimeError("boom")),
+        ),
+        patch("po.match_feature", return_value=None) as match_feature,
+    ):
+        assert asyncio.run(_focus_feature_fail_soft()) is None
+        match_feature.assert_called_once_with("UX")

@@ -478,6 +478,7 @@ class NextSuggestion(BaseModel):
     priority: int | None = None
     epic: str | None = None
     agent: Literal["homelab", "macbook", "other"] | None = None
+    factors: dict | None = None
 
 
 class SuggestNextResponse(BaseModel):
