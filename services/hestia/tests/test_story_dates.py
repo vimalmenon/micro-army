@@ -9,7 +9,11 @@ from po import _record_story_dates, complete_story, pick_story
 
 def test_complete_story_records_completion_date():
     with (
-        patch("po._ensure_editable", new=AsyncMock()) as ensure_editable,
+        patch(
+            "po.get_issue",
+            new=AsyncMock(return_value={"title": "T", "state": "In Review"}),
+        ) as get_issue,
+        patch("po.get_story_specs", new=AsyncMock(return_value={"qa_verdict": "pass"})),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._record_story_dates", new=AsyncMock()) as record_dates,
         patch("po._audit", new=AsyncMock()) as audit,
@@ -17,7 +21,7 @@ def test_complete_story_records_completion_date():
         result = asyncio.run(complete_story("COM-1"))
 
     assert result == {"identifier": "COM-1", "state": "Done"}
-    ensure_editable.assert_awaited_once_with("COM-1")
+    get_issue.assert_awaited_once_with("COM-1")
     update_state.assert_awaited_once_with("COM-1", "Done")
     assert record_dates.call_args.args == ("COM-1",)
     assert record_dates.call_args.kwargs["completed_at"]

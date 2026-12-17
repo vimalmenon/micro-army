@@ -153,7 +153,7 @@ def test_update_state(client: TestClient, headers):
         json={"state": "Nonsense"},
         headers=headers,
     )
-    assert response.status_code == 422
+    assert response.status_code == 400
 
 
 def test_update_state_accepts_grooming(client: TestClient, headers):

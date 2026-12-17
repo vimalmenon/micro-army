@@ -5,6 +5,15 @@ from unittest.mock import AsyncMock, patch
 
 from po import _parse_blocked_by, get_story_specs, list_story_specs, set_story_specs
 
+QA_DEFAULTS = {
+    "qa_verdict": None,
+    "qa_findings": "",
+    "qa_evidence": [],
+    "qa_reviewed_at": None,
+    "qa_reviewer": None,
+    "submitted_for_review_at": None,
+}
+
 
 def test_get_story_specs_returns_defaults():
     with patch("po.get_item", new=AsyncMock(return_value=None)) as g:
@@ -175,6 +184,7 @@ def test_list_story_specs():
             "failure_handling": "",
             "started_at": None,
             "completed_at": None,
+            **QA_DEFAULTS,
         }
     ]
     q.assert_awaited_once_with("po", id_prefix="specs:")
@@ -207,6 +217,7 @@ def test_list_story_specs_returns_rollback_steps_and_failure_handling():
             "failure_handling": "Notify the on-call engineer.",
             "started_at": None,
             "completed_at": None,
+            **QA_DEFAULTS,
         }
     ]
 
@@ -237,6 +248,7 @@ def test_list_story_specs_returns_test_evidence():
             "failure_handling": "",
             "started_at": None,
             "completed_at": None,
+            **QA_DEFAULTS,
         }
     ]
 
@@ -259,6 +271,7 @@ def test_set_story_specs_calls_put_item():
         "failure_handling": "",
         "started_at": None,
         "completed_at": None,
+        **QA_DEFAULTS,
     }
     p.assert_awaited_once_with(
         "po",

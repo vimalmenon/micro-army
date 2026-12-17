@@ -22,6 +22,7 @@ CANONICAL = {
     "Grooming",
     "Ready",
     "In Progress",
+    "In Review",
     "Blocked",
     "Done",
     "Canceled",
@@ -30,8 +31,9 @@ CANONICAL = {
 }
 
 
-def test_story_states_are_the_eleven_canonical_states():
-    assert len(STORY_STATES) == 11
+def test_story_states_are_the_twelve_canonical_states():
+    assert len(STORY_STATES) == 12
+    assert STORY_STATES[5:8] == ("In Progress", "In Review", "Blocked")
     assert len(STORY_STATES) == len(set(STORY_STATES))  # no duplicates
     assert set(STORY_STATES) == CANONICAL
 
@@ -45,9 +47,10 @@ def test_derived_sets_have_expected_members():
         "Grooming",
         "Ready",
         "In Progress",
+        "In Review",
         "Blocked",
     }
-    assert IN_FLIGHT_STATES == {"In Progress", "Todo"}
+    assert IN_FLIGHT_STATES == {"In Progress", "In Review", "Todo"}
     assert DELETABLE_STATES == {"Backlog", "Todo", "Ready"}
     assert INTAKE_STATES == ACTIVE_STATES
     assert OPEN_STATES == {"Todo", "Backlog", "In Progress", "Blocked"}
@@ -64,6 +67,7 @@ def test_normalize_state_maps_legacy_variants():
     assert normalize_state("Done") == "Done"
     assert normalize_state("  in progress  ") == "In Progress"
     assert normalize_state("IN PROGRESS") == "In Progress"
+    assert normalize_state(" in review ") == "In Review"
     assert normalize_state("backlog") == "Backlog"
     assert normalize_state(None) == ""
     assert normalize_state("Bogus") == "Bogus"

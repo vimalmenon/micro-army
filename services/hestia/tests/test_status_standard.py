@@ -1,9 +1,8 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-import pytest
-
 import po
+import pytest
 from athena_client import UpstreamError
 
 CANONICAL_STATES = {
@@ -12,6 +11,7 @@ CANONICAL_STATES = {
     "Ready",
     "Blocked",
     "In Progress",
+    "In Review",
     "Todo",
     "Backlog",
     "Done",
@@ -55,7 +55,11 @@ def test_pick_story_targets_ready():
 
 def test_complete_story_targets_done():
     with (
-        patch("po._ensure_editable", new=AsyncMock()),
+        patch(
+            "po.get_issue",
+            new=AsyncMock(return_value={"title": "T", "state": "In Review"}),
+        ),
+        patch("po.get_story_specs", new=AsyncMock(return_value={"qa_verdict": "pass"})),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._record_story_dates", new=AsyncMock()),
         patch("po._auto_assign_story", new=AsyncMock()),
@@ -70,10 +74,39 @@ def test_complete_story_targets_done():
     assert result["state"] == "Done"
 
 
+@pytest.mark.parametrize(
+    "state, specs, error",
+    [
+        ("In Progress", {"qa_verdict": "pass"}, "story must be In Review"),
+        ("In Review", {}, "QA sign-off required"),
+        ("In Review", {"qa_verdict": "fail"}, "QA sign-off required"),
+    ],
+)
+def test_complete_story_rejects_missing_qa_sign_off(state, specs, error):
+    with (
+        patch(
+            "po.get_issue", new=AsyncMock(return_value={"title": "T", "state": state})
+        ),
+        patch("po.get_story_specs", new=AsyncMock(return_value=specs)),
+        patch("po.update_state", new=AsyncMock()) as update_state,
+        pytest.raises(UpstreamError, match=error),
+    ):
+        asyncio.run(po.complete_story("COM-1"))
+    update_state.assert_not_awaited()
+
+
 def test_transition_accepts_each_active_state():
     for state in po._ACTIVE_STATES:
         with (
-            patch("po._ensure_editable", new=AsyncMock()),
+            patch(
+                "po.get_issue",
+                new=AsyncMock(return_value={"title": "T", "state": "In Progress"}),
+            ),
+            patch(
+                "po.get_story_specs",
+                new=AsyncMock(return_value={"acceptance_criteria": "AC"}),
+            ),
+            patch("po._write_spec_fields", new=AsyncMock()),
             patch("po.update_state", new=AsyncMock()) as update_state,
             patch("po._record_story_dates", new=AsyncMock()),
             patch("po._auto_assign_story", new=AsyncMock()),

@@ -1,7 +1,7 @@
 """Canonical story-state vocabulary (COM-957).
 
-Single source of truth for the workflow statuses a Linear story can be in.
-The six non-terminal states plus the four terminal states together form the
+Single source of truth for the workflow statuses a story can be in.
+The eight non-terminal states plus the four terminal states together form the
 documented status standard; every derived filter/set is defined here once and
 imported by the modules that consume it, so a new state added here propagates
 to every consumer instead of being silently dropped by one filter.
@@ -14,6 +14,7 @@ STORY_STATES: tuple[str, ...] = (
     "Grooming",
     "Ready",
     "In Progress",
+    "In Review",
     "Blocked",
     "Done",
     "Canceled",
@@ -24,16 +25,12 @@ STORY_STATES: tuple[str, ...] = (
 TERMINAL_STATES: frozenset[str] = frozenset(
     {"Done", "Canceled", "Duplicate", "Archived"}
 )
-ACTIVE_STATES: frozenset[str] = frozenset(
-    {"Backlog", "Todo", "Pending", "Grooming", "Ready", "In Progress", "Blocked"}
-)
-IN_FLIGHT_STATES: frozenset[str] = frozenset({"In Progress", "Todo"})
+ACTIVE_STATES: frozenset[str] = frozenset(STORY_STATES) - TERMINAL_STATES
+IN_FLIGHT_STATES: frozenset[str] = frozenset({"In Progress", "In Review", "Todo"})
 DELETABLE_STATES: frozenset[str] = frozenset({"Backlog", "Todo", "Ready"})
-INTAKE_STATES: frozenset[str] = frozenset(
-    {"Backlog", "Todo", "Pending", "Grooming", "Ready", "In Progress", "Blocked"}
-)
+INTAKE_STATES = ACTIVE_STATES
 # Open, actionable leaf stories eligible for allocation counting — excludes the
-# pre-start Pending/Ready stages.
+# pre-start Pending/Ready stages and stories awaiting QA.
 OPEN_STATES: frozenset[str] = frozenset({"Todo", "Backlog", "In Progress", "Blocked"})
 
 

@@ -1,13 +1,14 @@
 import hmac
 
-from fastapi import HTTPException, Request
-
 from config import settings
+from fastapi import HTTPException, Request
 
 VALID_STATES = {
     "Backlog",
     "Todo",
+    "Pending",
     "In Progress",
+    "In Review",
     "Grooming",
     "Ready",
     "Done",
