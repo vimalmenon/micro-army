@@ -76,6 +76,7 @@ _UNPICKABLE_STATES = _DONE_STATES | {"Blocked"}
 # NOT in _active_stories, because _active_stories also backs the proposal/focus/
 # drift functions that need the full non-terminal backlog.
 CODING_PICKUP_STATES: frozenset[str] = frozenset({"Ready"})
+ANALYSIS_TOP_N = 5
 
 # Non-terminal workflow states a story can be transitioned between via the UI.
 _ACTIVE_STATES = set(ACTIVE_STATES)
@@ -874,8 +875,14 @@ def build_ranking_factors(
     }
 
 
+def _analysis_is_truncated(analysis: dict | None) -> bool:
+    if isinstance(analysis, dict):
+        return bool(analysis.get("analysis_truncated", False))
+    return False
+
+
 async def suggest_next(
-    limit: int = 5,
+    limit: int = ANALYSIS_TOP_N,
     user_id: str = "default",
     rng: "random.Random | None" = None,
 ) -> dict:
@@ -983,6 +990,9 @@ async def suggest_next(
             "agent": s.get("finished_by_agent") or s.get("picked_by_agent"),
             "analysis": analyses.get(s.get("identifier")),
             "analysis_summary": analysis_line(analyses.get(s.get("identifier"))),
+            "analysis_truncated": _analysis_is_truncated(
+                analyses.get(s.get("identifier"))
+            ),
             "factors": build_ranking_factors(
                 s,
                 feature_map=feature_map,

@@ -177,7 +177,8 @@ def test_suggest_next_read_only(client):
                 "priority": 2,
                 "epic": None,
                 "agent": None,
-            }
+            },
+            {"identifier": "COM-2", "title": "Two", "analysis_truncated": True},
         ],
         "focus_mapped": True,
         "computed_at": computed_at,
@@ -197,6 +198,7 @@ def test_suggest_next_read_only(client):
     assert body["recommendation"] == snapshot["recommendation"]
     assert body["stale"] is False
     assert body["computed_at"] == computed_at
+    assert [story["analysis_truncated"] for story in body["backlog"]] == [False, True]
     mock_suggest.assert_not_called()
 
 

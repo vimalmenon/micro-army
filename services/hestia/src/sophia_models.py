@@ -482,6 +482,7 @@ class NextSuggestion(BaseModel):
     epic: str | None = None
     agent: Literal["homelab", "macbook", "other"] | None = None
     factors: dict | None = None
+    analysis_truncated: bool = False
 
 
 class SuggestNextResponse(BaseModel):
