@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from athena_client import UpstreamError
 from po import (
     _agent_attribution_map,
     _record_agent,
@@ -15,7 +16,7 @@ from po import (
 
 def test_pick_story_records_agent():
     with (
-        patch("po._ensure_editable", new=AsyncMock()),
+        patch("po._ensure_editable", new=AsyncMock(return_value={"state": "Backlog"})),
         patch("po.update_state", new=AsyncMock()),
         patch("po._auto_assign_story", new=AsyncMock()),
         patch("po._record_agent", new=AsyncMock()) as record_agent,
@@ -28,13 +29,30 @@ def test_pick_story_records_agent():
     record_agent.assert_awaited_once_with("COM-1", "picked_by_agent", "homelab")
 
 
+def test_pick_story_does_not_touch_story_awaiting_qa():
+    with (
+        patch(
+            "po.get_issue",
+            new=AsyncMock(return_value={"title": "T", "state": " in review "}),
+        ),
+        patch("po.update_state", new=AsyncMock()) as update_state,
+        patch("po._auto_assign_story", new=AsyncMock()) as assign,
+        patch("po._record_agent", new=AsyncMock()) as record_agent,
+        patch("po._audit", new=AsyncMock()) as audit,
+        pytest.raises(UpstreamError, match="awaiting QA sign-off; cannot pick"),
+    ):
+        asyncio.run(pick_story("COM-1"))
+    for action in (update_state, assign, record_agent, audit):
+        action.assert_not_awaited()
+
+
 def test_complete_story_records_agent():
     with (
         patch(
             "po.get_issue",
             new=AsyncMock(return_value={"title": "T", "state": "In Review"}),
         ),
-        patch("po.get_story_specs", new=AsyncMock(return_value={"qa_verdict": "pass"})),
+        patch("po.get_item_strict", new=AsyncMock(return_value={"qa_verdict": "pass"})),
         patch("po.update_state", new=AsyncMock()),
         patch("po._record_story_dates", new=AsyncMock()),
         patch("po._record_agent", new=AsyncMock()) as record_agent,
@@ -48,7 +66,7 @@ def test_complete_story_records_agent():
 
 def test_pick_story_without_agent_passes_none():
     with (
-        patch("po._ensure_editable", new=AsyncMock()),
+        patch("po._ensure_editable", new=AsyncMock(return_value={"state": "Backlog"})),
         patch("po.update_state", new=AsyncMock()),
         patch("po._auto_assign_story", new=AsyncMock()),
         patch("po._record_agent", new=AsyncMock()) as record_agent,
@@ -68,22 +86,10 @@ def test_pick_story_without_agent_passes_none():
         ("finished_by_agent", "finished_at", "2026-12-16T08:00:00Z"),
     ],
 )
-def test_record_agent_writes_existing_specs_item(
+def test_record_agent_writes_only_attribution_fields(
     agent_field, timestamp_field, timestamp
 ):
-    with (
-        patch(
-            "po.get_item",
-            new=AsyncMock(
-                return_value={
-                    "app": "po",
-                    "id": "specs:COM-1",
-                    "acceptance_criteria": "AC",
-                }
-            ),
-        ),
-        patch("po.put_item", new=AsyncMock()) as put_item,
-    ):
+    with patch("po.update_item_fields", new=AsyncMock()) as update_fields:
         args = ("COM-1", agent_field, "homelab")
         asyncio.run(
             _record_agent(*args)
@@ -91,32 +97,39 @@ def test_record_agent_writes_existing_specs_item(
             else _record_agent(*args, timestamp)
         )
 
-    saved = put_item.await_args.kwargs[timestamp_field]
+    saved = update_fields.await_args.args[2][timestamp_field]
     assert datetime.fromisoformat(saved).utcoffset() == timedelta(0)
     if timestamp is not None:
         assert saved == timestamp
-    put_item.assert_awaited_once_with(
+    update_fields.assert_awaited_once_with(
         "po",
         "specs:COM-1",
-        acceptance_criteria="AC",
-        **{agent_field: "homelab", timestamp_field: saved},
+        {agent_field: "homelab", timestamp_field: saved},
     )
 
 
 def test_pick_and_complete_persist_both_attribution_pairs():
     stored = {"acceptance_criteria": "AC", "qa_verdict": "pass"}
 
-    async def put(app, item_id, **fields):
+    async def update(app, item_id, fields, *, remove_fields=None):
         assert (app, item_id) == ("po", "specs:COM-1")
-        stored.clear()
         stored.update(fields)
 
     with (
-        patch("po.get_item", new=AsyncMock(side_effect=lambda *_: stored.copy())),
-        patch("po.put_item", new=AsyncMock(side_effect=put)) as put_item,
+        patch(
+            "po.get_item_strict", new=AsyncMock(side_effect=lambda *_: stored.copy())
+        ),
+        patch(
+            "po.update_item_fields", new=AsyncMock(side_effect=update)
+        ) as update_fields,
         patch(
             "po.get_issue",
-            new=AsyncMock(return_value={"title": "T", "state": "In Review"}),
+            new=AsyncMock(
+                side_effect=[
+                    {"title": "T", "state": "Backlog"},
+                    {"title": "T", "state": "In Review"},
+                ]
+            ),
         ),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._auto_assign_story", new=AsyncMock()),
@@ -132,7 +145,9 @@ def test_pick_and_complete_persist_both_attribution_pairs():
         ("COM-1", "Ready"),
         ("COM-1", "Done"),
     ]
-    assert put_item.await_count == 3  # pickup, completion dates, finish attribution
+    assert (
+        update_fields.await_count == 3
+    )  # pickup, completion dates, finish attribution
     assert stored["picked_at"] == picked_at
     assert stored["picked_by_agent"] == "homelab"
     assert stored["finished_by_agent"] == "macbook"
@@ -142,18 +157,16 @@ def test_pick_and_complete_persist_both_attribution_pairs():
 
 
 def test_record_agent_ignores_invalid_value():
-    with (
-        patch("po.get_item", new=AsyncMock()) as get_item,
-        patch("po.put_item", new=AsyncMock()) as put_item,
-    ):
+    with patch("po.update_item_fields", new=AsyncMock()) as update_fields:
         asyncio.run(_record_agent("COM-1", "picked_by_agent", "bogus"))
 
-    get_item.assert_not_awaited()
-    put_item.assert_not_awaited()
+    update_fields.assert_not_awaited()
 
 
 def test_record_agent_swallows_upstream_errors():
-    with patch("po.get_item", new=AsyncMock(side_effect=RuntimeError("boom"))):
+    with patch(
+        "po.update_item_fields", new=AsyncMock(side_effect=UpstreamError("boom"))
+    ):
         asyncio.run(_record_agent("COM-1", "picked_by_agent", "homelab"))
 
 

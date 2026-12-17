@@ -1,10 +1,11 @@
 """Tests for DynamoClient — all AWS calls are mocked."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from unittest.mock import MagicMock, patch
 
 import botocore
 import pytest
-
 from dynamo_client import DynamoClient
 
 
@@ -20,9 +21,13 @@ def mock_boto3():
     with patch("dynamo_client.boto3") as mock_boto3:
         # Mock table methods
         mock_table = MagicMock()
-        mock_table.get_item.return_value = {"Item": {"app": "message", "id": "abc", "data": "hello"}}
+        mock_table.get_item.return_value = {
+            "Item": {"app": "message", "id": "abc", "data": "hello"}
+        }
         mock_table.put_item.return_value = {}
-        mock_table.update_item.return_value = {"Attributes": {"app": "message", "data": "updated"}}
+        mock_table.update_item.return_value = {
+            "Attributes": {"app": "message", "data": "updated"}
+        }
         mock_table.delete_item.return_value = {}
         mock_table.query.return_value = {"Items": [{"app": "q1"}, {"app": "q2"}]}
         mock_table.scan.return_value = {"Items": [{"app": "s1"}, {"app": "s2"}]}
@@ -30,8 +35,10 @@ def mock_boto3():
         # Mock resource
         mock_resource = MagicMock()
         mock_resource.Table.return_value = mock_table
+
         class MockTable:
             name = "vimal"
+
         mock_resource.tables.all.return_value = [MockTable()]
 
         mock_boto3.resource.return_value = mock_resource
@@ -57,16 +64,23 @@ class TestDynamoClientSingleton:
 
 
 class TestDynamoClientInit:
-    def test_init_calls_boto3_with_settings(self, mock_boto3, mock_settings):
+    def test_resource_is_lazy_and_reused_on_same_thread(
+        self, mock_boto3, mock_settings
+    ):
         with patch("dynamo_client.settings", mock_settings):
-            DynamoClient()
-            mock_boto3["boto3"].resource.assert_called_once_with(
-                "dynamodb",
-                aws_access_key_id="test-key",
-                aws_secret_access_key="test-secret",
-                region_name="us-east-1",
-                endpoint_url="http://localhost:8000",
-            )
+            client = DynamoClient()
+
+        resource = mock_boto3["boto3"].resource
+        resource.assert_not_called()
+        client.get_item("vimal", {"app": "message", "id": "abc"})
+        client.get_item("vimal", {"app": "message", "id": "def"})
+        resource.assert_called_once_with(
+            "dynamodb",
+            aws_access_key_id="test-key",
+            aws_secret_access_key="test-secret",
+            region_name="us-east-1",
+            endpoint_url="http://localhost:8000",
+        )
 
     def test_init_without_endpoint(self, mock_boto3):
         s = MagicMock()
@@ -76,7 +90,8 @@ class TestDynamoClientInit:
         s.dynamo_endpoint_url = None
 
         with patch("dynamo_client.settings", s):
-            DynamoClient()
+            client = DynamoClient()
+            client.get_item("vimal", {"app": "message", "id": "abc"})
             mock_boto3["boto3"].resource.assert_called_once_with(
                 "dynamodb",
                 aws_access_key_id="k",
@@ -84,13 +99,40 @@ class TestDynamoClientInit:
                 region_name="us-east-1",
             )
 
+    def test_workers_use_distinct_resources(self):
+        resources = [MagicMock(), MagicMock()]
+        for index, resource in enumerate(resources):
+            resource.Table.return_value.get_item.return_value = {"Item": {"id": index}}
+
+        barrier = Barrier(2, timeout=5)
+
+        def read_twice():
+            barrier.wait()
+            return [client.get_item("vimal", {"app": "message"}) for _ in range(2)]
+
+        with patch("dynamo_client.boto3.resource", side_effect=resources) as factory:
+            client = DynamoClient()
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [executor.submit(read_twice) for _ in resources]
+                results = [future.result() for future in futures]
+
+        assert factory.call_count == 2
+        assert sorted([item["id"] for item in result] for result in results) == [
+            [0, 0],
+            [1, 1],
+        ]
+        for resource in resources:
+            assert resource.Table.return_value.get_item.call_count == 2
+
 
 class TestDynamoClientMethods:
     def test_get_item_found(self, mock_boto3):
         client = DynamoClient()
         result = client.get_item("vimal", {"app": "message", "id": "abc"})
         assert result == {"app": "message", "id": "abc", "data": "hello"}
-        mock_boto3["table"].get_item.assert_called_once_with(Key={"app": "message", "id": "abc"})
+        mock_boto3["table"].get_item.assert_called_once_with(
+            Key={"app": "message", "id": "abc"}
+        )
 
     def test_get_item_not_found(self, mock_boto3):
         mock_boto3["table"].get_item.return_value = {}
@@ -149,11 +191,30 @@ class TestDynamoClientMethods:
         call_kwargs = mock_boto3["table"].update_item.call_args.kwargs
         assert "ExpressionAttributeNames" not in call_kwargs
 
+    def test_conditional_remove_without_attr_values(self, mock_boto3):
+        DynamoClient().update_item(
+            "vimal",
+            key={"app": "po", "id": "specs:COM-1"},
+            update_expression="REMOVE #completed",
+            expression_attr_values={},
+            expression_attr_names={"#completed": "completed_at"},
+            condition_expression="attribute_not_exists(qa_verdict)",
+        )
+        mock_boto3["table"].update_item.assert_called_once_with(
+            Key={"app": "po", "id": "specs:COM-1"},
+            UpdateExpression="REMOVE #completed",
+            ExpressionAttributeNames={"#completed": "completed_at"},
+            ConditionExpression="attribute_not_exists(qa_verdict)",
+            ReturnValues="ALL_NEW",
+        )
+
     def test_delete_item(self, mock_boto3):
         client = DynamoClient()
         result = client.delete_item("vimal", {"app": "message", "id": "abc"})
         assert result is True
-        mock_boto3["table"].delete_item.assert_called_once_with(Key={"app": "message", "id": "abc"})
+        mock_boto3["table"].delete_item.assert_called_once_with(
+            Key={"app": "message", "id": "abc"}
+        )
 
     def test_query(self, mock_boto3):
         client = DynamoClient()

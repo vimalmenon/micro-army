@@ -38,7 +38,7 @@ def test_canonical_set_matches_active_plus_done():
 
 def test_pick_story_targets_ready():
     with (
-        patch("po._ensure_editable", new=AsyncMock()),
+        patch("po._ensure_editable", new=AsyncMock(return_value={"state": "Backlog"})),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._record_story_dates", new=AsyncMock()),
         patch("po._auto_assign_story", new=AsyncMock()),
@@ -59,7 +59,7 @@ def test_complete_story_targets_done():
             "po.get_issue",
             new=AsyncMock(return_value={"title": "T", "state": "In Review"}),
         ),
-        patch("po.get_story_specs", new=AsyncMock(return_value={"qa_verdict": "pass"})),
+        patch("po.get_item_strict", new=AsyncMock(return_value={"qa_verdict": "pass"})),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._record_story_dates", new=AsyncMock()),
         patch("po._auto_assign_story", new=AsyncMock()),
@@ -87,7 +87,7 @@ def test_complete_story_rejects_missing_qa_sign_off(state, specs, error):
         patch(
             "po.get_issue", new=AsyncMock(return_value={"title": "T", "state": state})
         ),
-        patch("po.get_story_specs", new=AsyncMock(return_value=specs)),
+        patch("po.get_item_strict", new=AsyncMock(return_value=specs)),
         patch("po.update_state", new=AsyncMock()) as update_state,
         pytest.raises(UpstreamError, match=error),
     ):
@@ -103,10 +103,10 @@ def test_transition_accepts_each_active_state():
                 new=AsyncMock(return_value={"title": "T", "state": "In Progress"}),
             ),
             patch(
-                "po.get_story_specs",
+                "po.get_item_strict",
                 new=AsyncMock(return_value={"acceptance_criteria": "AC"}),
             ),
-            patch("po._write_spec_fields", new=AsyncMock()),
+            patch("po.update_item_fields", new=AsyncMock()),
             patch("po.update_state", new=AsyncMock()) as update_state,
             patch("po._record_story_dates", new=AsyncMock()),
             patch("po._auto_assign_story", new=AsyncMock()),

@@ -6,7 +6,7 @@ Microservices army — backend services running on the homelab k3s cluster.
 
 | Service | Description | Stack |
 |---|---|---|
-| **clio** | DynamoDB gateway — single source of truth for all data · [Swagger access](services/clio/README.md#api-documentation) | FastAPI + boto3 |
+| **clio** | DynamoDB gateway — source of truth for structured app/service data, except COM backlog and stories in Mnemosyne · [Swagger access](services/clio/README.md#api-documentation) | FastAPI + boto3 |
 | **pythia** | Lead oracle — AI-powered lead collection, scoring & enrichment + `POST /generate` · [Swagger access](services/pythia/README.md#api-documentation) | FastAPI + DeepSeek + DynamoDB |
 | **sophia** | Temporary compatibility proxy to Hestia's former Sophia endpoints; RAG moved to rag-orchestrator · [Swagger UI](https://hestia.completeautomate.com/docs#/) | FastAPI + httpx |
 | **angelos** | Contact form — public message intake · [Swagger UI](https://messages.completeautomate.com/docs#/) | FastAPI + Clio |
@@ -30,7 +30,7 @@ Microservices army — backend services running on the homelab k3s cluster.
 Full application architecture — what each service is, what it's connected to, and how it works — lives in [`docs/architecture.md`](docs/architecture.md).
 
 - 15 microservices + 3 web apps, all on the **Olympus** k3s cluster
-- Single source of truth: **Clio** (DynamoDB) and **Atlas** (S3)
+- Sources of truth: **Clio** (DynamoDB) for structured app/service data, **Atlas** (S3) for binary assets, and **Mnemosyne** (SQLite/NFS) for COM backlog and stories
 - API gateway: **Hestia** → proxies Clio/Pythia, enforces admin auth
 - RAG Q&A: **rag-orchestrator** → retrieves from Athena, generates via Pythia (proxied by Hestia)
 - External: AWS DynamoDB / S3 / Cognito, Telegram, Cloudflare, DeepSeek, SMTP

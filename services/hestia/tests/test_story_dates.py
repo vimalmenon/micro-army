@@ -13,7 +13,7 @@ def test_complete_story_records_completion_date():
             "po.get_issue",
             new=AsyncMock(return_value={"title": "T", "state": "In Review"}),
         ) as get_issue,
-        patch("po.get_story_specs", new=AsyncMock(return_value={"qa_verdict": "pass"})),
+        patch("po.get_item_strict", new=AsyncMock(return_value={"qa_verdict": "pass"})),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._record_story_dates", new=AsyncMock()) as record_dates,
         patch("po._audit", new=AsyncMock()) as audit,
@@ -31,7 +31,7 @@ def test_complete_story_records_completion_date():
 
 def test_pick_story_moves_to_ready_and_does_not_record_date():
     with (
-        patch("po._ensure_editable", new=AsyncMock()),
+        patch("po._ensure_editable", new=AsyncMock(return_value={"state": "Backlog"})),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._record_story_dates", new=AsyncMock()) as record_dates,
         patch("po._audit", new=AsyncMock()),
@@ -46,33 +46,47 @@ def test_pick_story_moves_to_ready_and_does_not_record_date():
 def test_record_story_dates_preserves_existing_specs():
     with (
         patch(
-            "po.get_item",
+            "po.get_item_strict",
             new=AsyncMock(
                 return_value={
                     "app": "po",
                     "id": "specs:COM-1",
                     "acceptance_criteria": "AC",
                     "started_at": "old",
+                    "qa_verdict": "pass",
                 }
             ),
         ),
-        patch("po.put_item", new=AsyncMock()) as put_item,
+        patch("po.update_item_fields", new=AsyncMock()) as update_fields,
     ):
         asyncio.run(
             _record_story_dates("COM-1", completed_at="new", start_if_missing=True)
         )
 
-    args, kwargs = put_item.call_args
-    assert args == ("po", "specs:COM-1")
-    assert kwargs == {
-        "acceptance_criteria": "AC",
-        "started_at": "old",
-        "completed_at": "new",
-    }
+    update_fields.assert_awaited_once_with(
+        "po", "specs:COM-1", {"completed_at": "new"}, remove_fields=None
+    )
 
 
-def test_record_story_dates_swallows_upstream_errors():
-    with patch("po.get_item", new=AsyncMock(side_effect=UpstreamError("boom"))):
-        result = asyncio.run(_record_story_dates("COM-1", completed_at="new"))
+def test_clear_completion_date_without_reading_specs():
+    with (
+        patch("po.get_item_strict", new=AsyncMock()) as get,
+        patch("po.update_item_fields", new=AsyncMock()) as update_fields,
+    ):
+        asyncio.run(_record_story_dates("COM-1", clear_completed=True))
+    get.assert_not_awaited()
+    update_fields.assert_awaited_once_with(
+        "po", "specs:COM-1", {}, remove_fields=["completed_at"]
+    )
 
-    assert result is None
+
+def test_record_story_dates_aborts_on_upstream_read_error(caplog):
+    with (
+        patch("po.get_item_strict", new=AsyncMock(side_effect=UpstreamError("boom"))),
+        patch("po.update_item_fields", new=AsyncMock()) as update_fields,
+    ):
+        asyncio.run(
+            _record_story_dates("COM-1", completed_at="new", start_if_missing=True)
+        )
+    assert "failed to record story dates for COM-1: boom" in caplog.text
+    update_fields.assert_not_awaited()

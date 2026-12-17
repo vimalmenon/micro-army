@@ -200,6 +200,25 @@ def test_suggest_next_read_only(client):
     mock_suggest.assert_not_called()
 
 
+def test_suggest_next_snapshot_with_null_text(client):
+    snapshot = {
+        "computed_at": datetime.now(timezone.utc).isoformat(),
+        "recommendation": None,
+        "pick_reason": None,
+    }
+    with patch(
+        "sophia_routes.load_suggest_snapshot",
+        new=AsyncMock(return_value=snapshot),
+    ):
+        response = client.post("/po/suggest-next")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["recommendation"] == ""
+    assert body["pick_reason"] == ""
+    assert body["stale"] is False
+
+
 def test_suggest_next_missing_snapshot(client):
     with patch(
         "sophia_routes.load_suggest_snapshot",

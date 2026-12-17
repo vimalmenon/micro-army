@@ -1,11 +1,13 @@
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import httpx
 import po
 import pytest
 import sophia_routes
 from athena_client import UpstreamError
+from auth.cognito import CognitoClaims
+from clio_client import ClioConflictError
 from sophia_models import StorySpecs
 
 IDENTIFIER = "COM-1"
@@ -18,8 +20,8 @@ QA_URL = f"/po/story/{IDENTIFIER}/qa-review"
 def workflow(monkeypatch):
     mocks = {
         "get_issue": AsyncMock(return_value={"title": "T", "state": " in review "}),
-        "get_item": AsyncMock(return_value={"acceptance_criteria": "AC"}),
-        "put_item": AsyncMock(),
+        "get_item_strict": AsyncMock(return_value={"acceptance_criteria": "AC"}),
+        "update_item_fields": AsyncMock(),
         "update_state": AsyncMock(),
         "_record_story_dates": AsyncMock(),
         "_audit": AsyncMock(),
@@ -27,6 +29,7 @@ def workflow(monkeypatch):
     for name, mock in mocks.items():
         monkeypatch.setattr(po, name, mock)
     monkeypatch.setattr(po, "_now_iso", lambda: NOW)
+    monkeypatch.setattr(po, "_review_locks", {})
     return mocks
 
 
@@ -35,6 +38,8 @@ def workflow(monkeypatch):
     [
         ({"acceptance_criteria": " AC "}, "", True),
         ({}, "Context\n\n## aCcEpTaNcE cRiTeRiA\r\n\r\n- Observe the result", True),
+        ({}, "  ## 2. Acceptance\tCriteria \n- Observe the result", True),
+        ({}, "## 2. Acceptance Criteria\n\n# Notes\nnot criteria", False),
         ({}, "## Acceptance criteria\n\n## Notes\nnot criteria", False),
         ({}, "## Acceptance criteria", False),
         ({"acceptance_criteria": "  "}, "Mentions ## Acceptance criteria.", False),
@@ -52,9 +57,10 @@ def test_create_story_persists_structured_criteria(
     monkeypatch.setattr(po, "create_issue", create_issue)
     monkeypatch.setattr(po, "classify_story_on_create", AsyncMock())
     monkeypatch.setattr(po, "review_and_refine_story", AsyncMock(return_value={}))
-    workflow["get_item"].return_value = None
     if write_fails:
-        workflow["put_item"].side_effect = UpstreamError("Clio unavailable")
+        workflow["update_item_fields"].side_effect = httpx.ConnectError(
+            "Clio unavailable"
+        )
 
     assert asyncio.run(
         po.create_story("T", "Context", acceptance_criteria="  Verify the result  ")
@@ -64,37 +70,67 @@ def test_create_story_persists_structured_criteria(
         "## Acceptance criteria\n  Verify the result  "
         in create_issue.await_args.args[1]
     )
-    workflow["put_item"].assert_awaited_once_with(
-        "po", f"specs:{IDENTIFIER}", acceptance_criteria="Verify the result"
+    workflow["get_item_strict"].assert_not_awaited()
+    workflow["update_item_fields"].assert_awaited_once_with(
+        "po", f"specs:{IDENTIFIER}", {"acceptance_criteria": "Verify the result"}
     )
     if write_fails:
         assert "failed to record acceptance_criteria" in caplog.text
 
 
-@pytest.mark.parametrize("write_fails", [False, True])
-def test_transition_to_review_records_submission(workflow, caplog, write_fails):
+@pytest.mark.parametrize("heading", ["Acceptance criteria", "2. Acceptance Criteria"])
+def test_transition_to_review_records_submission(workflow, heading):
     workflow["get_issue"].return_value = {
         "title": "T",
         "state": " in progress ",
-        "description": "## Acceptance criteria\n- AC",
+        "description": f"## {heading}\n- AC",
     }
-    workflow["get_item"].return_value = None
-    if write_fails:
-        workflow["put_item"].side_effect = UpstreamError("Clio unavailable")
+    item = {"qa_verdict": "pass", "qa_submission_token": "old"}
+    workflow["get_item_strict"].return_value = item
+
+    def save(app, key, fields, *, remove_fields):
+        for field in remove_fields:
+            item.pop(field, None)
+        item.update(fields)
+        return item
+
+    def move(*_):
+        assert "qa_verdict" not in item
+        assert item["qa_submission_token"] != "old"
+
+    workflow["update_item_fields"].side_effect = save
+    workflow["update_state"].side_effect = move
 
     assert asyncio.run(po.transition_story(IDENTIFIER, "In Review")) == {
         "identifier": IDENTIFIER,
         "state": "In Review",
     }
     workflow["update_state"].assert_awaited_once_with(IDENTIFIER, "In Review")
-    workflow["put_item"].assert_awaited_once_with(
-        "po", f"specs:{IDENTIFIER}", submitted_for_review_at=NOW
+    workflow["update_item_fields"].assert_awaited_once_with(
+        "po",
+        f"specs:{IDENTIFIER}",
+        {"submitted_for_review_at": NOW, "qa_submission_token": ANY},
+        remove_fields=[
+            "qa_verdict",
+            "qa_findings",
+            "qa_evidence",
+            "qa_reviewed_at",
+            "qa_reviewer",
+        ],
     )
     workflow["_audit"].assert_awaited_once_with(
         "story_transition", IDENTIFIER, detail="state=In Review"
     )
-    if write_fails:
-        assert "failed to record submitted_for_review_at" in caplog.text
+
+
+@pytest.mark.parametrize("operation", ["get_item_strict", "update_item_fields"])
+def test_review_submission_requires_clio(workflow, operation):
+    workflow["get_issue"].return_value = {"title": "T", "state": "In Progress"}
+    workflow[operation].side_effect = UpstreamError("Clio unavailable")
+    with pytest.raises(UpstreamError, match="Clio unavailable"):
+        asyncio.run(po.transition_story(IDENTIFIER, "In Review"))
+    workflow["update_state"].assert_not_awaited()
+    workflow["_audit"].assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -107,6 +143,14 @@ def test_transition_to_review_records_submission(workflow, caplog, write_fails):
 def test_submit_review_persists_verdict_and_moves_story(
     workflow, verdict, findings, evidence, agent, reviewer, state
 ):
+    workflow["get_issue"].return_value[
+        "description"
+    ] = "## 2. Acceptance Criteria\n- AC"
+    workflow["get_item_strict"].return_value = (
+        {"qa_submission_token": "submitted", "picked_by_agent": "macbook"}
+        if verdict == "pass"
+        else None
+    )
     result = asyncio.run(
         po.submit_qa_review(
             IDENTIFIER, f" {verdict.upper()} ", findings, evidence, agent
@@ -122,15 +166,28 @@ def test_submit_review_persists_verdict_and_moves_story(
         "reviewed_at": NOW,
         "reviewer": reviewer,
     }
-    workflow["put_item"].assert_awaited_once_with(
+    fields = {
+        "qa_verdict": verdict,
+        "qa_findings": findings.strip(),
+        "qa_evidence": links,
+        "qa_reviewed_at": NOW,
+        "qa_reviewer": reviewer,
+    }
+    if verdict == "pass":
+        fields.update(finished_by_agent="macbook", finished_at=NOW)
+    workflow["update_item_fields"].assert_awaited_once_with(
         "po",
         f"specs:{IDENTIFIER}",
-        acceptance_criteria="AC",
-        qa_verdict=verdict,
-        qa_findings=findings.strip(),
-        qa_evidence=links,
-        qa_reviewed_at=NOW,
-        qa_reviewer=reviewer,
+        fields,
+        remove_fields=["qa_submission_token"],
+        condition_expression=(
+            "qa_submission_token = :expected_token"
+            if verdict == "pass"
+            else "attribute_not_exists(qa_verdict)"
+        ),
+        condition_attr_values=(
+            {":expected_token": "submitted"} if verdict == "pass" else None
+        ),
     )
     workflow["update_state"].assert_awaited_once_with(IDENTIFIER, state)
     if verdict == "pass":
@@ -161,19 +218,108 @@ def test_submit_review_rejects_invalid_input(
     workflow, state, criteria, verdict, evidence, error
 ):
     workflow["get_issue"].return_value = {"title": "T", "state": state}
-    workflow["get_item"].return_value = {"acceptance_criteria": criteria}
+    workflow["get_item_strict"].return_value = {"acceptance_criteria": criteria}
     with pytest.raises(UpstreamError, match=error):
         asyncio.run(po.submit_qa_review(IDENTIFIER, verdict, " ", evidence))
-    workflow["put_item"].assert_not_awaited()
+    workflow["update_item_fields"].assert_not_awaited()
     workflow["update_state"].assert_not_awaited()
 
 
-def test_review_write_failure_does_not_move_story(workflow):
-    workflow["put_item"].side_effect = httpx.ConnectError("Clio unavailable")
-    with pytest.raises(UpstreamError, match="failed to write story specs"):
+@pytest.mark.parametrize(
+    "operation, error, message",
+    [
+        ("get_item_strict", UpstreamError("Clio unavailable"), "Clio unavailable"),
+        ("update_item_fields", UpstreamError("Clio unavailable"), "Clio unavailable"),
+        (
+            "update_item_fields",
+            ClioConflictError("HTTP 409"),
+            "concurrent QA review already committed",
+        ),
+    ],
+)
+def test_review_clio_failure_does_not_move_story(workflow, operation, error, message):
+    workflow[operation].side_effect = error
+    with pytest.raises(UpstreamError, match=message):
         asyncio.run(po.submit_qa_review(IDENTIFIER, "pass", evidence=EVIDENCE))
     workflow["update_state"].assert_not_awaited()
     workflow["_audit"].assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "verdict, link",
+    [
+        ("pass", "looks good"),
+        ("pass", "/runs/42"),
+        ("pass", "ftp://ci.example.com/run/42"),
+        ("pass", "https:///runs/42"),
+        ("fail", "http://[bad"),
+    ],
+)
+def test_review_rejects_non_http_evidence(workflow, verdict, link):
+    with pytest.raises(
+        UpstreamError, match=r"QA evidence must be absolute http\(s\) URLs"
+    ):
+        asyncio.run(
+            po.submit_qa_review(IDENTIFIER, verdict, "Findings", [EVIDENCE, link])
+        )
+    workflow["update_item_fields"].assert_not_awaited()
+    workflow["update_state"].assert_not_awaited()
+
+
+def test_review_keeps_existing_finish_attribution(workflow):
+    workflow["get_item_strict"].return_value.update(
+        finished_by_agent="other", finished_at="previous", picked_by_agent="macbook"
+    )
+    asyncio.run(po.submit_qa_review(IDENTIFIER, "pass", evidence=EVIDENCE))
+    fields = workflow["update_item_fields"].await_args.args[2]
+    assert fields["qa_reviewer"] == "quality-analyst"
+    assert {"finished_by_agent", "finished_at"}.isdisjoint(fields)
+
+
+def test_concurrent_reviews_recheck_story_after_lock(workflow):
+    async def run():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        issue = workflow["get_issue"].return_value
+
+        async def move(_, state):
+            entered.set()
+            await release.wait()
+            issue["state"] = state
+
+        workflow["update_state"].side_effect = move
+        review = asyncio.create_task(
+            po.submit_qa_review(IDENTIFIER, "pass", evidence=EVIDENCE)
+        )
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        other = asyncio.create_task(
+            po.submit_qa_review(IDENTIFIER, "fail", findings="Fix it")
+        )
+        await asyncio.sleep(0)
+        workflow["get_issue"].assert_awaited_once()
+        release.set()
+        assert (await review)["state"] == "Done"
+        with pytest.raises(UpstreamError, match="not editable"):
+            await other
+        workflow["update_item_fields"].assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_complete_retries_state_transition_after_saved_pass(workflow):
+    item = workflow["get_item_strict"].return_value
+    workflow["update_item_fields"].side_effect = (
+        lambda app, key, fields, **kw: item.update(fields)
+    )
+    workflow["update_state"].side_effect = [UpstreamError("state update failed"), None]
+    with pytest.raises(UpstreamError, match="state update failed"):
+        asyncio.run(po.submit_qa_review(IDENTIFIER, "pass", evidence=EVIDENCE))
+    assert (
+        asyncio.run(po.complete_story(IDENTIFIER, agent="macbook"))["state"] == "Done"
+    )
+    workflow["update_item_fields"].assert_awaited_once()
+    workflow["_record_story_dates"].assert_awaited_once()
+    workflow["_audit"].assert_awaited_once_with("story_complete", IDENTIFIER)
 
 
 @pytest.mark.parametrize(
@@ -186,7 +332,7 @@ def test_review_write_failure_does_not_move_story(workflow):
 )
 def test_complete_story_enforces_sign_off(workflow, state, verdict, approved):
     workflow["get_issue"].return_value = {"title": "T", "state": state}
-    workflow["get_item"].return_value = {"qa_verdict": verdict}
+    workflow["get_item_strict"].return_value = {"qa_verdict": verdict}
     if approved:
         assert asyncio.run(po.complete_story(IDENTIFIER)) == {
             "identifier": IDENTIFIER,
@@ -214,9 +360,22 @@ def test_transition_rejects_disallowed_target(workflow, state):
     ],
 )
 def test_qa_review_route(
-    client, admin_headers, workflow, verdict, state, findings, evidence
+    client,
+    app,
+    monkeypatch,
+    admin_headers,
+    workflow,
+    verdict,
+    state,
+    findings,
+    evidence,
 ):
+    monkeypatch.setitem(
+        app.dependency_overrides, sophia_routes.require_admin, lambda: None
+    )
     body = {"verdict": verdict, "findings": findings, "evidence": evidence}
+    if verdict == "fail":
+        body["agent"] = " dev-reviewer "
     response = client.post(QA_URL, json=body, headers=admin_headers)
     assert response.status_code == 200
     assert response.json() == {
@@ -228,7 +387,7 @@ def test_qa_review_route(
             [EVIDENCE, "https://ci.example.com/tests"] if verdict == "pass" else []
         ),
         "reviewed_at": NOW,
-        "reviewer": "quality-analyst",
+        "reviewer": "quality-analyst" if verdict == "pass" else "dev-reviewer",
     }
 
 
@@ -236,6 +395,37 @@ def test_qa_review_route_maps_upstream_error(client, admin_headers, workflow):
     response = client.post(QA_URL, json={"verdict": "pass"}, headers=admin_headers)
     assert response.status_code == 502
     assert response.json()["detail"] == "evidence is required for QA pass"
+
+
+@pytest.mark.parametrize("assignee_field", [None, "assignee", "assignee_email"])
+def test_qa_review_uses_authenticated_reviewer(
+    client, app, monkeypatch, workflow, assignee_field
+):
+    claims = CognitoClaims(
+        email="qa@example.com", sub="qa-sub", username="qa", cognito_groups=["admin"]
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides, sophia_routes.require_admin, lambda: claims
+    )
+    if assignee_field:
+        workflow["get_issue"].return_value[assignee_field] = " QA@example.com "
+    response = client.post(
+        QA_URL, json={"verdict": "pass", "evidence": [EVIDENCE], "agent": "spoofed"}
+    )
+    if assignee_field:
+        assert response.status_code == 502
+        assert (
+            response.json()["detail"]
+            == "QA reviewer cannot be the story implementer/assignee"
+        )
+        workflow["update_item_fields"].assert_not_awaited()
+        workflow["update_state"].assert_not_awaited()
+    else:
+        assert response.status_code == 200
+        assert response.json()["reviewer"] == "qa@example.com"
+        fields = workflow["update_item_fields"].await_args.args[2]
+        assert fields["qa_reviewer"] == "qa@example.com"
+        assert fields["finished_by_agent"] == "homelab"
 
 
 def test_qa_review_route_validates_and_requires_admin(
@@ -248,37 +438,65 @@ def test_qa_review_route_validates_and_requires_admin(
     review.assert_not_awaited()
 
 
-def test_specs_round_trip_preserves_qa_review(workflow, monkeypatch):
+def test_specs_save_clears_qa_review(workflow, monkeypatch):
     review = {
-        "qa_verdict": "fail",
+        "qa_verdict": "pass",
         "qa_findings": "Retry failed",
         "qa_evidence": EVIDENCE,
         "qa_reviewed_at": NOW,
         "qa_reviewer": "quality-analyst",
-        "submitted_for_review_at": NOW,
     }
-    stored = {"id": f"specs:{IDENTIFIER}", **review}
-    workflow["get_item"].return_value = stored
-    workflow["put_item"].side_effect = lambda app, key, **fields: stored.update(fields)
+    stored = {
+        "id": f"specs:{IDENTIFIER}",
+        "qa_submission_token": "token",
+        "submitted_for_review_at": NOW,
+        **review,
+    }
+    workflow["get_item_strict"].return_value = stored
+
+    def save(app, key, fields, *, remove_fields):
+        stored.update(fields)
+        for field in remove_fields:
+            stored.pop(field, None)
+        return stored
+
+    workflow["update_item_fields"].side_effect = save
     monkeypatch.setattr(po, "query_items", AsyncMock(return_value=[stored]))
 
     expected = {**review, "qa_evidence": [EVIDENCE]}
     assert asyncio.run(po.get_story_specs(IDENTIFIER)).items() >= expected.items()
+    workflow["get_item_strict"].reset_mock()
     updated = asyncio.run(po.set_story_specs(IDENTIFIER, acceptance_criteria="Edited"))
-    assert updated.items() >= expected.items()
+    workflow["get_item_strict"].assert_not_awaited()
+    assert (
+        updated.items()
+        >= {
+            "qa_verdict": None,
+            "qa_findings": "",
+            "qa_evidence": [],
+            "qa_reviewed_at": None,
+            "qa_reviewer": None,
+            "submitted_for_review_at": NOW,
+        }.items()
+    )
     assert asyncio.run(po.list_story_specs()) == [updated]
     assert asyncio.run(po.get_story_specs(IDENTIFIER)) == updated
-    assert {
-        field: workflow["put_item"].await_args.kwargs[field] for field in review
-    } == review
+    assert {*review, "qa_submission_token"}.isdisjoint(stored)
+    with pytest.raises(UpstreamError, match="QA sign-off required"):
+        asyncio.run(po.complete_story(IDENTIFIER))
+    workflow["update_state"].assert_not_awaited()
 
 
 def test_specs_route_exposes_stored_qa_review(client, admin_headers, workflow):
-    workflow["get_item"].return_value.update(
-        qa_verdict="pass", qa_evidence=EVIDENCE, qa_reviewed_at=NOW
+    workflow["get_item_strict"].return_value.update(
+        qa_verdict="pass",
+        qa_evidence=EVIDENCE,
+        qa_reviewed_at=NOW,
+        qa_submission_token="secret",
     )
     response = client.get(f"/po/story/{IDENTIFIER}/specs", headers=admin_headers)
     assert response.status_code == 200
+    assert "qa_submission_token" not in response.json()
     assert (
         response.json().items()
         >= {

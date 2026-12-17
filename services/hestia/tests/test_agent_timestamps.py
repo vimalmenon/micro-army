@@ -70,10 +70,9 @@ def test_state_builder_agrees_with_po_builder(state, agent, field):
     ],
 )
 def test_record_state_attribution(state, normalized, agent, agent_field, time_field):
-    item = {"app": "po", "id": "specs:COM-1", "acceptance_criteria": "AC"}
     with (
-        patch("po.get_item", new=AsyncMock(return_value=item)) as get,
-        patch("po.put_item", new=AsyncMock()) as put,
+        patch("po.get_item_strict", new=AsyncMock()) as get,
+        patch("po.update_item_fields", new=AsyncMock()) as put,
     ):
         result = asyncio.run(record_state_attribution("COM-1", state, agent))
 
@@ -81,29 +80,23 @@ def test_record_state_attribution(state, normalized, agent, agent_field, time_fi
     assert datetime.fromisoformat(timestamp).utcoffset() == timedelta(0)
     fields = {agent_field: agent, time_field: timestamp}
     assert result == {"identifier": "COM-1", "state": normalized, "fields": fields}
-    get.assert_awaited_once_with("po", "specs:COM-1")
-    put.assert_awaited_once_with(
-        "po", "specs:COM-1", acceptance_criteria="AC", **fields
-    )
+    get.assert_not_awaited()
+    put.assert_awaited_once_with("po", "specs:COM-1", fields)
 
 
 def test_record_state_attribution_skips_unrelated_state():
-    with (
-        patch("po.get_item", new=AsyncMock()) as get,
-        patch("po.put_item", new=AsyncMock()) as put,
-    ):
+    with (patch("po.update_item_fields", new=AsyncMock()) as put,):
         result = asyncio.run(record_state_attribution("COM-1", "Ready", "homelab"))
 
     assert result == {"identifier": "COM-1", "state": "Ready", "fields": {}}
-    get.assert_not_awaited()
     put.assert_not_awaited()
 
 
 def test_record_state_attribution_write_failure_is_fail_soft(caplog):
     with (
-        patch("po.get_item", new=AsyncMock(return_value=None)),
         patch(
-            "po.put_item", new=AsyncMock(side_effect=UpstreamError("Clio unavailable"))
+            "po.update_item_fields",
+            new=AsyncMock(side_effect=UpstreamError("Clio unavailable")),
         ),
     ):
         result = asyncio.run(
@@ -147,17 +140,17 @@ def test_backfill_agent_timestamps_is_idempotent(caplog):
     ]
     stored = {row["id"]: row for row in rows}
 
-    async def save(app, item_id, **payload):
+    async def save(app, item_id, payload):
         assert app == "po"
         assert not {"app", "id"}.intersection(payload)
-        stored[item_id] = {"app": app, "id": item_id, **payload}
+        stored[item_id] = {**stored[item_id], **payload}
 
     with (
         patch(
             "po.query_items",
             new=AsyncMock(side_effect=lambda *_, **__: list(stored.values())),
         ) as query,
-        patch("po.put_item", new=AsyncMock(side_effect=save)) as put,
+        patch("po.update_item_fields", new=AsyncMock(side_effect=save)) as put,
     ):
         result = asyncio.run(backfill_agent_timestamps())
         query.assert_awaited_once_with("po", id_prefix="specs:")
@@ -208,13 +201,14 @@ def test_backfill_continues_after_write_failure(caplog):
     with (
         patch("po.query_items", new=AsyncMock(return_value=rows)),
         patch(
-            "po.put_item", new=AsyncMock(side_effect=[UpstreamError("failed"), None])
+            "po.update_item_fields",
+            new=AsyncMock(side_effect=[UpstreamError("failed"), None]),
         ) as put,
     ):
         result = asyncio.run(backfill_agent_timestamps())
 
     assert result["errors"] == result["updated"] == result["timestamps_filled"] == 1
-    assert put.await_args.args == ("po", "specs:COM-2")
+    assert put.await_args.args == ("po", "specs:COM-2", {"picked_at": PICKED})
     assert "failed to backfill timestamps for specs:COM-1: failed" in caplog.text
 
 
@@ -244,9 +238,14 @@ def test_specs_read_and_save_preserve_attribution():
     }
     item = {"id": "specs:COM-1", **metadata}
     with (
-        patch("po.get_item", new=AsyncMock(return_value=item)),
+        patch("po.get_item_strict", new=AsyncMock(return_value=item)),
         patch("po.query_items", new=AsyncMock(return_value=[item])),
-        patch("po.put_item", new=AsyncMock()) as put,
+        patch(
+            "po.update_item_fields",
+            new=AsyncMock(
+                side_effect=lambda app, key, fields, **kw: {**item, **fields}
+            ),
+        ) as put,
     ):
         saved = asyncio.run(
             set_story_specs("COM-1", acceptance_criteria="new criteria")
@@ -254,12 +253,12 @@ def test_specs_read_and_save_preserve_attribution():
         got = asyncio.run(get_story_specs("COM-1"))
         (listed,) = asyncio.run(list_story_specs())
 
-    for result in (saved, got, listed, put.await_args.kwargs):
+    for result in (saved, got, listed):
         assert {field: result[field] for field in metadata} == metadata
+    fields = put.await_args.args[2]
+    assert metadata.keys().isdisjoint(fields)
     assert (
-        saved["acceptance_criteria"]
-        == put.await_args.kwargs["acceptance_criteria"]
-        == "new criteria"
+        saved["acceptance_criteria"] == fields["acceptance_criteria"] == "new criteria"
     )
 
 
@@ -273,9 +272,14 @@ def test_specs_routes_expose_stored_attribution(client, admin_headers):
     item = {"id": "specs:COM-1", **fields}
     path = "/po/story/COM-1/specs"
     with (
-        patch("po.get_item", new=AsyncMock(return_value=item)),
+        patch("po.get_item_strict", new=AsyncMock(return_value=item)),
         patch("po.query_items", new=AsyncMock(return_value=[item])),
-        patch("po.put_item", new=AsyncMock()),
+        patch(
+            "po.update_item_fields",
+            new=AsyncMock(
+                side_effect=lambda app, key, fields, **kw: {**item, **fields}
+            ),
+        ),
     ):
         fetched = client.get(path, headers=admin_headers)
         saved = client.post(path, headers=admin_headers, json={})

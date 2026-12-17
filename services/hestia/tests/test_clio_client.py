@@ -3,9 +3,114 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from athena_client import UpstreamError
-from clio_client import put_wiki_article, update_wiki_article
+from clio_client import (
+    ClioConflictError,
+    get_item,
+    get_item_strict,
+    put_wiki_article,
+    update_item_fields,
+    update_wiki_article,
+)
+
+
+@pytest.fixture
+def clio_http(monkeypatch):
+    with patch("clio_client.httpx.AsyncClient") as factory:
+        monkeypatch.setattr("clio_client.settings.clio_svc_url", "http://clio/")
+        yield factory.return_value.__aenter__.return_value
+
+
+@pytest.mark.parametrize("status", [404, 503])
+def test_strict_read_only_treats_404_as_absent(clio_http, status):
+    clio_http.get.return_value = httpx.Response(status)
+    if status == 404:
+        assert asyncio.run(get_item_strict("po", "specs:COM-1")) is None
+    else:
+        with pytest.raises(UpstreamError, match="clio get item failed: HTTP 503"):
+            asyncio.run(get_item_strict("po", "specs:COM-1"))
+        assert asyncio.run(get_item("po", "specs:COM-1")) is None
+
+
+def test_strict_read_returns_item_and_rejects_missing_200_item(clio_http):
+    clio_http.get.return_value = httpx.Response(
+        200, json={"item": {"test_notes": "Notes"}}
+    )
+    assert asyncio.run(get_item_strict("po", "specs:COM-1")) == {"test_notes": "Notes"}
+    assert clio_http.get.await_args.args == ("http://clio/vimal/item/po",)
+    assert clio_http.get.await_args.kwargs["params"] == {"id": "specs:COM-1"}
+    clio_http.get.return_value = httpx.Response(200, json={})
+    with pytest.raises(UpstreamError, match="missing or invalid item"):
+        asyncio.run(get_item_strict("po", "specs:COM-1"))
+
+
+def test_field_update_builds_atomic_request(clio_http):
+    item = {"app": "po", "id": "specs:COM-1", "qa_verdict": "pass", "qa_reviewer": "qa"}
+    clio_http.put.return_value = httpx.Response(200, json={"item": item})
+    result = asyncio.run(
+        update_item_fields(
+            "po",
+            "specs:COM-1",
+            {"qa_verdict": "pass", "qa_reviewer": "qa"},
+            remove_fields=["qa_submission_token"],
+            condition_expression="#token = :expected_token",
+            condition_attr_names={"#token": "qa_submission_token"},
+            condition_attr_values={":expected_token": "submission"},
+        )
+    )
+    assert result == item
+    assert clio_http.put.await_args.args == ("http://clio/vimal/item",)
+    assert clio_http.put.await_args.kwargs["json"] == {
+        "key": {"app": "po", "id": "specs:COM-1"},
+        "update_expression": "SET #f0 = :v0, #f1 = :v1 REMOVE #r0",
+        "expression_attr_names": {
+            "#f0": "qa_verdict",
+            "#f1": "qa_reviewer",
+            "#r0": "qa_submission_token",
+            "#token": "qa_submission_token",
+        },
+        "expression_attr_values": {
+            ":v0": "pass",
+            ":v1": "qa",
+            ":expected_token": "submission",
+        },
+        "condition_expression": "#token = :expected_token",
+    }
+
+
+def test_field_update_can_remove_without_setting_fields(clio_http):
+    clio_http.put.return_value = httpx.Response(
+        200, json={"item": {"id": "specs:COM-1"}}
+    )
+    asyncio.run(
+        update_item_fields("po", "specs:COM-1", {}, remove_fields=["completed_at"])
+    )
+    payload = clio_http.put.await_args.kwargs["json"]
+    assert payload["update_expression"] == "REMOVE #r0"
+    assert payload["expression_attr_values"] == {}
+    assert "condition_expression" not in payload
+
+
+@pytest.mark.parametrize(
+    "status, error", [(409, ClioConflictError), (503, UpstreamError)]
+)
+def test_field_update_distinguishes_conflict(clio_http, status, error):
+    clio_http.put.return_value = httpx.Response(status)
+    with pytest.raises(error, match=str(status)) as raised:
+        asyncio.run(update_item_fields("po", "specs:COM-1", {"qa_verdict": "pass"}))
+    assert type(raised.value) is error
+
+
+def test_strict_read_and_field_update_wrap_transport_errors(clio_http):
+    clio_http.get.side_effect = clio_http.put.side_effect = httpx.ConnectError(
+        "offline"
+    )
+    with pytest.raises(UpstreamError, match="clio get item failed: offline"):
+        asyncio.run(get_item_strict("po", "specs:COM-1"))
+    with pytest.raises(UpstreamError, match="clio update item failed: offline"):
+        asyncio.run(update_item_fields("po", "specs:COM-1", {"qa_verdict": "pass"}))
 
 
 class TestUpdateWikiArticle:

@@ -1,10 +1,10 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Path
-
+from botocore.exceptions import ClientError
 from config import settings
 from dynamo_client import DynamoClient
+from fastapi import FastAPI, HTTPException, Path
 from models import (
     DeleteResponse,
     HealthResponse,
@@ -14,9 +14,10 @@ from models import (
     ScanRequest,
     UpdateRequest,
 )
+
+from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from shared.correlation import CorrelationIdMiddleware
 
 setup_logging("clio")
 logger = logging.getLogger(__name__)
@@ -72,7 +73,9 @@ def get_item(
     key = _build_key(app, id)
     item = dynamo.get_item(table, key)
     if item is None:
-        raise HTTPException(status_code=404, detail=f"Item with key {key} not found in {table}")
+        raise HTTPException(
+            status_code=404, detail=f"Item with key {key} not found in {table}"
+        )
     return ItemResponse(item=item)
 
 
@@ -90,13 +93,21 @@ def update_item(
     table: str,
     body: UpdateRequest,
 ):
-    result = dynamo.update_item(
-        table,
-        key=body.key,
-        update_expression=body.update_expression,
-        expression_attr_values=body.expression_attr_values,
-        expression_attr_names=body.expression_attr_names,
-    )
+    try:
+        result = dynamo.update_item(
+            table,
+            key=body.key,
+            update_expression=body.update_expression,
+            expression_attr_values=body.expression_attr_values,
+            expression_attr_names=body.expression_attr_names,
+            condition_expression=body.condition_expression,
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise HTTPException(
+                status_code=409, detail="conditional check failed"
+            ) from None
+        raise
     if result is None:
         raise HTTPException(status_code=404, detail=f"Item not found in {table}")
     return ItemResponse(item=result)

@@ -11,11 +11,24 @@ the verdict, reviewer, and review time.
 
 `Ready` -> `In Progress` -> `In Review` -> `Done`. Moving from `In Progress`
 to `In Review` requires acceptance criteria. The backend also recognizes an
-existing non-empty `## Acceptance criteria` section for older stories. A QA
+existing non-empty `## Acceptance criteria` or `## 2. Acceptance Criteria`
+section for older stories. New stories cannot use `In Review` as an intake state. A QA
 pass with evidence moves the story to `Done`; a fail returns it to
 `In Progress` with findings for the implementer. Generic transitions cannot
 target `Done`, and `complete_story` requires `In Review` and `qa_verdict=pass`.
-`In Review` is active but is not eligible for coding pickup or allocation.
+`In Review` is active but is not eligible for coding pickup or allocation,
+including when picking a main story and its children.
+
+A pass requires evidence, and any supplied evidence must be absolute HTTP(S)
+URLs. A fail requires findings. The reviewer is taken from the authenticated
+admin's Cognito claims when available and cannot match the story assignee.
+QA reviewer identity is separate from implementation finish attribution.
+
+Submitting for review clears any previous verdict and starts a new submission.
+Saving specs also clears the verdict and invalidates any in-flight review of
+that submission. Reload the story if a concurrent review loses the conditional
+write. `/complete` can retry a move to `Done` if the pass was saved but the state
+transition failed, provided the story is still `In Review` with a persisted pass.
 
 | Action | Admin API | JSON body |
 | --- | --- | --- |
@@ -53,5 +66,13 @@ Append via `oracle._append_knowledge`:
 ```
 
 ## Story-finisher tick prompt rule
+
+**Rollout prerequisite (PR #307, review thread #4955906435):** Update the homelab
+story-finisher tick prompt **before deploying this gate**. It must submit
+implemented stories to `In Review` instead of calling `/complete` from
+`In Progress`. `/complete` rejects stories unless they are `In Review` with a
+persisted QA pass. The homelab prompt is maintained outside these repositories.
+Deploy the Clio conditional-update support before Hestia so QA verdict writes
+cannot run against a Clio version that ignores the submission condition.
 
 > When implementation is complete and verified: ensure structured acceptance criteria exist; move story In Progress -> In Review (never directly to Done); QA agent (Quality Analyst) verifies acceptance criteria with clickable evidence (tests/coverage, CI, live tag read-back), records pass -> Done or fail -> In Progress with findings.

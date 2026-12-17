@@ -83,10 +83,10 @@ def test_transition_story_accepts_every_active_state(state):
             new=AsyncMock(return_value={"title": "T", "state": "In Progress"}),
         ),
         patch(
-            "po.get_story_specs",
+            "po.get_item_strict",
             new=AsyncMock(return_value={"acceptance_criteria": "AC"}),
         ),
-        patch("po._write_spec_fields", new=AsyncMock()),
+        patch("po.update_item_fields", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._audit", new=AsyncMock()),
     ):
@@ -109,7 +109,7 @@ def test_transition_to_review_rejects_unready_stories(current, criteria, error):
             "po.get_issue", new=AsyncMock(return_value={"title": "T", "state": current})
         ),
         patch(
-            "po.get_story_specs",
+            "po.get_item_strict",
             new=AsyncMock(return_value={"acceptance_criteria": criteria}),
         ),
         patch("po.update_state", new=AsyncMock()) as update_state,
@@ -132,23 +132,32 @@ def test_transition_story_propagates_update_state_failure():
     audit.assert_not_awaited()
 
 
-def test_create_story_rejects_unsupported_intake_state():
+@pytest.mark.parametrize(
+    "state, error",
+    [
+        ("Bogus", "unsupported intake state"),
+        (" in REVIEW ", "In Review cannot be used as an intake state"),
+    ],
+)
+def test_create_story_rejects_unsupported_intake_state(state, error):
     with (
         patch(
             "po.review_and_refine_story",
             new=AsyncMock(return_value={"description": "d"}),
-        ),
+        ) as refine,
         patch(
             "po.create_issue",
             new=AsyncMock(return_value={"identifier": "COM-1"}),
-        ),
+        ) as create_issue,
         patch("po.classify_story_on_create", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._audit", new=AsyncMock()) as audit,
     ):
-        with pytest.raises(UpstreamError):
-            asyncio.run(create_story("T", state="Bogus"))
+        with pytest.raises(UpstreamError, match=error):
+            asyncio.run(create_story("T", state=state, acceptance_criteria="AC"))
 
+    refine.assert_not_awaited()
+    create_issue.assert_not_awaited()
     update_state.assert_not_awaited()
     audit.assert_not_awaited()
 

@@ -16,7 +16,7 @@ QA_DEFAULTS = {
 
 
 def test_get_story_specs_returns_defaults():
-    with patch("po.get_item", new=AsyncMock(return_value=None)) as g:
+    with patch("po.get_item_strict", new=AsyncMock(return_value=None)) as g:
         result = asyncio.run(get_story_specs("COM-607"))
 
     assert result["identifier"] == "COM-607"
@@ -32,7 +32,7 @@ def test_get_story_specs_returns_defaults():
 
 def test_get_story_specs_returns_stored_values():
     with patch(
-        "po.get_item",
+        "po.get_item_strict",
         new=AsyncMock(
             return_value={
                 "acceptance_criteria": "AC",
@@ -50,7 +50,7 @@ def test_get_story_specs_returns_stored_values():
 
 def test_get_story_specs_returns_copilot_prompt():
     with patch(
-        "po.get_item",
+        "po.get_item_strict",
         new=AsyncMock(return_value={"copilot_prompt": "run npm test"}),
     ):
         result = asyncio.run(get_story_specs("COM-607"))
@@ -60,7 +60,7 @@ def test_get_story_specs_returns_copilot_prompt():
 
 def test_get_story_specs_returns_blocked_by():
     with patch(
-        "po.get_item",
+        "po.get_item_strict",
         new=AsyncMock(return_value={"blocked_by": ["COM-188", "COM-186"]}),
     ):
         result = asyncio.run(get_story_specs("COM-607"))
@@ -70,7 +70,7 @@ def test_get_story_specs_returns_blocked_by():
 
 def test_get_story_specs_blocked_by_string():
     with patch(
-        "po.get_item",
+        "po.get_item_strict",
         new=AsyncMock(return_value={"blocked_by": "COM-188, COM-186"}),
     ):
         result = asyncio.run(get_story_specs("COM-607"))
@@ -80,7 +80,7 @@ def test_get_story_specs_blocked_by_string():
 
 def test_get_story_specs_returns_rollback_steps_and_failure_handling():
     with patch(
-        "po.get_item",
+        "po.get_item_strict",
         new=AsyncMock(
             return_value={
                 "rollback_steps": ["restore database", "restart service"],
@@ -96,7 +96,7 @@ def test_get_story_specs_returns_rollback_steps_and_failure_handling():
 
 def test_get_story_specs_rollback_steps_string():
     with patch(
-        "po.get_item",
+        "po.get_item_strict",
         new=AsyncMock(
             return_value={"rollback_steps": "restore database, restart service"}
         ),
@@ -108,7 +108,7 @@ def test_get_story_specs_rollback_steps_string():
 
 def test_get_story_specs_returns_test_evidence():
     with patch(
-        "po.get_item",
+        "po.get_item_strict",
         new=AsyncMock(
             return_value={
                 "test_evidence": [
@@ -128,7 +128,7 @@ def test_get_story_specs_returns_test_evidence():
 
 def test_get_story_specs_test_evidence_string():
     with patch(
-        "po.get_item",
+        "po.get_item_strict",
         new=AsyncMock(return_value={"test_evidence": "https://a.com, https://b.com"}),
     ):
         result = asyncio.run(get_story_specs("COM-607"))
@@ -253,11 +253,11 @@ def test_list_story_specs_returns_test_evidence():
     ]
 
 
-def test_set_story_specs_calls_put_item():
-    with (
-        patch("po.get_item", new=AsyncMock(return_value=None)),
-        patch("po.put_item", new=AsyncMock()) as p,
-    ):
+def test_set_story_specs_updates_only_spec_fields():
+    with patch(
+        "po.update_item_fields",
+        new=AsyncMock(side_effect=lambda app, key, fields, **kw: fields),
+    ) as p:
         result = asyncio.run(set_story_specs("COM-607", "AC", "TN", "run npm test"))
 
     assert result == {
@@ -276,23 +276,31 @@ def test_set_story_specs_calls_put_item():
     p.assert_awaited_once_with(
         "po",
         "specs:COM-607",
-        acceptance_criteria="AC",
-        test_notes="TN",
-        copilot_prompt="run npm test",
-        blocked_by=[],
-        rollback_steps=[],
-        failure_handling="",
-        test_evidence=[],
-        started_at=None,
-        completed_at=None,
+        {
+            "acceptance_criteria": "AC",
+            "test_notes": "TN",
+            "copilot_prompt": "run npm test",
+            "blocked_by": [],
+            "rollback_steps": [],
+            "failure_handling": "",
+            "test_evidence": [],
+        },
+        remove_fields=[
+            "qa_verdict",
+            "qa_findings",
+            "qa_evidence",
+            "qa_reviewed_at",
+            "qa_reviewer",
+            "qa_submission_token",
+        ],
     )
 
 
 def test_set_story_specs_persists_rollback_steps_and_failure_handling():
-    with (
-        patch("po.get_item", new=AsyncMock(return_value=None)),
-        patch("po.put_item", new=AsyncMock()) as p,
-    ):
+    with patch(
+        "po.update_item_fields",
+        new=AsyncMock(side_effect=lambda app, key, fields, **kw: fields),
+    ) as p:
         result = asyncio.run(
             set_story_specs(
                 "COM-607",
@@ -307,26 +315,16 @@ def test_set_story_specs_persists_rollback_steps_and_failure_handling():
 
     assert result["rollback_steps"] == ["restore database", "restart service"]
     assert result["failure_handling"] == "Notify the on-call engineer."
-    p.assert_awaited_once_with(
-        "po",
-        "specs:COM-607",
-        acceptance_criteria="AC",
-        test_notes="TN",
-        copilot_prompt="run npm test",
-        blocked_by=[],
-        rollback_steps=["restore database", "restart service"],
-        failure_handling="Notify the on-call engineer.",
-        test_evidence=[],
-        started_at=None,
-        completed_at=None,
-    )
+    _, _, fields = p.await_args.args
+    assert fields["rollback_steps"] == result["rollback_steps"]
+    assert fields["failure_handling"] == result["failure_handling"]
 
 
 def test_set_story_specs_persists_test_evidence():
-    with (
-        patch("po.get_item", new=AsyncMock(return_value=None)),
-        patch("po.put_item", new=AsyncMock()) as p,
-    ):
+    with patch(
+        "po.update_item_fields",
+        new=AsyncMock(side_effect=lambda app, key, fields, **kw: fields),
+    ) as p:
         result = asyncio.run(
             set_story_specs(
                 "COM-607",
@@ -344,22 +342,7 @@ def test_set_story_specs_persists_test_evidence():
         "https://example.com/run/1",
         "https://example.com/run/2",
     ]
-    p.assert_awaited_once_with(
-        "po",
-        "specs:COM-607",
-        acceptance_criteria="AC",
-        test_notes="TN",
-        copilot_prompt="run npm test",
-        blocked_by=[],
-        rollback_steps=[],
-        failure_handling="Notify",
-        test_evidence=[
-            "https://example.com/run/1",
-            "https://example.com/run/2",
-        ],
-        started_at=None,
-        completed_at=None,
-    )
+    assert p.await_args.args[2]["test_evidence"] == result["test_evidence"]
 
 
 def test_get_story_specs_route(client):

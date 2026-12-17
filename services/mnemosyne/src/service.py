@@ -148,7 +148,8 @@ def import_issues(issues: list[dict]) -> dict:
                     created_at, created_by, started_at, completed_at, assignee, linear_id
                 ) VALUES (
                     :identifier, :title, :description, :state, :priority,
-                    :parent_id, :url, :created_at, :created_by, :started_at, :completed_at,
+                    :parent_id, :url, :created_at,
+                    COALESCE(NULLIF(:created_by, ''), 'elara'), :started_at, :completed_at,
                     :assignee, :linear_id
                 )
                 ON CONFLICT(id) DO UPDATE SET
@@ -159,13 +160,13 @@ def import_issues(issues: list[dict]) -> dict:
                     parent_id=excluded.parent_id,
                     url=excluded.url,
                     created_at=excluded.created_at,
-                    created_by=excluded.created_by,
+                    created_by=COALESCE(NULLIF(:created_by, ''), issues.created_by),
                     started_at=excluded.started_at,
                     completed_at=excluded.completed_at,
                     assignee=excluded.assignee,
                     linear_id=excluded.linear_id
                 """,
-                {**issue, "created_by": issue.get("created_by") or "elara"},
+                {**issue, "created_by": issue.get("created_by")},
             )
 
             conn.execute("DELETE FROM issue_labels WHERE issue_id=?", (identifier,))

@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi import status
 
 
@@ -16,7 +17,11 @@ class TestHealth:
 
 class TestGetItem:
     def test_found(self, client, mock_dynamo_client: MagicMock):
-        mock_dynamo_client.get_item.return_value = {"app": "user", "id": "abc", "name": "test"}
+        mock_dynamo_client.get_item.return_value = {
+            "app": "user",
+            "id": "abc",
+            "name": "test",
+        }
         resp = client.get("/vimal/item/user")
         assert resp.status_code == status.HTTP_200_OK
         assert resp.json() == {"item": {"app": "user", "id": "abc", "name": "test"}}
@@ -28,11 +33,17 @@ class TestGetItem:
         assert "not found" in resp.json()["detail"].lower()
 
     def test_with_id(self, client, mock_dynamo_client: MagicMock):
-        mock_dynamo_client.get_item.return_value = {"app": "message", "id": "xyz", "data": "val"}
+        mock_dynamo_client.get_item.return_value = {
+            "app": "message",
+            "id": "xyz",
+            "data": "val",
+        }
         resp = client.get("/vimal/item/message?id=xyz")
         assert resp.status_code == status.HTTP_200_OK
         # Verify the mock was called with the correct key including id
-        mock_dynamo_client.get_item.assert_called_with("vimal", {"app": "message", "id": "xyz"})
+        mock_dynamo_client.get_item.assert_called_with(
+            "vimal", {"app": "message", "id": "xyz"}
+        )
 
 
 class TestPutItem:
@@ -44,8 +55,14 @@ class TestPutItem:
         assert resp.json() == {"item": item}
 
     def test_put_returns_saved_item(self, client, mock_dynamo_client: MagicMock):
-        mock_dynamo_client.put_item.return_value = {"app": "message", "id": "1", "value": "saved"}
-        resp = client.post("/vimal/item", json={"app": "message", "id": "1", "value": "sent"})
+        mock_dynamo_client.put_item.return_value = {
+            "app": "message",
+            "id": "1",
+            "value": "saved",
+        }
+        resp = client.post(
+            "/vimal/item", json={"app": "message", "id": "1", "value": "sent"}
+        )
         assert resp.json() == {"item": {"app": "message", "id": "1", "value": "saved"}}
 
 
@@ -57,7 +74,10 @@ class TestUpdateItem:
             "expression_attr_values": {":v": "updated"},
             "expression_attr_names": {"#n": "name"},
         }
-        mock_dynamo_client.update_item.return_value = {"app": "message", "name": "updated"}
+        mock_dynamo_client.update_item.return_value = {
+            "app": "message",
+            "name": "updated",
+        }
         resp = client.put("/vimal/item", json=body)
         assert resp.status_code == status.HTTP_200_OK
         assert resp.json() == {"item": {"app": "message", "name": "updated"}}
@@ -71,6 +91,32 @@ class TestUpdateItem:
         mock_dynamo_client.update_item.return_value = None
         resp = client.put("/vimal/item", json=body)
         assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+    @pytest.mark.parametrize(
+        "code", ["ConditionalCheckFailedException", "AccessDeniedException"]
+    )
+    def test_conditional_update_errors(self, client, mock_dynamo_client, code):
+        body = {
+            "key": {"app": "po", "id": "specs:COM-1"},
+            "update_expression": "SET qa_verdict = :v",
+            "expression_attr_values": {":v": "pass"},
+            "condition_expression": "attribute_not_exists(qa_verdict)",
+        }
+        error = ClientError(
+            {"Error": {"Code": code, "Message": "internal details"}}, "UpdateItem"
+        )
+        mock_dynamo_client.update_item.side_effect = error
+        if code == "ConditionalCheckFailedException":
+            response = client.put("/vimal/item", json=body)
+            assert response.status_code == 409
+            assert response.json() == {"detail": "conditional check failed"}
+        else:
+            with pytest.raises(ClientError) as raised:
+                client.put("/vimal/item", json=body)
+            assert raised.value is error
+        mock_dynamo_client.update_item.assert_called_once_with(
+            "vimal", **body, expression_attr_names=None
+        )
 
     def test_update_invalid_body(self, client):
         """Missing required fields should return 422."""
@@ -86,7 +132,9 @@ class TestDeleteItem:
 
     def test_delete_with_id(self, client, mock_dynamo_client: MagicMock):
         client.delete("/vimal/item/message?id=xyz")
-        mock_dynamo_client.delete_item.assert_called_with("vimal", {"app": "message", "id": "xyz"})
+        mock_dynamo_client.delete_item.assert_called_with(
+            "vimal", {"app": "message", "id": "xyz"}
+        )
 
     def test_delete_no_id(self, client, mock_dynamo_client: MagicMock):
         client.delete("/vimal/item/message")

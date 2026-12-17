@@ -134,6 +134,27 @@ def test_suggest_next_no_sequencing_conflict_when_pick_is_started_main_child():
     assert result["pick_reason"].endswith("no sequencing conflict")
 
 
+def test_suggest_next_ux_reason_follows_the_final_pick():
+    ux = _story("COM-UX", "UX: Review onboarding")
+    backlog = [
+        _story("MAIN-A", "Main story A", state="In Progress"),
+        _story("MAIN-A-1", "Child story", parent="MAIN-A"),
+        ux,
+    ]
+
+    result = _suggest(backlog)
+
+    assert [s["identifier"] for s in result["backlog"]] == ["MAIN-A-1", "COM-UX"]
+    assert result["allocation_weighted"] is False
+    assert "UX story prioritized" not in result["pick_reason"]
+    assert result["pick_reason"].endswith("no sequencing conflict")
+
+    result = _suggest([_story("COM-OTHER", "Other story"), ux])
+
+    assert result["backlog"][0]["identifier"] == "COM-UX"
+    assert "UX story prioritized" in result["pick_reason"]
+
+
 def test_suggest_next_empty_backlog_reasoning_defaults():
     result = _suggest([])
 
