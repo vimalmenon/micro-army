@@ -69,6 +69,15 @@ def test_grooming_success(client, internal_headers):
                 "small": False,
                 "questions": ["Which screen?"],
                 "error": None,
+                "structure_compliant": False,
+                "structure_violations": [
+                    {
+                        "code": "unparented_story",
+                        "message": "Story has no parent and no sub-stories.",
+                        "field": "sub_stories",
+                        "blocking": True,
+                    }
+                ],
             }
         ],
     }

@@ -15,7 +15,9 @@ from code_analysis import get_analysis
 from grooming_models import GroomingPassResponse, GroomingStoryResult, SplitPassResponse
 from issue_client import add_comment, create_issue, get_backlog, update_state
 from pythia_client import generate_text
+from readiness import story_acceptance_criteria
 from story_states import normalize_state
+from story_structure import validate_story_structure
 
 logger = logging.getLogger(__name__)
 TODO_STATE = "Todo"
@@ -96,8 +98,18 @@ def format_clarification_comment(questions: list[str]) -> str:
     )
 
 
-def classify_story(story: dict, analysis: dict | None) -> dict:
+def structure_violations(story: dict, children=None) -> list[dict]:
+    result = validate_story_structure(
+        story,
+        sub_stories=children,
+        acceptance_criteria=story_acceptance_criteria(story),
+    )
+    return [violation.model_dump() for violation in result.violations]
+
+
+def classify_story(story: dict, analysis: dict | None, *, children=None) -> dict:
     state = normalize_state(story.get("state"))
+    violations = structure_violations(story, children)
     result = {
         "identifier": str(story.get("identifier") or ""),
         "title": str(story.get("title") or ""),
@@ -105,6 +117,8 @@ def classify_story(story: dict, analysis: dict | None) -> dict:
         "new_state": state,
         "small": False,
         "questions": [],
+        "structure_violations": violations,
+        "structure_compliant": not any(v["blocking"] for v in violations),
     }
     if state not in (TODO_STATE, GROOMING_STATE):
         return {
@@ -149,6 +163,12 @@ def classify_story(story: dict, analysis: dict | None) -> dict:
 
 async def run_grooming_pass() -> dict:
     backlog = await get_backlog()
+    children_by_parent: dict[str, list[dict]] = {}
+    for story in backlog:
+        parent = story.get("parent") if isinstance(story, dict) else None
+        if isinstance(parent, str) and parent.strip():
+            children_by_parent.setdefault(parent.strip(), []).append(story)
+
     response = GroomingPassResponse(total=len(backlog))
     for story in backlog:
         state = normalize_state(story.get("state")) if isinstance(story, dict) else ""
@@ -159,7 +179,11 @@ async def run_grooming_pass() -> dict:
         identifier = str(story.get("identifier") or "")
         try:
             analysis = await get_analysis(identifier)
-            result = GroomingStoryResult(**classify_story(story, analysis))
+            result = GroomingStoryResult(
+                **classify_story(
+                    story, analysis, children=children_by_parent.get(identifier, [])
+                )
+            )
             if result.new_state != state:
                 await update_state(identifier, result.new_state)
                 logger.info(

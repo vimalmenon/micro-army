@@ -1,10 +1,11 @@
 """Tests for backlog readiness checks."""
 
 import asyncio
-
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from po import backlog_readiness
+from sophia_models import ReadinessResponse
 
 
 def _full_description() -> str:
@@ -83,7 +84,9 @@ def test_ready_story_with_full_description_and_active_epic():
         patch("po.list_story_specs", new=AsyncMock(return_value=[])),
     ):
         result = asyncio.run(backlog_readiness())
-    story = next(story for story in result["stories"] if story["identifier"] == "COM-101")
+    story = next(
+        story for story in result["stories"] if story["identifier"] == "COM-101"
+    )
     assert story["missing_sections"] == []
     assert story["epic_linked"] is True
     assert story["ready"] is True
@@ -95,7 +98,9 @@ def test_story_missing_sections_reports_missing_keys():
         patch("po.list_story_specs", new=AsyncMock(return_value=[])),
     ):
         result = asyncio.run(backlog_readiness())
-    story = next(story for story in result["stories"] if story["identifier"] == "COM-102")
+    story = next(
+        story for story in result["stories"] if story["identifier"] == "COM-102"
+    )
     assert story["missing_sections"] == [
         "test_plan",
         "definition_of_done",
@@ -110,7 +115,9 @@ def test_orphan_is_not_epic_linked_or_ready():
         patch("po.list_story_specs", new=AsyncMock(return_value=[])),
     ):
         result = asyncio.run(backlog_readiness())
-    story = next(story for story in result["stories"] if story["identifier"] == "COM-103")
+    story = next(
+        story for story in result["stories"] if story["identifier"] == "COM-103"
+    )
     assert story["epic_linked"] is False
     assert story["ready"] is False
 
@@ -153,3 +160,37 @@ def test_stories_include_readiness_checklists():
     assert len(ready_story["checklist"]) == 6
     assert ready_story["checklist"]
     assert any(not item["passed"] for item in incomplete_story["checklist"])
+
+
+@pytest.mark.parametrize(
+    ("description", "expected_codes"),
+    [
+        (_full_description(), {"unparented_story"}),
+        ("## 3. Test Plan\nTests", {"unparented_story", "missing_acceptance_criteria"}),
+    ],
+)
+def test_readiness_reports_structure_blockers_and_keeps_in_review_active(
+    description, expected_codes
+):
+    backlog = _backlog()
+    backlog[1]["state"] = "In Review"
+    backlog[3]["description"] = description
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])),
+    ):
+        response = ReadinessResponse.model_validate(asyncio.run(backlog_readiness()))
+    stories = {story.identifier: story for story in response.stories}
+
+    review_story = stories["COM-101"]
+    assert review_story.state == "In Review"
+    assert review_story.ready is True
+    assert len(review_story.checklist) == 6
+    orphan = stories["COM-103"]
+    assert orphan.epic_linked is False
+    assert orphan.ready is False
+    blockers = [
+        item for item in orphan.checklist if item.label.startswith("Story structure:")
+    ]
+    assert {item.key for item in blockers} == expected_codes
+    assert all(item.blocking and not item.passed for item in blockers)
