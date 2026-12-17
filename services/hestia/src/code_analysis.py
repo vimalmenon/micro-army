@@ -149,10 +149,10 @@ def _parse_analysis(raw: str) -> dict:
             candidate[candidate.index("{") : candidate.rindex("}") + 1]
         )
         return {
-            "affected_files": payload["affected_files"],
-            "risk": payload["risk"],
-            "effort": payload["effort"],
-            "notes": payload["notes"],
+            "affected_files": payload.get("affected_files") or [],
+            "risk": payload.get("risk") or "medium",
+            "effort": payload.get("effort") or "M",
+            "notes": payload.get("notes") or "",
             "standards": [str(item) for item in (payload.get("standards") or [])],
         }
     except (ValueError, json.JSONDecodeError, KeyError, TypeError):
