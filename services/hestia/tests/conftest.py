@@ -1,6 +1,7 @@
 """Conftest — fixtures for Hestia tests."""
 
 import os
+from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -27,6 +28,39 @@ def _disable_health_probe_runner(monkeypatch):
 def headers():
     """Default headers with valid API key."""
     return {"X-API-Key": "test-api-key"}
+
+
+@pytest.fixture
+def split_store(monkeypatch):
+    import grooming
+    from clio_client import ClioConflictError
+
+    items = {}
+
+    async def update(
+        app,
+        identifier,
+        fields,
+        *,
+        remove_fields=(),
+        condition_expression=None,
+        condition_attr_values=None
+    ):
+        item = items.setdefault((app, identifier), {})
+        if (
+            condition_expression == "attribute_not_exists(split_owner)"
+            and "split_owner" in item
+        ):
+            raise ClioConflictError("already claimed")
+        if condition_expression == "split_owner = :owner":
+            assert item["split_owner"] == condition_attr_values[":owner"]
+        item.update(deepcopy(fields))
+        for field in remove_fields:
+            item.pop(field, None)
+        return deepcopy(item)
+
+    monkeypatch.setattr(grooming, "update_item_fields", update)
+    return items
 
 
 @pytest.fixture

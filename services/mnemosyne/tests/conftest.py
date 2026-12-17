@@ -15,6 +15,7 @@ def client(monkeypatch, db_path: str) -> Generator[TestClient, None, None]:
 
     monkeypatch.setattr(config.settings, "db_path", db_path)
     monkeypatch.setattr(config.settings, "api_key", "test-api-key")
+    monkeypatch.setattr(config.settings, "qa_api_key", "test-qa-key")
 
     from main import app
 

@@ -15,7 +15,7 @@ existing non-empty `## Acceptance criteria` or `## 2. Acceptance Criteria`
 section for older stories. New stories cannot use `In Review` as an intake state. A QA
 pass with evidence moves the story to `Done`; a fail returns it to
 `In Progress` with findings for the implementer. Generic transitions cannot
-target `Done`, and `complete_story` requires `In Review` and `qa_verdict=pass`.
+target `Done`, and `complete_story` requires a saved pass for the current submission.
 `In Review` is active but is not eligible for coding pickup or allocation,
 including when picking a main story and its children.
 
@@ -25,17 +25,18 @@ admin's Cognito claims when available and cannot match the story assignee.
 QA reviewer identity is separate from implementation finish attribution.
 
 Submitting for review clears any previous verdict and starts a new submission.
-Saving specs also clears the verdict and invalidates any in-flight review of
-that submission. Reload the story if a concurrent review loses the conditional
-write. `/complete` can retry a move to `Done` if the pass was saved but the state
-transition failed, provided the story is still `In Review` with a persisted pass
-in Clio. The retry syncs that pass, including its findings, evidence, and reviewer,
-to Mnemosyne before requesting `Done`.
+With Mnemosyne, read `qa_submission_token` from `GET /po/story/{ID}/specs` along
+with the acceptance criteria, and send it as `submission_token` in the Hestia
+QA request. Reload and review again if the token no longer matches. After a
+failed delivery, retry the same verdict for the same token; `/complete` can
+also resume a saved pass for that token, even if Mnemosyne already applied it.
 
-**COM-1142:** Hestia writes the verdict to Clio, then calls Mnemosyne's
-`POST /api/v1/issues/{ID}/qa-review` before its state update. Mnemosyne
-persists the verdict, findings, evidence, reviewer, and review time, and
-atomically moves a pass to `Done` or a fail to `In Progress`. A direct
+Hestia saves the verdict in Clio before calling Mnemosyne. Mnemosyne is the
+source of truth for the applied verdict shown in story specs and atomically
+moves a pass to `Done` or a fail to `In Progress`, with no follow-up state
+write. Configure a separate `MNEMOSYNE_QA_API_KEY` in both deployments; Hestia
+sends it in `X-QA-API-Key` alongside its normal API key. Do not distribute the
+QA key to ordinary Mnemosyne clients. A direct
 `POST /api/v1/issues/{ID}/state` with `{"state":"Done"}` returns HTTP 422
 unless the issue is `In Review` with `qa_verdict=pass`. Existing `Done` stories
 are untouched, and repeating a `Done` update on them is a no-op. Entering
@@ -45,8 +46,8 @@ are untouched, and repeating a `Done` update on them is a no-op. Entering
 | Action | Admin API | JSON body |
 | --- | --- | --- |
 | Submit for review | `POST /po/story/COM-X/transition` | `{"state":"In Review"}` |
-| Pass | `POST /po/story/COM-X/qa-review` | `{"verdict":"pass","findings":"","evidence":["https://ci.example.com/runs/42"]}` |
-| Fail | `POST /po/story/COM-X/qa-review` | `{"verdict":"fail","findings":"The retry path does not meet the timeout criterion."}` |
+| Pass | `POST /po/story/COM-X/qa-review` | `{"verdict":"pass","submission_token":"<token>","evidence":["https://ci.example.com/runs/42"]}` |
+| Fail | `POST /po/story/COM-X/qa-review` | `{"verdict":"fail","submission_token":"<token>","findings":"The retry path does not meet the timeout criterion."}` |
 
 Frontend wiring lives in `vimalmenon/web`: Backlog filter, board, QA sign-off
 panel, and the Quality Analyst entry in the AI Team directory.
@@ -90,6 +91,6 @@ deploying this Hestia change.
 > `mnemo.py state <ID> In Review`. Never run `mnemo.py state <ID> Done` or call
 > `/complete` from `In Progress`. The Quality Analyst verifies the acceptance
 > criteria with clickable evidence (tests/coverage, CI, or live tag read-back)
-> and submits the verdict to `POST /po/story/<ID>/qa-review` or
-> `POST /api/v1/issues/<ID>/qa-review` in Mnemosyne. A pass moves the story to
+> and submits the verdict and submission token to `POST /po/story/<ID>/qa-review`.
+> A pass moves the story to
 > `Done`; a fail returns it to `In Progress` with findings.

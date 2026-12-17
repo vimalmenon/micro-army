@@ -164,7 +164,9 @@ def _parse_analysis(raw: str) -> dict:
         }
 
 
-async def analyze_story(identifier: str, repo_context: str | None = None) -> dict:
+async def analyze_story(
+    identifier: str, repo_context: str | None = None, *, require_storage: bool = False
+) -> dict:
     story = await issue_client.get_issue(identifier)
     title = story.get("title") or ""
     text = f"{title}\n{story.get('description') or ''}"
@@ -229,17 +231,20 @@ async def analyze_story(identifier: str, repo_context: str | None = None) -> dic
         "code_inspected": code_inspected,
     }
 
-    await fail_soft_call(
-        put_item,
-        CODE_ANALYSIS_APP,
-        identifier,
-        default=None,
-        logger=logger,
-        message=f"could not store Apollo analysis for {identifier}",
-        level=logging.WARNING,
-        analysis=result,
-        updated_at=datetime.now(timezone.utc).isoformat(),
-    )
+    fields = {"analysis": result, "updated_at": datetime.now(timezone.utc).isoformat()}
+    if require_storage:
+        await put_item(CODE_ANALYSIS_APP, identifier, **fields)
+    else:
+        await fail_soft_call(
+            put_item,
+            CODE_ANALYSIS_APP,
+            identifier,
+            default=None,
+            logger=logger,
+            message=f"could not store Apollo analysis for {identifier}",
+            level=logging.WARNING,
+            **fields,
+        )
 
     await fail_soft_call(
         _append_knowledge,

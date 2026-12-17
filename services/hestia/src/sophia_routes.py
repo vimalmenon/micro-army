@@ -1313,8 +1313,18 @@ async def po_story_qa_review(
     else:
         reviewer = (body.agent or QA_AGENT).strip() or QA_AGENT
     try:
+        kwargs = (
+            {"submission_token": body.submission_token}
+            if body.submission_token is not None
+            else {}
+        )
         result = await submit_qa_review(
-            identifier, body.verdict, body.findings, body.evidence, agent=reviewer
+            identifier,
+            body.verdict,
+            body.findings,
+            body.evidence,
+            agent=reviewer,
+            **kwargs,
         )
     except UpstreamError as exc:
         logger.error("story QA review failed: %s", exc)

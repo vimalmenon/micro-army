@@ -158,7 +158,7 @@ class TestOrderFocusFirst:
         ]
 
         with patch("po.get_active_focus_area", new=AsyncMock(return_value=None)):
-            assert asyncio.run(_order_focus_first(active)) == (active, True)
+            assert asyncio.run(_order_focus_first(active)) == (active, True, None)
 
     def test_explicit_feature_orders_first_and_mapped(self):
         active = [

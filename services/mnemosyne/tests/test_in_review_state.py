@@ -37,8 +37,12 @@ def test_review_starts_issue_records_history_and_can_complete(client, headers, d
 
     response = client.post(
         f"{issues}/COM-1/qa-review",
-        json={"verdict": "pass", "evidence": ["https://ci.example.com/42"]},
-        headers=headers,
+        json={
+            "verdict": "pass",
+            "evidence": ["https://ci.example.com/42"],
+            "submission_token": review["qa_submission_token"],
+        },
+        headers={**headers, "X-QA-API-Key": "test-qa-key"},
     )
     assert response.status_code == 200
     response = client.post(url, json={"state": "Done"}, headers=headers)

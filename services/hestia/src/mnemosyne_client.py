@@ -101,8 +101,16 @@ async def record_qa_review(
     findings: str = "",
     evidence: list[str] | str | None = None,
     reviewer: str = "quality-analyst",
+    *,
+    submission_token: str | None = None,
 ) -> dict:
     _require_api_key()
+    if not settings.mnemosyne_qa_api_key or (
+        settings.mnemosyne_qa_api_key == settings.mnemosyne_api_key
+    ):
+        raise UpstreamError("a distinct MNEMOSYNE_QA_API_KEY is required")
+    if not submission_token:
+        raise UpstreamError("QA submission token is required")
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -113,8 +121,9 @@ async def record_qa_review(
                     "findings": findings,
                     "evidence": evidence or [],
                     "reviewer": reviewer,
+                    "submission_token": submission_token,
                 },
-                headers=_headers(),
+                headers={**_headers(), "X-QA-API-Key": settings.mnemosyne_qa_api_key},
             )
     except httpx.RequestError as exc:
         raise UpstreamError(f"mnemosyne QA review request failed: {exc}") from exc
@@ -203,6 +212,8 @@ async def get_issue(identifier: str) -> dict:
         "state": data["state"],
         "assignee_id": None,
         "assignee": data.get("assignee"),
+        "completed_at": data.get("completed_at"),
+        **{key: value for key, value in data.items() if key.startswith("qa_")},
     }
 
 

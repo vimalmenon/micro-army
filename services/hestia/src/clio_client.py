@@ -176,7 +176,9 @@ async def put_item(app: str, id_: str, **fields) -> dict:
     return resp.json().get("item", item)
 
 
-async def query_items(app: str, id_prefix: str | None = None) -> list[dict]:
+async def query_items(
+    app: str, id_prefix: str | None = None, *, strict: bool = False
+) -> list[dict]:
     """Query Clio KV items by app and optional id prefix."""
     expression_attr_values = {":app": app}
     key_condition_expression = "app = :app"
@@ -192,9 +194,25 @@ async def query_items(app: str, id_prefix: str | None = None) -> list[dict]:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(url, json=payload, headers=correlation_headers())
     except httpx.HTTPError as exc:
+        if strict:
+            raise UpstreamError(f"clio query items failed: {exc}") from exc
         logger.warning("clio query items failed: %s", exc)
         return []
     if resp.status_code != 200:
+        if strict:
+            raise UpstreamError(f"clio query items returned {resp.status_code}")
         logger.warning("clio query items returned %s", resp.status_code)
         return []
+    if strict:
+        try:
+            items = resp.json()["items"]
+            if not isinstance(items, list) or not all(
+                isinstance(item, dict) for item in items
+            ):
+                raise ValueError("items is not a list of objects")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise UpstreamError(
+                "clio query items returned an invalid response"
+            ) from exc
+        return items
     return resp.json().get("items", [])

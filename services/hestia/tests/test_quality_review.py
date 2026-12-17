@@ -22,7 +22,7 @@ def workflow(monkeypatch):
         "get_issue": AsyncMock(return_value={"title": "T", "state": " in review "}),
         "get_item_strict": AsyncMock(return_value={"acceptance_criteria": "AC"}),
         "update_item_fields": AsyncMock(),
-        "record_qa_review": AsyncMock(),
+        "record_qa_review": AsyncMock(return_value={}),
         "update_state": AsyncMock(),
         "_record_story_dates": AsyncMock(),
         "_audit": AsyncMock(),
@@ -183,11 +183,10 @@ def test_submit_review_persists_verdict_and_moves_story(
         "po",
         f"specs:{IDENTIFIER}",
         fields,
-        remove_fields=["qa_submission_token"],
         condition_expression=(
-            "qa_submission_token = :expected_token"
+            "qa_submission_token = :expected_token AND attribute_not_exists(qa_verdict)"
             if verdict == "pass"
-            else "attribute_not_exists(qa_verdict)"
+            else "attribute_not_exists(qa_submission_token) AND attribute_not_exists(qa_verdict)"
         ),
         condition_attr_values=(
             {":expected_token": "submitted"} if verdict == "pass" else None
@@ -265,6 +264,9 @@ def test_review_clio_failure_does_not_move_story(workflow, operation, error, mes
         ("pass", "/runs/42"),
         ("pass", "ftp://ci.example.com/run/42"),
         ("pass", "https:///runs/42"),
+        ("pass", "https://:443"),
+        ("pass", "https://ci.example.com:bad/run"),
+        ("pass", "https://ci.example.com/a b"),
         ("fail", "http://[bad"),
     ],
 )
@@ -344,12 +346,107 @@ def test_complete_retries_state_transition_after_saved_pass(workflow):
     workflow["_audit"].assert_awaited_once_with("story_complete", IDENTIFIER)
 
 
-@pytest.mark.parametrize("operation", ["submit", "complete"])
-def test_record_qa_error_stops_before_state_dates_and_audit(workflow, operation):
-    workflow["record_qa_review"].side_effect = UpstreamError("Mnemosyne unavailable")
+@pytest.mark.parametrize(
+    "verdict, committed, use_complete",
+    [
+        ("fail", False, False),
+        ("fail", True, False),
+        ("pass", True, False),
+        ("pass", True, True),
+    ],
+)
+def test_mnemosyne_qa_retries_delivery_and_finalization(
+    workflow, monkeypatch, verdict, committed, use_complete
+):
+    monkeypatch.setattr(po.settings, "issue_store", "mnemosyne")
+    issue = workflow["get_issue"].return_value
+    issue["qa_submission_token"] = "submission"
+    item = workflow["get_item_strict"].return_value
+    workflow["update_item_fields"].side_effect = (
+        lambda app, key, fields, **kw: item.update(fields)
+    )
+    state = "Done" if verdict == "pass" else "In Progress"
+
+    async def deliver(
+        identifier, verdict, findings, evidence, reviewer, *, submission_token
+    ):
+        assert submission_token == "submission"
+        if committed or workflow["record_qa_review"].await_count == 2:
+            issue["state"] = state
+        if workflow["record_qa_review"].await_count == 1:
+            raise UpstreamError("QA response unavailable")
+        return {"state": state, "reviewed_at": NOW, "findings": findings}
+
+    workflow["record_qa_review"].side_effect = deliver
+
+    def submit():
+        return asyncio.run(
+            po.submit_qa_review(
+                IDENTIFIER,
+                verdict,
+                "Findings",
+                [EVIDENCE],
+                submission_token="submission",
+            )
+        )
+
+    with pytest.raises(UpstreamError, match="response unavailable"):
+        submit()
+    workflow["_audit"].assert_not_awaited()
+    assert "completed_at" not in item
+    result = asyncio.run(po.complete_story(IDENTIFIER)) if use_complete else submit()
+    assert result["state"] == state
+    assert item.get("completed_at") == (NOW if verdict == "pass" else None)
+    assert workflow["record_qa_review"].await_count == 2
+    workflow["update_state"].assert_not_awaited()
+    workflow["_audit"].assert_awaited_once()
+
+
+def test_mnemosyne_rejects_stale_reviews_after_direct_resubmission(
+    workflow, monkeypatch
+):
+    monkeypatch.setattr(po.settings, "issue_store", "mnemosyne")
+    workflow["get_issue"].return_value["qa_submission_token"] = "new"
+    workflow["get_item_strict"].return_value.update(
+        qa_submission_token="old", qa_verdict="pass", qa_evidence=[EVIDENCE]
+    )
+    with pytest.raises(UpstreamError, match="current submission"):
+        asyncio.run(po.complete_story(IDENTIFIER))
+    with pytest.raises(UpstreamError, match="submission has changed"):
+        asyncio.run(
+            po.submit_qa_review(
+                IDENTIFIER, "pass", evidence=EVIDENCE, submission_token="old"
+            )
+        )
+    workflow["record_qa_review"].assert_not_awaited()
+    workflow["update_item_fields"].assert_not_awaited()
+
+
+def test_story_specs_reads_mnemosyne_feedback_instead_of_stale_clio_verdict(
+    workflow, monkeypatch
+):
+    monkeypatch.setattr(po.settings, "issue_store", "mnemosyne")
     workflow["get_item_strict"].return_value.update(
         qa_verdict="pass", qa_evidence=[EVIDENCE]
     )
+    workflow["get_issue"].return_value.update(
+        qa_verdict="fail", qa_findings="Fix retries", qa_submission_token="current"
+    )
+    specs = asyncio.run(po.get_story_specs(IDENTIFIER))
+    assert specs["acceptance_criteria"] == "AC"
+    assert specs["qa_verdict"] == "fail"
+    assert specs["qa_findings"] == "Fix retries"
+    assert specs["qa_evidence"] == []
+    assert specs["qa_submission_token"] == "current"
+
+
+@pytest.mark.parametrize("operation", ["submit", "complete"])
+def test_record_qa_error_stops_before_state_dates_and_audit(workflow, operation):
+    workflow["record_qa_review"].side_effect = UpstreamError("Mnemosyne unavailable")
+    if operation == "complete":
+        workflow["get_item_strict"].return_value.update(
+            qa_verdict="pass", qa_evidence=[EVIDENCE]
+        )
     with pytest.raises(UpstreamError, match="Mnemosyne unavailable"):
         if operation == "submit":
             asyncio.run(po.submit_qa_review(IDENTIFIER, "pass", evidence=EVIDENCE))

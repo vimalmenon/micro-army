@@ -188,7 +188,7 @@ async def update_state(
 @app.post(
     "/api/v1/issues/{identifier}/qa-review",
     response_model=QAReviewResponse,
-    dependencies=[Depends(auth.require_api_key)],
+    dependencies=[Depends(auth.require_api_key), Depends(auth.require_qa_api_key)],
 )
 async def record_qa_review(
     identifier: str, body: QAReviewRequest, request: Request
@@ -196,7 +196,12 @@ async def record_qa_review(
     reviewer = body.reviewer or auth.actor(request)
     try:
         result = service.record_qa_review(
-            identifier, body.verdict, body.findings, body.evidence, reviewer
+            identifier,
+            body.verdict,
+            body.findings,
+            body.evidence,
+            reviewer,
+            submission_token=body.submission_token,
         )
     except ValueError as exc:
         raise _http_error(exc) from exc

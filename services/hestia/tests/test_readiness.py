@@ -4,9 +4,11 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import httpx
 from po import backlog_readiness
+from readiness import readiness_checklist
 from sophia_models import ReadinessResponse
-
+from story_structure import StoryStructure
 
 def _full_description() -> str:
     return """
@@ -31,6 +33,7 @@ def _backlog() -> list[dict]:
             "parent": None,
             "priority": None,
             "state": "Todo",
+            "labels": ["epic"],
         },
         {
             "identifier": "COM-101",
@@ -160,6 +163,78 @@ def test_stories_include_readiness_checklists():
     assert len(ready_story["checklist"]) == 6
     assert ready_story["checklist"]
     assert any(not item["passed"] for item in incomplete_story["checklist"])
+
+
+@pytest.mark.parametrize("as_model", [False, True])
+def test_embedded_children_are_used_unless_explicitly_overridden(as_model):
+    story = {
+        "identifier": "MAIN",
+        "state": "Todo",
+        "priority": 1,
+        "description": _full_description(),
+        "children": ["CHILD"],
+    }
+    if as_model:
+        story = StoryStructure.model_validate(story)
+    assert readiness_checklist(story)["ready"]
+    checks = readiness_checklist(story, children=[])["items"]
+    assert {item["key"] for item in checks if not item["passed"]} == {
+        "breakdown",
+        "unparented_story",
+    }
+
+
+def test_readiness_includes_main_and_self_parented_stories_with_nullable_fields():
+    backlog = [
+        {
+            "identifier": "MAIN",
+            "state": "Todo",
+            "title": None,
+            "priority": 1,
+            "description": _full_description(),
+        },
+        {"identifier": "CHILD", "state": None, "title": None, "parent": "MAIN"},
+        {
+            "identifier": "SELF",
+            "state": "Todo",
+            "title": "Self",
+            "parent": "SELF",
+            "priority": 1,
+            "description": _full_description(),
+        },
+    ]
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])),
+    ):
+        response = ReadinessResponse.model_validate(asyncio.run(backlog_readiness()))
+    stories = {story.identifier: story for story in response.stories}
+    assert stories["MAIN"].ready and stories["MAIN"].epic_linked
+    assert "invalid_state" in {item.key for item in stories["CHILD"].checklist}
+    assert {item.key for item in stories["SELF"].checklist if not item.passed} == {
+        "breakdown",
+        "invalid_parent",
+    }
+
+
+@pytest.mark.parametrize(
+    "outage", [httpx.ConnectError("unavailable"), httpx.Response(503)]
+)
+def test_readiness_returns_502_when_specs_are_unavailable(
+    client, admin_headers, outage
+):
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=_backlog())),
+        patch("clio_client.httpx.AsyncClient") as clio,
+    ):
+        post = clio.return_value.__aenter__.return_value.post
+        if isinstance(outage, Exception):
+            post.side_effect = outage
+        else:
+            post.return_value = outage
+        response = client.get("/po/readiness", headers=admin_headers)
+    assert response.status_code == 502
+    assert "clio query items" in response.json()["detail"]
 
 
 @pytest.mark.parametrize(

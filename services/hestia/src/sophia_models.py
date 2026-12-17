@@ -343,6 +343,7 @@ class StorySpecs(BaseModel):
     qa_reviewed_at: str | None = None
     qa_reviewer: str | None = None
     submitted_for_review_at: str | None = None
+    qa_submission_token: str | None = None
 
     @field_validator("blocked_by", mode="before")
     @classmethod
@@ -405,6 +406,7 @@ class QAReviewRequest(BaseModel):
     findings: str = ""
     evidence: list[str] = []
     agent: str = "quality-analyst"
+    submission_token: str | None = None
 
     @field_validator("evidence", mode="before")
     @classmethod

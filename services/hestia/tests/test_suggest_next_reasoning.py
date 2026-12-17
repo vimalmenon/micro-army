@@ -277,6 +277,37 @@ def test_suggest_next_attaches_ranking_factors_to_each_backlog_item():
     assert second["factors"]["profile"] is None
 
 
+def test_focus_factor_uses_focus_that_ordered_the_limited_backlog():
+    backlog = [_story("COM-1", "Oracle task"), _story("COM-2", "PO task")]
+    feature = "Product Owner"
+
+    async def generate(*args):
+        nonlocal feature
+        feature = "Oracle"
+        return "Pick COM-2"
+
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch(
+            "po.list_story_features",
+            new=AsyncMock(return_value={"COM-1": "Oracle", "COM-2": "Product Owner"}),
+        ),
+        patch("po.generate_text", new=AsyncMock(side_effect=generate)),
+        patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+        patch("po.get_active_focus_area", new=AsyncMock(return_value="Focus")),
+        patch(
+            "po.get_active_focus_feature", new=AsyncMock(side_effect=lambda _: feature)
+        ),
+        patch("po.get_focus", new=AsyncMock(return_value=None)),
+        patch("po.oracle_focus", new=AsyncMock(return_value={})),
+        patch("po.get_allocations", new=AsyncMock(return_value=None)),
+    ):
+        [story] = asyncio.run(suggest_next(limit=1))["backlog"]
+
+    assert story["identifier"] == "COM-2"
+    assert story["factors"]["focus_match"] is True
+
+
 @pytest.mark.parametrize("include_factors", [True, False], ids=["current", "legacy"])
 def test_suggest_next_route_returns_ranking_factors(
     client, admin_headers, include_factors

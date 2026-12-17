@@ -31,7 +31,14 @@ def _move(client, headers, state):
 
 
 def _review(client, headers, verdict="pass", **fields):
-    return client.post(QA_URL, json={"verdict": verdict, **fields}, headers=headers)
+    if "submission_token" not in fields:
+        story = client.get(ISSUE, headers=headers).json()
+        fields["submission_token"] = story.get("qa_submission_token") or "missing"
+    return client.post(
+        QA_URL,
+        json={"verdict": verdict, **fields},
+        headers={**headers, "X-QA-API-Key": "test-qa-key"},
+    )
 
 
 def _history(db_path):
@@ -64,6 +71,12 @@ def test_direct_done_requires_qa(client, headers, issue, db_path, state):
 
 def test_qa_review_requires_key_and_existing_issue(client, headers):
     assert _review(client, {}).status_code == 401
+    response = client.post(
+        QA_URL,
+        headers=headers,
+        json={"verdict": "pass", "submission_token": "missing", "evidence": [EVIDENCE]},
+    )
+    assert response.status_code == 401
     response = _review(client, headers, evidence=[EVIDENCE])
     assert response.status_code == 404
     assert response.json()["detail"] == "issue COM-1 not found"
@@ -75,7 +88,7 @@ def test_qa_review_requires_key_and_existing_issue(client, headers):
         (
             "In Progress",
             {"evidence": [EVIDENCE]},
-            "issue must be In Review for QA review",
+            "QA submission has changed; reload the issue",
         ),
         ("In Review", {"verdict": "maybe"}, "verdict must be 'pass' or 'fail'"),
         ("In Review", {"evidence": " , \n "}, "evidence is required for QA pass"),
@@ -83,6 +96,9 @@ def test_qa_review_requires_key_and_existing_issue(client, headers):
         ("In Review", {"evidence": ["/runs/42"]}, "bad URL"),
         ("In Review", {"evidence": ["looks good"]}, "bad URL"),
         ("In Review", {"evidence": ["http://[bad"]}, "bad URL"),
+        ("In Review", {"evidence": ["https://:443"]}, "bad URL"),
+        ("In Review", {"evidence": ["https://ci.example.com:bad/run"]}, "bad URL"),
+        ("In Review", {"evidence": ["https://ci.example.com/a b"]}, "bad URL"),
         (
             "In Review",
             {"verdict": "fail", "findings": " "},
@@ -149,6 +165,18 @@ def test_pass_persists_review_and_completes_atomically(client, headers, issue, d
     assert response.status_code == 200
     assert response.json() == done
     assert _history(db_path) == history
+    assert (
+        _review(
+            client,
+            headers,
+            findings="All criteria verified",
+            evidence=[EVIDENCE, second_link],
+            reviewer="analyst",
+            submission_token=review_state["qa_submission_token"],
+        ).json()
+        == result
+    )
+    assert _history(db_path) == history
 
 
 def test_fail_persists_feedback_until_resubmission(client, headers, issue, db_path):
@@ -184,17 +212,36 @@ def test_fail_persists_feedback_until_resubmission(client, headers, issue, db_pa
 
 
 def test_reopening_done_requires_fresh_sign_off(client, headers, issue):
-    _move(client, headers, "In Review")
+    first_submission = _move(client, headers, "In Review").json()["qa_submission_token"]
     first = _review(client, headers, evidence=[EVIDENCE])
     assert first.status_code == 200
     assert _move(client, headers, "In Progress").json().items() >= EMPTY_REVIEW.items()
-    assert _move(client, headers, "In Review").status_code == 200
+    assert (
+        _move(client, headers, "In Review").json()["qa_submission_token"]
+        != first_submission
+    )
     assert _move(client, headers, "Done").status_code == 422
+    assert (
+        _review(
+            client, headers, evidence=[EVIDENCE], submission_token=first_submission
+        ).status_code
+        == 422
+    )
+    failed = _review(client, headers, "fail", findings="Fix regression")
+    assert failed.status_code == 200
+    assert client.get(ISSUE, headers=headers).json()["completed_at"] is None
+    _move(client, headers, "In Review")
     fresh_link = "https://ci.example.com/runs/43"
     fresh = _review(client, headers, evidence=[fresh_link])
     assert fresh.status_code == 200
     assert fresh.json()["state"] == "Done"
-    assert client.get(ISSUE, headers=headers).json()["qa_evidence"] == [fresh_link]
+    story = client.get(ISSUE, headers=headers).json()
+    assert story["qa_evidence"] == [fresh_link]
+    assert (
+        story["completed_at"]
+        == fresh.json()["reviewed_at"]
+        != first.json()["reviewed_at"]
+    )
 
 
 @pytest.mark.parametrize("completed_at", ["2025-01-03T10:00:00Z", None])
@@ -220,8 +267,11 @@ def test_imported_done_is_untouched(client, headers, db_path, completed_at):
     assert _history(db_path) == []
 
 
-def test_import_cannot_close_existing_issue_without_review(client, headers, issue):
-    payload = {"identifier": "COM-1", "title": "QA gate", "state": "Done"}
+@pytest.mark.parametrize("state", ["Done", "done", " Done "])
+def test_import_cannot_close_existing_issue_without_review(
+    client, headers, issue, state
+):
+    payload = {"identifier": "COM-1", "title": "QA gate", "state": state}
     response = client.post(
         f"{ISSUES}/import", json={"issues": [payload]}, headers=headers
     )
