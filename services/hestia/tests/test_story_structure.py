@@ -89,6 +89,20 @@ def test_main_story_rejects_mismatched_and_self_links(child, child_id):
     assert "'COM-1'" in result.violations[0].message
 
 
+@pytest.mark.parametrize("children", [["COM-2", "COM-2"], ["COM-2", " COM-2 "]])
+def test_main_story_rejects_duplicate_child_ids(children):
+    result = validate_story_structure(
+        {
+            "identifier": "COM-1",
+            "acceptance_criteria": "Criterion",
+            "sub_stories": children,
+        }
+    )
+
+    assert_blocking(result, {"invalid_child_linkage": "sub_stories"})
+    assert len(result.violations) == 1
+
+
 @pytest.mark.parametrize(
     "parent", [{"parent": "COM-1"}, {"parent_id": "  COM-1  "}, {"parent": "com-2"}]
 )

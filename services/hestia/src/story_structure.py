@@ -143,8 +143,24 @@ def validate_story_structure(
                 )
             )
 
+        seen_child_ids: set[str] = set()
         for child in children:
-            if child.identifier.strip() == identifier or (
+            child_id = child.identifier.strip()
+            if child_id in seen_child_ids:
+                violations.append(
+                    StoryStructureViolation(
+                        code="invalid_child_linkage",
+                        field="sub_stories",
+                        message=(
+                            f"Duplicate child identifier {child.identifier!r} "
+                            f"in {story.identifier!r}."
+                        ),
+                    )
+                )
+            else:
+                seen_child_ids.add(child_id)
+
+            if child_id == identifier or (
                 child.parent is not None and child.parent != identifier
             ):
                 violations.append(
