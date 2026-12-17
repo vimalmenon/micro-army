@@ -30,7 +30,7 @@ GROOMING_STATE = "Grooming"
 BLOCKED_STATE = "Blocked"
 SMALL_EFFORT = "S"
 MAX_SMALL_AFFECTED_FILES = 3
-MAX_SPLITS_PER_PASS = 3
+MAX_SPLITS_PER_PASS = 2
 
 
 def affected_file_count(analysis: dict | None) -> int:
