@@ -71,12 +71,15 @@ def test_clarification_flag_without_questions(flag):
     assert "acceptance criteria are ambiguous" in questions[0]
 
 
-def test_missing_analysis_deduplicates_an_explicit_question():
-    [missing] = grooming.clarification_questions({}, None)
-    assert "Apollo analysis is unavailable" in missing
+def test_missing_analysis_only_reports_explicit_questions_in_order():
+    assert grooming.clarification_questions({}, None) == []
     assert grooming.clarification_questions(
-        {"open_questions": ["What is the scope?", missing]}, None
-    ) == ["What is the scope?", missing]
+        {
+            "clarification_questions": ["What is the scope?", "Which screen?"],
+            "open_questions": [" Which screen? ", "What are the criteria?"],
+        },
+        None,
+    ) == ["What is the scope?", "Which screen?", "What are the criteria?"]
 
 
 def test_uninspected_analysis_takes_precedence_over_sizing_validation():
@@ -112,6 +115,8 @@ def test_clarification_comment():
         ("Todo", analysis(files=4), "flagged", "Grooming", "affected_files=4"),
         ("Grooming", analysis(), "groomed", "Todo", "returned to Todo"),
         ("Grooming", analysis("L"), "unchanged", "Grooming", "not small yet"),
+        ("Grooming", None, "unchanged", "Grooming", "analysis unavailable"),
+        ("Todo", [], "unchanged", "Todo", "analysis unavailable"),
         ("Todo", analysis(ambiguous=True), "blocked", "Blocked", "needs clarification"),
         (
             "Grooming",
@@ -278,18 +283,47 @@ def test_grooming_pass_validates_main_story_with_children_from_backlog(upstream)
 
 
 @pytest.mark.usefixtures("split_pass")
+def test_fresh_split_child_stays_todo_without_analysis(upstream):
+    child = story(
+        "C",
+        parent="P",
+        description=grooming.child_description(
+            {
+                "description": "Render the settings screen.",
+                "acceptance_criteria": ["Settings open from the menu."],
+            }
+        ),
+    )
+    classified = grooming.classify_story(child, None)
+    assert classified["decision"] == "unchanged"
+    assert classified["new_state"] == "Todo"
+    assert classified["questions"] == []
+    assert classified["small"] is False
+    upstream.get_backlog.return_value = [child]
+    upstream.get_analysis.return_value = None
+
+    result = asyncio.run(grooming.run_grooming_pass())
+
+    assert result["unchanged"] == 1
+    assert result["blocked"] == result["errors"] == 0
+    assert result["results"][0]["new_state"] == "Todo"
+    upstream.update_state.assert_not_awaited()
+    upstream.add_comment.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("split_pass")
 def test_clarification_transitions_and_comments(upstream):
     upstream.get_backlog.return_value = [
-        story("A"),
+        story("A", needs_clarification=True),
         story("B"),
-        story("C"),
+        story("C", open_questions=["What is the scope?", "Which screen?"]),
         story("D", "Blocked"),
         None,
     ]
     upstream.get_analysis.side_effect = [
         None,
         analysis(code_inspected=False),
-        analysis(open_questions=["What is the scope?", "Which screen?"]),
+        None,
     ]
 
     result = asyncio.run(grooming.run_grooming_pass())
@@ -301,6 +335,8 @@ def test_clarification_transitions_and_comments(upstream):
     assert upstream.update_state.await_args_list == [call(i, "Blocked") for i in "ABC"]
     assert [r["decision"] for r in result["results"]] == ["blocked"] * 3
     assert [r["new_state"] for r in result["results"]] == ["Blocked"] * 3
+    assert "are ambiguous" in result["results"][0]["questions"][0]
+    assert "has not inspected the code" in result["results"][1]["questions"][0]
     assert result["results"][2]["questions"] == ["What is the scope?", "Which screen?"]
     assert upstream.add_comment.await_args_list == [
         call(r["identifier"], grooming.format_clarification_comment(r["questions"]))
@@ -310,7 +346,12 @@ def test_clarification_transitions_and_comments(upstream):
 
 @pytest.mark.usefixtures("split_pass")
 def test_story_failures_do_not_stop_the_pass(upstream, caplog):
-    upstream.get_backlog.return_value = [story(i) for i in "ABCD"]
+    upstream.get_backlog.return_value = [
+        story("A"),
+        story("B"),
+        story("C", open_questions="What is the scope?"),
+        story("D"),
+    ]
     upstream.get_analysis.side_effect = [
         RuntimeError("analysis down"),
         analysis("M"),

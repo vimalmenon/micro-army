@@ -67,10 +67,8 @@ def clarification_questions(story: dict, analysis: dict | None) -> list[str]:
             "Scope or acceptance criteria are ambiguous; confirm scope and acceptance criteria before grooming or splitting."
         )
     if not isinstance(analysis, dict):
-        questions.append(
-            "Apollo analysis is unavailable; confirm scope, acceptance criteria, and affected files before grooming or splitting."
-        )
-    elif analysis.get("code_inspected") is False:
+        return list(dict.fromkeys(questions))
+    if analysis.get("code_inspected") is False:
         questions.append(
             "Apollo has not inspected the code; confirm affected files and scope before grooming or splitting."
         )
@@ -133,6 +131,10 @@ def classify_story(story: dict, analysis: dict | None, *, children=None) -> dict
     if questions:
         decision, new_state = "blocked", BLOCKED_STATE
         reason = "needs clarification: " + "; ".join(questions)
+    elif not isinstance(analysis, dict):
+        # Split-pass children stay in Todo until Apollo analyzes them.
+        decision = "unchanged"
+        reason = "analysis unavailable: leaving story unchanged"
     elif small:
         if state == TODO_STATE:
             decision = "unchanged"
@@ -142,7 +144,7 @@ def classify_story(story: dict, analysis: dict | None, *, children=None) -> dict
             reason = "groomed: small story returned to Todo"
     else:
         # Clarification checks have already verified the sizing fields.
-        effort = str((analysis or {}).get("effort") or "").strip().upper()
+        effort = str(analysis.get("effort") or "").strip().upper()
         sizing = f"effort={effort} affected_files={affected_file_count(analysis)}"
         if state == TODO_STATE:
             decision, new_state = "flagged", GROOMING_STATE
