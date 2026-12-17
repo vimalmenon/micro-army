@@ -734,6 +734,32 @@ def _recommended_identifier(recommendation: str) -> str | None:
     return match.group(0) if match else None
 
 
+def build_pick_reason(
+    *,
+    ready_only: bool,
+    allocation_weighted: bool,
+    sequencing_conflict: bool,
+    ux_first: bool = False,
+) -> str:
+    """Summarize the rules behind a coding pickup without using LLM prose."""
+    if not ready_only:
+        return ""
+    reasons = ["Only unstarted Ready story"]
+    if ux_first:
+        reasons.append("UX story prioritized")
+    reasons.append(
+        "weighted by profile allocation"
+        if allocation_weighted
+        else "ranked by priority and LLM recommendation"
+    )
+    reasons.append(
+        "sequencing conflict flagged"
+        if sequencing_conflict
+        else "no sequencing conflict"
+    )
+    return "; ".join(reasons)
+
+
 async def suggest_next(
     limit: int = 5,
     user_id: str = "default",
@@ -742,11 +768,12 @@ async def suggest_next(
     """Suggest the next story to pick up, with LLM reasoning."""
     backlog = await get_backlog()
     feature_map = await _load_story_features_fail_soft()
+    started_ids = _started_main_story_ids(backlog)
     active = _active_stories(backlog, feature_map)
     active = _coding_pickup_stories(active)
     active = _order_ux_first(active, feature_map)
     active, focus_mapped = await _order_focus_first(active, feature_map=feature_map)
-    active = _prioritize_started_main_children(active, backlog)
+    active = _prioritize_started_main_children(active, backlog, started_ids=started_ids)
     total_available = len(active)
     active = active[:limit]
     backlog_truncated = total_available > limit
@@ -760,6 +787,10 @@ async def suggest_next(
             "focus_mapped": focus_mapped,
             "backlog_truncated": False,
             "total_available": 0,
+            "pick_reason": "",
+            "allocation_weighted": False,
+            "ready_only": False,
+            "sequencing_conflict": False,
         }
 
     analyses: dict[str, dict | None] = {}
@@ -792,7 +823,6 @@ async def suggest_next(
         if has_ux
         else ""
     )
-    started_ids = _started_main_story_ids(backlog)
     main_story_line = (
         " Main-story sequencing rule: a started main story (its children are "
         "already In Progress or Ready) must be finished end-to-end first; "
@@ -852,6 +882,21 @@ async def suggest_next(
                 if story.get("identifier") == recommended_identifier:
                     backlog_out.insert(0, backlog_out.pop(index))
                     break
+    allocation_weighted = weighted is not None
+    selected = backlog_out[0] if backlog_out else None
+    selected_parent = selected.get("epic") if selected else None
+    sequencing_conflict = (
+        bool(started_ids)
+        and selected is not None
+        and selected_parent not in started_ids
+    )
+    ready_only = bool(backlog_out)
+    pick_reason = build_pick_reason(
+        ready_only=ready_only,
+        allocation_weighted=allocation_weighted,
+        sequencing_conflict=sequencing_conflict,
+        ux_first=has_ux,
+    )
     return {
         "recommendation": recommendation,
         "backlog": backlog_out,
@@ -859,6 +904,10 @@ async def suggest_next(
         "focus_mapped": focus_mapped,
         "backlog_truncated": backlog_truncated,
         "total_available": total_available,
+        "pick_reason": pick_reason,
+        "allocation_weighted": allocation_weighted,
+        "ready_only": ready_only,
+        "sequencing_conflict": sequencing_conflict,
     }
 
 
@@ -1667,7 +1716,7 @@ def main_story_workstream(items: list[dict]) -> dict:
 
 
 def _prioritize_started_main_children(
-    active: list[dict], backlog: list[dict]
+    active: list[dict], backlog: list[dict], *, started_ids: set[str] | None = None
 ) -> list[dict]:
     """Rank remaining children of a started main story ahead of other work.
 
@@ -1679,7 +1728,8 @@ def _prioritize_started_main_children(
     The sort is stable, so within each group the existing ordering (UX-first,
     focus, priority) is preserved.
     """
-    started_ids = _started_main_story_ids(backlog)
+    if started_ids is None:
+        started_ids = _started_main_story_ids(backlog)
     if not started_ids:
         return active
     return sorted(
