@@ -184,6 +184,7 @@ def upstream(monkeypatch):
         name: AsyncMock()
         for name in ("get_backlog", "get_analysis", "update_state", "add_comment")
     }
+    mocks["list_analyses"] = AsyncMock(return_value=[])
     for name, mock in mocks.items():
         monkeypatch.setattr(grooming, name, mock)
     mocks["query_items"] = AsyncMock(return_value=[])
@@ -223,29 +224,29 @@ def test_mixed_backlog(upstream, split_pass):
         story("F", "Blocked", labels=["grooming"]),
         story("G", "Backlog"),
     ]
-    upstream.get_analysis.side_effect = [
-        analysis(),
-        analysis("M"),
-        analysis(files=4),
-        analysis(files=3),
-        analysis("L"),
+    upstream.list_analyses.return_value = [
+        analysis(identifier="A"),
+        analysis("M", identifier="B"),
+        analysis(files=4, identifier="C"),
+        analysis(files=3, identifier="D"),
+        analysis("L", identifier="E"),
     ]
     summary = {"total": 3, "split": 1, "results": [{"created": ["B-1"]}]}
 
-    async def split_after_transitions():
+    async def split_after_transitions(backlog, *, limit=None):
         assert upstream.update_state.await_args_list == [
             call("B", "Grooming"),
             call("C", "Grooming"),
             call("D", "Todo"),
         ]
-        assert upstream.get_analysis.await_args_list == [call(i) for i in "ABCDE"]
+        upstream.list_analyses.assert_awaited_once()
         return summary
 
     split_pass.side_effect = split_after_transitions
 
     result = asyncio.run(grooming.run_grooming_pass())
 
-    split_pass.assert_awaited_once_with()
+    split_pass.assert_awaited_once_with(upstream.get_backlog.return_value, limit=3)
     assert result["split"] == {**summary, "error": None}
     assert counts(result) == dict(
         total=7, flagged=2, groomed=1, unchanged=2, blocked=0, errors=0, skipped=2
@@ -271,7 +272,7 @@ def test_grooming_pass_validates_main_story_with_children_from_backlog(
         story("P", description="## Test Plan\nRun the test"),
         story("C", state=None, title=None, parent="P"),
     ]
-    upstream.get_analysis.return_value = analysis()
+    upstream.list_analyses.return_value = [analysis(identifier="P")]
     if saved_criteria:
         upstream.query_items.return_value = [
             {"id": "specs:P", "acceptance_criteria": "Check output"}
@@ -310,7 +311,6 @@ def test_fresh_split_child_stays_todo_without_analysis(upstream):
     assert classified["questions"] == []
     assert classified["small"] is False
     upstream.get_backlog.return_value = [child]
-    upstream.get_analysis.return_value = None
 
     result = asyncio.run(grooming.run_grooming_pass())
 
@@ -330,10 +330,8 @@ def test_clarification_transitions_and_comments(upstream):
         story("D", "Blocked"),
         None,
     ]
-    upstream.get_analysis.side_effect = [
-        None,
-        analysis(code_inspected=False),
-        None,
+    upstream.list_analyses.return_value = [
+        analysis(identifier="B", code_inspected=False),
     ]
 
     result = asyncio.run(grooming.run_grooming_pass())
@@ -341,7 +339,7 @@ def test_clarification_transitions_and_comments(upstream):
     assert counts(result) == dict(
         total=5, flagged=0, groomed=0, unchanged=0, blocked=3, errors=0, skipped=2
     )
-    assert upstream.get_analysis.await_args_list == [call(i) for i in "ABC"]
+    upstream.list_analyses.assert_awaited_once()
     assert upstream.update_state.await_args_list == [call(i, "Blocked") for i in "ABC"]
     assert [r["decision"] for r in result["results"]] == ["blocked"] * 3
     assert [r["new_state"] for r in result["results"]] == ["Blocked"] * 3
@@ -362,11 +360,9 @@ def test_story_failures_do_not_stop_the_pass(upstream, caplog):
         story("C", open_questions="What is the scope?"),
         story("D"),
     ]
-    upstream.get_analysis.side_effect = [
-        RuntimeError("analysis down"),
-        analysis("M"),
-        None,
-        analysis("M"),
+    upstream.list_analyses.return_value = [
+        analysis("M", identifier="B", code_inspected=True),
+        analysis("M", identifier="D", code_inspected=True),
     ]
     upstream.update_state.side_effect = [UpstreamError("linear down"), None, None]
     upstream.add_comment.side_effect = UpstreamError("comments down")
@@ -375,7 +371,7 @@ def test_story_failures_do_not_stop_the_pass(upstream, caplog):
         result = asyncio.run(grooming.run_grooming_pass())
 
     assert counts(result) == dict(
-        total=4, flagged=1, groomed=0, unchanged=0, blocked=0, errors=3, skipped=0
+        total=4, flagged=1, groomed=0, unchanged=1, blocked=0, errors=2, skipped=0
     )
     assert upstream.update_state.await_args_list == [
         call("B", "Grooming"),
@@ -384,29 +380,30 @@ def test_story_failures_do_not_stop_the_pass(upstream, caplog):
     ]
     upstream.add_comment.assert_awaited_once()
     assert upstream.add_comment.await_args.args[0] == "C"
-    for r, error in zip(
-        result["results"], ["analysis down", "linear down", "comments down"]
-    ):
+    first, *failures, last = result["results"]
+    assert (first["identifier"], first["decision"]) == ("A", "unchanged")
+    assert len(caplog.records) == 2
+    for r, error in zip(failures, ["linear down", "comments down"]):
         assert r["decision"] == "error"
         assert r["previous_state"] == "Todo"
         assert r["new_state"] == ("Blocked" if error == "comments down" else "Todo")
-        assert r["structure_compliant"] is (None if error == "analysis down" else False)
-        assert bool(r["structure_violations"]) == (error != "analysis down")
+        assert r["structure_compliant"] is False
+        assert r["structure_violations"]
         assert r["error"] == error
         assert f"story {r['identifier']} failed: {error}" in caplog.text
-    assert result["results"][-1]["decision"] == "flagged"
+    assert (last["identifier"], last["decision"]) == ("D", "flagged")
 
 
 def test_backlog_failure_propagates(upstream):
     upstream.get_backlog.side_effect = UpstreamError("backlog down")
     with pytest.raises(UpstreamError, match="backlog down"):
         asyncio.run(grooming.run_grooming_pass())
-    upstream.get_analysis.assert_not_awaited()
+    upstream.list_analyses.assert_not_awaited()
 
 
 def test_split_failure_preserves_classification_report(upstream, split_pass, caplog):
     upstream.get_backlog.return_value = [story("P")]
-    upstream.get_analysis.return_value = analysis("M")
+    upstream.list_analyses.return_value = [analysis("M", identifier="P", code_inspected=True)]
     split_pass.side_effect = UpstreamError("split backlog down")
 
     result = asyncio.run(grooming.run_grooming_pass())
@@ -432,6 +429,9 @@ def test_split_children_have_analysis_in_next_cycle(
         item.copy() for item in backlog.values()
     ]
     upstream.get_analysis.side_effect = analyses.get
+    upstream.list_analyses.side_effect = lambda: [
+        {"identifier": identifier, **value} for identifier, value in analyses.items()
+    ]
     upstream.update_state.side_effect = lambda identifier, state: backlog[
         identifier
     ].update(state=state)
@@ -501,6 +501,28 @@ def test_split_children_have_analysis_in_next_cycle(
     assert generated["decision"] == "unchanged"
     assert second["split"]["split"] == 0
     real_split.create_issue.assert_awaited_once()
+
+
+def test_split_pass_is_bounded(monkeypatch):
+    backlog = [story(identifier, "Grooming") for identifier in "ABC"]
+    split = AsyncMock(side_effect=lambda item: {"identifier": item["identifier"]})
+    monkeypatch.setattr(grooming, "_split_with_claim", split)
+
+    result = asyncio.run(grooming.run_split_pass(backlog=backlog, limit=2))
+
+    assert split.await_args_list == [call(backlog[0]), call(backlog[1])]
+    assert result["total"] == 2
+
+
+def test_split_pass_unbounded_by_default(monkeypatch):
+    backlog = [story(identifier, "Grooming") for identifier in "ABC"]
+    split = AsyncMock(side_effect=lambda item: {"identifier": item["identifier"]})
+    monkeypatch.setattr(grooming, "_split_with_claim", split)
+
+    result = asyncio.run(grooming.run_split_pass(backlog=backlog))
+
+    assert split.await_args_list == [call(item) for item in backlog]
+    assert result["total"] == 3
 
 
 def test_grooming_does_not_import_po_or_snapshot():

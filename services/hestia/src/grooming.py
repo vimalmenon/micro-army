@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from athena_client import UpstreamError
 from clio_client import ClioConflictError, query_items, update_item_fields
-from code_analysis import analyze_story, get_analysis
+from code_analysis import analyze_story, get_analysis, list_analyses
 from grooming_models import GroomingPassResponse, GroomingStoryResult, SplitPassResponse
 from issue_client import add_comment, create_issue, get_backlog, update_state
 from pythia_client import generate_text
@@ -30,6 +30,7 @@ GROOMING_STATE = "Grooming"
 BLOCKED_STATE = "Blocked"
 SMALL_EFFORT = "S"
 MAX_SMALL_AFFECTED_FILES = 3
+MAX_SPLITS_PER_PASS = 3
 
 
 def affected_file_count(analysis: dict | None) -> int:
@@ -187,6 +188,7 @@ async def run_grooming_pass() -> dict:
         ):
             children_by_parent.setdefault(parent.strip(), []).append(story)
 
+    analyses = {item["identifier"]: item for item in await list_analyses()}
     response = GroomingPassResponse(total=len(backlog))
     for story in backlog:
         state = normalize_state(story.get("state")) if isinstance(story, dict) else ""
@@ -201,7 +203,7 @@ async def run_grooming_pass() -> dict:
         current_state = state
         try:
             analysis = (
-                await get_analysis(identifier)
+                analyses.get(identifier)
                 if state in (TODO_STATE, GROOMING_STATE)
                 else None
             )
@@ -223,6 +225,7 @@ async def run_grooming_pass() -> dict:
                     result.new_state,
                     result.decision,
                 )
+            story["state"] = result.new_state
             if result.decision == "blocked" and result.questions:
                 await add_comment(
                     identifier, format_clarification_comment(result.questions)
@@ -261,7 +264,7 @@ async def run_grooming_pass() -> dict:
         elif result.decision == "skipped":
             response.skipped += 1
     try:
-        split_result = await run_split_pass()
+        split_result = await run_split_pass(backlog, limit=MAX_SPLITS_PER_PASS)
     except Exception as exc:
         logger.error("grooming: split pass failed: %s", exc)
         split_result = {"error": str(exc)}
@@ -628,11 +631,12 @@ async def _split_with_claim(story: dict) -> dict:
         return outcome
 
 
-async def run_split_pass(backlog: list[dict] | None = None) -> dict:
+async def run_split_pass(backlog: list[dict] | None = None, *, limit: int | None = None) -> dict:
     """Split Grooming stories without children, isolating per-story failures."""
     if backlog is None:
         backlog = await get_backlog()
     results = []
+    processed = 0
     for story in backlog:
         if (
             not isinstance(story, dict)
@@ -641,12 +645,15 @@ async def run_split_pass(backlog: list[dict] | None = None) -> dict:
             continue
 
         identifier = str(story.get("identifier") or "")
+        if limit is not None and processed >= limit:
+            break
         try:
             outcome = await _split_with_claim(story)
         except Exception as exc:
             logger.error("split: story %s failed: %s", identifier, exc)
             outcome = {"identifier": identifier, "error": str(exc)}
         results.append(outcome)
+        processed += 1
 
     return {
         "total": len(results),
