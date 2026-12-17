@@ -65,6 +65,18 @@ def test_parse_analysis_defaults_on_non_json():
     }
 
 
+def test_parse_analysis_tolerates_missing_effort():
+    raw = '{"affected_files": ["app.py"], "risk": "low", "notes": "small"}'
+
+    assert _parse_analysis(raw) == {
+        "affected_files": ["app.py"],
+        "risk": "low",
+        "effort": "M",
+        "notes": "small",
+        "standards": [],
+    }
+
+
 def test_analyze_story_without_repo_marks_code_uninspected():
     with (
         patch(
