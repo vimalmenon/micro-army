@@ -49,8 +49,8 @@ from focus_areas import (
     delete_focus_area,
     list_focus_areas,
 )
-from grooming import run_grooming_pass
-from grooming_models import GroomingPassResponse
+from grooming import run_grooming_pass, run_split_pass
+from grooming_models import GroomingPassResponse, SplitPassResponse
 from health_alerts import check_self_health_and_notify
 from health_probe_runner import (
     snapshot_probe_results,
@@ -1095,6 +1095,22 @@ async def internal_grooming_pass() -> GroomingPassResponse:
         return GroomingPassResponse(**result)
     except Exception as exc:
         logger.error("internal grooming pass failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/internal/grooming/split",
+    response_model=SplitPassResponse,
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_grooming_split() -> SplitPassResponse:
+    """Manual ops split; /internal/grooming/pass also splits automatically."""
+    try:
+        result = await run_split_pass()
+        return SplitPassResponse(**result)
+    except Exception as exc:
+        logger.error("internal grooming split failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 

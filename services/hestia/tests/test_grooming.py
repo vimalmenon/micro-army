@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import grooming
+import issue_client
 import pytest
 from athena_client import UpstreamError
 
@@ -155,11 +156,29 @@ def upstream(monkeypatch):
     return SimpleNamespace(**mocks)
 
 
+@pytest.fixture
+def split_pass(monkeypatch):
+    mock = AsyncMock(return_value={})
+    monkeypatch.setattr(grooming, "run_split_pass", mock)
+    return mock
+
+
+@pytest.fixture
+def real_split(monkeypatch):
+    mocks = {name: AsyncMock() for name in ("plan_split", "create_issue", "add_label")}
+    for name in ("plan_split", "create_issue"):
+        monkeypatch.setattr(grooming, name, mocks[name])
+    monkeypatch.setattr(issue_client, "add_label", mocks["add_label"])
+    return SimpleNamespace(**mocks)
+
+
 def counts(result):
-    return {key: value for key, value in result.items() if key != "results"}
+    return {
+        key: value for key, value in result.items() if key not in {"results", "split"}
+    }
 
 
-def test_mixed_backlog(upstream):
+def test_mixed_backlog(upstream, split_pass):
     upstream.get_backlog.return_value = [
         story("A"),
         story("B"),
@@ -176,18 +195,26 @@ def test_mixed_backlog(upstream):
         analysis(files=3),
         analysis("L"),
     ]
+    summary = {"total": 3, "split": 1, "results": [{"created": ["B-1"]}]}
+
+    async def split_after_transitions():
+        assert upstream.update_state.await_args_list == [
+            call("B", "Grooming"),
+            call("C", "Grooming"),
+            call("D", "Todo"),
+        ]
+        assert upstream.get_analysis.await_args_list == [call(i) for i in "ABCDE"]
+        return summary
+
+    split_pass.side_effect = split_after_transitions
 
     result = asyncio.run(grooming.run_grooming_pass())
 
+    split_pass.assert_awaited_once_with()
+    assert result["split"] == {**summary, "error": None}
     assert counts(result) == dict(
         total=7, flagged=2, groomed=1, unchanged=2, blocked=0, errors=0, skipped=2
     )
-    assert upstream.get_analysis.await_args_list == [call(i) for i in "ABCDE"]
-    assert upstream.update_state.await_args_list == [
-        call("B", "Grooming"),
-        call("C", "Grooming"),
-        call("D", "Todo"),
-    ]
     upstream.add_comment.assert_not_awaited()
     assert [(r["identifier"], r["decision"]) for r in result["results"]] == [
         ("A", "unchanged"),
@@ -200,6 +227,7 @@ def test_mixed_backlog(upstream):
     assert "affected_files=4" in result["results"][2]["reason"]
 
 
+@pytest.mark.usefixtures("split_pass")
 def test_clarification_transitions_and_comments(upstream):
     upstream.get_backlog.return_value = [
         story("A"),
@@ -230,6 +258,7 @@ def test_clarification_transitions_and_comments(upstream):
     ]
 
 
+@pytest.mark.usefixtures("split_pass")
 def test_story_failures_do_not_stop_the_pass(upstream, caplog):
     upstream.get_backlog.return_value = [story(i) for i in "ABCD"]
     upstream.get_analysis.side_effect = [
@@ -269,6 +298,75 @@ def test_backlog_failure_propagates(upstream):
     with pytest.raises(UpstreamError, match="backlog down"):
         asyncio.run(grooming.run_grooming_pass())
     upstream.get_analysis.assert_not_awaited()
+
+
+def test_split_failure_preserves_classification_report(upstream, split_pass, caplog):
+    upstream.get_backlog.return_value = [story("P")]
+    upstream.get_analysis.return_value = analysis("M")
+    split_pass.side_effect = UpstreamError("split backlog down")
+
+    result = asyncio.run(grooming.run_grooming_pass())
+
+    assert result["flagged"] == 1
+    assert result["errors"] == 0
+    assert result["results"][0]["decision"] == "flagged"
+    assert result["split"] == {
+        "total": 0,
+        "split": 0,
+        "results": [],
+        "error": "split backlog down",
+    }
+    assert "grooming: split pass failed: split backlog down" in caplog.text
+
+
+def test_non_small_todo_is_split_in_same_grooming_cycle(upstream, real_split):
+    upstream.get_backlog.side_effect = [
+        [story("P", priority=2)],
+        [story("P", "Grooming", priority=2)],
+    ]
+    upstream.get_analysis.return_value = analysis("M")
+    real_split.plan_split.return_value = [
+        {
+            "title": "Small change",
+            "description": "First scope",
+            "effort": "S",
+            "affected_files": ["file"],
+            "acceptance_criteria": ["The focused test passes."],
+        }
+    ]
+    real_split.create_issue.return_value = {"identifier": "P-1"}
+
+    result = asyncio.run(grooming.run_grooming_pass())
+
+    assert result["flagged"] == 1
+    assert result["results"][0]["new_state"] == "Grooming"
+    assert upstream.get_backlog.await_args_list == [call(), call()]
+    real_split.create_issue.assert_awaited_once_with(
+        "Small change",
+        "First scope\n\n## Acceptance criteria\n- The focused test passes.",
+        2,
+        "P",
+    )
+    assert upstream.update_state.await_args_list == [
+        call("P", "Grooming"),
+        call("P-1", "Todo"),
+    ]
+    real_split.add_label.assert_not_awaited()
+    assert result["split"] == {
+        "total": 1,
+        "split": 1,
+        "results": [
+            {
+                "identifier": "P",
+                "created": ["P-1"],
+                "rejected": [],
+                "archived": False,
+                "main_story": True,
+                "skipped": False,
+            }
+        ],
+        "error": None,
+    }
 
 
 def test_grooming_does_not_import_po_or_snapshot():
