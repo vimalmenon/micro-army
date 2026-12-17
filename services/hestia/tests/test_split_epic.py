@@ -293,8 +293,16 @@ def test_split_pass_filters_backlog_and_isolates_story_failures(
         last,
         story("R", "Ready"),
     ]
-    first_analysis, failing_analysis = analysis("M"), analysis("L")
-    upstream.get_analysis.side_effect = [first_analysis, failing_analysis, None]
+    first_analysis, failing_analysis, last_analysis = (
+        analysis("M"),
+        analysis("L"),
+        analysis(),
+    )
+    upstream.get_analysis.side_effect = [
+        first_analysis,
+        failing_analysis,
+        last_analysis,
+    ]
     first_plan, failing_plan = [child("Small")], [child("Other")]
     upstream.plan_split.side_effect = [first_plan, failing_plan, []]
     first_result = {"identifier": "A", "created": ["A-1"]}
@@ -311,7 +319,7 @@ def test_split_pass_filters_backlog_and_isolates_story_failures(
     assert upstream.plan_split.await_args_list == [
         call(first, first_analysis),
         call(failing, failing_analysis),
-        call(last, None),
+        call(last, last_analysis),
     ]
     assert split_story.await_args_list == [
         call(first, first_plan),
@@ -328,6 +336,29 @@ def test_split_pass_filters_backlog_and_isolates_story_failures(
         ],
     }
     assert "split: story B failed: store down" in caplog.text
+
+
+def test_split_pass_skips_grooming_story_without_analysis(upstream, monkeypatch):
+    upstream.get_analysis.return_value = None
+    generate_text = AsyncMock()
+    split_story = AsyncMock()
+    monkeypatch.setattr(grooming, "generate_text", generate_text)
+    monkeypatch.setattr(grooming, "split_story", split_story)
+
+    result = asyncio.run(grooming.run_split_pass(backlog=[story("P", "Grooming")]))
+
+    assert result["total"] == 1
+    assert result["split"] == 0
+    [outcome] = result["results"]
+    assert outcome["identifier"] == "P"
+    assert outcome["skipped"] is True
+    assert outcome["created"] == []
+    assert "analysis unavailable" in outcome["reason"]
+    upstream.get_analysis.assert_awaited_once_with("P")
+    upstream.plan_split.assert_not_awaited()
+    upstream.create_issue.assert_not_awaited()
+    generate_text.assert_not_awaited()
+    split_story.assert_not_awaited()
 
 
 def test_split_pass_rerun_skips_parent_without_planning_again(upstream, monkeypatch):

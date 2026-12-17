@@ -168,6 +168,20 @@ def test_update_state_accepts_grooming(client: TestClient, headers):
     assert response.json()["state"] == "Grooming"
 
 
+def test_update_state_with_matching_expected_state(client: TestClient, headers):
+    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    path = "/api/v1/issues/COM-1/state"
+    assert (
+        client.post(path, json={"state": "Blocked"}, headers=headers).status_code == 200
+    )
+
+    response = client.post(
+        path, json={"state": "Todo", "expected_state": "Blocked"}, headers=headers
+    )
+    assert response.status_code == 200
+    assert response.json()["state"] == "Todo"
+
+
 def test_update_priority(client: TestClient, headers):
     client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
 
@@ -450,6 +464,59 @@ def test_add_comment(client: TestClient, headers, monkeypatch):
     assert second.json()["id"] != response.json()["id"]
     assert second.json()["author"] == "Bob"
     assert client.get("/health").json()["counts"]["comments"] == 2
+
+
+def test_list_comments_requires_key_and_existing_issue(client: TestClient, headers):
+    path = "/api/v1/issues/COM-1/comments"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=headers).status_code == 404
+
+    client.post("/api/v1/issues", json={"title": "Empty"}, headers=headers)
+    response = client.get(path, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "total": 0}
+
+
+def test_list_comments_orders_by_timestamp_then_id(client: TestClient, headers):
+    comments = [
+        {"body": "Newest", "author": "Alice", "created_at": "2025-01-03T10:00:00Z"},
+        {
+            "body": "First at timestamp",
+            "author": None,
+            "created_at": "2025-01-02T10:00:00Z",
+        },
+        {
+            "body": "Second at timestamp",
+            "author": "Bob",
+            "created_at": "2025-01-02T10:00:00Z",
+        },
+        {"body": "Undated", "author": None, "created_at": None},
+    ]
+    imported = client.post(
+        "/api/v1/issues/import",
+        json={
+            "issues": [
+                {"identifier": "COM-1", "title": "Target", "comments": comments},
+                {
+                    "identifier": "COM-2",
+                    "title": "Other",
+                    "comments": [{"body": "Other"}],
+                },
+            ]
+        },
+        headers=headers,
+    )
+    assert imported.status_code == 200
+
+    response = client.get("/api/v1/issues/COM-1/comments", headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [
+            {"id": f"COM-1#{i}", "issue_id": "COM-1", **comments[i]}
+            for i in (3, 1, 2, 0)
+        ],
+        "total": 4,
+    }
 
 
 def test_label_flow(client: TestClient, headers):

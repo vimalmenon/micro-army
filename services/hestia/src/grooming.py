@@ -435,6 +435,9 @@ async def run_split_pass(backlog: list[dict] | None = None) -> dict:
             continue
         try:
             analysis = await get_analysis(identifier)
+            if not isinstance(analysis, dict):
+                results.append(_skipped_split(identifier, "analysis unavailable"))
+                continue
             children = await plan_split(story, analysis)
             outcome = await split_story(story, children)
         except Exception as exc:
