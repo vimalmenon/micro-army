@@ -20,6 +20,7 @@ Microservices army — backend services running on the homelab k3s cluster.
 | **arachne** | Tunnel sync — reconciles k3s ingresses with Cloudflare Tunnel | Python |
 | **argus** | Screenshot library — uploads screenshots to Atlas and records metadata in Clio | FastAPI + Atlas + Clio |
 | **horae** | Cron-job registry — validates and dispatches registered jobs over HTTP; reports via Hermes or Iris | FastAPI + Clio + Hermes + Iris |
+| **mnemosyne** | NFS-backed issue store — COM team backlog and stories, replacing Linear | FastAPI + SQLite + NFS |
 | **rag-orchestrator** | RAG & LLM orchestration — searches Athena, answers log questions via Loki, delegates generation to Pythia, stores Sophia conversations in Clio | FastAPI + Athena + Loki + Pythia + Clio |
 | **arch** | Landing page — static marketing site | Static HTML |
 | **azure-quiz** | AZ-104 quiz app — Azure certification practice | React (retired) |
@@ -28,7 +29,7 @@ Microservices army — backend services running on the homelab k3s cluster.
 
 Full application architecture — what each service is, what it's connected to, and how it works — lives in [`docs/architecture.md`](docs/architecture.md).
 
-- 14 microservices + 3 web apps, all on the **Olympus** k3s cluster
+- 15 microservices + 3 web apps, all on the **Olympus** k3s cluster
 - Single source of truth: **Clio** (DynamoDB) and **Atlas** (S3)
 - API gateway: **Hestia** → proxies Clio/Pythia, enforces admin auth
 - RAG Q&A: **rag-orchestrator** → retrieves from Athena, generates via Pythia (proxied by Hestia)
