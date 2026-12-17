@@ -9,6 +9,8 @@ from db import get_connection
 from fastapi import HTTPException
 from shared.qa_evidence import is_http_url
 
+from shared.issue_activity import activity_sort_key, read_issue_activity
+
 logger = logging.getLogger(__name__)
 
 
@@ -238,6 +240,11 @@ def import_issues(issues: list[dict]) -> dict:
                 ),
             )
 
+            if row and row["state"] != issue["state"]:
+                _write_history(
+                    conn, identifier, "state", row["state"], issue["state"], "import"
+                )
+
             match = re.fullmatch(r"COM-(\d+)", identifier)
             if match:
                 max_number = max(max_number, int(match[1]))
@@ -419,7 +426,17 @@ def _invalidate_qa_review(conn, identifier: str, previous: str, state: str) -> N
 _TERMINAL_STATES = {"Done", "Canceled", "Archived", "Duplicate"}
 
 
-def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
+class StateConflictError(ValueError):
+    pass
+
+
+def update_state(
+    identifier: str,
+    state: str,
+    actor: str = "elara",
+    expected_state: str | None = None,
+    expected_revision: str | None = None,
+) -> dict:
     if state not in VALID_STATES:
         raise HTTPException(status_code=400, detail=f"invalid state '{state}'")
 
@@ -434,6 +451,16 @@ def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
 
         if not row:
             raise ValueError(f"issue {identifier} not found")
+        if expected_state is not None and row["state"] != expected_state:
+            raise StateConflictError(
+                f"issue {identifier} is in state {row['state']!r}, expected {expected_state!r}"
+            )
+        if expected_revision is not None:
+            activity = read_issue_activity(conn, identifier, row["state"])
+            if activity["revision"] != expected_revision:
+                raise StateConflictError(
+                    f"issue {identifier} activity revision changed"
+                )
 
         _require_done_sign_off(row, state)
         _require_specs_published(row, state)
@@ -687,6 +714,23 @@ def update_assignee(identifier: str, email: str, actor: str = "elara") -> dict:
 def _require_issue(conn, identifier: str) -> None:
     if not conn.execute("SELECT id FROM issues WHERE id=?", (identifier,)).fetchone():
         raise ValueError(f"issue {identifier} not found")
+
+
+def get_activity(identifier: str) -> dict:
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN")
+        row = conn.execute(
+            "SELECT state FROM issues WHERE id=?", (identifier,)
+        ).fetchone()
+        if not row:
+            raise ValueError(f"issue {identifier} not found")
+        activity = read_issue_activity(conn, identifier, row["state"])
+        activity["comments"].sort(key=lambda row: activity_sort_key(row, "created_at"))
+        activity["history"].sort(key=lambda row: activity_sort_key(row, "at"))
+        return activity
+    finally:
+        conn.close()
 
 
 def add_comment(identifier: str, body: str, author: str) -> dict:

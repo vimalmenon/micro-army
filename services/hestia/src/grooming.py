@@ -604,6 +604,8 @@ async def _split_with_claim(story: dict) -> dict:
             )
         if plan is None:
             analysis = await get_analysis(identifier)
+            if not isinstance(analysis, dict):
+                return _skipped_split(identifier, "analysis unavailable")
             plan = await plan_split(current, analysis)
             current, siblings = await _split_family(identifier)
             if not current or normalize_state(current.get("state")) != GROOMING_STATE:

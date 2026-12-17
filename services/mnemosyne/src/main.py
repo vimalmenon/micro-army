@@ -9,9 +9,11 @@ from config import settings
 from db import get_connection, init_db, table_counts, wal_mode
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from models import (
+    ActivityResponse,
     AssigneeUpdateRequest,
     BackupStatus,
     CommentCreateRequest,
+    CommentListResponse,
     CommentResponse,
     CreateIssueResponse,
     DeleteIssueResponse,
@@ -86,6 +88,8 @@ async def backup_status() -> BackupStatus:
 
 
 def _http_error(exc: ValueError) -> HTTPException:
+    if isinstance(exc, service.StateConflictError):
+        return HTTPException(409, str(exc))
     status_code = 404 if "not found" in str(exc) else 422
     return HTTPException(status_code, str(exc))
 
@@ -180,7 +184,13 @@ async def update_state(
     request: Request,
 ) -> IssueResponse:
     try:
-        service.update_state(identifier, body.state, auth.actor(request))
+        service.update_state(
+            identifier,
+            body.state,
+            auth.actor(request),
+            expected_state=body.expected_state,
+            expected_revision=body.expected_revision,
+        )
     except ValueError as exc:
         raise _http_error(exc) from exc
 
@@ -257,6 +267,35 @@ async def update_assignee(
         raise _http_error(exc) from exc
 
     return IssueResponse(**service.get_issue(identifier))
+
+
+@app.get(
+    "/api/v1/issues/{identifier}/comments",
+    response_model=CommentListResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def list_comments(identifier: str) -> CommentListResponse:
+    try:
+        activity = service.get_activity(identifier)
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+
+    comments = activity["comments"]
+    return CommentListResponse(
+        items=comments, total=len(comments), revision=activity["revision"]
+    )
+
+
+@app.get(
+    "/api/v1/issues/{identifier}/activity",
+    response_model=ActivityResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def get_activity(identifier: str) -> ActivityResponse:
+    try:
+        return ActivityResponse(**service.get_activity(identifier))
+    except ValueError as exc:
+        raise _http_error(exc) from exc
 
 
 @app.post(

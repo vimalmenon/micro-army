@@ -8,6 +8,7 @@ ISSUES = "/api/v1/issues"
 ISSUE = f"{ISSUES}/COM-1"
 QA_URL = f"{ISSUE}/qa-review"
 STATE_URL = f"{ISSUE}/state"
+ACTIVITY_URL = f"{ISSUE}/activity"
 EVIDENCE = "https://ci.example.com/runs/42"
 EMPTY_REVIEW = {
     "qa_verdict": None,
@@ -67,6 +68,104 @@ def test_direct_done_requires_qa(client, headers, issue, db_path, state):
     assert before["completed_at"] is None
     assert client.get(ISSUE, headers=headers).json() == before
     assert _history(db_path) == history
+
+
+def test_stale_expected_state_preserves_issue_qa_and_history(
+    client, headers, issue, db_path
+):
+    assert _move(client, headers, "In Review").status_code == 200
+    assert _review(client, headers, evidence=[EVIDENCE]).status_code == 200
+    before = client.get(ISSUE, headers=headers).json()
+    history = _history(db_path)
+    assert before["state"] == "Done"
+    assert before["qa_verdict"] == "pass"
+
+    response = client.post(
+        STATE_URL, json={"state": "Todo", "expected_state": "Blocked"}, headers=headers
+    )
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "issue COM-1 is in state 'Done', expected 'Blocked'"
+    }
+    assert client.get(ISSUE, headers=headers).json() == before
+    assert _history(db_path) == history
+
+
+def test_matching_activity_revision_allows_state_update(client, headers, issue):
+    assert _move(client, headers, "Blocked").status_code == 200
+    activity = client.get(ACTIVITY_URL, headers=headers).json()
+
+    response = client.post(
+        STATE_URL,
+        json={
+            "state": "Todo",
+            "expected_state": "Blocked",
+            "expected_revision": activity["revision"],
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["state"] == "Todo"
+    updated = client.get(ACTIVITY_URL, headers=headers).json()
+    assert updated["revision"] != activity["revision"]
+    assert updated["history"][-1]["new_value"] == "Todo"
+
+
+@pytest.mark.parametrize("change", ["comment", "reblock", "import_reblock"])
+def test_stale_activity_revision_preserves_issue_qa_and_activity(
+    client, headers, issue, change
+):
+    assert _move(client, headers, "In Review").status_code == 200
+    assert (
+        _review(client, headers, verdict="fail", findings="Fix feedback").status_code
+        == 200
+    )
+    assert _move(client, headers, "Blocked").status_code == 200
+    revision = client.get(ACTIVITY_URL, headers=headers).json()["revision"]
+    if change == "comment":
+        assert (
+            client.post(
+                f"{ISSUE}/comments", json={"body": "New blocker"}, headers=headers
+            ).status_code
+            == 200
+        )
+    elif change == "import_reblock":
+        for state in ("Todo", "Blocked"):
+            assert (
+                client.post(
+                    f"{ISSUES}/import",
+                    json={
+                        "issues": [
+                            {"identifier": "COM-1", "title": "QA gate", "state": state}
+                        ]
+                    },
+                    headers=headers,
+                ).status_code
+                == 200
+            )
+    else:
+        assert _move(client, headers, "Todo").status_code == 200
+        assert _move(client, headers, "Blocked").status_code == 200
+
+    before = client.get(ISSUE, headers=headers).json()
+    activity = client.get(ACTIVITY_URL, headers=headers).json()
+    assert before["state"] == "Blocked"
+    assert before["qa_findings"] == "Fix feedback"
+    assert activity["revision"] != revision
+    response = client.post(
+        STATE_URL,
+        json={
+            "state": "Todo",
+            "expected_state": "Blocked",
+            "expected_revision": revision,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "issue COM-1 activity revision changed"
+    assert client.get(ISSUE, headers=headers).json() == before
+    assert client.get(ACTIVITY_URL, headers=headers).json() == activity
 
 
 def test_qa_review_requires_key_and_existing_issue(client, headers):
