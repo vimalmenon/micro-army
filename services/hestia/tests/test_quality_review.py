@@ -500,7 +500,10 @@ def test_story_specs_reads_mnemosyne_feedback_instead_of_stale_clio_verdict(
         qa_verdict="pass", qa_evidence=[EVIDENCE]
     )
     workflow["get_issue"].return_value.update(
-        qa_verdict="fail", qa_findings="Fix retries", qa_submission_token="current"
+        qa_verdict="fail",
+        qa_findings="Fix retries",
+        qa_submission_token="current",
+        description="Reviewed description",
     )
     specs = asyncio.run(po.get_story_specs(IDENTIFIER))
     assert specs["acceptance_criteria"] == "AC"
@@ -508,29 +511,49 @@ def test_story_specs_reads_mnemosyne_feedback_instead_of_stale_clio_verdict(
     assert specs["qa_findings"] == "Fix retries"
     assert specs["qa_evidence"] == []
     assert specs["qa_submission_token"] == "current"
+    assert specs["qa_story_description"] == "Reviewed description"
 
 
-def test_review_relevant_specs_edit_revokes_submission_before_writing(
-    workflow, monkeypatch
+@pytest.mark.parametrize("lost_write_response", [False, True])
+def test_specs_publication_keeps_submission_revoked_until_clio_confirms(
+    workflow, monkeypatch, lost_write_response
 ):
     monkeypatch.setattr(po.settings, "issue_store", "mnemosyne")
     issue = workflow["get_issue"].return_value
     issue["qa_submission_token"] = "old"
-    invalidate = AsyncMock(
-        side_effect=lambda *args, **kwargs: issue.update(
-            qa_submission_token=None, state="In Progress"
-        )
-    )
-    monkeypatch.setattr(po.mnemosyne_client, "update_issue", invalidate)
+    def update_revision(identifier, *, qa_specs_revision, expected_qa_specs_revision):
+        assert issue.get("qa_specs_revision") == expected_qa_specs_revision
+        issue["qa_specs_revision"] = qa_specs_revision
+        if qa_specs_revision.startswith("pending:"):
+            issue.update(qa_submission_token=None, state="In Progress")
+
+    update = AsyncMock(side_effect=update_revision)
+    monkeypatch.setattr(po.mnemosyne_client, "update_issue", update)
 
     def write(app, key, fields, **kwargs):
         assert issue["qa_submission_token"] is None
-        assert fields["specs_revision"]
+        assert issue["qa_specs_revision"] == f"pending:{fields['specs_revision']}"
+        assert kwargs["condition_expression"] == "attribute_not_exists(specs_revision)"
+        workflow["get_item_strict"].return_value.update(fields)
+        if lost_write_response:
+            raise UpstreamError("Clio response lost")
         return fields
 
     workflow["update_item_fields"].side_effect = write
+    if lost_write_response:
+        with pytest.raises(UpstreamError, match="Clio response lost"):
+            asyncio.run(
+                po.set_story_specs(IDENTIFIER, acceptance_criteria="New criteria")
+            )
+        assert issue["qa_specs_revision"].startswith("pending:")
+        update.assert_awaited_once()
     asyncio.run(po.set_story_specs(IDENTIFIER, acceptance_criteria="New criteria"))
-    invalidate.assert_awaited_once_with(IDENTIFIER, invalidate_qa=True)
+    workflow["update_item_fields"].assert_awaited_once()
+    assert update.await_count == 2
+    assert (
+        issue["qa_specs_revision"]
+        == workflow["get_item_strict"].return_value["specs_revision"]
+    )
     with pytest.raises(UpstreamError, match="submission has changed"):
         asyncio.run(
             po.submit_qa_review(

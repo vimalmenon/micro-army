@@ -252,7 +252,7 @@ def test_pick_story_rejects_story_failing_definition_of_ready():
     update_state.assert_not_awaited()
 
 
-def test_create_story_accepts_active_intake_state():
+def test_create_story_accepts_active_intake_state(split_store):
     with (
         patch(
             "po.review_and_refine_story",

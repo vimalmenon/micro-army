@@ -253,6 +253,44 @@ def test_reopening_through_another_terminal_state_clears_completion(
     assert _move(client, headers, "In Progress").json()["completed_at"] is None
 
 
+def test_create_cannot_use_its_allocated_identifier_as_parent(client, headers):
+    response = client.post(
+        ISSUES, json={"title": "Child", "parent_id": "COM-1"}, headers=headers
+    )
+    assert response.status_code == 422
+    assert client.get(ISSUE, headers=headers).status_code == 404
+
+
+def test_specs_publication_blocks_resubmission_including_import(client, headers, issue):
+    token = _move(client, headers, "In Review").json()["qa_submission_token"]
+    assert _review(client, headers, evidence=[EVIDENCE]).status_code == 200
+    begin = {"qa_specs_revision": "pending:new"}
+    opened = client.patch(ISSUE, headers=headers, json=begin)
+    assert opened.status_code == 200
+    assert opened.json()["state"] == "In Progress"
+    assert opened.json()["completed_at"] is None
+    assert _move(client, headers, "In Review").status_code == 422
+    payload = {"identifier": "COM-1", "title": "QA gate", "state": "In Review"}
+    assert (
+        client.post(
+            f"{ISSUES}/import", json={"issues": [payload]}, headers=headers
+        ).status_code
+        == 422
+    )
+    assert (
+        _review(
+            client, headers, evidence=[EVIDENCE], submission_token=token
+        ).status_code
+        == 422
+    )
+
+    finish = {"qa_specs_revision": "new", "expected_qa_specs_revision": "pending:new"}
+    assert client.patch(ISSUE, headers=headers, json=finish).status_code == 200
+    assert _move(client, headers, "In Review").json()["qa_submission_token"] != token
+    assert client.patch(ISSUE, headers=headers, json=begin).status_code == 422
+    assert _review(client, headers, evidence=[EVIDENCE]).status_code == 200
+
+
 @pytest.mark.parametrize("signed_off", [False, True])
 def test_specs_edit_revokes_authoritative_submission(
     client, headers, issue, signed_off
@@ -306,6 +344,31 @@ def test_import_cannot_close_existing_issue_without_review(
     )
     assert response.status_code == 422
     assert client.get(ISSUE, headers=headers).json()["state"] == "Backlog"
+
+
+def test_import_changing_review_description_revokes_submission(client, headers, issue):
+    token = _move(client, headers, "In Review").json()["qa_submission_token"]
+    payload = {
+        "identifier": "COM-1",
+        "title": "QA gate",
+        "state": "In Review",
+        "description": "New acceptance criteria",
+    }
+    assert (
+        client.post(
+            f"{ISSUES}/import", json={"issues": [payload]}, headers=headers
+        ).status_code
+        == 200
+    )
+    story = client.get(ISSUE, headers=headers).json()
+    assert story["state"] == "In Progress"
+    assert story["qa_submission_token"] is None
+    assert (
+        _review(
+            client, headers, evidence=[EVIDENCE], submission_token=token
+        ).status_code
+        == 422
+    )
 
 
 @pytest.mark.parametrize(

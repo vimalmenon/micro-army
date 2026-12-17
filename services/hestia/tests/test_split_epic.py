@@ -376,6 +376,11 @@ def test_split_pass_rerun_skips_parent_without_planning_again(
     split_story.assert_awaited_once()
     assert upstream.create_issue.await_count == 2
 
+    backlog[:] = [parent, story("B", parent="OTHER")]
+    upstream.plan_split.return_value = [child("C")]
+    assert asyncio.run(grooming.run_split_pass())["results"][0]["created"] == ["C"]
+    assert upstream.plan_split.await_count == 2
+
 
 @pytest.mark.parametrize("failure", ["create", "state"])
 def test_split_serializes_and_resumes_partial_plan(upstream, split_store, failure):
@@ -462,9 +467,15 @@ def test_split_recovers_lost_acquisition_and_abandoned_release(
     upstream, split_store, monkeypatch
 ):
     parent = story("P", "Grooming")
-    upstream.get_backlog.return_value = [parent]
     upstream.plan_split.return_value = [child("A")]
-    upstream.create_issue.return_value = {"identifier": "A"}
+    backlog = [parent]
+    upstream.get_backlog.side_effect = lambda: list(backlog)
+
+    async def create(title, description, priority, parent_id):
+        backlog.append(story("A", parent=parent_id, description=description))
+        return {"identifier": "A"}
+
+    upstream.create_issue.side_effect = create
     update = grooming.update_item_fields
     lost_reply = True
     fail_release = True

@@ -2688,6 +2688,7 @@ async def get_story_specs(identifier: str) -> dict:
         story = await get_issue(identifier)
         _overlay_mnemosyne_qa(specs, story)
         specs["qa_submission_token"] = _specs_submission_token(story, item)
+        specs["qa_story_description"] = story.get("description")
     return specs
 
 
@@ -2713,14 +2714,7 @@ async def set_story_specs(
     }
     async with _get_review_lock(identifier):
         if settings.issue_store == "mnemosyne":
-            current = _story_specs(
-                identifier, await _load_story_specs_item(identifier) or {}
-            )
-            if all(current[key] == value for key, value in fields.items()):
-                return await get_story_specs(identifier)
-            # Revoke the old token before publishing edited specs. If Clio fails,
-            # the story still needs resubmission rather than retaining stale sign-off.
-            await mnemosyne_client.update_issue(identifier, invalidate_qa=True)
+            return await _publish_mnemosyne_specs(identifier, fields)
         item = await update_item_fields(
             "po",
             f"specs:{identifier}",
@@ -2728,6 +2722,52 @@ async def set_story_specs(
             remove_fields=[*_QA_REVIEW_FIELDS, "qa_submission_token"],
         )
         return _story_specs(identifier, item)
+
+
+async def _publish_mnemosyne_specs(identifier: str, fields: dict) -> dict:
+    original = await _load_story_specs_item(identifier) or {}
+    story = await get_issue(identifier)
+    revision = original.get("specs_revision")
+    published = story.get("qa_specs_revision")
+    specs = _story_specs(identifier, original)
+    if all(specs[key] == value for key, value in fields.items()):
+        if revision and published == f"pending:{revision}":
+            await mnemosyne_client.update_issue(
+                identifier,
+                qa_specs_revision=revision,
+                expected_qa_specs_revision=published,
+            )
+        elif published not in (None, revision):
+            raise UpstreamError(
+                "story specs publication in progress; retry the same edit"
+            )
+        _overlay_mnemosyne_qa(specs, story)
+        specs["qa_submission_token"] = _specs_submission_token(story, original)
+        return specs
+
+    # An identical retry can finish an interrupted publication, but cannot overwrite a newer edit.
+    next_revision = uuid.uuid5(
+        uuid.NAMESPACE_OID, json.dumps([revision, fields], sort_keys=True)
+    ).hex
+    pending = f"pending:{next_revision}"
+    if published not in (None, revision, pending):
+        raise UpstreamError("story specs publication in progress; retry the same edit")
+    await mnemosyne_client.update_issue(
+        identifier, qa_specs_revision=pending, expected_qa_specs_revision=published
+    )
+    condition, values = _revision_condition(original, "specs_revision")
+    item = await update_item_fields(
+        "po",
+        f"specs:{identifier}",
+        {**fields, "specs_revision": next_revision},
+        remove_fields=[*_QA_REVIEW_FIELDS, "qa_submission_token"],
+        condition_expression=condition,
+        condition_attr_values=values or None,
+    )
+    await mnemosyne_client.update_issue(
+        identifier, qa_specs_revision=next_revision, expected_qa_specs_revision=pending
+    )
+    return _story_specs(identifier, item)
 
 
 def _parse_blocked_by(value) -> list[str]:

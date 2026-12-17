@@ -232,10 +232,17 @@ async def update_issue(
     description: str | None = None,
     *,
     invalidate_qa: bool = False,
+    qa_specs_revision: str | None = None,
+    expected_qa_specs_revision: str | None = None,
 ) -> dict:
     _require_api_key()
 
-    if title is None and description is None and not invalidate_qa:
+    if (
+        title is None
+        and description is None
+        and not invalidate_qa
+        and qa_specs_revision is None
+    ):
         return {"identifier": identifier}
 
     payload = {}
@@ -245,6 +252,9 @@ async def update_issue(
         payload["description"] = description
     if invalidate_qa:
         payload["invalidate_qa"] = True
+    if qa_specs_revision is not None:
+        payload["qa_specs_revision"] = qa_specs_revision
+        payload["expected_qa_specs_revision"] = expected_qa_specs_revision
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -262,6 +272,11 @@ async def update_issue(
         raise UpstreamError(f"mnemosyne returned {resp.status_code}")
 
     data = resp.json()
+    if (
+        qa_specs_revision is not None
+        and data.get("qa_specs_revision") != qa_specs_revision
+    ):
+        raise UpstreamError("Mnemosyne did not confirm the specs publication revision")
     if invalidate_qa and (
         data.get("state") == "In Review"
         or data.get("qa_submission_token") is not None

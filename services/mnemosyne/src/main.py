@@ -99,15 +99,17 @@ def _http_error(exc: ValueError) -> HTTPException:
 async def create_issue(
     body: IssueCreateRequest, request: Request
 ) -> CreateIssueResponse:
-    return CreateIssueResponse(
-        **service.create_issue(
+    try:
+        result = service.create_issue(
             body.title,
             body.description,
             body.priority,
             body.parent_id,
             actor=auth.actor(request),
         )
-    )
+    except ValueError as exc:
+        raise _http_error(exc) from exc
+    return CreateIssueResponse(**result)
 
 
 @app.post(
@@ -160,9 +162,7 @@ async def get_issue(identifier: str) -> IssueResponse:
 )
 async def update_issue(identifier: str, body: IssueUpdateRequest) -> IssueResponse:
     try:
-        service.update_issue(
-            identifier, body.title, body.description, invalidate_qa=body.invalidate_qa
-        )
+        service.update_issue(identifier, **body.model_dump())
     except ValueError as exc:
         raise _http_error(exc) from exc
 

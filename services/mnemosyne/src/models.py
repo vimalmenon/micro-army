@@ -70,6 +70,8 @@ class IssueUpdateRequest(BaseModel):
     title: str | None = None
     description: str | None = None
     invalidate_qa: bool = False
+    qa_specs_revision: str | None = None
+    expected_qa_specs_revision: str | None = None
 
 
 class StateUpdateRequest(BaseModel):
@@ -139,6 +141,7 @@ class IssueResponse(BaseModel):
     qa_reviewed_at: str | None = None
     qa_reviewer: str | None = None
     qa_submission_token: str | None = None
+    qa_specs_revision: str | None = None
 
 
 class IssueListResponse(BaseModel):

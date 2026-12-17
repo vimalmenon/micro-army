@@ -56,6 +56,7 @@ def build_issue_dict(conn, row) -> dict:
         "qa_reviewed_at": row["qa_reviewed_at"],
         "qa_reviewer": row["qa_reviewer"],
         "qa_submission_token": row["qa_submission_token"],
+        "qa_specs_revision": row["qa_specs_revision"],
     }
 
 
@@ -74,7 +75,7 @@ def list_issues(state: str | None = None, limit: int = 50, offset: int = 0) -> d
             SELECT id, title, description, state, priority, parent_id, url,
                    created_at, created_by, started_at, completed_at, assignee,
                    qa_verdict, qa_findings, qa_evidence, qa_reviewed_at, qa_reviewer,
-                   qa_submission_token
+                   qa_submission_token, qa_specs_revision
             FROM issues{where}
             ORDER BY created_at DESC, id DESC
             LIMIT ? OFFSET ?
@@ -102,6 +103,8 @@ def create_issue(
     try:
         conn.execute("BEGIN IMMEDIATE")
         identifier = _next_identifier(conn)
+        if parent_id == identifier:
+            raise ValueError("issue cannot be its own parent")
 
         conn.execute(
             """
@@ -161,10 +164,16 @@ def import_issues(issues: list[dict]) -> dict:
                 issue["state"],
             )
             row = conn.execute(
-                "SELECT state, qa_verdict FROM issues WHERE id=?", (identifier,)
+                "SELECT state, description, qa_verdict, qa_specs_revision "
+                "FROM issues WHERE id=?",
+                (identifier,),
             ).fetchone()
+            description_changed = row and row["description"] != issue["description"]
             if row:
                 _require_done_sign_off(row, state)
+                _require_specs_published(row, state)
+                if description_changed and row["state"] == state == "In Review":
+                    state = "In Progress"
                 updated += 1
             else:
                 imported += 1
@@ -196,7 +205,14 @@ def import_issues(issues: list[dict]) -> dict:
                 """,
                 {**issue, "state": state, "created_by": issue.get("created_by")},
             )
-            _invalidate_qa_review(conn, identifier, row["state"] if row else "", state)
+            if description_changed:
+                _reset_qa_review(
+                    conn, identifier, uuid4().hex if state == "In Review" else None
+                )
+            else:
+                _invalidate_qa_review(
+                    conn, identifier, row["state"] if row else "", state
+                )
 
             conn.execute("DELETE FROM issue_labels WHERE issue_id=?", (identifier,))
             conn.executemany(
@@ -270,7 +286,7 @@ def get_issue(identifier: str) -> dict | None:
             SELECT id, title, description, state, priority, parent_id, url,
                    created_at, created_by, started_at, completed_at, assignee,
                    qa_verdict, qa_findings, qa_evidence, qa_reviewed_at, qa_reviewer,
-                   qa_submission_token
+                   qa_submission_token, qa_specs_revision
             FROM issues
             WHERE id=?
             """,
@@ -287,20 +303,44 @@ def update_issue(
     description: str | None = None,
     *,
     invalidate_qa: bool = False,
+    qa_specs_revision: str | None = None,
+    expected_qa_specs_revision: str | None = None,
 ) -> dict:
-    if title is None and description is None and not invalidate_qa:
+    if (
+        title is None
+        and description is None
+        and not invalidate_qa
+        and qa_specs_revision is None
+    ):
         return {"identifier": identifier}
 
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT title, description, state FROM issues WHERE id=?",
+            "SELECT title, description, state, qa_verdict, qa_specs_revision "
+            "FROM issues WHERE id=?",
             (identifier,),
         ).fetchone()
 
         if not row:
             raise ValueError(f"issue {identifier} not found")
+
+        begin_edit = False
+        previous_revision = row["qa_specs_revision"]
+        if qa_specs_revision is not None and qa_specs_revision != previous_revision:
+            begin_edit = qa_specs_revision.startswith("pending:")
+            valid_transition = (
+                not (previous_revision or "").startswith("pending:")
+                if begin_edit
+                else previous_revision == f"pending:{qa_specs_revision}"
+            )
+            if previous_revision != expected_qa_specs_revision or not valid_transition:
+                raise ValueError("story specs publication changed; retry the edit")
+            conn.execute(
+                "UPDATE issues SET qa_specs_revision=? WHERE id=?",
+                (qa_specs_revision, identifier),
+            )
 
         new_title = row["title"] if title is None else title
         new_description = row["description"] if description is None else description
@@ -323,14 +363,17 @@ def update_issue(
                 "elara",
             )
 
-        if invalidate_qa or new_description != row["description"]:
+        if begin_edit or invalidate_qa or new_description != row["description"]:
             _reset_qa_review(conn, identifier)
-            if row["state"] == "In Review":
+            if row["state"] == "In Review" or (
+                begin_edit and row["state"] == "Done" and row["qa_verdict"] == "pass"
+            ):
                 conn.execute(
-                    "UPDATE issues SET state='In Progress' WHERE id=?", (identifier,)
+                    "UPDATE issues SET state='In Progress', completed_at=NULL WHERE id=?",
+                    (identifier,),
                 )
                 _write_history(
-                    conn, identifier, "state", "In Review", "In Progress", "elara"
+                    conn, identifier, "state", row["state"], "In Progress", "elara"
                 )
 
         conn.commit()
@@ -345,6 +388,11 @@ def _require_done_sign_off(row, state: str) -> None:
             raise ValueError("story must be In Review with QA sign-off before Done")
         if row["qa_verdict"] != "pass":
             raise ValueError("QA sign-off (pass) is required before Done")
+
+
+def _require_specs_published(row, state: str) -> None:
+    if state == "In Review" and (row["qa_specs_revision"] or "").startswith("pending:"):
+        raise ValueError("story specs publication in progress; retry after it finishes")
 
 
 def _reset_qa_review(conn, identifier: str, token: str | None = None) -> None:
@@ -379,7 +427,8 @@ def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT state, started_at, completed_at, qa_verdict FROM issues WHERE id=?",
+            "SELECT state, started_at, completed_at, qa_verdict, qa_specs_revision "
+            "FROM issues WHERE id=?",
             (identifier,),
         ).fetchone()
 
@@ -387,6 +436,7 @@ def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
             raise ValueError(f"issue {identifier} not found")
 
         _require_done_sign_off(row, state)
+        _require_specs_published(row, state)
         if row["state"] == state == "Done":
             return {"identifier": identifier, "state": state}
 
@@ -439,11 +489,13 @@ def record_qa_review(
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             """SELECT state, qa_verdict, qa_submission_token, qa_findings,
-                      qa_evidence, qa_reviewed_at, qa_reviewer FROM issues WHERE id=?""",
+                      qa_evidence, qa_reviewed_at, qa_reviewer, qa_specs_revision
+               FROM issues WHERE id=?""",
             (identifier,),
         ).fetchone()
         if not row:
             raise ValueError(f"issue {identifier} not found")
+        _require_specs_published(row, "In Review")
         if not submission_token or row["qa_submission_token"] != submission_token:
             raise ValueError("QA submission has changed; reload the issue")
 

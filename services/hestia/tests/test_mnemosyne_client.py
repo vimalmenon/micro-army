@@ -27,8 +27,23 @@ from sophia_models import BacklogItem
     ],
 )
 def test_function_signatures_match(name):
-    assert str(inspect.signature(getattr(linear_client, name))) == str(
-        inspect.signature(getattr(mnemosyne_client, name))
+    linear = inspect.signature(getattr(linear_client, name))
+    mnemosyne = inspect.signature(getattr(mnemosyne_client, name))
+    extras = {
+        "get_backlog": {"strict"},
+        "update_issue": {
+            "invalidate_qa",
+            "qa_specs_revision",
+            "expected_qa_specs_revision",
+        },
+    }.get(name, set())
+    assert set(mnemosyne.parameters) - set(linear.parameters) == extras
+    for key in extras:
+        param = mnemosyne.parameters[key]
+        assert param.kind == inspect.Parameter.KEYWORD_ONLY
+        assert param.default is not inspect.Parameter.empty
+    assert linear == mnemosyne.replace(
+        parameters=[p for p in mnemosyne.parameters.values() if p.name not in extras]
     )
 
 
@@ -118,6 +133,50 @@ def test_get_backlog_paginates(monkeypatch):
 
     assert len(items) == 2
     assert [item["identifier"] for item in items] == ["COM-1", "COM-2"]
+
+
+def test_linear_backlog_includes_children_from_later_pages(monkeypatch):
+    monkeypatch.setattr(linear_client.settings, "linear_api_key", "test-key")
+    post = AsyncMock(
+        side_effect=[
+            MagicMock(
+                status_code=200,
+                json=lambda: {
+                    "data": {
+                        "issues": {
+                            "nodes": [{"identifier": "COM-1"}],
+                            "pageInfo": {"hasNextPage": True, "endCursor": "next"},
+                        }
+                    }
+                },
+            ),
+            MagicMock(
+                status_code=200,
+                json=lambda: {
+                    "data": {
+                        "issues": {
+                            "nodes": [
+                                {
+                                    "identifier": "COM-2",
+                                    "parent": {"identifier": "COM-1"},
+                                }
+                            ],
+                            "pageInfo": {"hasNextPage": False},
+                        }
+                    }
+                },
+            ),
+        ]
+    )
+    with patch("linear_client.httpx.AsyncClient") as mock_client:
+        mock_client.return_value.__aenter__.return_value.post = post
+        items = asyncio.run(linear_client.get_backlog())
+
+    assert post.call_args.kwargs["json"]["variables"] == {"cursor": "next"}
+    assert [(item["identifier"], item["parent"]) for item in items] == [
+        ("COM-1", None),
+        ("COM-2", "COM-1"),
+    ]
 
 
 def test_get_issue_shape_parity(monkeypatch):

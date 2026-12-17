@@ -577,15 +577,24 @@ async def _split_with_claim(story: dict) -> dict:
     async with claim_split_parent(identifier) as progress:
         if progress is None:
             return _skipped_split(identifier, "split in progress")
-        if progress.get("split_done"):
-            return _skipped_split(
-                identifier,
-                "already has children",
-                sorted(progress.get("child_ids", {}).values()),
-            )
         current, siblings = await _split_family(identifier)
         if not current or normalize_state(current.get("state")) != GROOMING_STATE:
             return _skipped_split(identifier, "parent no longer in Grooming")
+        if progress.get("split_done"):
+            if siblings:
+                return _skipped_split(
+                    identifier,
+                    "already has children",
+                    sorted(item["identifier"] for item in siblings),
+                )
+            progress = await _checkpoint_split(
+                identifier,
+                progress["split_owner"],
+                split_done=False,
+                split_plan=None,
+                child_ids={},
+                prepared=[],
+            )
         plan = progress.get("split_plan")
         if siblings and plan is None:
             return _skipped_split(

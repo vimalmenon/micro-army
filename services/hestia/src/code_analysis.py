@@ -1,5 +1,6 @@
 """Apollo code-analysis agent."""
 
+import asyncio
 import json
 import logging
 import os
@@ -90,51 +91,51 @@ def _keywords(text: str) -> list[str]:
     return tokens[:10]
 
 
-def _grep_repos(repo_root: str, keywords: list[str]) -> list[str]:
-    if not repo_root or not os.path.isdir(repo_root):
-        return []
+def _grep_repos(repo_root: str, keywords: list[str]) -> list[str] | None:
+    if not repo_root or not keywords:
+        return None
 
     hits: list[str] = []
+    inspected = False
+    patterns = [arg for keyword in keywords for arg in ("-e", keyword)]
     for repo_name in ("micro-army", "web"):
         path = os.path.join(repo_root, repo_name)
         if not os.path.isdir(path):
             continue
 
-        for keyword in keywords:
-            if " " in keyword:
-                continue
+        try:
+            result = subprocess.run(
+                [
+                    "grep",
+                    "-riF",
+                    "--include=*.py",
+                    "--include=*.ts",
+                    "--include=*.tsx",
+                    "-m",
+                    "8",
+                    *patterns,
+                    "--",
+                    path,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            logger.warning("code search failed for %s: %s", path, exc)
+            return None
+        if result.returncode not in (0, 1):
+            logger.warning("code search failed for %s: %s", path, result.stderr)
+            return None
+        inspected = True
+        for line in result.stdout.splitlines():
+            parts = line.split(":", 2)
+            if len(parts) >= 2:
+                hit = f"{parts[0]}:{parts[1]}"
+                if hit not in hits and len(hits) < 150:
+                    hits.append(hit)
 
-            try:
-                result = subprocess.run(
-                    [
-                        "grep",
-                        "-riF",
-                        "--include=*.py",
-                        "--include=*.ts",
-                        "--include=*.tsx",
-                        "-m",
-                        "8",
-                        "--",
-                        keyword,
-                        path,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=20,
-                )
-            except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-                continue
-
-            for line in result.stdout.splitlines():
-                parts = line.split(":", 2)
-                if len(parts) >= 2:
-                    hit = f"{parts[0]}:{parts[1]}"
-                    if hit not in hits:
-                        hits.append(hit)
-                if len(hits) >= 150:
-                    return hits
-
-    return hits
+    return hits if inspected else None
 
 
 def _parse_analysis(raw: str) -> dict:
@@ -175,9 +176,11 @@ async def analyze_story(
         code_evidence = repo_context
         code_inspected = True
     else:
-        hits = _grep_repos(settings.code_analysis_cache_dir, _keywords(text))
-        code_evidence = "\n".join(hits)
-        code_inspected = bool(hits)
+        hits = await asyncio.to_thread(
+            _grep_repos, settings.code_analysis_cache_dir, _keywords(text)
+        )
+        code_evidence = "\n".join(hits or []) or "(no matching code found)"
+        code_inspected = hits is not None
         if not code_inspected:
             cache_dir_note = (
                 f" at {settings.code_analysis_cache_dir}"
@@ -430,8 +433,10 @@ async def review_story(draft_story: dict) -> dict:
     )
     standards = standards_text or "(standards unavailable)"
 
-    hits = _grep_repos(settings.code_analysis_cache_dir, _keywords(text))
-    code_evidence = "\n".join(hits) or "(no code evidence)"
+    hits = await asyncio.to_thread(
+        _grep_repos, settings.code_analysis_cache_dir, _keywords(text)
+    )
+    code_evidence = "\n".join(hits or []) or "(no code evidence)"
 
     prompt = (
         f"Draft story:\n{text[:4000]}\n\n"

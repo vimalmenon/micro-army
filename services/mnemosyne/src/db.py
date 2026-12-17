@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS issues (
     qa_evidence TEXT NOT NULL DEFAULT '[]',
     qa_reviewed_at TEXT,
     qa_reviewer TEXT,
-    qa_submission_token TEXT
+    qa_submission_token TEXT,
+    qa_specs_revision   TEXT
 );
 
 CREATE TABLE IF NOT EXISTS issue_comments (
@@ -125,6 +126,7 @@ def ensure_qa_review_columns(conn: sqlite3.Connection) -> None:
         "qa_reviewed_at": "TEXT",
         "qa_reviewer": "TEXT",
         "qa_submission_token": "TEXT",
+        "qa_specs_revision": "TEXT",
     }.items():
         if name not in columns:
             conn.execute(f"ALTER TABLE issues ADD COLUMN {name} {definition}")

@@ -4,6 +4,8 @@ import os
 import tempfile
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from code_analysis import (
     _gather_code_signals,
     _grep_repos,
@@ -96,7 +98,8 @@ def test_analyze_story_without_repo_marks_code_uninspected():
     append_knowledge.assert_awaited_once()
 
 
-def test_analyze_story_degrades_when_cache_dir_is_empty():
+@pytest.mark.parametrize("checkout_present", [False, True])
+def test_analyze_story_distinguishes_empty_cache_from_zero_hits(checkout_present):
     with (
         tempfile.TemporaryDirectory() as cache_dir,
         patch("code_analysis.settings.code_analysis_cache_dir", cache_dir),
@@ -122,14 +125,21 @@ def test_analyze_story_degrades_when_cache_dir_is_empty():
         patch("code_analysis.put_item", new=AsyncMock()),
         patch("code_analysis._append_knowledge", new=AsyncMock()),
     ):
+        if checkout_present:
+            repo = os.path.join(cache_dir, "micro-army")
+            os.makedirs(repo)
+            with open(os.path.join(repo, "sample.py"), "w") as f:
+                f.write("def hello(): pass\n")
         result = asyncio.run(analyze_story("COM-1"))
 
-    assert result["code_inspected"] is False
-    assert (
-        "(code-analysis clone cache empty or unavailable at "
-        f"{cache_dir}; set CODE_ANALYSIS_CACHE_DIR to an emptyDir-backed repo checkout)"
-        in generate_text.await_args.args[0]
+    assert result["code_inspected"] is checkout_present
+    expected = (
+        "(no matching code found)"
+        if checkout_present
+        else f"(code-analysis clone cache empty or unavailable at {cache_dir}; "
+        "set CODE_ANALYSIS_CACHE_DIR to an emptyDir-backed repo checkout)"
     )
+    assert expected in generate_text.await_args.args[0]
 
 
 def test_analyze_story_with_repo_context_marks_code_inspected():
@@ -549,9 +559,19 @@ def test_grep_repos_finds_keyword_hits_in_temp_repo():
     assert any("sample.py" in h for h in hits)
 
 
-def test_grep_repos_returns_empty_when_no_repo_dirs():
+def test_grep_repos_distinguishes_no_matches_from_no_checkout(tmp_path):
+    assert _grep_repos(str(tmp_path), ["login"]) is None
+    repo = tmp_path / "micro-army"
+    repo.mkdir()
+    (repo / "sample.py").write_text("def hello(): pass\n")
+    assert _grep_repos(str(tmp_path), ["login"]) == []
+
+
+def test_grep_repos_does_not_treat_failed_search_as_no_matches():
     with tempfile.TemporaryDirectory() as root:
-        assert _grep_repos(root, ["login"]) == []
+        os.makedirs(os.path.join(root, "micro-army"))
+        with patch("code_analysis.subprocess.run", side_effect=OSError("grep failed")):
+            assert _grep_repos(root, ["login"]) is None
 
 
 def test_gather_code_signals_collects_markers_from_temp_repo():
