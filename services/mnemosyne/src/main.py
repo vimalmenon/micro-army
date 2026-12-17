@@ -9,6 +9,7 @@ from config import settings
 from db import get_connection, init_db, table_counts, wal_mode
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from models import (
+    ActivityResponse,
     AssigneeUpdateRequest,
     BackupStatus,
     CommentCreateRequest,
@@ -188,6 +189,7 @@ async def update_state(
             body.state,
             auth.actor(request),
             expected_state=body.expected_state,
+            expected_revision=body.expected_revision,
         )
     except ValueError as exc:
         raise _http_error(exc) from exc
@@ -274,13 +276,26 @@ async def update_assignee(
 )
 async def list_comments(identifier: str) -> CommentListResponse:
     try:
-        comments = service.list_comments(identifier)
+        activity = service.get_activity(identifier)
     except ValueError as exc:
         raise _http_error(exc) from exc
 
+    comments = activity["comments"]
     return CommentListResponse(
-        items=[CommentResponse(**comment) for comment in comments], total=len(comments)
+        items=comments, total=len(comments), revision=activity["revision"]
     )
+
+
+@app.get(
+    "/api/v1/issues/{identifier}/activity",
+    response_model=ActivityResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def get_activity(identifier: str) -> ActivityResponse:
+    try:
+        return ActivityResponse(**service.get_activity(identifier))
+    except ValueError as exc:
+        raise _http_error(exc) from exc
 
 
 @app.post(

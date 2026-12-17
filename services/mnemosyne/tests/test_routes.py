@@ -1,8 +1,12 @@
 import asyncio
+from contextlib import closing
 
 import pytest
+from db import get_connection
 from fastapi.testclient import TestClient
 from main import app
+
+from services.hestia.scripts.unblock_apollo_blocked_children import get_activity
 
 
 def test_health(client: TestClient):
@@ -474,29 +478,58 @@ def test_list_comments_requires_key_and_existing_issue(client: TestClient, heade
     client.post("/api/v1/issues", json={"title": "Empty"}, headers=headers)
     response = client.get(path, headers=headers)
     assert response.status_code == 200
-    assert response.json() == {"items": [], "total": 0}
+    activity = client.get("/api/v1/issues/COM-1/activity", headers=headers).json()
+    assert response.json() == {
+        "items": [],
+        "total": 0,
+        "revision": activity["revision"],
+    }
 
 
-def test_list_comments_orders_by_timestamp_then_id(client: TestClient, headers):
+def test_activity_requires_key_and_existing_issue(client: TestClient, headers):
+    path = "/api/v1/issues/COM-1/activity"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=headers).status_code == 404
+
+
+def test_activity_and_comments_order_by_utc_timestamp_then_id(
+    client: TestClient, headers, db_path
+):
     comments = [
-        {"body": "Newest", "author": "Alice", "created_at": "2025-01-03T10:00:00Z"},
+        {
+            "body": "Subsecond",
+            "author": "Alice",
+            "created_at": "2025-01-02T09:00:00.500000+00:00",
+        },
         {
             "body": "First at timestamp",
             "author": None,
-            "created_at": "2025-01-02T10:00:00Z",
+            "created_at": "2025-01-02T09:00:00Z",
         },
         {
             "body": "Second at timestamp",
             "author": "Bob",
-            "created_at": "2025-01-02T10:00:00Z",
+            "created_at": "2025-01-02T17:00:00+08:00",
         },
         {"body": "Undated", "author": None, "created_at": None},
+        {"body": "Malformed", "author": None, "created_at": "invalid"},
+        {"body": "Naive", "author": None, "created_at": "2025-01-02T08:59:59"},
+        {
+            "body": "Earlier offset",
+            "author": None,
+            "created_at": "2025-01-02T16:59:58+08:00",
+        },
     ]
     imported = client.post(
         "/api/v1/issues/import",
         json={
             "issues": [
-                {"identifier": "COM-1", "title": "Target", "comments": comments},
+                {
+                    "identifier": "COM-1",
+                    "title": "Target",
+                    "state": "Blocked",
+                    "comments": comments,
+                },
                 {
                     "identifier": "COM-2",
                     "title": "Other",
@@ -507,15 +540,46 @@ def test_list_comments_orders_by_timestamp_then_id(client: TestClient, headers):
         headers=headers,
     )
     assert imported.status_code == 200
+    history = [
+        {
+            "id": f"h{i}",
+            "issue_id": "COM-1",
+            "field": "state",
+            "old_value": "Todo",
+            "new_value": "Blocked",
+            "actor": "elara",
+            "at": comment["created_at"],
+        }
+        for i, comment in enumerate(comments)
+    ]
+    with closing(get_connection(db_path)) as db:
+        with db:
+            db.executemany(
+                "INSERT INTO issue_history (id, issue_id, field, old_value, new_value, actor, at) "
+                "VALUES (:id, :issue_id, :field, :old_value, :new_value, :actor, :at)",
+                history,
+            )
+        snapshot = client.get("/api/v1/issues/COM-1/activity", headers=headers)
+        assert snapshot.status_code == 200
+        activity = snapshot.json()
+        assert get_activity("", {}, "COM-1", db) == activity
 
+    order = (6, 5, 1, 2, 0, 3, 4)
+    assert activity == {
+        "state": "Blocked",
+        "comments": [
+            {"id": f"COM-1#{i}", "issue_id": "COM-1", **comments[i]} for i in order
+        ],
+        "history": [history[i] for i in order],
+        "revision": activity["revision"],
+    }
+    assert len(activity["revision"]) == 64
     response = client.get("/api/v1/issues/COM-1/comments", headers=headers)
     assert response.status_code == 200
     assert response.json() == {
-        "items": [
-            {"id": f"COM-1#{i}", "issue_id": "COM-1", **comments[i]}
-            for i in (3, 1, 2, 0)
-        ],
-        "total": 4,
+        "items": activity["comments"],
+        "total": len(comments),
+        "revision": activity["revision"],
     }
 
 

@@ -77,6 +77,7 @@ class IssueUpdateRequest(BaseModel):
 class StateUpdateRequest(BaseModel):
     state: str
     expected_state: str | None = None
+    expected_revision: str | None = None
 
 
 class QAReviewRequest(BaseModel):
@@ -121,6 +122,24 @@ class CommentResponse(BaseModel):
 class CommentListResponse(BaseModel):
     items: list[CommentResponse]
     total: int
+    revision: str
+
+
+class HistoryEntryResponse(BaseModel):
+    id: str
+    issue_id: str
+    field: str
+    old_value: str | None
+    new_value: str | None
+    actor: str | None
+    at: str | None
+
+
+class ActivityResponse(BaseModel):
+    state: str
+    comments: list[CommentResponse]
+    history: list[HistoryEntryResponse]
+    revision: str
 
 
 class LabelAddRequest(BaseModel):

@@ -7,12 +7,17 @@ import re
 import sqlite3
 import sys
 from contextlib import closing, nullcontext
-from datetime import datetime, timezone
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+if __name__ == "__main__" and __package__ is None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+# isort: split
+from shared.issue_activity import activity_sort_key, parse_iso, read_issue_activity
 
 DEFAULT_BASE_URL = "http://mnemosyne.microservices.svc.cluster.local:8000"
 MISSING_ANALYSIS_QUESTION = (
@@ -40,15 +45,6 @@ def has_acceptance_criteria_section(description):
     )
 
 
-def parse_iso(value):
-    if not isinstance(value, str):
-        raise ValueError("Expected an ISO date or datetime")
-    if value.endswith("Z"):
-        value = value[:-1] + "+00:00"
-    timestamp = datetime.fromisoformat(value)
-    return timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=timezone.utc)
-
-
 def is_base_candidate(issue, *, since=None):
     if (
         (issue.get("state") or "").strip().casefold() != "blocked"
@@ -68,19 +64,53 @@ def is_base_candidate(issue, *, since=None):
     return True
 
 
-def has_sole_missing_analysis_question(comments):
-    for body in reversed(comments):
+def normalized_state(value):
+    return value.strip().casefold() if isinstance(value, str) else None
+
+
+def has_current_missing_analysis_question(identifier, activity):
+    clarification = None
+    for comment in activity["comments"]:
         lines = [
             " ".join(line.casefold().split())
-            for line in body.splitlines()
+            for line in comment["body"].splitlines()
             if line.strip()
         ]
-        if not lines or lines[0] != CLARIFICATION_HEADER:
+        if CLARIFICATION_HEADER not in lines:
             continue
+        try:
+            timestamp = parse_iso(comment.get("created_at"))
+        except ValueError as exc:
+            raise RuntimeError(
+                f"{identifier}: invalid clarification timestamp"
+            ) from exc
         if lines[-1] == CLARIFICATION_FOOTER:
             lines.pop()
-        return lines[1:] == ["open questions:", f"- {MISSING_ANALYSIS_QUESTION}"]
-    return False
+        clarification = (timestamp, lines)
+
+    transition = None
+    for entry in activity["history"]:
+        if entry["field"] != "state":
+            continue
+        try:
+            timestamp = parse_iso(entry.get("at"))
+        except ValueError as exc:
+            raise RuntimeError(
+                f"{identifier}: invalid state history timestamp"
+            ) from exc
+        transition = (timestamp, normalized_state(entry.get("new_value")))
+
+    if clarification is None or transition is None:
+        return False
+    clarified_at, lines = clarification
+    changed_at, state = transition
+    return (
+        normalized_state(activity["state"]) == "blocked"
+        and state == "blocked"
+        and clarified_at >= changed_at
+        and lines
+        == [CLARIFICATION_HEADER, "open questions:", f"- {MISSING_ANALYSIS_QUESTION}"]
+    )
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -156,32 +186,56 @@ def list_blocked_issues(base_url, headers):
     raise RuntimeError("Blocked issue list changed during scan")
 
 
-def list_comment_bodies(base_url, headers, identifier, db):
+def get_activity(base_url, headers, identifier, db):
     if db is not None:
-        rows = db.execute(
-            "SELECT body FROM issue_comments WHERE issue_id=? ORDER BY created_at ASC, id ASC",
-            (identifier,),
-        )
-        return [body for (body,) in rows]
-    path = f"/api/v1/issues/{quote(identifier, safe='')}/comments"
-    comments = request_json(base_url, headers, path).get("items")
-    if not isinstance(comments, list) or not all(
-        isinstance(comment, dict) and isinstance(comment.get("body"), str)
-        for comment in comments
+        with db:
+            db.execute("BEGIN")
+            row = db.execute(
+                "SELECT state FROM issues WHERE id=?", (identifier,)
+            ).fetchone()
+            if row is None:
+                raise RuntimeError(f"{identifier}: issue not found in SQLite")
+            activity = read_issue_activity(db, identifier, row["state"])
+    else:
+        path = f"/api/v1/issues/{quote(identifier, safe='')}/activity"
+        activity = request_json(base_url, headers, path)
+
+    revision = activity.get("revision")
+    if (
+        not isinstance(revision, str)
+        or not revision.strip()
+        or not isinstance(activity.get("state"), str)
     ):
-        raise RuntimeError(
-            f"GET comments for {identifier} did not return a comment list"
+        raise RuntimeError(f"{identifier}: activity is missing a state or revision")
+    for collection, required, timestamp in (
+        ("comments", "body", "created_at"),
+        ("history", "field", "at"),
+    ):
+        rows = activity.get(collection)
+        if not isinstance(rows, list) or not all(
+            isinstance(row, dict)
+            and isinstance(row.get("id"), str)
+            and isinstance(row.get(required), str)
+            for row in rows
+        ):
+            raise RuntimeError(f"{identifier}: invalid activity {collection}")
+        activity[collection] = sorted(
+            rows, key=lambda row: activity_sort_key(row, timestamp)
         )
-    return [comment["body"] for comment in comments]
+    return activity
 
 
-def move_to_todo(base_url, headers, identifier):
+def move_to_todo(base_url, headers, identifier, revision):
     path = f"/api/v1/issues/{quote(identifier, safe='')}"
     result = request_json(
         base_url,
         headers,
         path + "/state",
-        payload={"state": "Todo", "expected_state": "Blocked"},
+        payload={
+            "state": "Todo",
+            "expected_state": "Blocked",
+            "expected_revision": revision,
+        },
     )
     state = result.get("state")
     if state is None:
@@ -191,15 +245,15 @@ def move_to_todo(base_url, headers, identifier):
 
 
 def find_candidates(base_url, headers, *, since, db):
-    identifiers = []
+    candidates = []
     for issue in list_blocked_issues(base_url, headers):
         if not is_base_candidate(issue, since=since):
             continue
         identifier = issue["identifier"]
-        comments = list_comment_bodies(base_url, headers, identifier, db)
-        if has_sole_missing_analysis_question(comments):
-            identifiers.append(identifier)
-    return identifiers
+        activity = get_activity(base_url, headers, identifier, db)
+        if has_current_missing_analysis_question(identifier, activity):
+            candidates.append((identifier, activity["revision"]))
+    return candidates
 
 
 def main(argv=None):
@@ -213,7 +267,7 @@ def main(argv=None):
         "--since", help="Only include issues created on or after this ISO date/time"
     )
     parser.add_argument(
-        "--db", type=Path, help="Local Mnemosyne SQLite DB for comment verification"
+        "--db", type=Path, help="Local Mnemosyne SQLite DB for activity verification"
     )
     parser.add_argument(
         "--base-url", default=os.environ.get("MNEMOSYNE_SVC_URL") or DEFAULT_BASE_URL
@@ -244,6 +298,8 @@ def main(argv=None):
             if args.db is not None
             else nullcontext()
         ) as db:
+            if db is not None:
+                db.row_factory = sqlite3.Row
             candidates = find_candidates(
                 args.base_url, headers, since=args.since, db=db
             )
@@ -253,14 +309,14 @@ def main(argv=None):
 
     print(f"{len(candidates)} candidate(s){'' if args.apply else ' (dry run)'}")
     if not args.apply:
-        for identifier in candidates:
+        for identifier, _ in candidates:
             print(identifier)
         return 0
 
     failures = 0
-    for identifier in candidates:
+    for identifier, revision in candidates:
         try:
-            move_to_todo(args.base_url, headers, identifier)
+            move_to_todo(args.base_url, headers, identifier, revision)
         except RuntimeError as exc:
             print(f"{identifier}: {exc}", file=sys.stderr)
             failures += 1
