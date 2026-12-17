@@ -67,6 +67,7 @@ from po import (
     main_story_merge_ready,
     main_story_workstream,
     migrate_legacy_states,
+    NotReadyError,
     pending_oracle_approvals,
     pick_main_story,
     pick_story,
@@ -1044,6 +1045,9 @@ async def po_create_story(body: CreateStoryRequest):
             body.acceptance_criteria,
             body.state,
         )
+    except NotReadyError as exc:
+        logger.warning("story not ready: %s", exc)
+        raise HTTPException(status_code=409, detail=str(exc))
     except UpstreamError as exc:
         logger.error("upstream error creating story: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -1230,6 +1234,9 @@ async def po_pick_story(
             assignee_email=claims.email if claims else None,
             agent=agent,
         )
+    except NotReadyError as exc:
+        logger.warning("story not ready: %s", exc)
+        raise HTTPException(status_code=409, detail=str(exc))
     except UpstreamError as exc:
         logger.error("story pick failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -1253,6 +1260,9 @@ async def po_pick_main_story(
             assignee_email=claims.email if claims else None,
             agent=agent,
         )
+    except NotReadyError as exc:
+        logger.warning("story not ready: %s", exc)
+        raise HTTPException(status_code=409, detail=str(exc))
     except UpstreamError as exc:
         logger.error("main story pick failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -1337,6 +1347,9 @@ async def po_transition_story(identifier: str, body: TransitionRequest):
     """Move a story to a non-terminal workflow state (Pending/Ready/Blocked/...)."""
     try:
         result = await transition_story(identifier, body.state)
+    except NotReadyError as exc:
+        logger.warning("story not ready: %s", exc)
+        raise HTTPException(status_code=409, detail=str(exc))
     except UpstreamError as exc:
         logger.error("story transition failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))

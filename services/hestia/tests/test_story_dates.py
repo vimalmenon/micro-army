@@ -32,6 +32,7 @@ def test_complete_story_records_completion_date():
 def test_pick_story_moves_to_ready_and_does_not_record_date():
     with (
         patch("po._ensure_editable", new=AsyncMock(return_value={"state": "Backlog"})),
+        patch("po._require_ready", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._record_story_dates", new=AsyncMock()) as record_dates,
         patch("po._audit", new=AsyncMock()),

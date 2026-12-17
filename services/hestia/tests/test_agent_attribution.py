@@ -17,6 +17,7 @@ from po import (
 def test_pick_story_records_agent():
     with (
         patch("po._ensure_editable", new=AsyncMock(return_value={"state": "Backlog"})),
+        patch("po._require_ready", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()),
         patch("po._auto_assign_story", new=AsyncMock()),
         patch("po._record_agent", new=AsyncMock()) as record_agent,
@@ -67,6 +68,7 @@ def test_complete_story_records_agent():
 def test_pick_story_without_agent_passes_none():
     with (
         patch("po._ensure_editable", new=AsyncMock(return_value={"state": "Backlog"})),
+        patch("po._require_ready", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()),
         patch("po._auto_assign_story", new=AsyncMock()),
         patch("po._record_agent", new=AsyncMock()) as record_agent,
@@ -131,6 +133,7 @@ def test_pick_and_complete_persist_both_attribution_pairs():
                 ]
             ),
         ),
+        patch("po._require_ready", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._auto_assign_story", new=AsyncMock()),
         patch("po._audit", new=AsyncMock()),

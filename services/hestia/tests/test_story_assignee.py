@@ -77,6 +77,7 @@ def test_auto_assign_story_fail_soft():
 def test_pick_story_triggers_auto_assign():
     with (
         patch("po._ensure_editable", new=AsyncMock(return_value={"state": "Backlog"})),
+        patch("po._require_ready", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()),
         patch("po._record_story_dates", new=AsyncMock()),
         patch("po._auto_assign_story", new=AsyncMock()) as auto_assign_story,

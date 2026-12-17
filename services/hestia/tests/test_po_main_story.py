@@ -216,6 +216,7 @@ def test_pick_main_story_orders_children_and_tolerates_branch_write_failure(
     with (
         patch("po.get_backlog", AsyncMock(return_value=items)),
         patch("po.put_item", AsyncMock(side_effect=branch_error)) as put_item,
+        patch("po._require_ready", new=AsyncMock()),
         patch("po.update_state", AsyncMock()) as update_state,
         patch("po._auto_assign_story", AsyncMock()) as auto_assign,
         patch("po._record_agent", AsyncMock()) as record_agent,
