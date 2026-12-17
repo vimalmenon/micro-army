@@ -37,15 +37,17 @@ def test_started_main_story_ids_ignores_unstarted_children():
     assert _started_main_story_ids(items) == set()
 
 
-def test_started_main_story_ids_includes_ready_and_in_progress_parents():
+def test_started_main_story_ids_includes_ready_in_progress_and_in_review_parents():
     items = [
         _story("MAIN-B"),
         _story("MAIN-A"),
+        _story("MAIN-C"),
         _story("CHILD-B", "Ready", parent="MAIN-B"),
         _story("CHILD-A", "In Progress", parent="MAIN-A"),
+        _story("CHILD-C", "In Review", parent="MAIN-C"),
     ]
 
-    assert _started_main_story_ids(items) == {"MAIN-A", "MAIN-B"}
+    assert _started_main_story_ids(items) == {"MAIN-A", "MAIN-B", "MAIN-C"}
 
 
 def test_main_story_workstream_groups_and_summarizes_children():

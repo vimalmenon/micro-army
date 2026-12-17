@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from auth import VALID_STATES
 from db import get_connection
+from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
@@ -293,7 +294,7 @@ def update_issue(
 
 def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
     if state not in VALID_STATES:
-        raise ValueError(f"invalid state '{state}'")
+        raise HTTPException(status_code=400, detail=f"invalid state '{state}'")
 
     conn = get_connection()
     try:
@@ -308,7 +309,7 @@ def update_state(identifier: str, state: str, actor: str = "elara") -> dict:
         started_at = row["started_at"]
         completed_at = row["completed_at"]
 
-        if state in {"In Progress"} and started_at is None:
+        if state in {"In Progress", "In Review"} and started_at is None:
             started_at = _iso_now()
 
         if state in {"Done", "Canceled", "Archived", "Duplicate"}:

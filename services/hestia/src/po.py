@@ -11,6 +11,7 @@ import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
+import httpx
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import get_item, put_item, put_wiki_article, query_items
 from code_analysis import analysis_for_story, analysis_line, review_story
@@ -65,6 +66,10 @@ CODING_PICKUP_STATES: frozenset[str] = frozenset({"Ready"})
 
 # Non-terminal workflow states a story can be transitioned between via the UI.
 _ACTIVE_STATES = set(ACTIVE_STATES)
+
+REVIEW_STATE = "In Review"
+QA_AGENT = "quality-analyst"
+QA_VERDICTS = {"pass", "fail"}
 
 _NEUTRAL_BUCKET_WEIGHT = 10
 
@@ -265,14 +270,25 @@ async def _agent_attribution_map() -> dict[str, dict]:
 
 
 async def _write_spec_fields(identifier: str, fields: dict) -> None:
-    """Merge attribution fields into the story's specs item, fail-soft."""
+    """Merge fields into the story's specs item."""
     try:
         existing = {**(await get_item("po", f"specs:{identifier}") or {}), **fields}
         existing.pop("app", None)
         existing.pop("id", None)
         await put_item("po", f"specs:{identifier}", **existing)
-    except Exception as exc:  # noqa: BLE001 — attribution is best-effort
-        logger.warning("failed to record attribution for %s: %s", identifier, exc)
+    except httpx.HTTPError as exc:
+        raise UpstreamError(
+            f"failed to write story specs for {identifier}: {exc}"
+        ) from exc
+
+
+async def _try_write_spec_fields(identifier: str, fields: dict) -> None:
+    try:
+        await _write_spec_fields(identifier, fields)
+    except Exception as exc:  # noqa: BLE001 — these fields are best-effort
+        logger.warning(
+            "failed to record %s for %s: %s", ", ".join(fields), identifier, exc
+        )
 
 
 async def _record_agent(
@@ -281,7 +297,7 @@ async def _record_agent(
     """Persist agent attribution and its timestamp together."""
     fields = build_attribution_fields(field, value, timestamp)
     if fields:
-        await _write_spec_fields(identifier, fields)
+        await _try_write_spec_fields(identifier, fields)
 
 
 async def record_state_attribution(
@@ -289,7 +305,7 @@ async def record_state_attribution(
 ) -> dict:
     fields = build_state_attribution_fields(state_name, agent, timestamp)
     if fields:
-        await _write_spec_fields(identifier, fields)
+        await _try_write_spec_fields(identifier, fields)
     return {
         "identifier": identifier,
         "state": normalize_state(state_name),
@@ -372,7 +388,14 @@ async def backfill_agent_attribution() -> dict:
     macbook: list[str] = []
     homelab: list[str] = []
     ambiguous: list[str] = []
-    worked_states = {"Ready", "In Progress", "Done", "Canceled", "Archived"}
+    worked_states = {
+        "Ready",
+        "In Progress",
+        REVIEW_STATE,
+        "Done",
+        "Canceled",
+        "Archived",
+    }
     for item in items:
         identifier = item.get("identifier")
         if not identifier:
@@ -410,7 +433,9 @@ async def backfill_agent_attribution() -> dict:
     }
 
 
-async def _audit(action_type: str, identifier: str, detail: str = "") -> None:
+async def _audit(
+    action_type: str, identifier: str, detail: str = "", *, timestamp: str | None = None
+) -> None:
     try:
         await put_item(
             "actions",
@@ -420,7 +445,7 @@ async def _audit(action_type: str, identifier: str, detail: str = "") -> None:
             message=detail,
             success=True,
             actor="admin",
-            created_at=datetime.now(timezone.utc).isoformat(),
+            created_at=timestamp or datetime.now(timezone.utc).isoformat(),
         )
     except Exception as exc:
         logger.warning(
@@ -433,7 +458,7 @@ async def _ensure_editable(identifier: str) -> dict:
     story = await get_issue(identifier)
     if not story.get("title"):
         raise UpstreamError(f"story {identifier} not found")
-    state = story.get("state") or ""
+    state = normalize_state(story.get("state"))
     if state in _DONE_STATES:
         raise UpstreamError(f"story {identifier} is {state}; not editable")
     return story
@@ -1125,6 +1150,10 @@ async def create_story(
     )
     description = refined.get("description") or description
     created = await create_issue(title, description, priority, parent_id)
+    if acceptance_criteria.strip():
+        await _try_write_spec_fields(
+            created["identifier"], {"acceptance_criteria": acceptance_criteria.strip()}
+        )
     await classify_story_on_create(created["identifier"], title, description)
     if state:
         state = state.strip()
@@ -1183,9 +1212,84 @@ async def pick_story(
     return {"identifier": identifier, "state": "Ready"}
 
 
+def _has_acceptance_criteria(story: dict, specs: dict) -> bool:
+    if (specs.get("acceptance_criteria") or "").strip():
+        return True
+    sections = re.finditer(
+        r"^[ \t]*##[ \t]+acceptance criteria[ \t]*\r?\n(.*?)(?=^[ \t]*#{1,2}[ \t]|\Z)",
+        story.get("description") or "",
+        re.IGNORECASE | re.MULTILINE | re.DOTALL,
+    )
+    return any(section[1].strip() for section in sections)
+
+
+async def submit_qa_review(
+    identifier: str,
+    verdict: str,
+    findings: str = "",
+    evidence: list[str] | str | None = None,
+    agent: str = QA_AGENT,
+) -> dict:
+    """Record an independent QA verdict and advance or return the story."""
+    verdict = verdict.strip().lower()
+    if verdict not in QA_VERDICTS:
+        raise UpstreamError("verdict must be 'pass' or 'fail'")
+    story = await _ensure_editable(identifier)
+    if normalize_state(story.get("state")) != REVIEW_STATE:
+        raise UpstreamError("story must be In Review for QA review")
+    if not _has_acceptance_criteria(story, await get_story_specs(identifier)):
+        raise UpstreamError("acceptance criteria are required for QA review")
+    clean_findings = (findings or "").strip()
+    if isinstance(evidence, str):
+        evidence = evidence.replace("\n", ",")
+    clean_evidence = _parse_blocked_by(evidence)
+    clean_agent = (agent or QA_AGENT).strip() or QA_AGENT
+    if verdict == "pass" and not clean_evidence:
+        raise UpstreamError("evidence is required for QA pass")
+    if verdict == "fail" and not clean_findings:
+        raise UpstreamError("findings are required for QA fail")
+
+    now = _now_iso()
+    await _write_spec_fields(
+        identifier,
+        {
+            "qa_verdict": verdict,
+            "qa_findings": clean_findings,
+            "qa_evidence": clean_evidence,
+            "qa_reviewed_at": now,
+            "qa_reviewer": clean_agent,
+        },
+    )
+    state = "Done" if verdict == "pass" else "In Progress"
+    await update_state(identifier, state)
+    if verdict == "pass":
+        await _record_story_dates(identifier, completed_at=now, start_if_missing=True)
+        await _audit("story_qa_pass", identifier, detail="verdict=pass", timestamp=now)
+    else:
+        await _audit(
+            "story_qa_fail",
+            identifier,
+            detail=f"verdict=fail findings={clean_findings[:300]}",
+            timestamp=now,
+        )
+    return {
+        "identifier": identifier,
+        "state": state,
+        "verdict": verdict,
+        "findings": clean_findings,
+        "evidence": clean_evidence,
+        "reviewed_at": now,
+        "reviewer": clean_agent,
+    }
+
+
 async def complete_story(identifier: str, agent: str | None = None) -> dict:
-    """Move a story to Done and record its completion date and agent finish timestamp."""
-    await _ensure_editable(identifier)
+    """Complete an approved story and record its completion and finish attribution."""
+    story = await _ensure_editable(identifier)
+    if normalize_state(story.get("state")) != REVIEW_STATE:
+        raise UpstreamError("story must be In Review with QA sign-off before Done")
+    if (await get_story_specs(identifier)).get("qa_verdict") != "pass":
+        raise UpstreamError("QA sign-off required before Done")
     await update_state(identifier, "Done")
     await _record_story_dates(
         identifier, completed_at=_now_iso(), start_if_missing=True
@@ -1278,8 +1382,19 @@ async def transition_story(identifier: str, state: str) -> dict:
     state = (state or "").strip()
     if state not in _ACTIVE_STATES:
         raise UpstreamError(f"unsupported transition state: {state}")
-    await _ensure_editable(identifier)
+    story = await _ensure_editable(identifier)
+    if state == REVIEW_STATE:
+        if normalize_state(story.get("state")) != "In Progress":
+            raise UpstreamError("story must be In Progress before moving to In Review")
+        if not _has_acceptance_criteria(story, await get_story_specs(identifier)):
+            raise UpstreamError(
+                "acceptance criteria are required before moving to In Review"
+            )
     await update_state(identifier, state)
+    if state == REVIEW_STATE:
+        await _try_write_spec_fields(
+            identifier, {"submitted_for_review_at": _now_iso()}
+        )
     await _audit("story_transition", identifier, detail=f"state={state}")
     return {"identifier": identifier, "state": state}
 
@@ -1653,13 +1768,13 @@ def group_backlog(items: list[dict]) -> dict:
 
 
 def _started_main_story_ids(items: list[dict]) -> set[str]:
-    """Return parent identifiers with at least one In Progress or Ready child."""
+    """Return parent identifiers with a Ready, In Progress, or In Review child."""
     return {
         item["parent"]
         for item in items
         if item.get("parent")
         and item["parent"] != item.get("identifier")
-        and item.get("state") in {"In Progress", "Ready"}
+        and item.get("state") in {"In Progress", REVIEW_STATE, "Ready"}
     }
 
 
@@ -2131,9 +2246,18 @@ async def set_focus(user_id: str, focus: str) -> dict:
     return {"focus": focus}
 
 
-async def get_story_specs(identifier: str) -> dict:
-    """Return a story's acceptance criteria + test notes (defaults to "")."""
-    item = await get_item("po", f"specs:{identifier}") or {}
+def _qa_spec_fields(item: dict) -> dict:
+    return {
+        "qa_verdict": item.get("qa_verdict"),
+        "qa_findings": item.get("qa_findings", ""),
+        "qa_evidence": _parse_blocked_by(item.get("qa_evidence")),
+        "qa_reviewed_at": item.get("qa_reviewed_at"),
+        "qa_reviewer": item.get("qa_reviewer"),
+        "submitted_for_review_at": item.get("submitted_for_review_at"),
+    }
+
+
+def _story_specs(identifier: str, item: dict) -> dict:
     return {
         "identifier": identifier,
         "acceptance_criteria": item.get("acceptance_criteria", ""),
@@ -2146,7 +2270,13 @@ async def get_story_specs(identifier: str) -> dict:
         "started_at": item.get("started_at"),
         "completed_at": item.get("completed_at"),
         **{field: item[field] for field in _ATTRIBUTION_FIELDS if field in item},
+        **_qa_spec_fields(item),
     }
+
+
+async def get_story_specs(identifier: str) -> dict:
+    """Return a story's specs and QA review."""
+    return _story_specs(identifier, await get_item("po", f"specs:{identifier}") or {})
 
 
 async def set_story_specs(
@@ -2160,42 +2290,28 @@ async def set_story_specs(
     test_evidence: list[str] | None = None,
 ) -> dict:
     """Persist a story's acceptance criteria + test notes + Copilot prompt to Clio KV."""
-    blocked = blocked_by or []
-    rollback = _parse_blocked_by(rollback_steps)
-    evidence = _parse_blocked_by(test_evidence)
     existing = await get_item("po", f"specs:{identifier}") or {}
-    started_at = existing.get("started_at")
-    completed_at = existing.get("completed_at")
-    attribution = {
-        field: existing[field] for field in _ATTRIBUTION_FIELDS if field in existing
-    }
-    await put_item(
-        "po",
-        f"specs:{identifier}",
-        acceptance_criteria=acceptance_criteria,
-        test_notes=test_notes,
-        copilot_prompt=copilot_prompt,
-        blocked_by=blocked,
-        rollback_steps=rollback,
-        failure_handling=failure_handling,
-        test_evidence=evidence,
-        started_at=started_at,
-        completed_at=completed_at,
-        **attribution,
-    )
-    return {
-        "identifier": identifier,
+    fields = {
         "acceptance_criteria": acceptance_criteria,
         "test_notes": test_notes,
         "copilot_prompt": copilot_prompt,
-        "blocked_by": blocked,
-        "rollback_steps": rollback,
+        "blocked_by": blocked_by or [],
+        "rollback_steps": _parse_blocked_by(rollback_steps),
         "failure_handling": failure_handling,
-        "test_evidence": evidence,
-        "started_at": started_at,
-        "completed_at": completed_at,
-        **attribution,
+        "test_evidence": _parse_blocked_by(test_evidence),
+        "started_at": existing.get("started_at"),
+        "completed_at": existing.get("completed_at"),
+        **{
+            field: existing[field] for field in _ATTRIBUTION_FIELDS if field in existing
+        },
+        **{
+            field: existing[field]
+            for field in _qa_spec_fields(existing)
+            if field in existing
+        },
     }
+    await put_item("po", f"specs:{identifier}", **fields)
+    return {"identifier": identifier, **fields, **_qa_spec_fields(fields)}
 
 
 def _parse_blocked_by(value) -> list[str]:
@@ -2215,23 +2331,7 @@ async def list_story_specs() -> list[dict]:
         item_id = item.get("id", "")
         if not item_id.startswith("specs:"):
             continue
-        specs.append(
-            {
-                "identifier": item_id[len("specs:") :],
-                "acceptance_criteria": item.get("acceptance_criteria", ""),
-                "test_notes": item.get("test_notes", ""),
-                "copilot_prompt": item.get("copilot_prompt", ""),
-                "blocked_by": _parse_blocked_by(item.get("blocked_by")),
-                "rollback_steps": _parse_blocked_by(item.get("rollback_steps")),
-                "test_evidence": _parse_blocked_by(item.get("test_evidence")),
-                "failure_handling": item.get("failure_handling", ""),
-                "started_at": item.get("started_at"),
-                "completed_at": item.get("completed_at"),
-                **{
-                    field: item[field] for field in _ATTRIBUTION_FIELDS if field in item
-                },
-            }
-        )
+        specs.append(_story_specs(item_id[len("specs:") :], item))
     return specs
 
 

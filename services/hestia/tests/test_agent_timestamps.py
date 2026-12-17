@@ -111,7 +111,10 @@ def test_record_state_attribution_write_failure_is_fail_soft(caplog):
         )
 
     assert result["fields"] == {"finished_by_agent": "other", "finished_at": FINISHED}
-    assert "failed to record attribution for COM-1: Clio unavailable" in caplog.text
+    assert (
+        "failed to record finished_by_agent, finished_at for COM-1: Clio unavailable"
+        in caplog.text
+    )
 
 
 def test_backfill_agent_timestamps_is_idempotent(caplog):

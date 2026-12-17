@@ -3,9 +3,8 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-import pytest
-
 import po
+import pytest
 from athena_client import UpstreamError
 from po import create_story, transition_story
 
@@ -47,15 +46,16 @@ def test_transition_story_moves_to_todo():
     update_state.assert_awaited_once_with("COM-1", "Todo")
 
 
-def test_transition_story_rejects_unknown_state():
+@pytest.mark.parametrize("state", ["Bogus", "Done"])
+def test_transition_story_rejects_unsupported_state(state):
     with patch("po.update_state", new=AsyncMock()) as update_state:
         with pytest.raises(UpstreamError):
-            asyncio.run(transition_story("COM-1", "Bogus"))
+            asyncio.run(transition_story("COM-1", state))
 
     update_state.assert_not_awaited()
 
 
-def test_transition_story_rejects_done():
+def test_transition_story_rejects_terminal_story():
     with (
         patch(
             "po.get_issue",
@@ -78,7 +78,15 @@ def test_transition_story_rejects_done():
 @pytest.mark.parametrize("state", sorted(po._ACTIVE_STATES))
 def test_transition_story_accepts_every_active_state(state):
     with (
-        patch("po._ensure_editable", new=AsyncMock()),
+        patch(
+            "po.get_issue",
+            new=AsyncMock(return_value={"title": "T", "state": "In Progress"}),
+        ),
+        patch(
+            "po.get_story_specs",
+            new=AsyncMock(return_value={"acceptance_criteria": "AC"}),
+        ),
+        patch("po._write_spec_fields", new=AsyncMock()),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._audit", new=AsyncMock()),
     ):
@@ -86,6 +94,29 @@ def test_transition_story_accepts_every_active_state(state):
 
     assert result == {"identifier": "COM-1", "state": state}
     update_state.assert_awaited_once_with("COM-1", state)
+
+
+@pytest.mark.parametrize(
+    "current, criteria, error",
+    [
+        ("Ready", "AC", "story must be In Progress"),
+        ("In Progress", "", "acceptance criteria are required"),
+    ],
+)
+def test_transition_to_review_rejects_unready_stories(current, criteria, error):
+    with (
+        patch(
+            "po.get_issue", new=AsyncMock(return_value={"title": "T", "state": current})
+        ),
+        patch(
+            "po.get_story_specs",
+            new=AsyncMock(return_value={"acceptance_criteria": criteria}),
+        ),
+        patch("po.update_state", new=AsyncMock()) as update_state,
+        pytest.raises(UpstreamError, match=error),
+    ):
+        asyncio.run(transition_story("COM-1", "In Review"))
+    update_state.assert_not_awaited()
 
 
 def test_transition_story_propagates_update_state_failure():

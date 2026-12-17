@@ -30,7 +30,11 @@ def test_pick_story_records_agent():
 
 def test_complete_story_records_agent():
     with (
-        patch("po._ensure_editable", new=AsyncMock()),
+        patch(
+            "po.get_issue",
+            new=AsyncMock(return_value={"title": "T", "state": "In Review"}),
+        ),
+        patch("po.get_story_specs", new=AsyncMock(return_value={"qa_verdict": "pass"})),
         patch("po.update_state", new=AsyncMock()),
         patch("po._record_story_dates", new=AsyncMock()),
         patch("po._record_agent", new=AsyncMock()) as record_agent,
@@ -100,7 +104,7 @@ def test_record_agent_writes_existing_specs_item(
 
 
 def test_pick_and_complete_persist_both_attribution_pairs():
-    stored = {"acceptance_criteria": "AC"}
+    stored = {"acceptance_criteria": "AC", "qa_verdict": "pass"}
 
     async def put(app, item_id, **fields):
         assert (app, item_id) == ("po", "specs:COM-1")
@@ -110,7 +114,10 @@ def test_pick_and_complete_persist_both_attribution_pairs():
     with (
         patch("po.get_item", new=AsyncMock(side_effect=lambda *_: stored.copy())),
         patch("po.put_item", new=AsyncMock(side_effect=put)) as put_item,
-        patch("po._ensure_editable", new=AsyncMock()),
+        patch(
+            "po.get_issue",
+            new=AsyncMock(return_value={"title": "T", "state": "In Review"}),
+        ),
         patch("po.update_state", new=AsyncMock()) as update_state,
         patch("po._auto_assign_story", new=AsyncMock()),
         patch("po._audit", new=AsyncMock()),
@@ -212,7 +219,7 @@ def test_backfill_agent_attribution_tags_known_agents():
             "labels": ["agent:macbook"],
             "state": "Done",
         },
-        {"identifier": "COM-2", "labels": [], "state": "In Progress"},
+        {"identifier": "COM-2", "labels": [], "state": "In Review"},
         {"identifier": "COM-3", "labels": [], "state": "Backlog"},
     ]
     with (

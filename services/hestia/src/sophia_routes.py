@@ -74,6 +74,7 @@ from po import (
     set_focus,
     set_priority,
     set_story_specs,
+    submit_qa_review,
     suggest_focus,
     suggest_improvements,
     suggest_story,
@@ -195,6 +196,8 @@ from sophia_models import (
     QACreateRequest,
     QAListResponse,
     QAQuestion,
+    QAReviewRequest,
+    QAReviewResponse,
     ReadinessResponse,
     RecentActivityItem,
     RecentActivityResponse,
@@ -1281,6 +1284,24 @@ async def po_complete_story(identifier: str, agent: str | None = None):
         logger.error("story completion failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return CompleteStoryResponse(**result)
+
+
+@router.post(
+    "/po/story/{identifier}/qa-review",
+    response_model=QAReviewResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    name="po_story_qa_review",
+)
+async def po_story_qa_review(identifier: str, body: QAReviewRequest):
+    try:
+        result = await submit_qa_review(
+            identifier, body.verdict, body.findings, body.evidence, body.agent
+        )
+    except UpstreamError as exc:
+        logger.error("story QA review failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return QAReviewResponse(**result)
 
 
 @router.post(

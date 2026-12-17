@@ -337,6 +337,12 @@ class StorySpecs(BaseModel):
     finished_by_agent: Literal["homelab", "macbook", "other"] | None = None
     picked_at: str | None = None
     finished_at: str | None = None
+    qa_verdict: str | None = None
+    qa_findings: str = ""
+    qa_evidence: list[str] = []
+    qa_reviewed_at: str | None = None
+    qa_reviewer: str | None = None
+    submitted_for_review_at: str | None = None
 
     @field_validator("blocked_by", mode="before")
     @classmethod
@@ -356,7 +362,7 @@ class StorySpecs(BaseModel):
             return [item.strip() for item in value.split(",") if item.strip()]
         return value
 
-    @field_validator("test_evidence", mode="before")
+    @field_validator("test_evidence", "qa_evidence", mode="before")
     @classmethod
     def parse_test_evidence(cls, value):
         if value is None:
@@ -392,6 +398,34 @@ class StorySpecsRequest(BaseModel):
         if isinstance(value, str):
             return [item.strip() for item in value.split(",") if item.strip()]
         return value
+
+
+class QAReviewRequest(BaseModel):
+    verdict: Literal["pass", "fail"]
+    findings: str = ""
+    evidence: list[str] = []
+    agent: str = "quality-analyst"
+
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def parse_evidence(cls, value):
+        if isinstance(value, str):
+            return [
+                item.strip()
+                for item in value.replace("\n", ",").split(",")
+                if item.strip()
+            ]
+        return value
+
+
+class QAReviewResponse(BaseModel):
+    identifier: str
+    state: str
+    verdict: str
+    findings: str = ""
+    evidence: list[str] = []
+    reviewed_at: str
+    reviewer: str
 
 
 class SuggestFocusResponse(BaseModel):

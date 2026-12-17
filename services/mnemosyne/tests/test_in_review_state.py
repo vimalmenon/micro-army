@@ -1,0 +1,49 @@
+from contextlib import closing
+
+from db import get_connection
+
+
+def test_review_starts_issue_records_history_and_can_complete(client, headers, db_path):
+    issues = "/api/v1/issues"
+    assert (
+        client.post(issues, json={"title": "Review me"}, headers=headers).status_code
+        == 201
+    )
+    assert (
+        client.post(issues, json={"title": "Other issue"}, headers=headers).status_code
+        == 201
+    )
+
+    url = f"{issues}/COM-1/state"
+    response = client.post(url, json={"state": "In Review"}, headers=headers)
+    assert response.status_code == 200
+    review = response.json()
+    assert review["state"] == "In Review"
+    assert review["started_at"]
+    assert review["completed_at"] is None
+
+    response = client.post(url, json={"state": "Not a state"}, headers=headers)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "invalid state 'Not a state'"
+
+    response = client.get(issues, params={"state": "In Review"}, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert [item["identifier"] for item in response.json()["items"]] == ["COM-1"]
+
+    response = client.post(url, json={"state": "Done"}, headers=headers)
+    assert response.status_code == 200
+    done = response.json()
+    assert done["state"] == "Done"
+    assert done["started_at"] == review["started_at"]
+    assert done["completed_at"]
+
+    with closing(get_connection(db_path)) as conn:
+        rows = conn.execute(
+            "SELECT old_value, new_value, actor FROM issue_history "
+            "WHERE issue_id='COM-1' AND field='state' ORDER BY rowid"
+        ).fetchall()
+    assert [tuple(row) for row in rows] == [
+        ("Backlog", "In Review", "elara"),
+        ("In Review", "Done", "elara"),
+    ]
