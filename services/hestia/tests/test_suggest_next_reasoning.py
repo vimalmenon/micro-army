@@ -4,7 +4,12 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from po import build_pick_reason, build_ranking_factors, suggest_next
+from po import (
+    _focus_feature_fail_soft,
+    build_pick_reason,
+    build_ranking_factors,
+    suggest_next,
+)
 
 WEIGHTED_ALLOCATIONS = {"admin": 95, "vimalmenon": 3, "completeautomate": 2}
 EMPTY_REASONING = {
@@ -282,3 +287,29 @@ def test_suggest_next_route_returns_ranking_factors(
     assert response.json()["backlog"][0]["factors"] == (
         factors if include_factors else None
     )
+
+
+def test_focus_feature_falls_back_when_explicit_lookup_raises():
+    with (
+        patch("po.get_active_focus_area", new=AsyncMock(return_value="UX")),
+        patch(
+            "po.get_active_focus_feature",
+            new=AsyncMock(side_effect=RuntimeError("boom")),
+        ),
+        patch("po.match_feature", return_value="UX Designer") as match_feature,
+    ):
+        assert asyncio.run(_focus_feature_fail_soft()) == "UX Designer"
+        match_feature.assert_called_once_with("UX")
+
+
+def test_focus_feature_returns_none_when_explicit_lookup_raises_and_no_match():
+    with (
+        patch("po.get_active_focus_area", new=AsyncMock(return_value="UX")),
+        patch(
+            "po.get_active_focus_feature",
+            new=AsyncMock(side_effect=RuntimeError("boom")),
+        ),
+        patch("po.match_feature", return_value=None) as match_feature,
+    ):
+        assert asyncio.run(_focus_feature_fail_soft()) is None
+        match_feature.assert_called_once_with("UX")

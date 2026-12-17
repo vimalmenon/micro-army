@@ -781,7 +781,12 @@ async def _focus_feature_fail_soft() -> str | None:
         focus = await get_active_focus_area()
         if not focus:
             return None
-        return await get_active_focus_feature() or match_feature(focus)
+        try:
+            feature = await get_active_focus_feature()
+        except Exception as exc:  # noqa: BLE001 - fall back to matching the focus area
+            logger.warning("po: failed to look up explicit focus feature: %s", exc)
+            feature = None
+        return feature or match_feature(focus)
     except Exception as exc:  # noqa: BLE001 - focus is optional
         logger.warning("po: failed to resolve active focus feature: %s", exc)
         return None
