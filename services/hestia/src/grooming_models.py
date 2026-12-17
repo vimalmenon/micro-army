@@ -1,4 +1,4 @@
-"""Pydantic schemas for the COM-997 grooming pass."""
+"""Pydantic schemas for grooming and splitting."""
 
 from pydantic import BaseModel, Field
 
@@ -15,6 +15,13 @@ class GroomingStoryResult(BaseModel):
     error: str | None = None
 
 
+class SplitPassResponse(BaseModel):
+    total: int = 0
+    split: int = 0
+    results: list[dict] = Field(default_factory=list)
+    error: str | None = None
+
+
 class GroomingPassResponse(BaseModel):
     total: int = 0
     flagged: int = 0
@@ -24,3 +31,4 @@ class GroomingPassResponse(BaseModel):
     errors: int = 0
     skipped: int = 0
     results: list[GroomingStoryResult] = Field(default_factory=list)
+    split: SplitPassResponse | None = None

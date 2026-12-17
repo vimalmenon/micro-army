@@ -2,9 +2,10 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
-import pytest
-
 import grooming
+import issue_client
+import po
+import pytest
 from athena_client import UpstreamError
 
 
@@ -38,7 +39,6 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         for name in (
             "create_issue",
             "update_state",
-            "add_label",
             "get_backlog",
             "get_analysis",
             "plan_split",
@@ -46,10 +46,12 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     }
     for name, mock in mocks.items():
         monkeypatch.setattr(grooming, name, mock)
+    mocks["add_label"] = AsyncMock()
+    monkeypatch.setattr(issue_client, "add_label", mocks["add_label"])
     return SimpleNamespace(**mocks)
 
 
-def test_split_creates_todo_children_and_archives_and_labels_parent(
+def test_split_creates_todo_children_and_keeps_parent_as_main_story(
     upstream: SimpleNamespace,
 ) -> None:
     parent = story("P", "Grooming", priority=2)
@@ -59,31 +61,97 @@ def test_split_creates_todo_children_and_archives_and_labels_parent(
         grooming.split_story(
             parent,
             [
-                child("First", description="First scope"),
+                child(
+                    "First",
+                    description=" First scope ",
+                    acceptance_criteria=[" First check ", "", None, "Second check"],
+                ),
                 child("Too many files", files=4),
                 child("Second", files=3),
             ],
         )
     )
 
-    assert upstream.create_issue.await_args_list == [
-        call("First", "First scope", 2, "P"),
-        call("Second", "", 2, "P"),
-    ]
+    first, second = [entry.args for entry in upstream.create_issue.await_args_list]
+    assert first == (
+        "First",
+        "First scope\n\n## Acceptance criteria\n- First check\n- Second check",
+        2,
+        "P",
+    )
+    assert second[0] == "Second"
+    assert second[2:] == (2, "P")
+    assert second[1].startswith("## Acceptance criteria\n- Implement")
+    assert "Second" in second[1]
+    assert "focused test" in second[1]
+    assert "effort S and within 3 affected files" in second[1]
     assert upstream.update_state.await_args_list == [
         call("A", "Todo"),
         call("B", "Todo"),
-        call("P", "Archived"),
     ]
-    assert all(c.args[1] != "Ready" for c in upstream.update_state.await_args_list)
-    upstream.add_label.assert_awaited_once_with("P", "split-epic")
+    upstream.add_label.assert_not_awaited()
     assert result == {
         "identifier": "P",
         "created": ["A", "B"],
         "rejected": ["Too many files"],
-        "archived": True,
+        "archived": False,
+        "main_story": True,
         "skipped": False,
     }
+
+    backlog = [
+        parent,
+        *(
+            story(identifier, title=spec[0], parent=spec[3])
+            for identifier, spec in zip(result["created"], (first, second))
+        ),
+    ]
+    grouped = po.group_backlog(backlog)
+    assert grouped["epics"] == [
+        {"identifier": "P", "title": parent["title"], "stories": ["A", "B"]}
+    ]
+    assert grouped["orphans"] == []
+    workstream = po.main_story_workstream(backlog)
+    [main_story] = workstream["main_stories"]
+    assert main_story["identifier"] == "P"
+    assert [(item["identifier"], item["state"]) for item in main_story["children"]] == [
+        ("A", "Todo"),
+        ("B", "Todo"),
+    ]
+    assert workstream["orphans"] == []
+
+
+@pytest.mark.parametrize(
+    ("criteria", "expected"),
+    [
+        ((" Checked. ", ""), "- Checked."),
+        (" Checked. ", "Checked."),
+        ("## Acceptance criteria\nChecked.", "Checked."),
+        ([], "- Implement the scoped change: Small."),
+        ({}, "- Implement the scoped change: Small."),
+    ],
+)
+def test_child_description_normalizes_criteria(criteria, expected):
+    description = grooming.child_description(
+        child("Small", acceptance_criteria=criteria)
+    )
+    assert description.count("## Acceptance criteria") == 1
+    assert description.startswith(f"## Acceptance criteria\n{expected}")
+
+
+def test_child_description_preserves_existing_criteria_and_other_sections():
+    description = grooming.child_description(
+        child(
+            "Small",
+            description=(
+                "Scope\n\n## Acceptance criteria\n- Existing check\n\n"
+                "## Notes\nA note.\n\n## Acceptance criteria\n"
+            ),
+        )
+    )
+    assert description == (
+        "Scope\n\n## Notes\nA note.\n\n## Acceptance criteria\n- Existing check"
+    )
 
 
 @pytest.mark.parametrize(
@@ -100,12 +168,32 @@ def test_split_skips_already_split_parent(
         "created": [],
         "rejected": [],
         "archived": False,
+        "main_story": True,
         "skipped": True,
         "reason": "already split",
     }
     upstream.create_issue.assert_not_called()
     upstream.update_state.assert_not_called()
     upstream.add_label.assert_not_called()
+
+
+def test_split_skips_parent_with_existing_children(upstream):
+    result = asyncio.run(
+        grooming.split_story(story("P", "Grooming"), [child("Small")], ["A"])
+    )
+    assert result == {
+        "identifier": "P",
+        "created": [],
+        "rejected": [],
+        "archived": False,
+        "main_story": True,
+        "skipped": True,
+        "reason": "already has children",
+        "existing_children": ["A"],
+    }
+    upstream.create_issue.assert_not_awaited()
+    upstream.update_state.assert_not_awaited()
+    upstream.add_label.assert_not_awaited()
 
 
 def test_split_leaves_parent_unchanged_when_all_children_are_rejected(
@@ -119,6 +207,7 @@ def test_split_leaves_parent_unchanged_when_all_children_are_rejected(
         "created": [],
         "rejected": ["Medium", "Four files", "untitled"],
         "archived": False,
+        "main_story": False,
         "skipped": False,
         "reason": "no small children to create",
     }
@@ -239,3 +328,46 @@ def test_split_pass_filters_backlog_and_isolates_story_failures(
         ],
     }
     assert "split: story B failed: store down" in caplog.text
+
+
+def test_split_pass_rerun_skips_parent_without_planning_again(upstream, monkeypatch):
+    parent = story("P", "Grooming", parent="P")
+    backlog = [parent]
+
+    async def create(title, description, priority, parent_id):
+        identifier = title
+        backlog.append(story(identifier, parent=parent_id, description=description))
+        return {"identifier": identifier}
+
+    upstream.create_issue.side_effect = create
+    upstream.get_backlog.side_effect = lambda: list(backlog)
+    upstream.get_analysis.return_value = analysis("M")
+    upstream.plan_split.return_value = [child("B"), child("A")]
+    split_story = AsyncMock(wraps=grooming.split_story)
+    monkeypatch.setattr(grooming, "split_story", split_story)
+
+    first = asyncio.run(grooming.run_split_pass(backlog=list(backlog)))
+    upstream.get_backlog.assert_not_awaited()
+    assert first["split"] == 1
+    assert first["results"][0]["created"] == ["B", "A"]
+
+    assert asyncio.run(grooming.run_split_pass()) == {
+        "total": 1,
+        "split": 0,
+        "results": [
+            {
+                "identifier": "P",
+                "created": [],
+                "rejected": [],
+                "archived": False,
+                "main_story": True,
+                "skipped": True,
+                "reason": "already has children",
+                "existing_children": ["A", "B"],
+            }
+        ],
+    }
+    upstream.get_analysis.assert_awaited_once_with("P")
+    upstream.plan_split.assert_awaited_once_with(parent, analysis("M"))
+    split_story.assert_awaited_once()
+    assert upstream.create_issue.await_count == 2
