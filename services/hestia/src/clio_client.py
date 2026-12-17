@@ -12,6 +12,10 @@ from shared.correlation import correlation_headers
 logger = logging.getLogger(__name__)
 
 
+class ClioConflictError(UpstreamError):
+    """Clio rejected a conditional update."""
+
+
 async def put_wiki_article(
     article_id: str, title: str, content: str, tags: list[str] | None = None
 ) -> dict:
@@ -74,6 +78,25 @@ async def update_wiki_article(
 
 async def get_item(app: str, id_: str) -> dict | None:
     """Read a Clio KV item by app+id; returns None on 404 or error."""
+    try:
+        return await get_item_strict(app, id_)
+    except UpstreamError as exc:
+        logger.warning("%s", exc)
+        return None
+
+
+def _read_item_response(resp: httpx.Response, action: str) -> dict:
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise UpstreamError(f"clio {action} item failed: invalid JSON") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("item"), dict):
+        raise UpstreamError(f"clio {action} item failed: missing or invalid item")
+    return data["item"]
+
+
+async def get_item_strict(app: str, id_: str) -> dict | None:
+    """Read a Clio KV item, treating only 404 as absent."""
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{app}"
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -81,14 +104,64 @@ async def get_item(app: str, id_: str) -> dict | None:
                 url, params={"id": id_}, headers=correlation_headers()
             )
     except httpx.HTTPError as exc:
-        logger.warning("clio get item failed: %s", exc)
-        return None
+        raise UpstreamError(f"clio get item failed: {exc}") from exc
     if resp.status_code == 404:
         return None
     if resp.status_code != 200:
-        logger.warning("clio get item returned %s", resp.status_code)
-        return None
-    return resp.json().get("item")
+        raise UpstreamError(f"clio get item failed: HTTP {resp.status_code}")
+    return _read_item_response(resp, "get")
+
+
+async def update_item_fields(
+    app: str,
+    id_: str,
+    fields: dict,
+    *,
+    remove_fields: list[str] | None = None,
+    condition_expression: str | None = None,
+    condition_attr_names: dict | None = None,
+    condition_attr_values: dict | None = None,
+) -> dict:
+    """Atomically set or remove fields, optionally guarded by a condition."""
+    names = {**(condition_attr_names or {})}
+    values = {**(condition_attr_values or {})}
+    sets = []
+    removes = []
+    for i, (field, value) in enumerate(fields.items()):
+        name, placeholder = f"#f{i}", f":v{i}"
+        names[name] = field
+        values[placeholder] = value
+        sets.append(f"{name} = {placeholder}")
+    for i, field in enumerate(remove_fields or []):
+        name = f"#r{i}"
+        names[name] = field
+        removes.append(name)
+    clauses = []
+    if sets:
+        clauses.append("SET " + ", ".join(sets))
+    if removes:
+        clauses.append("REMOVE " + ", ".join(removes))
+    if not clauses:
+        raise UpstreamError("clio update item failed: no fields to update")
+    payload = {
+        "key": {"app": app, "id": id_},
+        "update_expression": " ".join(clauses),
+        "expression_attr_names": names,
+        "expression_attr_values": values,
+    }
+    if condition_expression is not None:
+        payload["condition_expression"] = condition_expression
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.put(url, json=payload, headers=correlation_headers())
+    except httpx.HTTPError as exc:
+        raise UpstreamError(f"clio update item failed: {exc}") from exc
+    if resp.status_code == 409:
+        raise ClioConflictError("clio update item conflict: HTTP 409")
+    if resp.status_code != 200:
+        raise UpstreamError(f"clio update item failed: HTTP {resp.status_code}")
+    return _read_item_response(resp, "update")
 
 
 async def put_item(app: str, id_: str, **fields) -> dict:

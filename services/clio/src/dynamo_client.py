@@ -1,9 +1,9 @@
 import logging
+from threading import Lock, local
 from typing import Any
 
 import boto3
-from botocore.exceptions import ClientError, BotoCoreError
-
+from botocore.exceptions import BotoCoreError, ClientError
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -27,11 +27,19 @@ class DynamoClient:
         if settings.dynamo_endpoint_url:
             kwargs["endpoint_url"] = settings.dynamo_endpoint_url
 
-        self._resource = boto3.resource("dynamodb", **kwargs)
-        logger.info("DynamoDB client initialized (region=%s)", settings.aws_region)
+        self._resource_kwargs = kwargs
+        self._thread = local()
+        self._resource_lock = Lock()
+        logger.info("DynamoDB client configured (region=%s)", settings.aws_region)
 
     def _table(self, table_name: str):
-        return self._resource.Table(table_name)
+        if not hasattr(self._thread, "resource"):
+            # boto3.resource uses a shared default session during creation.
+            with self._resource_lock:
+                self._thread.resource = boto3.resource(
+                    "dynamodb", **self._resource_kwargs
+                )
+        return self._thread.resource.Table(table_name)
 
     def get_item(self, table_name: str, key: dict[str, Any]) -> dict[str, Any] | None:
         try:
@@ -57,16 +65,20 @@ class DynamoClient:
         expression_attr_values: dict[str, Any],
         expression_attr_names: dict[str, str] | None = None,
         return_values: str = "ALL_NEW",
+        condition_expression: str | None = None,
     ) -> dict[str, Any] | None:
         try:
             kwargs = {
                 "Key": key,
                 "UpdateExpression": update_expression,
-                "ExpressionAttributeValues": expression_attr_values,
                 "ReturnValues": return_values,
             }
+            if expression_attr_values:
+                kwargs["ExpressionAttributeValues"] = expression_attr_values
             if expression_attr_names:
                 kwargs["ExpressionAttributeNames"] = expression_attr_names
+            if condition_expression is not None:
+                kwargs["ConditionExpression"] = condition_expression
             resp = self._table(table_name).update_item(**kwargs)
             return resp.get("Attributes")
         except (ClientError, BotoCoreError) as e:
@@ -159,4 +171,3 @@ class DynamoClient:
         except (ClientError, BotoCoreError) as e:
             logger.error("scan failed: %s", e)
             raise
-

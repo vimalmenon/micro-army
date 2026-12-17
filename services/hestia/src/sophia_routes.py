@@ -42,6 +42,7 @@ from marker_scan import emit_marker_stories, scan_markers, scan_suppressions
 from oracle import sync_oracle_po
 from phases import is_valid_phase
 from po import (
+    QA_AGENT,
     attach_story_order,
     backfill_agent_attribution,
     backlog_readiness,
@@ -909,14 +910,14 @@ async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin))
             total_available=0,
         )
     return SuggestNextResponse(
-        recommendation=snapshot.get("recommendation", ""),
+        recommendation=snapshot.get("recommendation") or "",
         backlog=[NextSuggestion(**item) for item in (snapshot.get("backlog") or [])],
         focus_mapped=snapshot.get("focus_mapped", True),
         computed_at=snapshot.get("computed_at"),
         stale=is_stale(snapshot.get("computed_at")),
         backlog_truncated=snapshot.get("backlog_truncated", False),
         total_available=snapshot.get("total_available", 0),
-        pick_reason=snapshot.get("pick_reason", ""),
+        pick_reason=snapshot.get("pick_reason") or "",
         allocation_weighted=bool(snapshot.get("allocation_weighted", False)),
         ready_only=bool(snapshot.get("ready_only", False)),
         sequencing_conflict=bool(snapshot.get("sequencing_conflict", False)),
@@ -1290,13 +1291,20 @@ async def po_complete_story(identifier: str, agent: str | None = None):
     "/po/story/{identifier}/qa-review",
     response_model=QAReviewResponse,
     tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
     name="po_story_qa_review",
 )
-async def po_story_qa_review(identifier: str, body: QAReviewRequest):
+async def po_story_qa_review(
+    identifier: str,
+    body: QAReviewRequest,
+    claims: CognitoClaims | None = Depends(require_admin),
+):
+    if claims is not None:
+        reviewer = claims.email or claims.username or claims.sub
+    else:
+        reviewer = (body.agent or QA_AGENT).strip() or QA_AGENT
     try:
         result = await submit_qa_review(
-            identifier, body.verdict, body.findings, body.evidence, body.agent
+            identifier, body.verdict, body.findings, body.evidence, agent=reviewer
         )
     except UpstreamError as exc:
         logger.error("story QA review failed: %s", exc)

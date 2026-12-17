@@ -208,6 +208,7 @@ def test_pick_main_story_orders_children_and_tolerates_branch_write_failure(
         _story("CHILD-B", priority=2, parent="MAIN"),
         _story("CHILD-A", priority=2, parent="MAIN"),
         _story("CHILD-D", state="Done", priority=1, parent="MAIN"),
+        _story("CHILD-QA", state=" in review ", priority=1, parent="MAIN"),
         _story("UNRELATED", priority=1, parent="OTHER"),
     ]
     branch_error = RuntimeError("Clio unavailable") if fail_branch_write else None
@@ -224,7 +225,7 @@ def test_pick_main_story_orders_children_and_tolerates_branch_write_failure(
             pick_main_story("MAIN", assignee_email="po@example.com", agent="copilot")
         )
 
-    child_ids = ["CHILD-D", "CHILD-A", "CHILD-B", "CHILD-C"]
+    child_ids = ["CHILD-D", "CHILD-QA", "CHILD-A", "CHILD-B", "CHILD-C"]
     picked_ids = ["MAIN", "CHILD-A", "CHILD-B", "CHILD-C"]
     assert result == {
         "identifier": "MAIN",
@@ -255,6 +256,18 @@ def test_pick_main_story_orders_children_and_tolerates_branch_write_failure(
     ]
     if fail_branch_write:
         assert "failed to record branch for MAIN: Clio unavailable" in caplog.text
+
+
+def test_pick_main_story_rejects_review_before_recording_branch():
+    with (
+        patch("po.get_backlog", AsyncMock(return_value=[_story("MAIN", "In Review")])),
+        patch("po.put_item", AsyncMock()) as put_item,
+        patch("po.update_state", AsyncMock()) as update_state,
+        pytest.raises(UpstreamError, match="awaiting QA sign-off; cannot pick"),
+    ):
+        asyncio.run(pick_main_story("MAIN"))
+    put_item.assert_not_awaited()
+    update_state.assert_not_awaited()
 
 
 def test_pick_main_story_raises_for_unknown_identifier():

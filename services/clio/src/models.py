@@ -31,6 +31,7 @@ class UpdateRequest(BaseModel):
     update_expression: str
     expression_attr_values: dict
     expression_attr_names: dict | None = None
+    condition_expression: str | None = None
 
 
 class DeleteResponse(BaseModel):

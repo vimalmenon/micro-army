@@ -4,16 +4,26 @@ Suggests the next story to pick up and proposes improvements, by feeding the
 Linear backlog (and wiki) to the LLM. Propose-only — nothing is auto-created.
 """
 
+import asyncio
 import json
 import logging
 import random
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 import httpx
 from athena_client import UpstreamError, get_article, search_articles
-from clio_client import get_item, put_item, put_wiki_article, query_items
+from clio_client import (
+    ClioConflictError,
+    get_item,
+    get_item_strict,
+    put_item,
+    put_wiki_article,
+    query_items,
+    update_item_fields,
+)
 from code_analysis import analysis_for_story, analysis_line, review_story
 from config import settings
 from feature_classifier import (
@@ -70,6 +80,21 @@ _ACTIVE_STATES = set(ACTIVE_STATES)
 REVIEW_STATE = "In Review"
 QA_AGENT = "quality-analyst"
 QA_VERDICTS = {"pass", "fail"}
+_QA_REVIEW_FIELDS = [
+    "qa_verdict",
+    "qa_findings",
+    "qa_evidence",
+    "qa_reviewed_at",
+    "qa_reviewer",
+]
+_review_locks: dict[str, asyncio.Lock] = {}
+
+
+def _get_review_lock(identifier: str) -> asyncio.Lock:
+    if identifier not in _review_locks:
+        _review_locks[identifier] = asyncio.Lock()
+    return _review_locks[identifier]
+
 
 _NEUTRAL_BUCKET_WEIGHT = 10
 
@@ -270,12 +295,11 @@ async def _agent_attribution_map() -> dict[str, dict]:
 
 
 async def _write_spec_fields(identifier: str, fields: dict) -> None:
-    """Merge fields into the story's specs item."""
+    """Atomically set fields on the story's specs item."""
+    if not fields:
+        return
     try:
-        existing = {**(await get_item("po", f"specs:{identifier}") or {}), **fields}
-        existing.pop("app", None)
-        existing.pop("id", None)
-        await put_item("po", f"specs:{identifier}", **existing)
+        await update_item_fields("po", f"specs:{identifier}", fields)
     except httpx.HTTPError as exc:
         raise UpstreamError(
             f"failed to write story specs for {identifier}: {exc}"
@@ -361,11 +385,8 @@ async def backfill_agent_timestamps() -> dict:
             updates[timestamp_field] = timestamp
         if not updates:
             continue
-        payload = {**item, **updates}
-        payload.pop("app", None)
-        payload.pop("id")
         try:
-            await put_item("po", item_id, **payload)
+            await update_item_fields("po", item_id, updates)
         except Exception as exc:  # noqa: BLE001 — continue with the remaining rows
             logger.warning("po: failed to backfill timestamps for %s: %s", item_id, exc)
             counts["errors"] += 1
@@ -909,6 +930,8 @@ async def suggest_next(
                     break
     allocation_weighted = weighted is not None
     selected = backlog_out[0] if backlog_out else None
+    ux_identifiers = {s.get("identifier") for s in ux_stories}
+    ux_first = bool(selected and selected.get("identifier") in ux_identifiers)
     selected_parent = selected.get("epic") if selected else None
     sequencing_conflict = (
         bool(started_ids)
@@ -920,7 +943,7 @@ async def suggest_next(
         ready_only=ready_only,
         allocation_weighted=allocation_weighted,
         sequencing_conflict=sequencing_conflict,
-        ux_first=has_ux,
+        ux_first=ux_first,
     )
     return {
         "recommendation": recommendation,
@@ -1143,6 +1166,12 @@ async def create_story(
     state: str | None = None,
 ) -> dict:
     """Create a Linear story from an approved suggestion."""
+    if state:
+        state = normalize_state(state)
+        if state == REVIEW_STATE:
+            raise UpstreamError("In Review cannot be used as an intake state")
+        if state not in _ACTIVE_STATES:
+            raise UpstreamError(f"unsupported intake state: {state}")
     if acceptance_criteria:
         description += "\n\n## Acceptance criteria\n" + acceptance_criteria
     refined = await review_and_refine_story(
@@ -1156,9 +1185,6 @@ async def create_story(
         )
     await classify_story_on_create(created["identifier"], title, description)
     if state:
-        state = state.strip()
-        if state not in _ACTIVE_STATES:
-            raise UpstreamError(f"unsupported intake state: {state}")
         await update_state(created["identifier"], state)
         created["state"] = state
     await _audit("story_create", created["identifier"], title)
@@ -1200,7 +1226,9 @@ async def pick_story(
     Entering Ready does NOT stamp a start date — Linear's native startedAt is
     set only when the story is next moved to In Progress (actively worked).
     """
-    await _ensure_editable(identifier)
+    story = await _ensure_editable(identifier)
+    if normalize_state(story.get("state")) == REVIEW_STATE:
+        raise UpstreamError("story is In Review awaiting QA sign-off; cannot pick")
     await update_state(identifier, "Ready")
     await _auto_assign_story(identifier, assignee_email)
     await _record_agent(identifier, "picked_by_agent", agent)
@@ -1216,11 +1244,20 @@ def _has_acceptance_criteria(story: dict, specs: dict) -> bool:
     if (specs.get("acceptance_criteria") or "").strip():
         return True
     sections = re.finditer(
-        r"^[ \t]*##[ \t]+acceptance criteria[ \t]*\r?\n(.*?)(?=^[ \t]*#{1,2}[ \t]|\Z)",
+        r"^[ \t]*##(?:[ \t]+\d+\.)?[ \t]+acceptance[ \t]+criteria[ \t]*\r?\n"
+        r"(.*?)(?=^[ \t]*#{1,2}[ \t]|\Z)",
         story.get("description") or "",
         re.IGNORECASE | re.MULTILINE | re.DOTALL,
     )
     return any(section[1].strip() for section in sections)
+
+
+def _is_http_url(value: str) -> bool:
+    try:
+        url = urlparse(value)
+    except ValueError:
+        return False
+    return url.scheme in {"http", "https"} and bool(url.netloc)
 
 
 async def submit_qa_review(
@@ -1234,44 +1271,76 @@ async def submit_qa_review(
     verdict = verdict.strip().lower()
     if verdict not in QA_VERDICTS:
         raise UpstreamError("verdict must be 'pass' or 'fail'")
-    story = await _ensure_editable(identifier)
-    if normalize_state(story.get("state")) != REVIEW_STATE:
-        raise UpstreamError("story must be In Review for QA review")
-    if not _has_acceptance_criteria(story, await get_story_specs(identifier)):
-        raise UpstreamError("acceptance criteria are required for QA review")
-    clean_findings = (findings or "").strip()
-    if isinstance(evidence, str):
-        evidence = evidence.replace("\n", ",")
-    clean_evidence = _parse_blocked_by(evidence)
-    clean_agent = (agent or QA_AGENT).strip() or QA_AGENT
-    if verdict == "pass" and not clean_evidence:
-        raise UpstreamError("evidence is required for QA pass")
-    if verdict == "fail" and not clean_findings:
-        raise UpstreamError("findings are required for QA fail")
+    async with _get_review_lock(identifier):
+        story = await _ensure_editable(identifier)
+        if normalize_state(story.get("state")) != REVIEW_STATE:
+            raise UpstreamError("story must be In Review for QA review")
+        reviewer = (agent or QA_AGENT).strip() or QA_AGENT
+        if any(
+            isinstance(assignee, str)
+            and assignee.strip().casefold() == reviewer.casefold()
+            for assignee in (story.get("assignee"), story.get("assignee_email"))
+        ):
+            raise UpstreamError("QA reviewer cannot be the story implementer/assignee")
+        item = await _load_story_specs_item(identifier) or {}
+        if not _has_acceptance_criteria(story, item):
+            raise UpstreamError("acceptance criteria are required for QA review")
+        clean_findings = (findings or "").strip()
+        if isinstance(evidence, str):
+            evidence = evidence.replace("\n", ",")
+        clean_evidence = _parse_blocked_by(evidence)
+        if verdict == "pass" and not clean_evidence:
+            raise UpstreamError("evidence is required for QA pass")
+        if not all(_is_http_url(link) for link in clean_evidence):
+            raise UpstreamError("QA evidence must be absolute http(s) URLs")
+        if verdict == "fail" and not clean_findings:
+            raise UpstreamError("findings are required for QA fail")
 
-    now = _now_iso()
-    await _write_spec_fields(
-        identifier,
-        {
+        now = _now_iso()
+        fields = {
             "qa_verdict": verdict,
             "qa_findings": clean_findings,
             "qa_evidence": clean_evidence,
             "qa_reviewed_at": now,
-            "qa_reviewer": clean_agent,
-        },
-    )
-    state = "Done" if verdict == "pass" else "In Progress"
-    await update_state(identifier, state)
-    if verdict == "pass":
-        await _record_story_dates(identifier, completed_at=now, start_if_missing=True)
-        await _audit("story_qa_pass", identifier, detail="verdict=pass", timestamp=now)
-    else:
-        await _audit(
-            "story_qa_fail",
-            identifier,
-            detail=f"verdict=fail findings={clean_findings[:300]}",
-            timestamp=now,
-        )
+            "qa_reviewer": reviewer,
+        }
+        if verdict == "pass" and not item.get("finished_by_agent"):
+            picked_by = item.get("picked_by_agent")
+            fields["finished_by_agent"] = (
+                picked_by if picked_by in _AGENT_VALUES else "homelab"
+            )
+            fields["finished_at"] = now
+
+        submission_token = item.get("qa_submission_token") or ""
+        condition = "attribute_not_exists(qa_verdict)"
+        condition_values = None
+        if submission_token:
+            condition = "qa_submission_token = :expected_token"
+            condition_values = {":expected_token": submission_token}
+        try:
+            await update_item_fields(
+                "po",
+                f"specs:{identifier}",
+                fields,
+                remove_fields=["qa_submission_token"],
+                condition_expression=condition,
+                condition_attr_values=condition_values,
+            )
+        except ClioConflictError as exc:
+            raise UpstreamError(
+                "concurrent QA review already committed for this submission; reload story"
+            ) from exc
+
+        state = "Done" if verdict == "pass" else "In Progress"
+        await update_state(identifier, state)
+        detail = f"verdict={verdict}"
+        if verdict == "pass":
+            await _record_story_dates(
+                identifier, completed_at=now, start_if_missing=True
+            )
+        else:
+            detail += f" findings={clean_findings[:300]}"
+        await _audit(f"story_qa_{verdict}", identifier, detail=detail, timestamp=now)
     return {
         "identifier": identifier,
         "state": state,
@@ -1279,23 +1348,26 @@ async def submit_qa_review(
         "findings": clean_findings,
         "evidence": clean_evidence,
         "reviewed_at": now,
-        "reviewer": clean_agent,
+        "reviewer": reviewer,
     }
 
 
 async def complete_story(identifier: str, agent: str | None = None) -> dict:
     """Complete an approved story and record its completion and finish attribution."""
-    story = await _ensure_editable(identifier)
-    if normalize_state(story.get("state")) != REVIEW_STATE:
-        raise UpstreamError("story must be In Review with QA sign-off before Done")
-    if (await get_story_specs(identifier)).get("qa_verdict") != "pass":
-        raise UpstreamError("QA sign-off required before Done")
-    await update_state(identifier, "Done")
-    await _record_story_dates(
-        identifier, completed_at=_now_iso(), start_if_missing=True
-    )
-    await _record_agent(identifier, "finished_by_agent", agent)
-    await _audit("story_complete", identifier)
+    async with _get_review_lock(identifier):
+        story = await _ensure_editable(identifier)
+        if normalize_state(story.get("state")) != REVIEW_STATE:
+            raise UpstreamError("story must be In Review with QA sign-off before Done")
+        item = await _load_story_specs_item(identifier) or {}
+        if item.get("qa_verdict") != "pass":
+            raise UpstreamError("QA sign-off required before Done")
+        await update_state(identifier, "Done")
+        await _record_story_dates(
+            identifier, completed_at=_now_iso(), start_if_missing=True
+        )
+        if not item.get("finished_by_agent"):
+            await _record_agent(identifier, "finished_by_agent", agent)
+        await _audit("story_complete", identifier)
     return {"identifier": identifier, "state": "Done"}
 
 
@@ -1311,6 +1383,8 @@ async def pick_main_story(
     )
     if main_story is None:
         raise UpstreamError(f"story {identifier} not found")
+    if normalize_state(main_story.get("state")) == REVIEW_STATE:
+        raise UpstreamError("story is In Review awaiting QA sign-off; cannot pick")
 
     def story_order(story: dict) -> tuple[int, str]:
         priority = story.get("priority")
@@ -1341,7 +1415,9 @@ async def pick_main_story(
 
     for story in [main_story, *children]:
         story_id = story["identifier"]
-        if story_id != identifier and story.get("state") in _DONE_STATES:
+        if story_id != identifier and normalize_state(story.get("state")) in (
+            _DONE_STATES | {REVIEW_STATE}
+        ):
             continue
         await update_state(story_id, "Ready")
         await _auto_assign_story(story_id, assignee_email)
@@ -1382,20 +1458,30 @@ async def transition_story(identifier: str, state: str) -> dict:
     state = (state or "").strip()
     if state not in _ACTIVE_STATES:
         raise UpstreamError(f"unsupported transition state: {state}")
-    story = await _ensure_editable(identifier)
-    if state == REVIEW_STATE:
-        if normalize_state(story.get("state")) != "In Progress":
-            raise UpstreamError("story must be In Progress before moving to In Review")
-        if not _has_acceptance_criteria(story, await get_story_specs(identifier)):
-            raise UpstreamError(
-                "acceptance criteria are required before moving to In Review"
+    async with _get_review_lock(identifier):
+        story = await _ensure_editable(identifier)
+        if state == REVIEW_STATE:
+            if normalize_state(story.get("state")) != "In Progress":
+                raise UpstreamError(
+                    "story must be In Progress before moving to In Review"
+                )
+            if not _has_acceptance_criteria(
+                story, await _load_story_specs_item(identifier) or {}
+            ):
+                raise UpstreamError(
+                    "acceptance criteria are required before moving to In Review"
+                )
+            await update_item_fields(
+                "po",
+                f"specs:{identifier}",
+                {
+                    "submitted_for_review_at": _now_iso(),
+                    "qa_submission_token": uuid.uuid4().hex,
+                },
+                remove_fields=_QA_REVIEW_FIELDS,
             )
-    await update_state(identifier, state)
-    if state == REVIEW_STATE:
-        await _try_write_spec_fields(
-            identifier, {"submitted_for_review_at": _now_iso()}
-        )
-    await _audit("story_transition", identifier, detail=f"state={state}")
+        await update_state(identifier, state)
+        await _audit("story_transition", identifier, detail=f"state={state}")
     return {"identifier": identifier, "state": state}
 
 
@@ -1443,27 +1529,25 @@ async def _record_story_dates(
     clear_completed: bool = False,
     start_if_missing: bool = False,
 ) -> None:
-    """Record start/completion dates on a story's specs item, fail-soft.
-
-    Reads the existing specs item, updates only the date fields, and writes the
-    whole item back so a date transition never clobbers acceptance criteria or
-    test notes. Any failure is logged and swallowed so it cannot block the state
-    transition.
-    """
+    """Update only the story's date fields; a Clio failure is non-blocking."""
     try:
-        existing = await get_item("po", f"specs:{identifier}") or {}
+        fields = {}
         if started_at is not None:
-            existing["started_at"] = started_at
-        if completed_at is not None:
-            existing["completed_at"] = completed_at
-        if clear_completed:
-            existing["completed_at"] = None
-        if start_if_missing and not existing.get("started_at"):
-            existing["started_at"] = _now_iso()
-        existing.pop("app", None)
-        existing.pop("id", None)
-        await put_item("po", f"specs:{identifier}", **existing)
-    except Exception as exc:  # noqa: BLE001 — date recording is best-effort
+            fields["started_at"] = started_at
+        elif start_if_missing:
+            existing = await _load_story_specs_item(identifier) or {}
+            if not existing.get("started_at"):
+                fields["started_at"] = _now_iso()
+        if completed_at is not None and not clear_completed:
+            fields["completed_at"] = completed_at
+        if fields or clear_completed:
+            await update_item_fields(
+                "po",
+                f"specs:{identifier}",
+                fields,
+                remove_fields=["completed_at"] if clear_completed else None,
+            )
+    except UpstreamError as exc:
         logger.warning("failed to record story dates for %s: %s", identifier, exc)
 
 
@@ -2274,9 +2358,13 @@ def _story_specs(identifier: str, item: dict) -> dict:
     }
 
 
+async def _load_story_specs_item(identifier: str) -> dict | None:
+    return await get_item_strict("po", f"specs:{identifier}")
+
+
 async def get_story_specs(identifier: str) -> dict:
     """Return a story's specs and QA review."""
-    return _story_specs(identifier, await get_item("po", f"specs:{identifier}") or {})
+    return _story_specs(identifier, await _load_story_specs_item(identifier) or {})
 
 
 async def set_story_specs(
@@ -2290,7 +2378,6 @@ async def set_story_specs(
     test_evidence: list[str] | None = None,
 ) -> dict:
     """Persist a story's acceptance criteria + test notes + Copilot prompt to Clio KV."""
-    existing = await get_item("po", f"specs:{identifier}") or {}
     fields = {
         "acceptance_criteria": acceptance_criteria,
         "test_notes": test_notes,
@@ -2299,19 +2386,15 @@ async def set_story_specs(
         "rollback_steps": _parse_blocked_by(rollback_steps),
         "failure_handling": failure_handling,
         "test_evidence": _parse_blocked_by(test_evidence),
-        "started_at": existing.get("started_at"),
-        "completed_at": existing.get("completed_at"),
-        **{
-            field: existing[field] for field in _ATTRIBUTION_FIELDS if field in existing
-        },
-        **{
-            field: existing[field]
-            for field in _qa_spec_fields(existing)
-            if field in existing
-        },
     }
-    await put_item("po", f"specs:{identifier}", **fields)
-    return {"identifier": identifier, **fields, **_qa_spec_fields(fields)}
+    async with _get_review_lock(identifier):
+        item = await update_item_fields(
+            "po",
+            f"specs:{identifier}",
+            fields,
+            remove_fields=[*_QA_REVIEW_FIELDS, "qa_submission_token"],
+        )
+        return _story_specs(identifier, item)
 
 
 def _parse_blocked_by(value) -> list[str]:

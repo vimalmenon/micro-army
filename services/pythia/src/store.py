@@ -1,4 +1,5 @@
 """DynamoDB store for leads — CRUD via Clio."""
+
 from __future__ import annotations
 
 import hashlib
@@ -8,13 +9,16 @@ import urllib.parse
 from datetime import datetime, timezone
 
 import httpx
-
 from config import settings
 from models import ScoredLead, ScoredLeadResponse, StateTransition
 
 logger = logging.getLogger(__name__)
 
 LEAD_PARTITION = "CA#Lead"
+
+
+class LeadStoreError(RuntimeError):
+    pass
 
 
 async def store_lead(lead: ScoredLead) -> bool:
@@ -58,8 +62,10 @@ async def get_lead(lead_id: str) -> ScoredLeadResponse | None:
         return None
 
 
-async def list_leads(limit: int = 50) -> list[ScoredLeadResponse]:
-    """List all leads, newest first."""
+async def list_leads(
+    limit: int = 50, *, raise_on_error: bool = False
+) -> list[ScoredLeadResponse]:
+    """List all leads, newest first, optionally raising on Clio scan failures."""
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.post(
@@ -77,11 +83,17 @@ async def list_leads(limit: int = 50) -> list[ScoredLeadResponse]:
                 results = []
                 for item in items:
                     if "history" in item and isinstance(item["history"], list):
-                        item["history"] = [StateTransition(**h) for h in item["history"]]
+                        item["history"] = [
+                            StateTransition(**h) for h in item["history"]
+                        ]
                     results.append(ScoredLeadResponse(**item))
                 return results
+            if raise_on_error:
+                raise LeadStoreError(f"Clio scan returned HTTP {resp.status_code}")
             return []
-    except httpx.RequestError:
+    except httpx.RequestError as exc:
+        if raise_on_error:
+            raise LeadStoreError("Clio scan request failed") from exc
         return []
 
 

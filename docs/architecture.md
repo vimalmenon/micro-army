@@ -20,8 +20,8 @@
                         │                                  │
               ┌─────────▼─────────┐              ┌─────────▼─────────┐
               │ Clio (DynamoDB)   │              │ Pythia (LLM)      │
-              │  single source of │              │  lead oracle /    │
-              │  truth            │              │  generate         │
+              │  structured app/ │              │  lead oracle /   │
+              │  service data    │              │  generate        │
               └─────────┬─────────┘              └─────────┬─────────┘
                         │                                  │
       ┌─────────┬───────┼────────┬─────────┐               ▼
@@ -34,6 +34,8 @@
       │         └──────► Pythia (enrich contact messages)
       ▼
   Atlas (S3)  ◄────── Orpheus (video files) & Athena (attachments)
+
+  Hestia ──► Mnemosyne (SQLite/NFS; authoritative COM issue store)
 
   rag-orchestrator ──► Athena (search) · Loki (log questions) · Pythia (generation)
                    └──► Clio (Sophia conversations)
@@ -49,10 +51,10 @@
 ## Services
 
 ### Clio — Κλειώ (Muse of History) · DynamoDB persistence
-- **What:** The single source of truth for all data — a thin gateway over AWS DynamoDB.
+- **What:** The source of truth for structured app/service data via AWS DynamoDB. Mnemosyne owns COM backlog and stories.
 - **Connects to:** AWS DynamoDB (external).
-- **Connected by:** Angelos, Athena, Argus, Hestia, Horae, Iris, Orpheus, Pythia, rag-orchestrator (everything persists through Clio).
-- **How it works:** Exposes generic `item`/`scan` endpoints keyed by `app` partition; every service routes its reads/writes here instead of talking to DynamoDB directly.
+- **Connected by:** Angelos, Athena, Argus, Hestia, Horae, Iris, Orpheus, Pythia, rag-orchestrator for DynamoDB-backed data.
+- **How it works:** Exposes generic `item`/`scan` endpoints keyed by `app` partition so services do not talk to DynamoDB directly.
 - **Stack:** Python · FastAPI · boto3 · DynamoDB
 
 ### Atlas — Ἄτλας (Titan who held up the Heavens) · S3 storage
@@ -111,9 +113,9 @@
 
 ### Hestia — Ἑστία (Goddess of the Hearth) · Backend API gateway
 - **What:** The central API gateway, product-owner and content workflows, and service-health monitor; RAG/LLM orchestration moved to rag-orchestrator, which Hestia proxies.
-- **Connects to:** Clio, Pythia, rag-orchestrator, Prometheus, Linear, DeepSeek search, and the in-cluster k8s API.
+- **Connects to:** Clio, Pythia, rag-orchestrator, Prometheus, DeepSeek search, the in-cluster k8s API, and Mnemosyne for issues when `ISSUE_STORE=mnemosyne`. Linear is frozen and read-only, retained for legacy imports and fallback reads.
 - **Connected by:** the admin dashboard (Helios).
-- **How it works:** Proxies admin requests to Clio/Pythia/rag-orchestrator, enforces Cognito `require_admin` on privileged routes, and aggregates service health and image tags.
+- **How it works:** Proxies admin requests to Clio/Pythia/rag-orchestrator, routes issue CRUD to Mnemosyne in the current configuration, enforces Cognito `require_admin` on privileged routes, and aggregates service health and image tags.
 - **Stack:** Python · FastAPI · k8s
 
 ### Horae — Ὥραι (Goddesses of the Hours) · Cron-job registry
@@ -168,8 +170,8 @@
 
 ## External services
 
-- **AWS DynamoDB** — via Clio (all structured data).
-- **AWS S3** — via Atlas (all binary/media).
+- **AWS DynamoDB** — via Clio for structured app/service data. COM issues live in Mnemosyne's NFS-backed SQLite database.
+- **AWS S3** — via Atlas for binary/media assets.
 - **AWS Cognito** — user pool `krishivmenon`, Google IdP, per-app clients & scopes.
 - **Telegram Bot API** — via Hermes (notifications).
 - **Cloudflare API** — via Arachne (tunnel config).

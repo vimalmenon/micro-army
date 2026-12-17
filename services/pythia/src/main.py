@@ -18,7 +18,7 @@ from models import (
     LeadStateUpdate,
 )
 from runner import run_pipeline
-from store import get_lead, list_leads, update_lead_state
+from store import LeadStoreError, get_lead, list_leads, update_lead_state
 
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
@@ -102,7 +102,11 @@ async def list_all_leads(limit: int = 100):
 @app.get("/leads/stage-count")
 async def get_lead_stage_counts(limit: int = 1000):
     """Return lead WIP counts grouped by stage (reuses list_leads/Clio)."""
-    leads = await list_leads(limit=limit)
+    try:
+        leads = await list_leads(limit=limit, raise_on_error=True)
+    except LeadStoreError as exc:
+        logger.warning("Cannot count leads by stage: %s", exc)
+        raise HTTPException(status_code=502, detail="Lead store unavailable") from exc
     counts = count_leads_by_stage(leads)
     return {"counts": counts, "total": sum(counts.values())}
 

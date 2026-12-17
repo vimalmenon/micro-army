@@ -1,6 +1,7 @@
 import sqlite3
 from contextlib import closing
 
+import pytest
 from config import settings
 from db import get_connection, init_db
 from fastapi.testclient import TestClient
@@ -134,3 +135,35 @@ def test_import_accepts_created_by_and_defaults(client: TestClient, headers):
     assert (
         client.get(f"{path}/COM-1", headers=headers).json()["created_by"] == "updated"
     )
+
+
+@pytest.mark.parametrize(
+    "creator_fields", [{}, {"created_by": ""}], ids=["missing", "empty"]
+)
+def test_reimport_preserves_creator(client: TestClient, headers, creator_fields):
+    path = "/api/v1/issues"
+    created = client.post(
+        path, json={"title": "Original"}, headers={**headers, "X-Actor": "alice"}
+    )
+    assert created.status_code == 201
+    identifier = created.json()["identifier"]
+
+    response = client.post(
+        f"{path}/import",
+        json={
+            "issues": [
+                {
+                    "identifier": identifier,
+                    "title": "Revised",
+                    "state": "In Progress",
+                    **creator_fields,
+                }
+            ]
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200
+    issue = client.get(f"{path}/{identifier}", headers=headers).json()
+    assert issue["title"] == "Revised"
+    assert issue["state"] == "In Progress"
+    assert issue["created_by"] == "alice"
