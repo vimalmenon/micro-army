@@ -760,6 +760,60 @@ def build_pick_reason(
     return "; ".join(reasons)
 
 
+def _age_days(created_at: str | None) -> int | None:
+    """Return the story's age in whole days, or None for an invalid timestamp."""
+    if not created_at:
+        return None
+    if created_at.endswith("Z"):
+        created_at = created_at[:-1] + "+00:00"
+    try:
+        created = datetime.fromisoformat(created_at)
+    except ValueError:
+        return None
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return max(0, (datetime.now(timezone.utc) - created).days)
+
+
+async def _focus_feature_fail_soft() -> str | None:
+    """Resolve the active focus to a canonical feature, if available."""
+    try:
+        focus = await get_active_focus_area()
+        if not focus:
+            return None
+        return await get_active_focus_feature() or match_feature(focus)
+    except Exception as exc:  # noqa: BLE001 - focus is optional
+        logger.warning("po: failed to resolve active focus feature: %s", exc)
+        return None
+
+
+def build_ranking_factors(
+    story: dict,
+    *,
+    feature_map: dict | None,
+    started_ids: set[str],
+    allocations: dict,
+    focus_feature: str | None,
+    ux: bool,
+) -> dict:
+    """Describe the ranking signals for a Ready coding-pickup story."""
+    parent = story.get("parent")
+    profile = parse_profile_tag(story.get("title") or "")
+    return {
+        "ux": ux,
+        "focus_match": bool(
+            focus_feature
+            and isinstance(feature_map, dict)
+            and feature_map.get(story.get("identifier")) == focus_feature
+        ),
+        "started_main_story": bool(parent and parent in started_ids),
+        "ready": True,
+        "profile": profile,
+        "allocation_weight": allocations.get(profile) if profile else None,
+        "age_days": _age_days(story.get("created_at")),
+    }
+
+
 async def suggest_next(
     limit: int = 5,
     user_id: str = "default",
@@ -779,6 +833,7 @@ async def suggest_next(
     backlog_truncated = total_available > limit
     ux_stories = [s for s in active if _is_ux_story(s, feature_map)]
     has_ux = bool(ux_stories)
+    ux_ids = {s["identifier"] for s in ux_stories}
     if not active:
         return {
             "recommendation": "No unstarted stories in the backlog.",
@@ -848,6 +903,16 @@ async def suggest_next(
     )
     recommendation = await generate_text(prompt)
 
+    if rng is None:
+        rng = random.Random()
+    try:
+        allocations = await get_allocations()
+    except Exception as exc:  # noqa: BLE001 — fail-soft, PO still works
+        logger.error("po: get_allocations failed, using defaults: %s", exc)
+        allocations = dict(DEFAULT_ALLOCATIONS)
+    allocations = _normalize_allocations(allocations)
+    focus_feature = await _focus_feature_fail_soft()
+
     backlog_out = [
         {
             "identifier": s.get("identifier"),
@@ -857,17 +922,17 @@ async def suggest_next(
             "agent": s.get("finished_by_agent") or s.get("picked_by_agent"),
             "analysis": analyses.get(s.get("identifier")),
             "analysis_summary": analysis_line(analyses.get(s.get("identifier"))),
+            "factors": build_ranking_factors(
+                s,
+                feature_map=feature_map,
+                started_ids=started_ids,
+                allocations=allocations,
+                focus_feature=focus_feature,
+                ux=(s.get("identifier") in ux_ids),
+            ),
         }
         for s in active
     ]
-    if rng is None:
-        rng = random.Random()
-    try:
-        allocations = await get_allocations()
-    except Exception as exc:  # noqa: BLE001 — fail-soft, PO still works
-        logger.error("po: get_allocations failed, using defaults: %s", exc)
-        allocations = dict(DEFAULT_ALLOCATIONS)
-    allocations = _normalize_allocations(allocations)
     weighted = weighted_pick(ux_stories if has_ux else active, allocations, rng)
     if weighted is not None:
         weighted_id = weighted.get("identifier")
