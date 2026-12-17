@@ -1,6 +1,15 @@
 import sqlite3
+from contextlib import closing
 
 from db import get_connection, init_db, init_schema, table_counts, wal_mode
+
+
+def _assert_nullable_grooming_columns(conn: sqlite3.Connection) -> None:
+    columns = {row["name"]: row for row in conn.execute("PRAGMA table_info(issues)")}
+    for name in ("grooming_started_at", "grooming_completed_at"):
+        assert columns[name]["type"] == "TEXT"
+        assert columns[name]["notnull"] == 0
+        assert columns[name]["dflt_value"] is None
 
 
 class TestDatabase:
@@ -28,6 +37,55 @@ class TestDatabase:
             "seq",
             "users",
         }
+
+    def test_fresh_grooming_timestamp_columns_are_idempotent(self, db_path: str):
+        init_db(db_path)
+
+        with closing(get_connection(db_path)) as conn:
+            _assert_nullable_grooming_columns(conn)
+            columns = conn.execute("PRAGMA table_info(issues)").fetchall()
+
+            init_db(db_path)
+
+            assert conn.execute("PRAGMA table_info(issues)").fetchall() == columns
+
+    def test_legacy_grooming_timestamp_migration_preserves_values(self, db_path: str):
+        with closing(get_connection(db_path)) as conn:
+            conn.executescript("""
+                CREATE TABLE issues (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'Backlog',
+                    parent_id TEXT,
+                    created_at TEXT,
+                    started_at TEXT,
+                    completed_at TEXT
+                );
+                INSERT INTO issues (id, title, created_at, started_at, completed_at)
+                VALUES ('COM-1', 'Legacy issue', '2026-01-01', '2026-01-02', '2026-01-03');
+                """)
+            select_timestamps = (
+                "SELECT grooming_started_at, grooming_completed_at "
+                "FROM issues WHERE id = 'COM-1'"
+            )
+
+            init_db(db_path)
+            _assert_nullable_grooming_columns(conn)
+            assert tuple(conn.execute(select_timestamps).fetchone()) == (None, None)
+
+            init_db(db_path)
+            assert tuple(conn.execute(select_timestamps).fetchone()) == (None, None)
+
+            timestamps = ("2026-01-04T10:00:00Z", "2026-01-04T11:00:00Z")
+            conn.execute(
+                "UPDATE issues SET grooming_started_at = ?, grooming_completed_at = ? "
+                "WHERE id = 'COM-1'",
+                timestamps,
+            )
+            conn.commit()
+
+            init_db(db_path)
+            assert tuple(conn.execute(select_timestamps).fetchone()) == timestamps
 
     def test_get_connection_uses_wal_and_row_factory(self, db_path: str):
         conn = get_connection(db_path)
