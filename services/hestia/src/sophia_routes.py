@@ -10,7 +10,7 @@ import script_pipeline
 from anomaly_scan import run_scan
 from athena_client import UpstreamError, get_article, list_articles, search_articles
 from auth.cognito import CognitoClaims
-from auth.dependencies import require_admin
+from auth.dependencies import require_admin, require_admin_or_internal
 from backlog_cleanup import is_deletable
 from blog_writer import suggest_blog_topics
 from clio_client import put_wiki_article, update_wiki_article
@@ -729,17 +729,13 @@ async def push_send_test(body: PushTestRequest | None = None):
     "/push/send",
     response_model=CustomNotificationResponse,
     tags=["push-notifications"],
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_or_internal)],
 )
 async def push_send_custom(
     body: CustomNotificationRequest,
-    claims: CognitoClaims | None = Depends(require_admin),
+    claims: CognitoClaims | None = Depends(require_admin_or_internal),
 ):
-    sender = (
-        claims.email
-        if claims and claims.email
-        else (claims.username if claims and claims.username else "admin")
-    )
+    sender = "angelos" if claims is None else claims.email or claims.username or "admin"
     try:
         result = await send_notification(body.title, body.body, body.url)
         notification = await record_notification(body.title, body.body, sender)

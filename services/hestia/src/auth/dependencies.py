@@ -84,6 +84,16 @@ async def require_admin(
     return claims
 
 
+async def require_admin_or_internal(
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> CognitoClaims | None:
+    """Accept the configured internal API key or fall back to Cognito admin auth."""
+    if settings.api_key and x_api_key == settings.api_key:
+        return None
+    return await require_admin(credentials)
+
+
 async def optional_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> CognitoClaims | None:

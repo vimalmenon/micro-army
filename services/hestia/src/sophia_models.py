@@ -293,6 +293,7 @@ class CustomNotificationRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     body: str = Field(..., min_length=1, max_length=1000)
     url: str | None = None
+    message_id: str | None = None
 
     @field_validator("title", "body", mode="before")
     @classmethod
