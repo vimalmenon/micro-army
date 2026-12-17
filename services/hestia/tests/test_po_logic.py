@@ -1170,6 +1170,8 @@ class TestCancelDeleteStory:
                 "po.update_state",
                 new=AsyncMock(return_value={"identifier": "COM-127", "state": "Ready"}),
             ) as up,
+            patch("po._auto_assign_story", new=AsyncMock()),
+            patch("po._record_agent", new=AsyncMock()),
             patch("po._audit", new=AsyncMock()),
             patch("po.record_active_profile_usage", new=AsyncMock()),
         ):
