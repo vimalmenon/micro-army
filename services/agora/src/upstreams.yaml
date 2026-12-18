@@ -14,3 +14,18 @@ upstreams:
     base_url: https://api.github.com
     auth: none
     timeout: 15
+
+rate_limits:
+  per_token:
+    - requests_per_minute: 60
+      burst: 10
+      scope: token
+  per_upstream:
+    - upstream: clio
+      requests_per_minute: 120
+      burst: 20
+      timeout_seconds: 10.0
+    - upstream: grafana
+      requests_per_minute: 120
+      burst: 20
+      timeout_seconds: 15.0
