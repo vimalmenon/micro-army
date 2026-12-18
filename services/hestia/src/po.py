@@ -977,7 +977,12 @@ async def suggest_next(
         )
     analyses: dict[str, dict | None] = {}
     for s in analysis_stories:
-        analyses[s["identifier"]] = await _analysis_for_story_counted(s)
+        story_id = s["identifier"]
+        analysis = await _analysis_for_story_counted(s)
+        if analysis is not None and not isinstance(analysis, dict):
+            logger.warning("po: ignoring non-dict analysis for story %s", story_id)
+            analysis = None
+        analyses[story_id] = analysis
 
     analysis_block = "\n".join(
         f"- {s.get('identifier')}: "
