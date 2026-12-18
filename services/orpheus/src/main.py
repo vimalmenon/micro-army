@@ -6,10 +6,12 @@ Video files are stored in S3 (via s3-svc) and uploaded to YouTube on demand.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import logging
 import os
+import sys
 import tempfile
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
@@ -82,7 +84,9 @@ async def build_clio_startup_check(clio_url: str | None = None) -> dict[str, str
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.get(f"{url}/health")
     except Exception as exc:
-        raise ClioUnreachableError(f"Clio unreachable at startup: {url}: {exc}") from exc
+        raise ClioUnreachableError(
+            f"Clio unreachable at startup: {url}: {exc}"
+        ) from exc
 
     if response.status_code != 200:
         raise ClioUnreachableError(
@@ -96,8 +100,13 @@ async def run_batch(
     processor: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     *,
     startup_check: Callable[[], Awaitable[dict[str, str]]] | None = None,
+    apply: bool = False,
 ) -> dict[str, int]:
-    """Await the startup check first, then process records independently."""
+    """Check startup, then process records independently.
+
+    A supplied processor runs in either mode. The built-in writer runs only
+    with apply enabled.
+    """
     await (startup_check or build_clio_startup_check)()
 
     processed = failed = 0
@@ -105,11 +114,16 @@ async def run_batch(
         try:
             if processor is not None:
                 await processor(record)
+            elif apply:
+                # The batch opt-in does not affect REST writes.
+                await _put_item(record)
         except Exception as exc:
             logger.error("Failed to process record: %s", exc)
             failed += 1
         else:
             processed += 1
+    if not apply:
+        print(f"DRY RUN — processed={processed} failed={failed}")
     return {"processed": processed, "failed": failed}
 
 
@@ -129,9 +143,12 @@ async def run_batch_with_exit(
     processor: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     *,
     startup_check: Callable[[], Awaitable[dict[str, str]]] | None = None,
+    apply: bool = False,
 ) -> int:
     """Run a batch, log its counters, and return its exit status."""
-    summary = await run_batch(records, processor, startup_check=startup_check)
+    summary = await run_batch(
+        records, processor, startup_check=startup_check, apply=apply
+    )
     exit_code = build_batch_exit_status(summary)
     logger.info(
         "batch finished: processed=%d failed=%d exit=%d",
@@ -797,22 +814,39 @@ async def tts_speech(body: SpeechRequest) -> Response:
     return Response(content=audio, media_type=f"audio/{body.response_format}")
 
 
+def build_parser() -> argparse.ArgumentParser:
+    """Build the command-line parser for batch processing."""
+    parser = argparse.ArgumentParser(description="Orpheus batch processor.")
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        default=False,
+        help="Write records to Clio KV (default: dry-run).",
+    )
+    return parser
+
+
 def main(
     argv: Sequence[str] | None = None,
     records: list[dict[str, Any]] | None = None,
     processor: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
 ) -> int:
     """Check Clio, optionally process a batch, and return a CLI exit code."""
+    args = build_parser().parse_args(list(argv) if argv is not None else [])
     try:
         if records is not None:
-            return asyncio.run(run_batch_with_exit(records, processor))
+            return asyncio.run(
+                run_batch_with_exit(records, processor, apply=args.apply)
+            )
         asyncio.run(build_clio_startup_check())
     except ClioUnreachableError as exc:
         logger.error("startup Clio check failed: %s", exc)
         return 1
+    if not args.apply:
+        print("DRY RUN — processed=0 failed=0")
     logger.info(build_run_summary_message(0, 0))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
