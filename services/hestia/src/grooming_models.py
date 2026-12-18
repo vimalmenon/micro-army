@@ -1,5 +1,7 @@
 """Pydantic schemas for grooming and splitting."""
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -11,7 +13,7 @@ class GroomingStoryResult(BaseModel):
     decision: str
     reason: str
     small: bool = False
-    questions: list[str] = Field(default_factory=list)
+    questions: list[dict[str, Any] | str] = Field(default_factory=list)
     error: str | None = None
     structure_compliant: bool | None = None
     structure_violations: list[dict] = Field(default_factory=list)

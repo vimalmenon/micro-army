@@ -3,10 +3,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
-import pytest
-
 import grooming
 import issue_client
+import pytest
 from athena_client import UpstreamError
 
 
@@ -21,6 +20,20 @@ def story(identifier, state="Todo", **extra):
         "title": f"Story {identifier}",
         **extra,
     }
+
+
+def assert_question_contract(questions):
+    for question in questions:
+        assert isinstance(question, dict)
+        assert set(question) >= {"text", "options", "allow_other"}
+        assert isinstance(question["text"], str) and question["text"].strip()
+        assert question["allow_other"] is True
+        options = question["options"]
+        assert isinstance(options, list)
+        assert len(options) <= 4
+        recommended = [option["recommended"] for option in options]
+        assert all(isinstance(value, bool) for value in recommended)
+        assert recommended == sorted(recommended, reverse=True)
 
 
 @pytest.mark.parametrize(
@@ -48,7 +61,7 @@ def test_smallness(value, small, count):
 
 
 def test_clarification_merges_explicit_questions_in_order():
-    assert grooming.clarification_questions(
+    questions = grooming.clarification_questions(
         story(
             "A",
             needs_clarification=True,
@@ -60,7 +73,78 @@ def test_clarification_merges_explicit_questions_in_order():
             clarification_questions="Which screen?",
             open_questions=["What are the acceptance criteria?"],
         ),
-    ) == ["What is the scope?", "Which screen?", "What are the acceptance criteria?"]
+    )
+    assert_question_contract(questions)
+    assert [q["text"] for q in questions] == [
+        "What is the scope?",
+        "Which screen?",
+        "What are the acceptance criteria?",
+    ]
+
+
+def test_clarification_normalizes_mixed_questions():
+    questions = grooming.clarification_questions(
+        story(
+            "A",
+            clarification_questions=[
+                {
+                    "text": " Which scope? ",
+                    "options": [
+                        {"label": "Full refactor", "recommended": False},
+                        {"label": "Minimal fix", "recommended": True},
+                    ],
+                    "allow_other": False,
+                },
+                "Which screen?",
+                SimpleNamespace(
+                    text="Which rollout?",
+                    options=(SimpleNamespace(label="Gradual", recommended=True),),
+                ),
+                {"text": " "},
+                SimpleNamespace(text=123),
+                {"text": "When?", "options": "not a list"},
+            ],
+        ),
+        analysis(open_questions=["Which scope?"], code_inspected=False),
+    )
+    assert_question_contract(questions)
+    assert [q["text"] for q in questions[:-1]] == [
+        "Which scope?",
+        "Which screen?",
+        "Which rollout?",
+        "When?",
+    ]
+    assert "has not inspected the code" in questions[-1]["text"]
+    assert [q["options"] for q in questions] == [
+        [
+            {"label": "Minimal fix", "recommended": True},
+            {"label": "Full refactor", "recommended": False},
+        ],
+        [],
+        [{"label": "Gradual", "recommended": True}],
+        [],
+        [],
+    ]
+
+
+def test_clarification_caps_explicit_options_after_prioritizing_recommendations():
+    options = [{"label": label} for label in ("One", "Two", "Three", "Four")] + [
+        {"label": "Five", "recommended": True},
+        {"label": "Six", "recommended": True},
+    ]
+    questions = grooming.clarification_questions(
+        story("A", open_questions=[{"text": "Which option?", "options": options}]), None
+    )
+    assert_question_contract(questions)
+    [question] = questions
+    assert len(question["options"]) == 4
+    assert question["options"][0]["recommended"] is True
+    assert [option["label"] for option in question["options"]] == [
+        "Five",
+        "Six",
+        "One",
+        "Two",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -68,44 +152,57 @@ def test_clarification_merges_explicit_questions_in_order():
 )
 def test_clarification_flag_without_questions(flag):
     questions = grooming.clarification_questions(story("A"), analysis(**{flag: True}))
+    assert_question_contract(questions)
     assert len(questions) == 1
-    assert "acceptance criteria are ambiguous" in questions[0]
+    assert "acceptance criteria are ambiguous" in questions[0]["text"]
 
 
 def test_missing_analysis_only_reports_explicit_questions_in_order():
     assert grooming.clarification_questions({}, None) == []
-    assert grooming.clarification_questions(
+    questions = grooming.clarification_questions(
         {
             "clarification_questions": ["What is the scope?", "Which screen?"],
             "open_questions": [" Which screen? ", "What are the criteria?"],
         },
         None,
-    ) == ["What is the scope?", "Which screen?", "What are the criteria?"]
+    )
+    assert_question_contract(questions)
+    assert [q["text"] for q in questions] == [
+        "What is the scope?",
+        "Which screen?",
+        "What are the criteria?",
+    ]
 
 
 def test_uninspected_analysis_takes_precedence_over_sizing_validation():
-    [question] = grooming.clarification_questions(
+    questions = grooming.clarification_questions(
         {}, {"code_inspected": False, "effort": "unknown", "affected_files": 3}
     )
-    assert "has not inspected the code" in question
+    assert_question_contract(questions)
+    [question] = questions
+    assert "has not inspected the code" in question["text"]
 
 
 def test_clarification_validates_sizing_fields():
-    effort, files = grooming.clarification_questions(
+    questions = grooming.clarification_questions(
         {}, {"effort": "XL", "affected_files": 3}
     )
-    assert "valid effort size" in effort
-    assert "affected_files list" in files
+    assert_question_contract(questions)
+    effort, files = questions
+    assert "valid effort size" in effort["text"]
+    assert "affected_files list" in files["text"]
     assert grooming.clarification_questions({}, analysis("M", 4)) == []
 
 
 def test_clarification_flags_empty_affected_files():
-    [question] = grooming.clarification_questions({}, analysis(code_inspected=True))
-    assert "no affected files" in question
+    questions = grooming.clarification_questions({}, analysis(code_inspected=True))
+    assert_question_contract(questions)
+    [question] = questions
+    assert "no affected files" in question["text"]
 
 
 def test_clarification_flags_glob_only_affected_files():
-    [question] = grooming.clarification_questions(
+    questions = grooming.clarification_questions(
         {},
         {
             "effort": "S",
@@ -113,7 +210,9 @@ def test_clarification_flags_glob_only_affected_files():
             "affected_files": ["web/apps/admin/src/**/*.tsx", "components/**/*.tsx"],
         },
     )
-    assert "glob" in question
+    assert_question_contract(questions)
+    [question] = questions
+    assert "glob" in question["text"]
 
 
 def test_clarification_comment():
@@ -153,6 +252,7 @@ def test_classify_story(state, value, decision, new_state, reason):
     assert result["decision"] == decision
     assert result["new_state"] == new_state
     assert reason in result["reason"]
+    assert_question_contract(result["questions"])
     if decision == "blocked":
         assert result["small"] is True
         assert result["questions"]
@@ -423,9 +523,18 @@ def test_clarification_transitions_and_comments(upstream):
     assert upstream.update_state.await_args_list == [call(i, "Blocked") for i in "ABC"]
     assert [r["decision"] for r in result["results"]] == ["blocked"] * 3
     assert [r["new_state"] for r in result["results"]] == ["Blocked"] * 3
-    assert "are ambiguous" in result["results"][0]["questions"][0]
-    assert "has not inspected the code" in result["results"][1]["questions"][0]
-    assert result["results"][2]["questions"] == ["What is the scope?", "Which screen?"]
+    flagged, uninspected, explicit = result["results"]
+    for row in result["results"]:
+        assert_question_contract(row["questions"])
+    assert "are ambiguous" in flagged["questions"][0]["text"]
+    assert "has not inspected the code" in uninspected["questions"][0]["text"]
+    assert [q["text"] for q in explicit["questions"]] == [
+        "What is the scope?",
+        "Which screen?",
+    ]
+    assert (
+        explicit["reason"] == "needs clarification: What is the scope?; Which screen?"
+    )
     assert upstream.add_comment.await_args_list == [
         call(r["identifier"], grooming.format_clarification_comment(r["questions"]))
         for r in result["results"]

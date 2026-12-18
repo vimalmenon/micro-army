@@ -50,8 +50,13 @@ def is_small(analysis: dict | None) -> bool:
     return affected_file_count(analysis) <= MAX_SMALL_AFFECTED_FILES
 
 
-def clarification_questions(story: dict, analysis: dict | None) -> list[str]:
-    questions = []
+def clarification_questions(story: dict, analysis: dict | None) -> list[dict[str, Any]]:
+    questions: dict[str, dict[str, Any]] = {}
+
+    def add_question(text: str, options: list | None = None) -> None:
+        question = build_clarification_question(text, options)
+        questions.setdefault(question["text"], question)
+
     flagged = False
     for source in (story, analysis):
         if not isinstance(source, dict):
@@ -65,29 +70,43 @@ def clarification_questions(story: dict, analysis: dict | None) -> list[str]:
             if isinstance(explicit, str):
                 explicit = [explicit]
             if isinstance(explicit, list):
-                questions.extend(
-                    q.strip() for q in explicit if isinstance(q, str) and q.strip()
-                )
+                for item in explicit:
+                    if isinstance(item, str):
+                        text, options = item, None
+                    elif isinstance(item, dict):
+                        text, options = item.get("text"), item.get("options")
+                    else:
+                        text = getattr(item, "text", None)
+                        options = getattr(item, "options", None)
+                    if isinstance(text, str) and text.strip():
+                        add_question(
+                            text,
+                            (
+                                list(options)
+                                if isinstance(options, (list, tuple))
+                                else None
+                            ),
+                        )
 
     if flagged and not questions:
-        questions.append(
+        add_question(
             "Scope or acceptance criteria are ambiguous; confirm scope and acceptance criteria before grooming or splitting."
         )
     if not isinstance(analysis, dict):
-        return list(dict.fromkeys(questions))
+        return list(questions.values())
     if analysis.get("code_inspected") is False:
-        questions.append(
+        add_question(
             "Apollo has not inspected the code; confirm affected files and scope before grooming or splitting."
         )
     else:
         effort = str(analysis.get("effort") or "").strip().upper()
         if effort not in {"S", "M", "L"}:
-            questions.append(
+            add_question(
                 "Apollo analysis does not report a valid effort size (S/M/L); confirm scope before grooming or splitting."
             )
         files = analysis.get("affected_files")
         if files is not None and not isinstance(files, list):
-            questions.append(
+            add_question(
                 "Apollo analysis does not report an affected_files list; confirm scope before grooming or splitting."
             )
         elif (
@@ -95,7 +114,7 @@ def clarification_questions(story: dict, analysis: dict | None) -> list[str]:
             and isinstance(files, list)
             and not files
         ):
-            questions.append(
+            add_question(
                 "Apollo inspected the code but found no affected files for this story; "
                 "its target files or components may not exist. Confirm the target or cancel the story."
             )
@@ -104,11 +123,11 @@ def clarification_questions(story: dict, analysis: dict | None) -> list[str]:
             and isinstance(files, list)
             and all("*" in str(path) for path in files)
         ):
-            questions.append(
+            add_question(
                 "Apollo reported only glob/pattern paths with no concrete files; "
                 "confirm the exact affected files before grooming or splitting."
             )
-    return list(dict.fromkeys(questions))
+    return list(questions.values())
 
 
 def build_clarification_question(
@@ -238,7 +257,7 @@ def classify_story(
     new_state = state
     if questions:
         decision, new_state = "blocked", BLOCKED_STATE
-        reason = "needs clarification: " + "; ".join(questions)
+        reason = "needs clarification: " + "; ".join(q["text"] for q in questions)
     elif not isinstance(analysis, dict):
         # Split-pass children stay in Todo until Apollo analyzes them.
         decision = "unchanged"
