@@ -199,6 +199,8 @@ def _state_store(initial_state="Backlog", parent_id="COM-1"):
             cursor.__iter__.return_value = iter(())
         elif normalized == "SELECT started_at FROM issues WHERE id=?":
             cursor.fetchone.return_value = dict(parent_row)
+        elif normalized.startswith("SELECT 1 FROM issue_history"):
+            cursor.fetchone.return_value = None
         elif (
             normalized
             == "UPDATE issues SET started_at=? WHERE id=? AND started_at IS NULL"
@@ -276,3 +278,64 @@ def test_propagation_does_not_reenter_update_state():
         ("propagate", "COM-1", row["started_at"]),
     ]
     assert len(history) == 1
+
+
+def test_nested_update_state_call_returns_noop_without_recursing():
+    conn, row, executes, history, _ = _state_store()
+    nested_results = []
+    in_flight_during = []
+
+    def nested_propagation(child, transitioned_at):
+        in_flight_during.append("COM-2" in service._in_flight_state_updates.get())
+        nested_results.append(service.update_state(child["identifier"], "In Review"))
+
+    async def scenario():
+        with patch.object(service, "get_connection", return_value=conn):
+            with patch.object(
+                service, "_propagate_parent_started_at", side_effect=nested_propagation
+            ):
+                first = service.update_state("COM-2", "In Progress")
+
+            assert first == {"identifier": "COM-2", "state": "In Progress"}
+            assert in_flight_during == [True]
+            assert nested_results == [{"identifier": "COM-2", "state": "In Review"}]
+            assert "COM-2" not in service._in_flight_state_updates.get()
+            sqls = [sql for sql, _ in executes]
+            assert sum(sql.startswith("UPDATE issues SET state=?") for sql in sqls) == 1
+            assert sum(sql.startswith("INSERT INTO issue_history") for sql in sqls) == 1
+            assert len(history) == 1
+            return service.update_state("COM-2", "In Review")
+
+    second = asyncio.run(scenario())
+    assert second == {"identifier": "COM-2", "state": "In Review"}
+    assert row["state"] == "In Review"
+    sqls = [sql for sql, _ in executes]
+    assert sum(sql.startswith("UPDATE issues SET state=?") for sql in sqls) == 2
+
+
+def test_in_flight_guard_is_cleared_after_update_state_exception():
+    conn, row, _, history, _ = _state_store()
+
+    async def scenario():
+        with patch.object(
+            service, "get_connection", side_effect=RuntimeError("store down")
+        ):
+            try:
+                service.update_state("COM-2", "In Progress")
+            except RuntimeError as exc:
+                error = exc
+            else:
+                error = None
+            after_error = "COM-2" in service._in_flight_state_updates.get()
+        with patch.object(service, "get_connection", return_value=conn):
+            recovered = service.update_state("COM-2", "In Progress")
+            after_recovery = "COM-2" in service._in_flight_state_updates.get()
+        return error, after_error, recovered, after_recovery
+
+    error, after_error, recovered, after_recovery = asyncio.run(scenario())
+    assert isinstance(error, RuntimeError)
+    assert after_error is False
+    assert recovered == {"identifier": "COM-2", "state": "In Progress"}
+    assert after_recovery is False
+    assert len(history) == 1
+    assert row["state"] == "In Progress"
