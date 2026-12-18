@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 import auth.dependencies
 from athena_client import UpstreamError
 from datetime import datetime, timezone
+from po import _prioritize_nearly_done_epics
 
 
 class TestPoBacklog:
@@ -488,3 +489,62 @@ class TestPoDuplicates:
             )
 
         assert resp.status_code == 502
+
+
+def _epic_story(identifier, parent=None, state="Ready"):
+    return {"identifier": identifier, "parent": parent, "state": state}
+
+
+class TestPrioritizeNearlyDoneEpics:
+    def test_com_1012_near_done_beats_com_126(self):
+        active = [
+            _epic_story("COM-126-X", "COM-126"),
+            _epic_story("COM-1012-X", "COM-1012"),
+        ]
+        backlog = [
+            *active,
+            *[_epic_story(f"COM-126-D{i}", "COM-126", "Done") for i in range(20)],
+            *[_epic_story(f"COM-126-T{i}", "COM-126", "Todo") for i in range(13)],
+            *[_epic_story(f"COM-1012-D{i}", "COM-1012", "Done") for i in range(16)],
+        ]
+
+        assert _prioritize_nearly_done_epics(active, backlog) == active[::-1]
+
+    def test_tie_break_higher_done_count_first_when_open_equal(self):
+        active = [_epic_story("A-X", "A"), _epic_story("B-X", "B")]
+        backlog = [
+            *active,
+            *[_epic_story(f"A-D{i}", "A", "Done") for i in range(2)],
+            *[_epic_story(f"B-D{i}", "B", "Done") for i in range(4)],
+        ]
+
+        assert _prioritize_nearly_done_epics(active, backlog) == active[::-1]
+
+    def test_tie_break_higher_completion_ratio_first_when_open_and_done_equal(self):
+        active = [_epic_story("A-X", "A"), _epic_story("B-X", "B")]
+        backlog = [
+            *active,
+            _epic_story("A-D", "A", " done "),
+            _epic_story("A-C", "A", "Canceled"),
+            _epic_story("B-D", "B", "Done"),
+            _epic_story("B", "B", "Todo"),
+            None,
+        ]
+
+        assert _prioritize_nearly_done_epics(active, backlog) == active[::-1]
+
+    def test_parentless_stories_keep_stable_existing_order(self):
+        active = [_epic_story("P-2"), _epic_story("P-1")]
+
+        assert _prioritize_nearly_done_epics(active, []) == active
+
+    def test_started_main_child_precedence_preserved(self):
+        active = [_epic_story("N-X", "N"), _epic_story("S-X", "S")]
+        backlog = [
+            _epic_story("S-SIB", "S", "In Progress"),
+            _epic_story("S-D", "S", "Done"),
+            _epic_story("N-T", "N", "Todo"),
+            *[_epic_story(f"N-D{i}", "N", "Done") for i in range(9)],
+        ]
+
+        assert _prioritize_nearly_done_epics(active, backlog) == active[::-1]
