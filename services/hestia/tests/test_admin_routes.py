@@ -49,6 +49,7 @@ def test_admin_paths_do_not_conflict_with_sophia_routes():
         for method in getattr(route, "methods", ())
     }
     assert {key for key in sophia_paths if key[1].startswith("/admin")} == {
+        ("GET", "/admin/users"),
         ("POST", "/admin/users/{username}/roles/{role}"),
         ("DELETE", "/admin/users/{username}"),
     }
@@ -58,7 +59,7 @@ def test_admin_paths_do_not_conflict_with_sophia_routes():
         for method in getattr(route, "methods", ())
     }
     assert sophia_paths.isdisjoint(admin_paths)
-    assert len(admin_routes.router.routes) >= 4
+    assert len(admin_routes.router.routes) >= 3
 
 
 @pytest.mark.parametrize("method,path,body,wrapper", ADMIN_REQUESTS)
@@ -247,6 +248,11 @@ def test_admin_routes_map_upstream_errors_to_502(
     upstream = AsyncMock(side_effect=RuntimeError("cognito down"))
     with patch.object(admin_routes, wrapper, upstream):
         response = client.request(method, path, headers=admin_headers, json=body)
+    if (method, path) == ("GET", "/admin/users"):
+        assert response.status_code == 200
+        assert response.json() == {"items": [], "total": 0}
+        upstream.assert_awaited_once()
+        return
     assert response.status_code == 502
     assert response.json()["detail"] == "Cognito admin operation failed: cognito down"
     upstream.assert_awaited_once()

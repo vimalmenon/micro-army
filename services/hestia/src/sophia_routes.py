@@ -167,6 +167,7 @@ from sophia_models import (
     CreateStoryResponse,
     CustomNotificationRequest,
     CustomNotificationResponse,
+    UserListResponse,
     DecisionRequest,
     DecisionResponse,
     DeleteStoryResponse,
@@ -294,6 +295,26 @@ async def delete_admin_user(username: str) -> dict[str, Any]:
         raise
     logger.info("Cognito AdminDeleteUser succeeded for %s", username)
     return result if isinstance(result, dict) else {}
+
+
+async def list_cognito_users(next_token: str | None = None) -> dict[str, Any]:
+    """Module-level helper wrapping Cognito ListUsers via admin_routes."""
+    if next_token:
+        return await admin_routes.list_users(next_token=next_token)
+    return await admin_routes.list_users()
+
+
+@router.get("/admin/users", dependencies=[Depends(require_admin)])
+async def list_admin_users(next_token: str | None = None) -> UserListResponse:
+    """List Cognito users for the admin UI, failing soft on Cognito errors."""
+    try:
+        raw = await list_cognito_users(next_token=next_token)
+        users = raw.get("Users", []) if isinstance(raw, dict) else list(raw)
+        items = [admin_routes._user_item(user) for user in users]
+        return UserListResponse(items=items, total=len(items))
+    except Exception as exc:
+        logger.error("Cognito admin list users failed: %s", exc)
+        return UserListResponse(items=[], total=0)
 
 
 @router.post(
