@@ -1,8 +1,10 @@
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import sophia_routes
 import suggest_snapshot
 from sophia_routes import _read_suggest_snapshot_backlog
 from suggest_snapshot import (
@@ -404,6 +406,72 @@ def test_in_progress_returns_items(client):
     body = response.json()
     assert body["items"][0]["identifier"] == "COM-1"
     assert body["stale"] is False
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        ["not", "a", "dict"],
+        {"items": "not-a-list"},
+        {"items": [None]},
+        {"items": [{}]},
+        {"items": [{**_VALID_STORY, "state": "In Progress", "priority": "bad"}]},
+        {"items": [], "computed_at": "not-a-date"},
+        {"items": [], "computed_at": 123},
+        {"items": [], "computed_at": " "},
+    ],
+)
+def test_in_progress_malformed_snapshot_returns_empty_items(client, snapshot):
+    with patch(
+        "sophia_routes.load_in_progress_snapshot",
+        new=AsyncMock(return_value=snapshot),
+    ):
+        response = client.get("/po/in-progress")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["items"] == []
+    assert body["computed_at"] is None
+    assert body["stale"] is True
+
+
+def test_in_progress_snapshot_load_failure_fails_soft(client, caplog):
+    with (
+        caplog.at_level(logging.WARNING, logger="sophia_routes"),
+        patch(
+            "sophia_routes.load_in_progress_snapshot",
+            new=AsyncMock(side_effect=RuntimeError("clio down")),
+        ),
+    ):
+        response = client.get("/po/in-progress")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["items"] == []
+    assert body["computed_at"] is None
+    assert body["stale"] is True
+    assert any(
+        record.name == "sophia_routes"
+        and record.levelno == logging.WARNING
+        and "clio down" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_read_in_progress_snapshot_items_preserves_valid_items():
+    item = {
+        **_VALID_STORY,
+        "state": "In Progress",
+        "priority": 2,
+        "parent": None,
+        "url": "http://x",
+        "agent": "homelab",
+        "started_at": None,
+    }
+    items = sophia_routes._read_in_progress_snapshot_items(
+        {"items": [item], "computed_at": "2026-01-01T00:00:00Z"}
+    )
+    assert [parsed.model_dump() for parsed in items] == [item]
 
 
 def test_internal_refresh_returns_summary(client, headers):
