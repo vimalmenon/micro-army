@@ -80,3 +80,53 @@ def test_log_config_import_error_fallback_uses_top_level_correlation() -> None:
     assert entry["service"] == "fallback-service"
     assert entry["message"] == "fallback message"
     assert module.CorrelationIdFilter().filter(record) is True
+
+
+def test_new_logger_info_message_serializes_as_json_with_required_keys() -> None:
+    import correlation as correlation_module
+
+    root = logging.getLogger()
+    original_handlers = root.handlers[:]
+    original_root_level = root.level
+    library_names = ("boto3", "botocore", "httpx", "urllib3")
+    original_library_levels = {
+        name: logging.getLogger(name).level for name in library_names
+    }
+
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    logger = logging.getLogger("test-log-config-new-info")
+    original_level = logger.level
+    original_propagate = logger.propagate
+    token = correlation_module._correlation_id.set("corr-2653-test")
+
+    try:
+        setup_logging("orpheus")
+        handler.setFormatter(JSONFormatter("orpheus"))
+        handler.addFilter(CorrelationIdFilter())
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+
+        logger.info("Applied put_item for %s", "story/S-1")
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(original_level)
+        logger.propagate = original_propagate
+        correlation_module._correlation_id.reset(token)
+        for current_handler in root.handlers[:]:
+            root.removeHandler(current_handler)
+        for original_handler in original_handlers:
+            root.addHandler(original_handler)
+        root.setLevel(original_root_level)
+        for name, level in original_library_levels.items():
+            logging.getLogger(name).setLevel(level)
+
+    line = stream.getvalue().strip()
+    assert len(line.splitlines()) == 1
+    entry = json.loads(line)
+    assert {"service", "correlation_id", "level", "message"}.issubset(entry)
+    assert entry["service"] == "orpheus"
+    assert entry["correlation_id"] == "corr-2653-test"
+    assert entry["level"] == "INFO"
+    assert entry["message"] == "Applied put_item for story/S-1"
