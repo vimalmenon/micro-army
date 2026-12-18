@@ -17,6 +17,7 @@ from urllib.parse import quote as url_quote
 
 import clio_client
 import httpx
+import po
 import retro
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
@@ -1264,6 +1265,27 @@ async def internal_answer_blocked_question(
     identifier: str, qid: str, body: AnswerPayload
 ):
     return await answer_blocked_question(identifier, qid, body)
+
+
+def build_blocked_questions_payload(questions: list) -> list[dict]:
+    """Build the blocked_questions KV payload from models or dicts."""
+    payload: list[dict] = []
+    for question in questions:
+        if hasattr(question, "model_dump"):
+            payload.append(question.model_dump())
+        elif isinstance(question, dict):
+            payload.append(dict(question))
+        else:
+            raise TypeError("blocked question must be a mapping or model")
+    return payload
+
+
+async def publish_blocked_questions(identifier: str, questions: list) -> dict:
+    """Write blocked_questions to the story's specs KV via po.set_story_specs."""
+    payload = build_blocked_questions_payload(questions)
+    result = await po.set_story_specs(identifier, blocked_questions=payload)
+    logger.info("stored %d blocked questions for %s", len(payload), identifier)
+    return result
 
 
 def build_retro_story_description(report: dict) -> str:
