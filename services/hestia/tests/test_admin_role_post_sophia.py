@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import admin_routes
 import pytest
-from auth.dependencies import require_admin
+from auth.dependencies import require_admin_strict
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 import sophia_routes
@@ -23,9 +23,9 @@ def _role_post_route():
     )
 
 
-def test_role_post_registered_with_require_admin():
+def test_role_post_registered_with_require_admin_strict():
     route = _role_post_route()
-    assert any(dep.call is require_admin for dep in route.dependant.dependencies)
+    assert any(dep.call is require_admin_strict for dep in route.dependant.dependencies)
 
 
 def test_role_post_unknown_role_returns_400_without_cognito_call(client, admin_headers):

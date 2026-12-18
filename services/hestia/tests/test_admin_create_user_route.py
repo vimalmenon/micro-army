@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, call, patch
 
 import admin_routes
 import sophia_routes
-from auth.dependencies import require_admin
+from auth.dependencies import require_admin_strict
 from fastapi.routing import APIRoute
 from sophia_models import CreateUserRequest, UserListItem
 from sophia_routes import router as sophia_router
@@ -12,7 +12,7 @@ from sophia_routes import router as sophia_router
 CREATE_URL = "/admin/users"
 
 
-def test_create_user_route_registered_with_require_admin():
+def test_create_user_route_registered_with_require_admin_strict():
     routes = [
         route
         for route in sophia_router.routes
@@ -27,7 +27,7 @@ def test_create_user_route_registered_with_require_admin():
     assert inspect.signature(route.endpoint).return_annotation is UserListItem
     assert route.response_model is UserListItem
     assert route.status_code == 201
-    assert any(dep.call is require_admin for dep in route.dependant.dependencies)
+    assert any(dep.call is require_admin_strict for dep in route.dependant.dependencies)
 
 
 def test_create_user_returns_created_user_and_logs_info(client, admin_headers, caplog):
