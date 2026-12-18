@@ -211,6 +211,39 @@ def find_orphan_stories(
     return orphans
 
 
+def find_main_stories_missing_acceptance_criteria(
+    stories: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return main stories whose acceptance_criteria is missing or empty.
+
+    A main story is a story record with no parent (``parent`` or ``parent_id``
+    missing/blank). Sub-stories (non-empty parent) are excluded, as are stories
+    with populated acceptance criteria (non-blank string or a list/tuple with at
+    least one non-blank string). Input records are never mutated; original order
+    is preserved.
+    """
+    candidates: list[dict[str, Any]] = []
+    for story in stories:
+        if not isinstance(story, dict):
+            continue
+        parent = story.get("parent") if "parent" in story else story.get("parent_id")
+        if str(parent or "").strip():
+            continue
+        value = story.get("acceptance_criteria")
+        if isinstance(value, str):
+            has_criteria = bool(value.strip())
+        elif isinstance(value, (list, tuple)):
+            has_criteria = any(isinstance(item, str) and item.strip() for item in value)
+        else:
+            has_criteria = False
+        if not has_criteria:
+            candidates.append(story)
+    return candidates
+
+
+find_stories_missing_acceptance_criteria = find_main_stories_missing_acceptance_criteria
+
+
 class ComplianceReport(BaseModel):
     """Story-structure compliance counts."""
 
