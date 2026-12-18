@@ -32,3 +32,23 @@ COM-885 — Agent org chart (3/3): per-agent roles & responsibilities detail + i
 - Result: COM-885 is Done with linked evidence.
 
 Story: COM-1454 (P3)
+
+---
+
+Epic verification note — child story evidence check (COM-1455)
+
+COM-884 — Agent org chart (2/3): /agents page — hierarchical tree of agent cards (mobile-first, dependency-light)
+- State: Done (Linear verified 2026-12-18; completedAt 2026-12-14T01:06:47.648Z, archivedAt 2026-12-15T03:18:24.003Z)
+- Evidence links:
+  - Issue: https://linear.app/completeautomate/issue/COM-884/agent-org-chart-23-agents-page-hierarchical-tree-of-agent-cards-mobile
+  - Evidence comment (2026-12-14T01:06:48.112Z): shipped components/AgentTreeNode.tsx + pages/AgentsPage.tsx + tests AgentTreeNode.test.tsx / AgentsPage.test.tsx / App.tsx route / AppShell nav entry / tests/responsive/po-routes.spec.ts (/agents added to the 375px ROUTES)
+  - PR: vimalmenon/web#234 → squash commit 0cf63ae15c9d83f6259c69b018537f2315852acd ("feat(admin): add /agents AI-team org-chart page (COM-884) (#234)")
+  - Image: ghcr.io/vimalmenon/web-admin:0cf63ae15c9d83f6259c69b018537f2315852acd (admin-image run 49189160484; homelab-army helios newTag auto-bumped; ArgoCD Synced + Healthy)
+  - Tests: 6 new tests, full admin suite 289/289; coverage AgentTreeNode.tsx 100%, AgentsPage.tsx 100% lines / 75% branches
+  - PO/epic helper check: services/hestia/src/po.py `_readiness_links` links COM-884 as a child of epic COM-126 (state Done); `_structure_compliant_stories`, `_prioritize_started_main_children`, and `_prioritize_nearly_done_epics` accept it as a compliant started-main child; `main_story_merge_ready` and `story_structure_compliance` are the existing epic merge-readiness helpers.
+- Linked evidence present: yes (1 Linear evidence comment, PR vimalmenon/web#234 / commit 0cf63ae15c9d83f6259c69b018537f2315852acd, tests)
+
+Result: COM-884 confirmed Done with at least one linked evidence item.
+Recorded in Mnemosyne epic COM-126 (comment "Epic 5 verification note — COM-884"; also covered in the consolidated summary comment from COM-1451).
+
+Story: COM-1455 (P3)
