@@ -271,6 +271,16 @@ def import_issues(issues: list[dict]) -> dict:
 def _write_history(
     conn, issue_id: str, field: str, old_value, new_value, actor: str
 ) -> None:
+    old_text = None if old_value is None else str(old_value)
+    new_text = None if new_value is None else str(new_value)
+    existing = conn.execute(
+        "SELECT 1 FROM issue_history "
+        "WHERE issue_id=? AND field=? AND old_value IS ? AND new_value IS ? LIMIT 1",
+        (issue_id, field, old_text, new_text),
+    ).fetchone()
+    if existing is not None:
+        return
+
     conn.execute(
         """
         INSERT INTO issue_history (
@@ -281,8 +291,8 @@ def _write_history(
             f"{issue_id}#{_iso_now()}#{field}",
             issue_id,
             field,
-            None if old_value is None else str(old_value),
-            None if new_value is None else str(new_value),
+            old_text,
+            new_text,
             actor,
             _iso_now(),
         ),
