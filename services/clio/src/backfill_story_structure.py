@@ -265,7 +265,11 @@ async def run_backfill(
     """Run the story-structure backfill; dry-run unless apply=True."""
     if apply:
         ensure_signoff(signoff_path)
-    stories = await fetch_stories()
+    try:
+        stories = await fetch_stories()
+    except Exception as exc:
+        logger.error("failed to fetch stories from Clio: %s", exc)
+        raise
     missing = _find_missing_criteria(stories)
     orphans = _find_orphans(stories)
     before_counts = {"missing_criteria": len(missing), "unparented": len(orphans)}
@@ -284,6 +288,7 @@ async def run_backfill(
         return summary
 
     now = _now()
+    updated_stories = {}
     for story in missing:
         item = copy.deepcopy(story)
         item.setdefault("app", STORY_APP)
@@ -291,7 +296,16 @@ async def run_backfill(
         item["acceptance_criteria"] = PLACEHOLDER
         item.setdefault("created_at", now)
         item["updated_at"] = now
-        await put_item(item)
+        try:
+            await put_item(item)
+        except Exception as exc:
+            logger.error(
+                "failed to add acceptance criteria placeholder to %s: %s",
+                _story_id(story),
+                exc,
+            )
+            continue
+        updated_stories[id(story)] = item
         summary["placeholders"] += 1
         summary["writes"] += 1
         logger.info("added acceptance criteria placeholder to %s", _story_id(story))
@@ -299,30 +313,43 @@ async def run_backfill(
     wrapper = _existing_wrapper(stories)
     wrapper_id = _story_id(wrapper) if wrapper else ""
     if not wrapper and orphans:
-        wrapper_id = WRAPPER_ID
         wrapper_item = {
             "app": STORY_APP,
-            "id": wrapper_id,
-            "identifier": wrapper_id,
+            "id": WRAPPER_ID,
+            "identifier": WRAPPER_ID,
             "title": "Main story wrapper",
             "main_story": True,
             "acceptance_criteria": PLACEHOLDER,
             "created_at": now,
             "updated_at": now,
         }
-        await put_item(wrapper_item)
-        summary["wrappers"] += 1
-        summary["writes"] += 1
-        logger.info("created main-story wrapper %s", wrapper_id)
+        try:
+            await put_item(wrapper_item)
+        except Exception as exc:
+            logger.error("failed to create main-story wrapper %s: %s", WRAPPER_ID, exc)
+        else:
+            wrapper_id = WRAPPER_ID
+            summary["wrappers"] += 1
+            summary["writes"] += 1
+            logger.info("created main-story wrapper %s", wrapper_id)
 
     if wrapper_id:
         for story in orphans:
-            item = copy.deepcopy(story)
+            item = copy.deepcopy(updated_stories.get(id(story), story))
             item.setdefault("app", STORY_APP)
             item.setdefault("id", _story_id(story))
             item["parent"] = wrapper_id
             item["updated_at"] = now
-            await put_item(item)
+            try:
+                await put_item(item)
+            except Exception as exc:
+                logger.error(
+                    "failed to link orphan %s to wrapper %s: %s",
+                    _story_id(story),
+                    wrapper_id,
+                    exc,
+                )
+                continue
             summary["linked_orphans"] += 1
             summary["writes"] += 1
             logger.info("linked orphan %s to wrapper %s", _story_id(story), wrapper_id)
