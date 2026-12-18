@@ -926,29 +926,36 @@ async def wiki_get_article(article_id: str):
 )
 async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin)):
     """Return the persisted suggest-next snapshot (recomputed hourly by CronJob)."""
-    snapshot = await load_suggest_snapshot()
-    if snapshot is None:
-        return SuggestNextResponse(
-            recommendation="",
-            backlog=[],
-            focus_mapped=True,
-            computed_at=None,
-            stale=True,
-            backlog_truncated=False,
-            total_available=0,
-        )
+    try:
+        snapshot = await load_suggest_snapshot()
+        if snapshot is not None:
+            backlog = snapshot.get("backlog", [])
+            if not isinstance(backlog, list):
+                raise TypeError("snapshot backlog must be a list")
+            return SuggestNextResponse(
+                recommendation=snapshot.get("recommendation") or "",
+                backlog=[NextSuggestion(**item) for item in backlog],
+                focus_mapped=snapshot.get("focus_mapped", True),
+                computed_at=snapshot.get("computed_at"),
+                stale=is_stale(snapshot.get("computed_at")),
+                backlog_truncated=snapshot.get("backlog_truncated", False),
+                total_available=snapshot.get("total_available", 0),
+                pick_reason=snapshot.get("pick_reason") or "",
+                allocation_weighted=bool(snapshot.get("allocation_weighted", False)),
+                ready_only=bool(snapshot.get("ready_only", False)),
+                sequencing_conflict=bool(snapshot.get("sequencing_conflict", False)),
+            )
+    except Exception as exc:
+        logger.error("failed to read suggest-next snapshot: %s", exc)
+
     return SuggestNextResponse(
-        recommendation=snapshot.get("recommendation") or "",
-        backlog=[NextSuggestion(**item) for item in (snapshot.get("backlog") or [])],
-        focus_mapped=snapshot.get("focus_mapped", True),
-        computed_at=snapshot.get("computed_at"),
-        stale=is_stale(snapshot.get("computed_at")),
-        backlog_truncated=snapshot.get("backlog_truncated", False),
-        total_available=snapshot.get("total_available", 0),
-        pick_reason=snapshot.get("pick_reason") or "",
-        allocation_weighted=bool(snapshot.get("allocation_weighted", False)),
-        ready_only=bool(snapshot.get("ready_only", False)),
-        sequencing_conflict=bool(snapshot.get("sequencing_conflict", False)),
+        recommendation="",
+        backlog=[],
+        focus_mapped=True,
+        computed_at=None,
+        stale=True,
+        backlog_truncated=False,
+        total_available=0,
     )
 
 
@@ -960,14 +967,21 @@ async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin))
 )
 async def po_in_progress():
     """Return the persisted In-Progress story snapshot (no Linear/LLM call)."""
-    snapshot = await load_in_progress_snapshot()
-    if snapshot is None:
-        return InProgressResponse(items=[], computed_at=None, stale=True)
-    return InProgressResponse(
-        items=[InProgressItem(**item) for item in (snapshot.get("items") or [])],
-        computed_at=snapshot.get("computed_at"),
-        stale=is_stale(snapshot.get("computed_at")),
-    )
+    try:
+        snapshot = await load_in_progress_snapshot()
+        if snapshot is not None:
+            items = snapshot.get("items", [])
+            if not isinstance(items, list):
+                raise TypeError("snapshot items must be a list")
+            return InProgressResponse(
+                items=[InProgressItem(**item) for item in items],
+                computed_at=snapshot.get("computed_at"),
+                stale=is_stale(snapshot.get("computed_at")),
+            )
+    except Exception as exc:
+        logger.error("failed to read in-progress snapshot: %s", exc)
+
+    return InProgressResponse(items=[], computed_at=None, stale=True)
 
 
 @router.get(

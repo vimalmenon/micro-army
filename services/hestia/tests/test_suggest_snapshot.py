@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -236,6 +237,74 @@ def test_suggest_next_missing_snapshot(client):
     assert body["stale"] is True
 
 
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        pytest.param(["not", "a", "dict"], id="list-snapshot"),
+        pytest.param("garbage", id="string-snapshot"),
+        pytest.param(
+            {"backlog": "not-a-list", "computed_at": "2026-12-18T00:00:00+00:00"},
+            id="string-backlog",
+        ),
+        pytest.param({"backlog": {"identifier": "COM-1"}}, id="dict-backlog"),
+        pytest.param(
+            {"backlog": ({"identifier": "COM-1", "title": "T"},)},
+            id="tuple-backlog",
+        ),
+        pytest.param(
+            {"backlog": [{}], "computed_at": "2026-12-18T00:00:00+00:00"},
+            id="missing-item-keys",
+        ),
+        pytest.param(
+            {
+                "backlog": [{"identifier": "COM-1", "title": "T", "priority": "bad"}],
+                "computed_at": "2026-12-18T00:00:00+00:00",
+            },
+            id="invalid-item-priority",
+        ),
+        pytest.param(
+            {"backlog": [], "computed_at": ["bad-timestamp"]},
+            id="list-timestamp",
+        ),
+    ],
+)
+def test_suggest_next_malformed_snapshot_returns_empty_backlog(client, snapshot):
+    with patch(
+        "sophia_routes.load_suggest_snapshot",
+        new=AsyncMock(return_value=snapshot),
+    ):
+        response = client.post("/po/suggest-next")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["backlog"] == []
+    assert body["recommendation"] == ""
+    assert body["stale"] is True
+    assert body["computed_at"] is None
+
+
+def test_suggest_next_snapshot_read_raises_is_fail_soft(client, caplog):
+    with (
+        caplog.at_level(logging.ERROR, logger="sophia_routes"),
+        patch(
+            "sophia_routes.load_suggest_snapshot",
+            new=AsyncMock(side_effect=RuntimeError("boom")),
+        ),
+    ):
+        response = client.post("/po/suggest-next")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["backlog"] == []
+    assert body["stale"] is True
+    assert any(
+        record.name == "sophia_routes"
+        and record.levelno == logging.ERROR
+        and "boom" in record.getMessage()
+        for record in caplog.records
+    )
+
+
 def test_in_progress_missing_snapshot(client):
     with patch(
         "sophia_routes.load_in_progress_snapshot",
@@ -278,6 +347,45 @@ def test_in_progress_returns_items(client):
     body = response.json()
     assert body["items"][0]["identifier"] == "COM-1"
     assert body["stale"] is False
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        pytest.param(["not", "a", "dict"], id="list-snapshot"),
+        pytest.param({"items": "not-a-list"}, id="string-items"),
+        pytest.param({"items": [{}]}, id="missing-item-keys"),
+        pytest.param(
+            {"items": [], "computed_at": {"bad": "timestamp"}},
+            id="dict-timestamp",
+        ),
+    ],
+)
+def test_in_progress_malformed_snapshot_returns_empty_items(client, snapshot):
+    with patch(
+        "sophia_routes.load_in_progress_snapshot",
+        new=AsyncMock(return_value=snapshot),
+    ):
+        response = client.get("/po/in-progress")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["items"] == []
+    assert body["computed_at"] is None
+    assert body["stale"] is True
+
+
+def test_in_progress_snapshot_read_raises_is_fail_soft(client):
+    with patch(
+        "sophia_routes.load_in_progress_snapshot",
+        new=AsyncMock(side_effect=RuntimeError("boom")),
+    ):
+        response = client.get("/po/in-progress")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["items"] == []
+    assert body["stale"] is True
 
 
 def test_internal_refresh_returns_summary(client, headers):
