@@ -20,7 +20,7 @@ from code_analysis import analyze_story, get_analysis, list_analyses
 from grooming_models import GroomingPassResponse, GroomingStoryResult, SplitPassResponse
 from issue_client import add_comment, create_issue, get_backlog, update_state
 from pythia_client import generate_text
-from readiness import story_acceptance_criteria
+from readiness import readiness_checklist, story_acceptance_criteria
 from story_states import STORY_STATES, normalize_state
 from story_structure import validate_story_structure
 
@@ -196,6 +196,11 @@ async def run_grooming_pass() -> dict:
         for item in await query_items("po", id_prefix="specs:", strict=True)
         if item.get("id", "").startswith("specs:")
     }
+    blocker_states = {
+        item["identifier"]: item.get("state")
+        for item in backlog
+        if isinstance(item, dict) and item.get("identifier")
+    }
     children_by_parent: dict[str, list[dict]] = {}
     for story in backlog:
         parent = story.get("parent") if isinstance(story, dict) else None
@@ -244,6 +249,23 @@ async def run_grooming_pass() -> dict:
                     result.decision,
                 )
             story["state"] = result.new_state
+            if (
+                result.decision in ("unchanged", "groomed")
+                and result.new_state == TODO_STATE
+                and result.small
+            ):
+                checklist = readiness_checklist(
+                    story,
+                    specs=specs_by_id.get(identifier),
+                    children=children_by_parent.get(identifier, []),
+                    blocker_states=blocker_states,
+                )
+                if checklist["ready"]:
+                    await update_state(identifier, "Ready")
+                    result.new_state = "Ready"
+                    result.decision = "promoted"
+                    result.reason = "ready: DoR passed and story is small"
+                    story["state"] = "Ready"
             if result.decision == "blocked" and result.questions:
                 await add_comment(
                     identifier, format_clarification_comment(result.questions)
@@ -275,6 +297,8 @@ async def run_grooming_pass() -> dict:
             response.flagged += 1
         elif result.decision == "groomed":
             response.groomed += 1
+        elif result.decision == "promoted":
+            response.promoted += 1
         elif result.decision == "unchanged":
             response.unchanged += 1
         elif result.decision == "blocked":
@@ -427,6 +451,12 @@ _ACCEPTANCE_HEADING = re.compile(
     r"(?im)^[ \t]{0,3}#{1,6}[ \t]+acceptance criteria[ \t]*:?[ \t]*#*[ \t]*$"
 )
 _MARKDOWN_HEADING = re.compile(r"(?m)^[ \t]{0,3}#{1,6}[ \t]+")
+_TEST_PLAN_HEADING = re.compile(r"(?im)^[ \t]{0,3}#{1,6}[ \t]+test[ \t]+plan")
+DEFAULT_TEST_PLAN = (
+    "## Test Plan\n"
+    "- Run the focused unit tests for the affected files and verify every "
+    "acceptance criterion."
+)
 
 
 def child_description(child: dict) -> str:
@@ -458,9 +488,12 @@ def child_description(child: dict) -> str:
             "- Verify the change with a focused test or documented check.\n"
             "- Keep the change at effort S and within 3 affected files."
         )
-    return "\n\n".join(
+    description = "\n\n".join(
         filter(None, [*body_parts, f"## Acceptance criteria\n{criteria}"])
     )
+    if not _TEST_PLAN_HEADING.search(description):
+        description += f"\n\n{DEFAULT_TEST_PLAN}"
+    return description
 
 
 def _skipped_split(

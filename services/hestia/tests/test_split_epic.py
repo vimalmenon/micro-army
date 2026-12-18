@@ -77,7 +77,8 @@ def test_split_creates_todo_children_and_keeps_parent_as_main_story(
     first, second = [entry.args for entry in upstream.create_issue.await_args_list]
     assert first == (
         "First",
-        "First scope\n\n## Acceptance criteria\n- First check\n- Second check",
+        "First scope\n\n## Acceptance criteria\n- First check\n- Second check\n\n"
+        f"{grooming.DEFAULT_TEST_PLAN}",
         2,
         "P",
     )
@@ -152,7 +153,8 @@ def test_child_description_preserves_existing_criteria_and_other_sections():
         )
     )
     assert description == (
-        "Scope\n\n## Notes\nA note.\n\n## Acceptance criteria\n- Existing check"
+        "Scope\n\n## Notes\nA note.\n\n## Acceptance criteria\n- Existing check\n\n"
+        f"{grooming.DEFAULT_TEST_PLAN}"
     )
 
 
