@@ -6,11 +6,12 @@ from contextlib import asynccontextmanager
 from auth.dependencies import require_user
 from config import settings
 from fastapi import Depends, FastAPI, HTTPException, Request
+from models import agora_health_payload
 from proxy import proxy
 from registry import load_upstreams
 
 from shared.correlation import CorrelationIdMiddleware
-from shared.health import HealthResponse, build_health
+from shared.health import HealthResponse
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
 
@@ -43,7 +44,7 @@ app.add_route("/metrics", metrics_handler, include_in_schema=False)
 
 def build_health_response() -> HealthResponse:
     """Build Agora's shared health payload."""
-    return build_health("agora")
+    return agora_health_payload()
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
