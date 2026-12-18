@@ -314,6 +314,7 @@ from sophia_routes import router as sophia_router
 from suggest_snapshot import refresh_in_progress_snapshot, refresh_snapshots
 from telemetry import get_telemetry, record_event
 from unified_search import search_all
+from upstreams import load_upstreams
 from ux_story_generator import run_ux_story_generation
 from ux_story_generator_models import UxStoryGeneratorResponse
 
@@ -386,6 +387,7 @@ build_kokoro_speech_client = synthesize_kokoro_speech
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting hestia...")
+    app.state.upstreams = load_upstreams()
     await start_probe_runner()
     try:
         await seed_scope_profiles()
