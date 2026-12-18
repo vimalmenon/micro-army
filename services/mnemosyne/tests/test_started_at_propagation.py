@@ -103,3 +103,28 @@ def test_propagation_does_not_write_duplicate_history(client, headers, db_path):
             ("COM-1",),
         ).fetchall()
     assert len(rows) == 0
+
+
+def test_child_in_review_sets_parent_started_at(client, headers):
+    _create_parent_and_child(client, headers)
+
+    child = client.post(
+        "/api/v1/issues/COM-2/state", json={"state": "In Review"}, headers=headers
+    )
+    assert child.status_code == 200
+
+    parent = client.get("/api/v1/issues/COM-1", headers=headers)
+    assert parent.status_code == 200
+    assert parent.json()["started_at"] is not None
+    assert parent.json()["started_at"] == child.json()["started_at"]
+
+
+def test_child_without_parent_transition_does_not_raise(client, headers):
+    response = client.post("/api/v1/issues", json={"title": "Orphan"}, headers=headers)
+    assert response.status_code == 201
+
+    response = client.post(
+        "/api/v1/issues/COM-1/state", json={"state": "In Progress"}, headers=headers
+    )
+    assert response.status_code == 200
+    assert response.json()["started_at"] is not None
