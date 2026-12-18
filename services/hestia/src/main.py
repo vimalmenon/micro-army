@@ -129,9 +129,10 @@ from pydantic import BaseModel
 from rag_proxy import router as rag_proxy_router
 from release_notes import get_release_notes
 from scope_allocation import compute_quota
-from scope_allocation_job import apply_proposal as apply_allocation_proposal
+from scope_allocation_apply import apply_proposal as apply_allocation_proposal
 from scope_allocation_job import list_proposals as list_allocation_proposals
 from scope_allocation_job import reject_proposal as reject_allocation_proposal
+from scope_allocation_job import run_proposal_job as run_allocation_proposal_job
 from scope_approval import ScopeDriftError, approve_simulation, reject_simulation
 from scope_audit import list_audit_events, record_parameter_change
 from scope_change_lifecycle import (
@@ -1034,6 +1035,19 @@ async def internal_oracle_parameter_review():
     """Service-to-service daily Oracle parameter review trigger."""
     try:
         return await run_parameter_review()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/scope-allocation-proposal",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_scope_allocation_proposal():
+    """Service-to-service proposal-only allocation job trigger (used by Horae dispatch)."""
+    try:
+        return await run_allocation_proposal_job()
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 

@@ -13,7 +13,6 @@ from scope_profiles import (
     ALLOCATION_NAMES,
     _validate_allocations,
     get_allocations,
-    set_allocations,
 )
 from story_states import OPEN_STATES
 
@@ -220,17 +219,7 @@ async def record_proposal(
         "actor": "allocation-job",
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    await put_item(
-        PROPOSALS_APP,
-        proposal_id,
-        status=doc["status"],
-        proposed=doc["proposed"],
-        current=doc["current"],
-        rationale=doc["rationale"],
-        signal_snapshot=doc["signal_snapshot"],
-        actor=doc["actor"],
-        created_at=doc["created_at"],
-    )
+    await put_item(PROPOSALS_APP, proposal_id, **doc)
     logger.info("allocation proposal written: %s", proposal_id)
     return doc
 
@@ -251,16 +240,7 @@ async def record_audit_note(
         "actor": "allocation-job",
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    await put_item(
-        ALLOCATION_AUDIT_APP,
-        note_id,
-        kind=doc["kind"],
-        note=doc["note"],
-        current=doc["current"],
-        signal_snapshot=doc["signal_snapshot"],
-        actor=doc["actor"],
-        created_at=doc["created_at"],
-    )
+    await put_item(ALLOCATION_AUDIT_APP, note_id, **doc)
     logger.info("allocation proposal skip written: %s", note_id)
     return doc
 
@@ -346,20 +326,6 @@ async def mark_proposal_status(proposal_id: str, status: str) -> dict:
     )
     logger.info("allocation proposal %s -> %s", proposal_id, status)
     return updated
-
-
-async def apply_proposal(proposal_id: str) -> dict:
-    proposal = await _get_proposal(proposal_id)
-    if proposal.get("status") != "pending":
-        raise ValueError(f"proposal {proposal_id} is not pending")
-    try:
-        proposed = {name: int(proposal["proposed"][name]) for name in ALLOCATION_NAMES}
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(
-            f"proposal {proposal_id} has a malformed proposed map"
-        ) from exc
-    await set_allocations(proposed, actor="admin")
-    return await mark_proposal_status(proposal_id, "applied")
 
 
 async def reject_proposal(proposal_id: str) -> dict:
