@@ -78,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         conn.close()
     lines = [
+        "DRY RUN: no changes will be written",
         f"Stories missing acceptance criteria: {missing}",
         f"Unparented stories: {unparented}",
     ]
