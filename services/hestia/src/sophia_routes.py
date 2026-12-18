@@ -2286,7 +2286,11 @@ async def refresh_suggest_snapshot(limit: int = SUGGEST_SNAPSHOT_LIMIT) -> dict:
     created_at = existing.get("created_at") if isinstance(existing, dict) else None
     if not isinstance(created_at, str) or not created_at:
         created_at = now
-    result = await suggest_next(limit=limit)
+    try:
+        result = await suggest_next(limit=limit)
+    except Exception as exc:  # noqa: BLE001 — refresh must survive upstream failures
+        logger.error("failed to refresh suggest-next snapshot: %s", exc)
+        result = {}
     backlog = list(result.get("backlog") or [])
     snapshot = {
         **result,
@@ -2295,4 +2299,6 @@ async def refresh_suggest_snapshot(limit: int = SUGGEST_SNAPSHOT_LIMIT) -> dict:
         "updated_at": now,
         "computed_at": now,
     }
-    return await put_item(SUGGEST_SNAPSHOT_APP, SUGGEST_SNAPSHOT_ID, **snapshot)
+    summary = await put_item(SUGGEST_SNAPSHOT_APP, SUGGEST_SNAPSHOT_ID, **snapshot)
+    logger.info("refreshed suggest-next snapshot with %d items", len(backlog))
+    return summary
