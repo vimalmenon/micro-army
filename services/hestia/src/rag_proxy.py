@@ -1,6 +1,9 @@
 """Admin-gated proxy for rag-orchestrator endpoints."""
 
 import logging
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import quote
 
 import httpx
 from auth.dependencies import require_admin
@@ -66,3 +69,44 @@ async def proxy_rag(path: str, request: Request):
             if key.lower() not in _HOP_BY_HOP and key.lower() != "content-length"
         },
     )
+
+
+async def test_integration_upstream(integration_id: str) -> dict[str, Any]:
+    """Probe the rag-orchestrator upstream for an integration, failing soft.
+
+    Any upstream exception is caught broadly, logged with ``logger.error``
+    including the integration id and exception, and returned as a fail-soft
+    result instead of raising.
+    """
+    tested_at = datetime.now(timezone.utc).isoformat()
+    url = (
+        f"{settings.rag_svc_url.rstrip('/')}/rag/"
+        f"integrations/{quote(integration_id, safe='')}/test"
+    )
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(url, headers=correlation_headers())
+        success = response.status_code < 400
+        message = (
+            "Upstream integration test succeeded"
+            if success
+            else f"Upstream integration test returned {response.status_code}"
+        )
+        return {
+            "integration_id": integration_id,
+            "success": success,
+            "message": message,
+            "details": {"status_code": response.status_code},
+            "tested_at": tested_at,
+        }
+    except Exception as exc:
+        logger.error(
+            "rag upstream integration test failed for %s: %s", integration_id, exc
+        )
+        return {
+            "integration_id": integration_id,
+            "success": False,
+            "message": f"Upstream integration test failed: {exc}",
+            "details": {"error": str(exc)},
+            "tested_at": tested_at,
+        }
