@@ -114,6 +114,22 @@ async def post_user(body: CreateUserRequest) -> UserListItem:
         raise _upstream_error(exc, "create user") from exc
 
 
+def _is_user_not_found(exc: Exception) -> bool:
+    """Return True when Cognito reports that the target user does not exist."""
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        code = str(response.get("Error", {}).get("Code", ""))
+        if code in {"UserNotFoundException", "ResourceNotFoundException"}:
+            return True
+    if type(exc).__name__ == "UserNotFoundException":
+        return True
+    message = str(exc).lower()
+    return any(
+        token in message
+        for token in ("usernotfoundexception", "user not found", "user does not exist")
+    )
+
+
 @router.delete(
     "/users/{username}",
     response_model=DeleteUserResponse,
@@ -124,6 +140,11 @@ async def remove_user(username: str) -> DeleteUserResponse:
         await delete_user(username)
         return DeleteUserResponse(username=username, deleted=True)
     except Exception as exc:
+        if _is_user_not_found(exc):
+            logger.warning("Cognito admin delete user not found: %s", exc)
+            raise HTTPException(
+                status_code=404, detail=f"User '{username}' not found"
+            ) from exc
         raise _upstream_error(exc, "delete user") from exc
 
 
