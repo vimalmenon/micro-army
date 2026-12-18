@@ -37,6 +37,7 @@ HESTIA_URL = os.getenv("HESTIA_URL", "http://hestia:8000")
 HESTIA_TOKEN = os.getenv("HESTIA_ADMIN_TOKEN", os.getenv("HESTIA_API_KEY", ""))
 AUDIT_HEADING = "## Backfill audit report"
 AUDIT_DATA_RE = re.compile(r"<!--\s*backfill-audit:\s*(\{.*?\})\s*-->", re.DOTALL)
+_SNAKE_CASE_FIELD_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 class SignoffRequiredError(RuntimeError):
@@ -119,7 +120,9 @@ def build_backfill_record(
             try:
                 datetime.fromisoformat(str(item[field]).replace("Z", "+00:00"))
             except ValueError as exc:
-                raise ValueError(f"{field} must be a valid ISO timestamp: {exc}") from exc
+                raise ValueError(
+                    f"{field} must be a valid ISO timestamp: {exc}"
+                ) from exc
 
     timestamp = now or _now()
     item.setdefault("created_at", timestamp)
@@ -138,6 +141,109 @@ def _has_criteria(story: dict[str, Any]) -> bool:
     if isinstance(value, (list, tuple)):
         return any(str(item).strip() for item in value)
     return False
+
+
+def _validate_iso_timestamp(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{field} must be a non-empty ISO timestamp string")
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{field} must be a valid ISO timestamp: {value!r}") from exc
+    return value
+
+
+def _validate_record(item: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        raise ValueError("record must be a dict")
+    for key in item:
+        if not isinstance(key, str) or not _SNAKE_CASE_FIELD_RE.fullmatch(key):
+            raise ValueError(f"field {key} must be snake_case")
+    for field in ("app", "id"):
+        value = item.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} must be a non-empty string")
+    parent = item.get("parent")
+    if parent is not None and not isinstance(parent, str):
+        raise ValueError("parent must be a string or null")
+    if "acceptance_criteria" in item:
+        criteria = item["acceptance_criteria"]
+        if not (
+            (isinstance(criteria, str) and criteria.strip())
+            or (
+                isinstance(criteria, (list, tuple))
+                and any(entry and str(entry).strip() for entry in criteria)
+            )
+        ):
+            raise ValueError(
+                "acceptance_criteria must be a non-empty string or contain "
+                "a non-empty list or tuple element"
+            )
+    _validate_iso_timestamp(item.get("created_at"), "created_at")
+    _validate_iso_timestamp(item.get("updated_at"), "updated_at")
+    if "main_story" in item and not isinstance(item["main_story"], bool):
+        raise ValueError("main_story must be a bool")
+    return item
+
+
+def build_story_record(
+    story: dict[str, Any],
+    *,
+    now: str | None = None,
+    acceptance_criteria: str | None = None,
+    parent: str | None = None,
+) -> dict[str, Any]:
+    """Build and validate a complete story record in memory without changing the source.
+
+    ``story`` is the source record. ``now`` supplies the update timestamp
+    (defaulting to the current UTC time). ``acceptance_criteria`` and ``parent``
+    override those fields when provided.
+
+    Return the validated copy, or raise ValueError for invalid fields.
+    """
+    if not isinstance(story, dict):
+        raise ValueError("story must be a dict")
+    story_id = _story_id(story)
+    if not story_id:
+        raise ValueError("story is missing an id or identifier")
+    for field in ("created_at", "updated_at"):
+        if field in story:
+            _validate_iso_timestamp(story[field], field)
+    timestamp = _validate_iso_timestamp(
+        now if now is not None else _now(), "updated_at"
+    )
+    item = copy.deepcopy(story)
+    item.setdefault("app", STORY_APP)
+    item.setdefault("id", story_id)
+    item.setdefault("identifier", story_id)
+    if acceptance_criteria is not None:
+        item["acceptance_criteria"] = acceptance_criteria
+    if parent is not None:
+        if not isinstance(parent, str) or not parent.strip():
+            raise ValueError("parent must be a non-empty string")
+        item["parent"] = parent
+    item.setdefault("created_at", timestamp)
+    item["updated_at"] = timestamp
+    return _validate_record(item)
+
+
+def build_wrapper_record(*, now: str | None = None) -> dict[str, Any]:
+    """Return a validated wrapper built in memory with matching ISO timestamps."""
+    timestamp = _validate_iso_timestamp(
+        now if now is not None else _now(), "updated_at"
+    )
+    return _validate_record(
+        {
+            "app": STORY_APP,
+            "id": WRAPPER_ID,
+            "identifier": WRAPPER_ID,
+            "title": "Main story wrapper",
+            "main_story": True,
+            "acceptance_criteria": PLACEHOLDER,
+            "created_at": timestamp,
+            "updated_at": timestamp,
+        }
+    )
 
 
 async def fetch_compliance_counts() -> dict[str, int]:
@@ -330,7 +436,7 @@ async def run_backfill(
     invalid_stories = set()
     for story in missing:
         try:
-            item = build_backfill_record(story, now=now)
+            item = build_story_record(story, now=now, acceptance_criteria=PLACEHOLDER)
         except Exception as exc:
             logger.error(
                 "failed to build backfill record for %s: %s",
@@ -340,7 +446,6 @@ async def run_backfill(
             summary["failures"] += 1
             invalid_stories.add(id(story))
             continue
-        item["acceptance_criteria"] = PLACEHOLDER
         try:
             await put_item(item)
         except Exception as exc:
@@ -360,34 +465,38 @@ async def run_backfill(
     wrapper = _existing_wrapper(stories)
     wrapper_id = _story_id(wrapper) if wrapper else ""
     if not wrapper and orphans:
-        wrapper_item = {
-            "app": STORY_APP,
-            "id": WRAPPER_ID,
-            "identifier": WRAPPER_ID,
-            "title": "Main story wrapper",
-            "main_story": True,
-            "acceptance_criteria": PLACEHOLDER,
-            "created_at": now,
-            "updated_at": now,
-        }
         try:
-            await put_item(wrapper_item)
+            wrapper_item = build_wrapper_record(now=now)
         except Exception as exc:
-            logger.error("failed to create main-story wrapper %s: %s", WRAPPER_ID, exc)
+            logger.error("failed to build main-story wrapper %s: %s", WRAPPER_ID, exc)
             summary["failures"] += 1
         else:
-            wrapper_id = WRAPPER_ID
-            summary["wrappers"] += 1
-            summary["writes"] += 1
-            logger.info("created main-story wrapper %s", wrapper_id)
+            try:
+                await put_item(wrapper_item)
+            except Exception as exc:
+                logger.error(
+                    "failed to create main-story wrapper %s: %s", WRAPPER_ID, exc
+                )
+                summary["failures"] += 1
+            else:
+                wrapper_id = WRAPPER_ID
+                summary["wrappers"] += 1
+                summary["writes"] += 1
+                logger.info("created main-story wrapper %s", wrapper_id)
 
     if wrapper_id:
         for story in orphans:
-            item = copy.deepcopy(updated_stories.get(id(story), story))
-            item.setdefault("app", STORY_APP)
-            item.setdefault("id", _story_id(story))
-            item["parent"] = wrapper_id
-            item["updated_at"] = now
+            source = updated_stories.get(id(story), story)
+            try:
+                item = build_story_record(source, now=now, parent=wrapper_id)
+            except Exception as exc:
+                logger.error(
+                    "failed to build orphan link record for %s: %s",
+                    _story_id(story),
+                    exc,
+                )
+                summary["failures"] += 1
+                continue
             try:
                 await put_item(item)
             except Exception as exc:
