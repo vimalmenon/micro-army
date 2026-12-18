@@ -1,6 +1,8 @@
 import logging
 from contextlib import asynccontextmanager
+from datetime import date, datetime, timezone
 
+import clio_client
 from audit import record_audit
 from config import settings
 from cron_validation import (
@@ -32,6 +34,9 @@ from shared.metrics import MetricsMiddleware, metrics_handler
 setup_logging("horae")
 logger = logging.getLogger(__name__)
 
+RETRO_APP = "retro"
+RETRO_LABEL = "retro:daily"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -56,6 +61,65 @@ app.add_route("/metrics", metrics_handler, include_in_schema=False)
 async def health() -> HealthResponse:
     """Return the service health status."""
     return build_health("horae")
+
+
+async def find_existing_retro_story(day: str) -> dict | None:
+    """Return today's daily retro story from Clio, or None when absent."""
+    title = f"Retro — {day}"
+    try:
+        items = await clio_client.query_items(RETRO_APP)
+    except Exception as exc:
+        logger.error("retro story lookup failed: %s", exc)
+        return None
+    for item in items:
+        if item.get("title") == title and RETRO_LABEL in (item.get("labels") or []):
+            return item
+    return None
+
+
+@app.post("/api/v1/retro/daily", tags=["retro"])
+async def daily_retro(description: str = "Daily retrospective") -> dict:
+    """Create or update the per-day retro story (idempotent per day)."""
+    day = date.today().isoformat()
+    title = f"Retro — {day}"
+    now = datetime.now(timezone.utc).isoformat()
+    existing = await find_existing_retro_story(day)
+    if existing is not None:
+        identifier = existing.get("id") or f"retro-{day}"
+        fields = {
+            **{k: v for k, v in existing.items() if k not in {"app", "id"}},
+            "title": title,
+            "labels": existing.get("labels") or [RETRO_LABEL],
+            "description": description,
+            "created_at": existing.get("created_at") or now,
+            "updated_at": now,
+        }
+        await clio_client.put_item(RETRO_APP, identifier, **fields)
+        logger.info("updated daily retro story %s for %s", identifier, day)
+        return {
+            "action": "updated",
+            "id": identifier,
+            "title": title,
+            "description": description,
+            "updated_at": now,
+        }
+    identifier = f"retro-{day}"
+    fields = {
+        "title": title,
+        "labels": [RETRO_LABEL],
+        "description": description,
+        "created_at": now,
+        "updated_at": now,
+    }
+    await clio_client.put_item(RETRO_APP, identifier, **fields)
+    logger.info("created daily retro story %s for %s", identifier, day)
+    return {
+        "action": "created",
+        "id": identifier,
+        "title": title,
+        "description": description,
+        "updated_at": now,
+    }
 
 
 async def require_role(request: Request) -> None:
