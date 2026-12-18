@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Sequence
 
 import blog_pipeline
 import httpx
@@ -15,7 +15,13 @@ from auth.cognito import CognitoClaims
 from auth.dependencies import require_admin, require_admin_or_internal
 from backlog_cleanup import is_deletable
 from blog_writer import suggest_blog_topics
-from clio_client import get_item, put_item, put_wiki_article, update_wiki_article
+from clio_client import (
+    get_item,
+    put_item,
+    put_wiki_article,
+    query_items,
+    update_wiki_article,
+)
 from code_analysis import (
     accept_suggestion,
     analyze_story,
@@ -122,6 +128,7 @@ from service_advisor import (
     suggest_decomposition,
 )
 from sophia_models import (
+    Agent,
     AnomalyFeedResponse,
     AskLogsRequest,
     AskRequest,
@@ -260,6 +267,83 @@ logger = logging.getLogger(__name__)
 SUGGEST_SNAPSHOT_BACKLOG_LIMIT = 20
 
 router = APIRouter()
+
+
+# ─── Agent registry ─────────────────────────────
+
+
+AGENTS_APP = "agents"
+
+
+def _agent_from_kv_item(item: object, fallback_id: str) -> Agent | None:
+    """Build an Agent from a Clio KV record; return None when required fields are missing."""
+    if not isinstance(item, dict):
+        return None
+    raw_id = item.get("id")
+    agent_id = raw_id if isinstance(raw_id, str) and raw_id else fallback_id
+    name = item.get("name")
+    role = item.get("role")
+    if not (
+        isinstance(agent_id, str)
+        and agent_id
+        and isinstance(name, str)
+        and isinstance(role, str)
+    ):
+        logger.warning("skipping malformed agent record %s", agent_id or fallback_id)
+        return None
+    reports_to = item.get("reports_to")
+    created_at = item.get("created_at")
+    updated_at = item.get("updated_at")
+    return Agent(
+        id=agent_id,
+        name=name,
+        role=role,
+        reports_to=reports_to if isinstance(reports_to, str) else None,
+        created_at=created_at if isinstance(created_at, str) else None,
+        updated_at=updated_at if isinstance(updated_at, str) else None,
+    )
+
+
+async def build_agents(
+    app: str = AGENTS_APP,
+    agent_ids: Sequence[str] | None = None,
+) -> list[Agent]:
+    """Read agent records from Clio KV keyed by app + id.
+
+    When ``agent_ids`` is provided each record is fetched with
+    ``get_item(app, agent_id)``; otherwise every item in ``app`` is listed with
+    ``query_items(app)``. Missing KV entries and malformed records are skipped so
+    the helper returns an empty list instead of raising.
+    """
+    agents: list[Agent] = []
+    if agent_ids is None:
+        try:
+            items = await query_items(app)
+        except Exception:  # noqa: BLE001 - fail soft on Clio list errors
+            logger.warning(
+                "failed to list agent records for app %s", app, exc_info=True
+            )
+            return []
+        for item in items:
+            fallback_id = str(item.get("id") or "") if isinstance(item, dict) else ""
+            agent = _agent_from_kv_item(item, fallback_id)
+            if agent is not None:
+                agents.append(agent)
+        return agents
+    for agent_id in agent_ids:
+        try:
+            item = await get_item(app, agent_id)
+        except Exception:  # noqa: BLE001 - tolerate KV failures per key
+            logger.warning(
+                "failed to read agent record %s/%s", app, agent_id, exc_info=True
+            )
+            continue
+        if item is None:
+            continue
+        agent = _agent_from_kv_item(item, agent_id)
+        if agent is not None:
+            agents.append(agent)
+    return agents
 
 
 # ─── Q&A ────────────────────────────────────────
