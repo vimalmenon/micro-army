@@ -6,12 +6,21 @@ field values, and duplicate upstream names raise ``UpstreamConfigError`` with a
 message naming the offending upstream and field. ``logger.error`` is emitted
 before raising on validation failure, and ``logger.info`` records the loaded
 upstream count on success.
+
+Secret-reference resolution (``resolve_upstream_secrets``) is a deliberate
+fail-loud exception to Agora's fail-soft pattern: an unknown or unreadable
+secret reference raises ``UpstreamConfigError`` naming the upstream and
+``secret_ref`` field so startup fails instead of running with missing
+credentials.
 """
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 import os
+from collections.abc import Awaitable, Callable
 from enum import Enum
 from typing import Any
 from urllib.parse import urlparse
@@ -168,3 +177,56 @@ def load_upstreams(path: str | None = None) -> list[UpstreamEntry]:
 def load_upstreams_by_name(path: str | None = None) -> dict[str, UpstreamEntry]:
     """Load upstreams.yaml and return validated entries keyed by upstream name."""
     return {entry.name: entry for entry in load_upstreams(path)}
+
+
+SecretResolver = Callable[[str], Awaitable[Any]]
+
+
+async def _default_secret_resolver(secret_ref: str) -> Any:
+    """Resolve a secret_ref through the shared AWS Secrets Manager helper."""
+    from shared.secret_manager import SecretsManager
+
+    return await asyncio.to_thread(SecretsManager.get_secret, secret_ref)
+
+
+async def resolve_upstream_secrets(
+    entries: list[UpstreamEntry],
+    *,
+    resolver: SecretResolver | None = None,
+) -> dict[str, Any]:
+    """Resolve every upstream secret_ref via shared/secret_manager.py.
+
+    Deliberate fail-loud exception to the fail-soft pattern: an unknown or
+    unreadable secret reference raises UpstreamConfigError (after
+    logger.error) naming the offending upstream and the ``secret_ref`` field,
+    instead of starting with a missing credential.
+
+    Returns a mapping of upstream name -> resolved secret payload.
+    """
+    resolve = resolver or _default_secret_resolver
+    resolved: dict[str, Any] = {}
+    for entry in entries:
+        if not entry.secret_ref:
+            continue
+        try:
+            result = resolve(entry.secret_ref)
+            if inspect.isawaitable(result):
+                result = await result
+        except Exception as exc:
+            message = (
+                f"upstream '{entry.name}' invalid field(s): secret_ref: "
+                f"unknown secret reference '{entry.secret_ref}' "
+                f"({type(exc).__name__})"
+            )
+            logger.error(message)
+            raise UpstreamConfigError(message) from exc
+        if result is None:
+            message = (
+                f"upstream '{entry.name}' invalid field(s): secret_ref: "
+                f"unknown secret reference '{entry.secret_ref}'"
+            )
+            logger.error(message)
+            raise UpstreamConfigError(message)
+        resolved[entry.name] = result
+    logger.info("resolved %d upstream secret reference(s)", len(resolved))
+    return resolved
