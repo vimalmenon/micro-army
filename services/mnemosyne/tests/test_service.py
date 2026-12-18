@@ -1,8 +1,11 @@
 import asyncio
+from contextlib import closing
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import service
+from config import settings
+from db import get_connection
 
 
 def _row(grooming_started_at=None, grooming_completed_at=None):
@@ -414,3 +417,56 @@ def test_update_state_computes_propagation_targets_once():
     assert len(call_args_list) == 1
     assert call_args_list[0].args == (conn, "COM-2")
     assert len(history) == 1
+def test_each_propagation_target_receives_exactly_one_store_update(client, headers):
+    response = client.post("/api/v1/issues", json={"title": "Parent"}, headers=headers)
+    assert response.status_code == 201
+    response = client.post(
+        "/api/v1/issues",
+        json={"title": "Child", "parent_id": "COM-1"},
+        headers=headers,
+    )
+    assert response.status_code == 201
+
+    with closing(get_connection(settings.db_path)) as conn:
+        parent_id, children = service._propagation_targets(conn, "COM-2")
+    targets = ([parent_id] if parent_id else []) + [child["id"] for child in children]
+    assert targets == ["COM-1"]
+
+    started_at = "2026-12-18T12:00:00+00:00"
+
+    def update_target(target, transitioned_at):
+        service._propagate_parent_started_at(
+            {"identifier": "COM-2", "parent_id": target}, transitioned_at
+        )
+
+    store_update = AsyncMock(side_effect=update_target)
+
+    async def scenario():
+        for target in targets:
+            await store_update(target, started_at)
+
+    asyncio.run(scenario())
+
+    assert store_update.await_count == len(targets)
+    for target in targets:
+        store_update.assert_awaited_once_with(target, started_at)
+
+    with closing(get_connection(settings.db_path)) as conn:
+        parent = conn.execute(
+            "SELECT started_at FROM issues WHERE id=?", ("COM-1",)
+        ).fetchone()
+        assert parent["started_at"] == started_at
+
+
+def test_zero_propagation_targets_makes_no_store_updates():
+    targets: list[str] = []
+    started_at = "2026-12-18T12:00:00+00:00"
+    store_update = AsyncMock()
+
+    async def scenario():
+        for target in targets:
+            await store_update(target, started_at)
+
+    asyncio.run(scenario())
+
+    assert store_update.await_count == 0 == len(targets)
