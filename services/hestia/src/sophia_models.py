@@ -2391,18 +2391,28 @@ class SecretUsage(BaseModel):
 
 
 class SecretItem(BaseModel):
-    key: str
-    path: str
-    type: str
-    version: int
+    """Metadata-only secret entry; never contains secret value fields."""
+
+    name: str = ""
+    key: str = ""
+    path: str = ""
+    type: str = ""
+    version: int = 0
+    created_at: str = ""
     updated_at: str = ""
     comment: str = ""
-    masked_value: str
-    value_length: int
+    masked_value: str = ""
+    value_length: int = 0
     used_by: list[SecretUsage] = []
 
 
+class SecretResponse(SecretItem):
+    """Metadata-only single secret response; never contains secret material."""
+
+
 class SecretsListResponse(BaseModel):
+    """List response of metadata-only secret entries."""
+
     secrets: list[SecretItem] = []
     count: int = 0
     by_path: dict[str, int] = {}
