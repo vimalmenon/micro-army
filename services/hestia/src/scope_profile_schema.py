@@ -348,6 +348,54 @@ def validate_profile_payload(payload: dict, *, mode: str = "create") -> dict:
     return normalized
 
 
+def stored_allocation_violations(
+    proposed: dict[str, int],
+    current: dict | None,
+    names: tuple[str, ...] = DEFAULT_ALLOCATION_NAMES,
+) -> list[dict]:
+    """Return field-level violations for a proposed map against stored allocations.
+
+    Does not mutate either map and returns [] when current is None.
+    Checks that stored keys are present, their values are integers, and no
+    allocation changes by more than 10 points.
+    """
+    if current is None:
+        return []
+
+    errors: list[dict] = []
+    for name in names:
+        if name not in current:
+            errors.append(
+                _error(
+                    name,
+                    "required",
+                    f"stored allocation for '{name}' is required",
+                )
+            )
+            continue
+        stored = current[name]
+        if isinstance(stored, bool) or not isinstance(stored, int):
+            errors.append(
+                _error(
+                    name,
+                    "invalid_type",
+                    f"stored allocation for '{name}' must be an integer",
+                )
+            )
+            continue
+        diff = abs(proposed[name] - stored)
+        if diff > ALLOCATION_MAX_SWING:
+            errors.append(
+                _error(
+                    name,
+                    "cross_field",
+                    f"allocation for '{name}' may not change by more "
+                    f"than {ALLOCATION_MAX_SWING} points (change is {diff})",
+                )
+            )
+    return errors
+
+
 def validate_allocations(
     allocations,
     current: dict | None = None,
@@ -418,37 +466,7 @@ def validate_allocations(
                     f"(got {total})",
                 )
             )
-        if current is not None:
-            for name in names:
-                if name not in current:
-                    errors.append(
-                        _error(
-                            name,
-                            "required",
-                            f"stored allocation for '{name}' is required",
-                        )
-                    )
-                    continue
-                stored = current[name]
-                if isinstance(stored, bool) or not isinstance(stored, int):
-                    errors.append(
-                        _error(
-                            name,
-                            "invalid_type",
-                            f"stored allocation for '{name}' must be an integer",
-                        )
-                    )
-                    continue
-                diff = abs(normalized[name] - stored)
-                if diff > ALLOCATION_MAX_SWING:
-                    errors.append(
-                        _error(
-                            name,
-                            "cross_field",
-                            f"allocation for '{name}' may not change by more "
-                            f"than {ALLOCATION_MAX_SWING} points (change is {diff})",
-                        )
-                    )
+        errors.extend(stored_allocation_violations(normalized, current, names))
 
     if errors:
         raise ProfileValidationError(errors)
