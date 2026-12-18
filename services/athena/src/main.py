@@ -169,7 +169,9 @@ async def put_item(item: dict[str, Any], *, apply: bool = False) -> dict[str, An
     if not apply:
         logger.info("dry-run: skipping put_item for id=%s", item.get("id"))
         return None
-    return await _put_item(item)
+    result = await _put_item(item)
+    logger.info("put_item succeeded: app=%s id=%s", item.get("app"), item.get("id"))
+    return result
 
 
 async def run_backfill(
@@ -183,12 +185,7 @@ async def run_backfill(
         for record in eligible:
             await put_item(record, apply=True)
             written += 1
-    counts = {"total": len(records), "eligible": len(eligible), "written": written}
-    logger.info(
-        "backfill apply=%s counts: total=%d eligible=%d written=%d",
-        apply, counts["total"], counts["eligible"], counts["written"],
-    )
-    return counts
+    return {"total": len(records), "eligible": len(eligible), "written": written}
 
 
 async def _delete_item(app: str, item_id: str) -> bool:
