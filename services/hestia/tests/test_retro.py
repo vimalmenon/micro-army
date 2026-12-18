@@ -8,6 +8,7 @@ import retro
 from config import settings
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from src import main
 
 RETRO_DAILY_PATH = "/internal/retro/daily"
 
@@ -95,6 +96,52 @@ def retro_api_key(monkeypatch):
     monkeypatch.setattr(settings, "api_key", key)
     monkeypatch.setenv("HESTIA_API_KEY", key)
     return key
+
+
+@pytest.mark.parametrize("created_id", ["retro-2026-12-18", "stored-retro-2026-12-18"])
+def test_persist_retro_story_puts_payload_by_app_and_id_and_logs_creation(created_id):
+    payload = {
+        "title": "Retro \u2014 2026-12-18",
+        "labels": ["retro:daily"],
+        "description": "metrics",
+        "created_at": "2026-12-18T00:00:00+00:00",
+        "updated_at": "2026-12-18T00:00:00+00:00",
+    }
+    created = {"id": created_id, **payload}
+    with (
+        patch.object(main.clio_client, "put_item", new=AsyncMock(return_value=created)) as put,
+        patch.object(main.logger, "info") as info,
+    ):
+        identifier = asyncio.run(main.persist_retro_story("retro", "retro-2026-12-18", payload))
+
+    assert identifier == created_id
+    put.assert_awaited_once_with("retro", "retro-2026-12-18", **payload)
+    info.assert_called_once_with("created daily retro story %s in app %s", created_id, "retro")
+
+
+def test_persist_retro_story_falls_back_to_requested_id_when_response_missing_id():
+    payload = {"title": "x"}
+    requested_id = "retro-2026-12-18"
+    with (
+        patch.object(main.clio_client, "put_item", new=AsyncMock(return_value={})) as put,
+        patch.object(main.logger, "info") as info,
+    ):
+        identifier = asyncio.run(main.persist_retro_story("retro", requested_id, payload))
+
+    assert identifier == requested_id
+    put.assert_awaited_once_with("retro", requested_id, **payload)
+    info.assert_called_once_with("created daily retro story %s in app %s", requested_id, "retro")
+
+
+def test_persist_retro_story_propagates_put_item_errors():
+    with (
+        patch.object(main.clio_client, "put_item", new=AsyncMock(side_effect=RuntimeError("clio down"))),
+        patch.object(main.logger, "info") as info,
+    ):
+        with pytest.raises(RuntimeError, match="clio down"):
+            asyncio.run(main.persist_retro_story("retro", "retro-2026-12-18", {"title": "x"}))
+
+    info.assert_not_called()
 
 
 def test_retro_daily_route_registered_post_only(app):
