@@ -1,10 +1,32 @@
 import importlib.util
 import json
 import logging
+import re
 from io import StringIO
 from pathlib import Path
 
+import pytest
 from log_config import CorrelationIdFilter, JSONFormatter, setup_logging
+
+_SECRET_VALUE_PATTERN = re.compile(
+    r"(?i)(?:"
+    r"bearer\s+\S+"
+    r"|(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization)"
+    r"\s*[:=]\s*\S+"
+    r"|(?:sk|pk|rk)-[a-z0-9-]{8,}"
+    r"|gh[pousr]_[a-z0-9]{8,}"
+    r"|xox[baprs]-[a-z0-9-]{8,}"
+    r"|akia[0-9a-z]{12,}"
+    r")"
+)
+
+
+def assert_no_secret_like_values(serialized_json: str) -> None:
+    """Fail when a serialized log line carries token, API-key or secret-like values."""
+    entry = json.loads(serialized_json)
+    assert isinstance(entry, dict)
+    assert _SECRET_VALUE_PATTERN.search(serialized_json) is None, serialized_json
+    assert _SECRET_VALUE_PATTERN.search(str(entry.get("message", ""))) is None
 
 
 def test_json_formatter_includes_exception_and_extra_fields() -> None:
@@ -130,3 +152,49 @@ def test_new_logger_info_message_serializes_as_json_with_required_keys() -> None
     assert entry["correlation_id"] == "corr-2653-test"
     assert entry["level"] == "INFO"
     assert entry["message"] == "Applied put_item for story/S-1"
+    assert_no_secret_like_values(line)
+    lowered = line.lower()
+    for forbidden in ("token", "api_key", "apikey", "secret", "password", "bearer"):
+        assert forbidden not in lowered
+
+
+@pytest.mark.parametrize(
+    "leaked_message",
+    [
+        "Applied put_item for story/S-1 token=ghp_1234567890abcdef",
+        "Applied put_item for story/S-1 api_key=sk-live-abcdef123456",
+        "Applied put_item for story/S-1 Authorization: Bearer abcdef1234567890",
+        "Applied put_item for story/S-1 password=hunter2secret",
+        "Applied put_item for story/S-1 secret=my-secret-value",
+    ],
+)
+def test_secret_guard_rejects_injected_secret_like_values(leaked_message) -> None:
+    entry = {
+        "timestamp": "2026-12-18T00:00:00+00:00",
+        "level": "INFO",
+        "service": "orpheus",
+        "logger": "test-log-config-new-info",
+        "message": leaked_message,
+        "correlation_id": "corr-2654-test",
+    }
+
+    with pytest.raises(AssertionError):
+        assert_no_secret_like_values(json.dumps(entry))
+
+
+def test_json_formatter_output_with_injected_secret_fails_guard() -> None:
+    record = logging.LogRecord(
+        "test-log-config-new-info",
+        logging.INFO,
+        __file__,
+        1,
+        "Applied put_item for %s",
+        ("story/S-1 api_key=sk-live-abcdef123456",),
+        None,
+    )
+
+    serialized = JSONFormatter("orpheus").format(record)
+
+    assert "Applied put_item for story/S-1" in serialized
+    with pytest.raises(AssertionError):
+        assert_no_secret_like_values(serialized)
