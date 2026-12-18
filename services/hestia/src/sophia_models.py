@@ -2581,3 +2581,49 @@ class IntegrationDisconnectResponse(BaseModel):
     disconnected: bool = True
     status: str = "disconnected"
     disconnected_at: str = ""
+
+
+class IntegrationCreate(BaseModel):
+    """Request payload to create an integration record."""
+
+    app: str = "integrations"
+    name: str
+    config: dict[str, Any] = Field(default_factory=dict)
+    status: str = "active"
+
+
+class IntegrationUpdate(BaseModel):
+    """Request payload to update an integration record."""
+
+    name: str | None = None
+    config: dict[str, Any] | None = None
+    status: str | None = None
+
+
+class IntegrationRead(BaseModel):
+    """Stored integration record with ISO 8601 timestamp strings."""
+
+    id: str
+    app: str
+    name: str
+    config: dict[str, Any] = Field(default_factory=dict)
+    status: str = "active"
+    created_at: str = ""
+    updated_at: str = ""
+
+    @field_validator("created_at", "updated_at")
+    @classmethod
+    def validate_iso_timestamps(cls, value: str) -> str:
+        if not value:
+            return value
+        try:
+            datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except (ValueError, TypeError) as exc:
+            raise ValueError("must be an ISO 8601 timestamp") from exc
+        return value
+
+
+class IntegrationListResponse(BaseModel):
+    """List of integration records with an items wrapper."""
+
+    items: list[IntegrationRead] = Field(default_factory=list)
