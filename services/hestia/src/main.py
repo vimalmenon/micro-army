@@ -325,6 +325,44 @@ logger = logging.getLogger(__name__)
 APP_PARTITION = "CA#ContactSubmission"
 
 
+async def synthesize_kokoro_speech(
+    text: str,
+    *,
+    voice: str = "af_heart",
+    response_format: str = "mp3",
+    model: str = "kokoro",
+    timeout: float = 30.0,
+) -> bytes | None:
+    """Return Kokoro speech audio bytes, or None if synthesis fails."""
+    url = f"{settings.kokoro_svc_url.rstrip('/')}/v1/audio/speech"
+    payload = {
+        "model": model,
+        "input": text,
+        "voice": voice,
+        "response_format": response_format,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(url, json=payload)
+        if resp.status_code != 200:
+            logger.error(
+                "Kokoro speech returned %s: %s",
+                resp.status_code,
+                getattr(resp, "text", "")[:200],
+            )
+            return None
+        logger.info("Kokoro speech synthesized: %d bytes", len(resp.content))
+        return resp.content
+    except Exception as exc:
+        logger.error("Kokoro speech failed: %s", exc)
+        return None
+
+
+kokoro_speech = synthesize_kokoro_speech
+request_kokoro_speech = synthesize_kokoro_speech
+build_kokoro_speech_client = synthesize_kokoro_speech
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting hestia...")
