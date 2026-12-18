@@ -78,9 +78,7 @@ def test_build_joins_rollup():
             "feature_catalog.rollup_story_features",
             new=AsyncMock(
                 return_value={
-                    "features": [
-                        {"feature": "Product Owner", "done": 3, "total": 5}
-                    ]
+                    "features": [{"feature": "Product Owner", "done": 3, "total": 5}]
                 }
             ),
         ),
@@ -147,7 +145,10 @@ def test_build_includes_curated_process_entries():
             "feature_catalog.list_articles",
             new=AsyncMock(
                 return_value=[
-                    {"id": "story-definition-of-ready", "title": "DoR + Delivery Standards"}
+                    {
+                        "id": "story-definition-of-ready",
+                        "title": "DoR + Delivery Standards",
+                    }
                 ]
             ),
         ),
@@ -192,3 +193,27 @@ def test_build_includes_static_kokoro_feature_entry():
     assert set(kokoro) == set(canonical_entry)
     assert [entry["key"] for entry in entries[:10]] == list(FEATURE_KEYS)
     assert entries[-1]["key"] == "kokoro"
+
+
+def test_feature_catalog_kokoro_entry_present_with_expected_id_and_name():
+    assert KOKORO_FEATURE_ENTRY["id"] == "kokoro"
+    assert KOKORO_FEATURE_ENTRY["name"] == "Kokoro"
+    with (
+        patch("feature_catalog.query_items", new=AsyncMock(return_value=[])),
+        patch("feature_catalog.put_item", new=AsyncMock()),
+        patch(
+            "feature_catalog.rollup_story_features",
+            new=AsyncMock(return_value={"features": []}),
+        ),
+        patch("feature_catalog.list_articles", new=AsyncMock(return_value=[])),
+    ):
+        entries = asyncio.run(build_feature_catalog())
+
+    kokoro_entries = [entry for entry in entries if entry.get("key") == "kokoro"]
+    assert len(kokoro_entries) == 1
+    kokoro = kokoro_entries[0]
+    assert kokoro["key"] == KOKORO_FEATURE_ENTRY["id"] == "kokoro"
+    assert kokoro["name"] == KOKORO_FEATURE_ENTRY["name"] == "Kokoro"
+    assert kokoro["api_endpoints"] == ["POST /v1/audio/speech"]
+    assert kokoro["status"] == "live"
+    assert kokoro["source"] == "manual"
