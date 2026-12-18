@@ -1,10 +1,48 @@
 import logging
+import re
 import sqlite3
 from contextlib import closing
 
 import pytest
 import service
 from db import get_connection
+
+
+class _RecordingConnection:
+    def __init__(self, connection, statements):
+        self.connection = connection
+        self.statements = statements
+
+    def __getattr__(self, name):
+        return getattr(self.connection, name)
+
+    def execute(self, sql, *args, **kwargs):
+        self.statements.append(sql)
+        return self.connection.execute(sql, *args, **kwargs)
+
+
+@pytest.fixture
+def recorded_statements(monkeypatch):
+    statements = []
+    original_get_connection = service.get_connection
+
+    def recording_connection():
+        return _RecordingConnection(original_get_connection(), statements)
+
+    monkeypatch.setattr(service, "get_connection", recording_connection)
+    return statements
+
+
+def _started_at_updates(statements):
+    return [
+        sql
+        for sql in statements
+        if re.search(
+            r"^\s*UPDATE\s+issues\s+SET\b(?:(?!\bWHERE\b)[^;])*\bstarted_at\s*=",
+            sql,
+            re.IGNORECASE,
+        )
+    ]
 
 
 def _create_parent_and_child(client, headers):
@@ -360,3 +398,105 @@ def test_update_state_persists_child_when_parent_propagation_fails_soft(
     assert child["started_at"] is not None
     assert parent["started_at"] is None
     assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+def test_set_started_at_if_null_skips_when_target_already_matches(
+    client, headers, db_path
+):
+    started_at = "2025-01-02T10:00:00Z"
+    issues = [
+        {"identifier": "COM-100", "title": "Started", "started_at": started_at},
+        {"identifier": "COM-101", "title": "Not started", "started_at": None},
+    ]
+    response = client.post(
+        "/api/v1/issues/import", json={"issues": issues}, headers=headers
+    )
+    assert response.status_code == 200
+
+    statements = []
+    with closing(get_connection(db_path)) as conn:
+        conn.set_trace_callback(statements.append)
+        service._set_started_at_if_null(conn, "COM-100", started_at)
+        service._set_started_at_if_null(conn, "COM-100", "2025-01-03T10:00:00Z")
+        assert not _started_at_updates(statements)
+        row = conn.execute(
+            "SELECT started_at FROM issues WHERE id='COM-100'"
+        ).fetchone()
+        assert row["started_at"] == started_at
+
+        service._set_started_at_if_null(conn, "COM-101", started_at)
+        assert len(_started_at_updates(statements)) == 1
+        row = conn.execute(
+            "SELECT started_at FROM issues WHERE id='COM-101'"
+        ).fetchone()
+        assert row["started_at"] == started_at
+
+
+def test_parent_propagation_skips_started_at_write_when_parent_already_equal(
+    client, headers, recorded_statements
+):
+    started_at = "2025-01-02T10:00:00Z"
+    issues = [
+        {"identifier": "COM-100", "title": "Parent", "started_at": started_at},
+        {
+            "identifier": "COM-101",
+            "title": "Child",
+            "state": "Backlog",
+            "started_at": started_at,
+            "parent_id": "COM-100",
+        },
+    ]
+    response = client.post(
+        "/api/v1/issues/import", json={"issues": issues}, headers=headers
+    )
+    assert response.status_code == 200
+    recorded_statements.clear()
+
+    response = client.post(
+        "/api/v1/issues/COM-101/state", json={"state": "In Progress"}, headers=headers
+    )
+    assert response.status_code == 200
+    assert not _started_at_updates(recorded_statements)
+
+    parent = client.get("/api/v1/issues/COM-100", headers=headers)
+    child = client.get("/api/v1/issues/COM-101", headers=headers)
+    assert parent.status_code == child.status_code == 200
+    assert parent.json()["started_at"] == child.json()["started_at"] == started_at
+    assert child.json()["state"] == "In Progress"
+
+
+def test_second_identical_update_state_call_performs_no_additional_started_at_write(
+    client, headers, db_path, recorded_statements
+):
+    _create_parent_and_child(client, headers)
+    recorded_statements.clear()
+
+    response = client.post(
+        "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
+    )
+    assert response.status_code == 200
+    assert _started_at_updates(recorded_statements)
+    parent = client.get("/api/v1/issues/COM-1", headers=headers)
+    child = client.get("/api/v1/issues/COM-2", headers=headers)
+    assert parent.status_code == child.status_code == 200
+    started_at = child.json()["started_at"]
+    assert started_at is not None
+    assert parent.json()["started_at"] == started_at
+    recorded_statements.clear()
+
+    response = client.post(
+        "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
+    )
+    assert response.status_code == 200
+    assert not _started_at_updates(recorded_statements)
+    parent = client.get("/api/v1/issues/COM-1", headers=headers)
+    child = client.get("/api/v1/issues/COM-2", headers=headers)
+    assert parent.status_code == child.status_code == 200
+    assert parent.json()["started_at"] == child.json()["started_at"] == started_at
+
+    with closing(get_connection(db_path)) as conn:
+        rows = conn.execute(
+            "SELECT 1 FROM issue_history WHERE issue_id IN (?, ?) AND field='started_at'",
+            ("COM-1", "COM-2"),
+        ).fetchall()
+    assert not rows
