@@ -11,7 +11,7 @@ import os
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
@@ -77,20 +77,39 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _safe_count(
+    label: str,
+    counter: Callable[[sqlite3.Connection], int],
+    conn: sqlite3.Connection,
+) -> int:
+    """Run a read-only count helper fail-soft, warning and returning 0 on error."""
+    try:
+        return counter(conn)
+    except Exception as exc:  # noqa: BLE001 — optional dry-run counts must not crash
+        logger.warning("Could not count %s stories: %s", label, exc)
+        return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Report missing acceptance criteria and parents without changing the store."""
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     try:
         conn = _connect(args.db)
+    except sqlite3.Error as exc:
+        logger.warning("Could not read the Mnemosyne store: %s", exc)
+        missing = unparented = 0
+    except Exception as exc:  # noqa: BLE001 — unrecoverable setup error
+        logger.error("Backfill dry-run setup failed: %s", exc)
+        return 1
+    else:
         try:
-            missing = count_stories_missing_acceptance_criteria(conn)
-            unparented = count_unparented_stories(conn)
+            missing = _safe_count(
+                "acceptance criteria", count_stories_missing_acceptance_criteria, conn
+            )
+            unparented = _safe_count("unparented", count_unparented_stories, conn)
         finally:
             conn.close()
-    except sqlite3.Error as exc:
-        logging.warning("Could not read the Mnemosyne store: %s", exc)
-        missing = unparented = 0
 
     lines = [
         DRY_RUN_BANNER,
