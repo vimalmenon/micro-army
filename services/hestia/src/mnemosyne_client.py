@@ -124,6 +124,48 @@ async def get_issue_timestamps() -> list[dict]:
     return timestamps
 
 
+async def get_qa_verdict(issues: list[dict] | None = None) -> list[str]:
+    """Read non-empty qa_verdict values across Mnemosyne issues."""
+    if issues is None:
+        issues = await get_backlog()
+    return [
+        issue["qa_verdict"]
+        for issue in issues
+        if isinstance(issue, dict)
+        and isinstance(issue.get("qa_verdict"), str)
+        and issue.get("qa_verdict")
+    ]
+
+
+async def get_qa_reviewer(issues: list[dict] | None = None) -> list[str]:
+    """Read non-empty qa_reviewer values across Mnemosyne issues."""
+    if issues is None:
+        issues = await get_backlog()
+    return [
+        issue["qa_reviewer"]
+        for issue in issues
+        if isinstance(issue, dict)
+        and isinstance(issue.get("qa_reviewer"), str)
+        and issue.get("qa_reviewer")
+    ]
+
+
+async def get_qa_evidence(issues: list[dict] | None = None) -> list[str]:
+    """Read qa_evidence entries across Mnemosyne issues."""
+    if issues is None:
+        issues = await get_backlog()
+    evidence: list[str] = []
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        value = issue.get("qa_evidence")
+        if isinstance(value, (list, tuple)):
+            evidence.extend(item for item in value if isinstance(item, str) and item)
+        elif isinstance(value, str) and value:
+            evidence.append(value)
+    return evidence
+
+
 get_comments = get_issue_comments
 get_timestamps = get_issue_timestamps
 

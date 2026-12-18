@@ -1474,6 +1474,21 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     ) as exc:  # noqa: BLE001 — retro report must survive upstream failure
         logger.error("failed to read Mnemosyne timestamps for retro report: %s", exc)
         timestamps = []
+    try:
+        qa_verdict = await mnemosyne_client.get_qa_verdict(issues)
+    except Exception as exc:  # noqa: BLE001 — retro report must survive failure
+        logger.error("failed to read qa_verdict for retro report: %s", exc)
+        qa_verdict = []
+    try:
+        qa_reviewer = await mnemosyne_client.get_qa_reviewer(issues)
+    except Exception as exc:  # noqa: BLE001 — retro report must survive failure
+        logger.error("failed to read qa_reviewer for retro report: %s", exc)
+        qa_reviewer = []
+    try:
+        qa_evidence = await mnemosyne_client.get_qa_evidence(issues)
+    except Exception as exc:  # noqa: BLE001 — retro report must survive failure
+        logger.error("failed to read qa_evidence for retro report: %s", exc)
+        qa_evidence = []
     base = (
         retro.build_retro_report(
             issues=issues,
@@ -1496,7 +1511,14 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     bullets = _retro_bullet_items(
         base.get("bullets") or base.get("qualitative_bullets")
     )
-    return {"day": report_day, "metrics": metrics, "bullets": bullets}
+    return {
+        "day": report_day,
+        "metrics": metrics,
+        "bullets": bullets,
+        "qa_verdict": qa_verdict,
+        "qa_reviewer": qa_reviewer,
+        "qa_evidence": qa_evidence,
+    }
 
 
 def build_retro_story_payload(
