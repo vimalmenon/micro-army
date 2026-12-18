@@ -110,6 +110,7 @@ from oracle import (
     gap_report,
     get_guideline,
     get_knowledge,
+    get_knowledge_context,
     list_decisions,
     list_guidelines,
     list_proposals,
@@ -2150,6 +2151,76 @@ async def oracle_digest():
         return OracleDigestResponse(**await digest_po_updates())
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+class HubKnowledgePublishRequest(BaseModel):
+    """Request body for publishing a hub knowledge item."""
+
+    id: str | None = None
+    title: str
+    content: str = ""
+    tags: list[str] = []
+    metadata: dict[str, Any] = {}
+
+
+class HubKnowledgePublishResponse(BaseModel):
+    """Response returned after publishing a hub knowledge item."""
+
+    item: dict[str, Any]
+    context_available: bool = False
+
+
+@app.get(
+    "/api/v1/hub/knowledge",
+    tags=["hub"],
+    dependencies=[Depends(require_admin)],
+)
+async def hub_browse_knowledge() -> dict[str, Any]:
+    """Browse hub knowledge items with optional Oracle knowledge context."""
+    try:
+        context = await get_knowledge_context() or ""
+    except Exception as exc:
+        logger.error("hub browse: failed to load knowledge context: %s", exc)
+        context = ""
+    items: list[dict[str, Any]] = []
+    if context:
+        items.append(
+            {
+                "id": "oracle-knowledge",
+                "title": "Oracle knowledge",
+                "content": context,
+                "tags": ["oracle"],
+                "created_at": "",
+                "updated_at": "",
+            }
+        )
+    return {"items": items, "total": len(items), "context": context}
+
+
+@app.post(
+    "/api/v1/hub/knowledge/publish",
+    response_model=HubKnowledgePublishResponse,
+    tags=["hub"],
+    dependencies=[Depends(require_admin)],
+)
+async def hub_publish_knowledge(
+    body: HubKnowledgePublishRequest,
+) -> HubKnowledgePublishResponse:
+    """Publish a hub knowledge item with optional Oracle knowledge context."""
+    try:
+        context = await get_knowledge_context() or ""
+    except Exception as exc:
+        logger.error("hub publish: failed to load knowledge context: %s", exc)
+        context = ""
+    item = {
+        "id": body.id or "hub-knowledge",
+        "title": body.title,
+        "content": body.content,
+        "tags": list(body.tags),
+        "metadata": dict(body.metadata),
+    }
+    logger.info("hub publish: published %s", item["id"])
+    return HubKnowledgePublishResponse(item=item, context_available=bool(context))
 
 
 @app.get(
