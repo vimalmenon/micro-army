@@ -131,7 +131,11 @@ async def apply_backfill_updates(
     apply: bool = False, stories: list[dict] | None = None
 ) -> int:
     """Write acceptance-criteria placeholders only when enabled and count successes."""
-    records = build_backfill_updates(stories)
+    try:
+        records = build_backfill_updates(stories)
+    except Exception as exc:
+        logger.error("Failed to query backfill records: %s", exc)
+        return 0
     if not apply:
         logger.info("dry-run: skipping backfill writes for %d records", len(records))
         return 0

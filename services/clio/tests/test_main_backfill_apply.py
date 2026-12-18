@@ -129,3 +129,69 @@ def test_build_backfill_updates_filters_missing_none_blank_and_queries_story_par
         key_condition_expression="app = :app",
         expression_attr_values={":app": main.STORY_PARTITION},
     )
+
+
+def test_each_applied_change_logs_info(caplog, monkeypatch):
+    stories = [{"id": "S-1"}, {"id": "S-2"}]
+    monkeypatch.setattr(
+        main.dynamo, "update_item", AsyncMock(return_value={"Attributes": {}})
+    )
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        updates = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
+
+    assert updates == 2
+    info_messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.INFO and record.name == "main"
+    ]
+    assert "Applied backfill update to S-1" in info_messages
+    assert "Applied backfill update to S-2" in info_messages
+
+
+def test_upstream_query_failure_logs_error_and_does_not_abort(caplog, capsys, monkeypatch):
+    monkeypatch.setattr(
+        main.dynamo, "query", MagicMock(side_effect=RuntimeError("dynamo down"))
+    )
+    update = AsyncMock()
+    monkeypatch.setattr(main.dynamo, "update_item", update)
+    error = ("main", logging.ERROR, "Failed to query backfill records: dynamo down")
+
+    with caplog.at_level(logging.ERROR, logger="main"):
+        updates = asyncio.run(main.apply_backfill_updates(apply=True))
+
+    assert updates == 0
+    assert error in caplog.record_tuples
+    update.assert_not_awaited()
+
+    capsys.readouterr()
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger="main"):
+        rc = main.main(["--apply"])
+
+    assert rc == 0
+    assert "Applied 0 changes" in capsys.readouterr().out
+    assert error in caplog.record_tuples
+    update.assert_not_awaited()
+
+
+def test_update_failure_emits_error_and_continues(caplog, monkeypatch):
+    stories = [{"id": "S-1"}, {"id": "S-2"}]
+    update = AsyncMock(side_effect=[RuntimeError("boom"), {"Attributes": {}}])
+    monkeypatch.setattr(main.dynamo, "update_item", update)
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        updates = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
+
+    assert updates == 1
+    assert (
+        "main",
+        logging.ERROR,
+        "Failed backfill update for S-1: boom",
+    ) in caplog.record_tuples
+    assert (
+        "main",
+        logging.INFO,
+        "Applied backfill update to S-2",
+    ) in caplog.record_tuples
