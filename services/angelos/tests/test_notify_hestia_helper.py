@@ -46,41 +46,31 @@ def test_notify_hestia_returns_early_when_zero_subscribers(configured, message):
     post.assert_not_awaited()
 
 
-def test_notify_hestia_posts_subject_with_key_header(configured):
-    client_cls, post = configured
-    with patch(
-        "main.correlation_headers",
-        return_value={"X-Correlation-ID": "corr-1"},
-    ):
-        asyncio.run(
-            main._notify_hestia(
-                {"id": "msg-42", "subject": "Project inquiry", "message": "Long body"}
-            )
+def test_notify_hestia_sends_subject_when_present(monkeypatch):
+    sender = AsyncMock(return_value=True)
+    monkeypatch.setattr(main, "send_contact_notification", sender)
+    asyncio.run(
+        main._notify_hestia(
+            {"id": "msg-42", "subject": "Project inquiry", "message": "Long body"}
         )
+    )
 
-    client_cls.assert_called_once_with(timeout=3.0)
-    post.assert_awaited_once_with(
-        f"{HESTIA_URL}/api/v1/push/send",
-        json={
-            "title": "New contact message",
-            "body": "Project inquiry",
-            "url": "/messages/msg-42",
-        },
-        headers={"X-Correlation-ID": "corr-1", "X-API-Key": HESTIA_KEY},
+    sender.assert_awaited_once_with(
+        "New contact message", "Project inquiry", "/messages/msg-42", message_id="msg-42"
     )
 
 
-def test_notify_hestia_uses_truncated_message_when_subject_missing(configured):
-    _, post = configured
+def test_notify_hestia_preserves_message_when_subject_missing(monkeypatch):
+    sender = AsyncMock(return_value=True)
+    monkeypatch.setattr(main, "send_contact_notification", sender)
     long_message = "x" * 500
     asyncio.run(
         main._notify_hestia({"id": "msg-7", "subject": "  ", "message": long_message})
     )
 
-    payload = post.call_args.kwargs["json"]
-    assert payload["title"] == "New contact message"
-    assert payload["body"] == long_message[:200]
-    assert payload["url"] == "/messages/msg-7"
+    sender.assert_awaited_once_with(
+        "New contact message", long_message, "/messages/msg-7", message_id="msg-7"
+    )
 
 
 def test_notify_hestia_catches_exceptions_and_warns(configured, caplog):
