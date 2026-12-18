@@ -34,7 +34,9 @@ def _story(identifier, title, *, state="Ready", parent=None, priority=2):
     }
 
 
-def _suggest(backlog, recommendation="", allocation_reader=None, *, rng=None):
+def _suggest(
+    backlog, recommendation="", allocation_reader=None, *, rng=None, usage_recorder=None
+):
     with (
         patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
         patch("po.list_story_features", new=AsyncMock(return_value={})),
@@ -43,6 +45,7 @@ def _suggest(backlog, recommendation="", allocation_reader=None, *, rng=None):
         patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
         patch("po.get_focus", new=AsyncMock(return_value=None)),
         patch("po.oracle_focus", new=AsyncMock(return_value={})),
+        patch("po.record_profile_usage", new=usage_recorder or AsyncMock()),
         patch(
             "po.get_allocations",
             new=allocation_reader or AsyncMock(return_value=None),
@@ -102,6 +105,57 @@ def test_suggest_next_allocation_weighted_ready_only_reasoning(caplog):
     )
     assert result["backlog"][0]["identifier"] == "COM-A"
     assert result["recommendation"] == "Recommend COM-B"
+
+
+def test_suggest_next_records_selected_profile_usage(caplog):
+    backlog = [
+        _story("COM-1", "[admin] Do a thing", parent="MAIN"),
+        _story("COM-2", "[vimalmenon] Other story", parent="MAIN"),
+    ]
+    rec = AsyncMock()
+    with caplog.at_level(logging.INFO, logger="po"):
+        result = _suggest(
+            backlog,
+            "Recommend COM-2",
+            allocation_reader=AsyncMock(return_value=WEIGHTED_ALLOCATIONS),
+            usage_recorder=rec,
+        )
+
+    assert result["backlog"][0]["identifier"] == "COM-1"
+    rec.assert_awaited_once_with("admin", "po_pick")
+    assert ("po", logging.INFO, "po: recorded po_pick usage for profile admin") in (
+        caplog.record_tuples
+    )
+
+
+def test_suggest_next_profile_usage_failure_is_best_effort(caplog):
+    rec = AsyncMock(side_effect=RuntimeError("clio unavailable"))
+    with caplog.at_level(logging.ERROR, logger="po"):
+        result = _suggest(
+            [_story("COM-1", "[admin] Do a thing", parent="MAIN")],
+            usage_recorder=rec,
+        )
+
+    assert result["backlog"][0]["identifier"] == "COM-1"
+    rec.assert_awaited_once_with("admin", "po_pick")
+    assert (
+        "po",
+        logging.ERROR,
+        "po: scope profile usage recording failed: clio unavailable",
+    ) in caplog.record_tuples
+
+
+def test_suggest_next_skips_usage_for_untagged_selection():
+    backlog = [
+        _story("COM-1", "[admin] Do a thing", parent="MAIN"),
+        _story("COM-2", "Plain story", parent="MAIN"),
+    ]
+    rec = AsyncMock()
+
+    result = _suggest(backlog, "Recommend COM-2", usage_recorder=rec)
+
+    assert result["backlog"][0]["identifier"] == "COM-2"
+    rec.assert_not_awaited()
 
 
 def test_suggest_next_allocation_read_failure_falls_back_to_llm_order(caplog):

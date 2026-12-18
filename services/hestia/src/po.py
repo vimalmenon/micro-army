@@ -57,6 +57,7 @@ from scope_profiles import (
     DEFAULT_ALLOCATIONS,
     get_allocations,
     record_active_profile_usage,
+    record_profile_usage,
 )
 from story_states import ACTIVE_STATES, TERMINAL_STATES, normalize_state
 from story_structure import StoryStructure, structure_children, validate_story_structure
@@ -1047,6 +1048,17 @@ async def suggest_next(
                     break
     allocation_weighted = weighted is not None
     selected = backlog_out[0] if backlog_out else None
+    if selected:
+        selected_profile = parse_profile_tag(selected.get("title") or "")
+        if selected_profile:
+            try:
+                await record_profile_usage(selected_profile, "po_pick")
+            except Exception as exc:  # noqa: BLE001 — telemetry is best-effort
+                logger.error("po: scope profile usage recording failed: %s", exc)
+            else:
+                logger.info(
+                    "po: recorded po_pick usage for profile %s", selected_profile
+                )
     ux_identifiers = {s.get("identifier") for s in ux_stories}
     ux_first = bool(selected and selected.get("identifier") in ux_identifiers)
     selected_parent = selected.get("epic") if selected else None
@@ -2467,7 +2479,9 @@ async def backlog_readiness() -> dict:
         parent_state = blocker_states.get(parent_id)
         children = children_by_parent.get(story_id, [])
         linked = bool(children) or (
-            bool(parent_id) and parent_id != story_id and parent_state not in _DONE_STATES
+            bool(parent_id)
+            and parent_id != story_id
+            and parent_state not in _DONE_STATES
         )
         checklist = readiness_checklist(
             item,
