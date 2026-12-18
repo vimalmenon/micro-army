@@ -25,6 +25,11 @@ class Settings:
             "ATHENA_SVC_URL", "http://athena.microservices.svc.cluster.local:8000"
         )
     )
+    kokoro_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "KOKORO_SVC_URL", "http://kokoro.microservices.svc.cluster.local:8880"
+        )
+    )
     max_articles: int = field(
         default_factory=lambda: int(os.getenv("MAX_ARTICLES", "3"))
     )
