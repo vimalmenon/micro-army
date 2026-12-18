@@ -25,6 +25,7 @@ class SecretsManager:
     the aws-dynamo-creds k8s secret.
     """
 
+    ELEVENLABS_SECRET_ID = "elevenlabs/api-key"
     _client: Any = None
 
     @classmethod
@@ -71,6 +72,18 @@ class SecretsManager:
         except (ClientError, BotoCoreError) as e:
             logger.error("Failed to fetch secret '%s': %s", secret_id, e)
             raise
+
+    @classmethod
+    def get_elevenlabs_api_key(cls) -> str:
+        """Return the ElevenLabs API key from AWS Secrets Manager.
+
+        Delegates to the cached :meth:`get_secret` path so the key is fetched
+        once and reused. The key value is never logged or included in any
+        error message; a missing ``api_key`` field raises ``KeyError`` naming
+        only the field.
+        """
+        secret = cls.get_secret(cls.ELEVENLABS_SECRET_ID)
+        return secret["api_key"]
 
     @classmethod
     def clear_cache(cls):

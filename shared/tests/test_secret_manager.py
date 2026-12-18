@@ -97,6 +97,51 @@ class TestGetSecret:
             SecretsManager.get_secret("network-error")
 
 
+class TestGetElevenLabsApiKey:
+    def test_returns_api_key(self, mock_boto3):
+        get_secret_value = mock_boto3["client"].get_secret_value
+        get_secret_value.return_value = {
+            "SecretString": json.dumps({"api_key": "test-elevenlabs-key"}),
+        }
+        assert SecretsManager.get_elevenlabs_api_key() == "test-elevenlabs-key"
+        get_secret_value.assert_called_once_with(SecretId="elevenlabs/api-key")
+
+    def test_caches_result(self, mock_boto3):
+        get_secret_value = mock_boto3["client"].get_secret_value
+        get_secret_value.return_value = {
+            "SecretString": json.dumps({"api_key": "test-elevenlabs-key"}),
+        }
+        SecretsManager.get_elevenlabs_api_key()
+        SecretsManager.get_elevenlabs_api_key()
+        get_secret_value.assert_called_once()
+
+    def test_missing_secret_raises(self, mock_boto3):
+        error = botocore.exceptions.ClientError(
+            {"Error": {"Code": "ResourceNotFoundException"}},
+            "GetSecretValue",
+        )
+        mock_boto3["client"].get_secret_value.side_effect = error
+        with pytest.raises(botocore.exceptions.ClientError) as exc_info:
+            SecretsManager.get_elevenlabs_api_key()
+        assert exc_info.value is error
+
+    def test_missing_api_key_field_raises(self, mock_boto3):
+        mock_boto3["client"].get_secret_value.return_value = {
+            "SecretString": json.dumps({"other": "field"}),
+        }
+        with pytest.raises(KeyError) as exc_info:
+            SecretsManager.get_elevenlabs_api_key()
+        assert exc_info.value.args == ("api_key",)
+
+    def test_key_value_not_logged(self, mock_boto3, caplog):
+        mock_boto3["client"].get_secret_value.return_value = {
+            "SecretString": json.dumps({"api_key": "super-secret-value-xyz"}),
+        }
+        with caplog.at_level("DEBUG"):
+            SecretsManager.get_elevenlabs_api_key()
+        assert "super-secret-value-xyz" not in caplog.text
+
+
 class TestEnvFallback:
     def test_defaults_region(self, mock_boto3):
         with patch.dict(os.environ, {"AWS_REGION": ""}, clear=True):
