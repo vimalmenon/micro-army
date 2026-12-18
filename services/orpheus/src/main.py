@@ -919,6 +919,16 @@ async def build_tts_cost_measurement(
     )
 
 
+@app.post("/tts/measure", response_model=MeasuredCost, tags=["tts"])
+async def measure_tts_cost(body: SpeechRequest) -> MeasuredCost:
+    """Return measured TTS billing details for a speech request."""
+    return await build_tts_cost_measurement(
+        body.input,
+        voice=body.voice,
+        response_format=body.response_format,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser for batch processing."""
     parser = argparse.ArgumentParser(description="Orpheus batch processor.")
