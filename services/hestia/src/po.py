@@ -68,6 +68,8 @@ from shared.qa_evidence import is_http_url
 
 logger = logging.getLogger(__name__)
 
+LEAD_STAGE_APP = "CA#Lead"
+
 # States that mean a story is no longer actionable.
 _DONE_STATES = set(TERMINAL_STATES)
 _UNPICKABLE_STATES = _DONE_STATES | {"Blocked"}
@@ -1904,6 +1906,48 @@ async def migrate_legacy_states() -> dict:
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+async def persist_lead_stage_transition(lead: dict, new_stage: str) -> dict:
+    lead_id = str(lead.get("id") or lead.get("lead_id") or "").strip()
+    if not lead_id:
+        raise ValueError("lead id is required")
+    app = str(lead.get("app") or LEAD_STAGE_APP)
+    previous_stage = str(lead.get("stage") or lead.get("state") or "discovery")
+    now = _now_iso()
+    transition = {
+        "state": new_stage,
+        "at": now,
+        "from": previous_stage,
+        "to": new_stage,
+        "from_stage": previous_stage,
+        "to_stage": new_stage,
+        "old_stage": previous_stage,
+        "new_stage": new_stage,
+        "previous_stage": previous_stage,
+    }
+    history = list(lead.get("history") or [])
+    history.append(transition)
+    updated = {key: value for key, value in lead.items() if key not in ("app", "id")}
+    updated.update(stage=new_stage, state=new_stage, updated_at=now, history=history)
+    result = await put_item(app, lead_id, **updated)
+    try:
+        # Clio replaces the whole item, so the history write must retain all lead fields.
+        await put_item(app, lead_id, **updated)
+    except Exception as exc:
+        logger.warning(
+            "failed to record stage transition history for lead %s: %s", lead_id, exc
+        )
+        history_recorded = False
+    else:
+        history_recorded = True
+    logger.info("lead %s stage transition %s -> %s", lead_id, previous_stage, new_stage)
+    return {**updated, "history_recorded": history_recorded, "put_result": result}
+
+
+record_lead_stage_transition = persist_lead_stage_transition
+update_lead_stage = persist_lead_stage_transition
+persist_stage_transition = persist_lead_stage_transition
 
 
 async def _record_story_dates(
