@@ -2391,23 +2391,16 @@ class SecretUsage(BaseModel):
 
 
 class SecretItem(BaseModel):
-    """Metadata-only secret entry; never contains secret value fields."""
+    """Metadata-only secret entry serializing only name, version, and timestamps."""
 
     name: str = ""
-    key: str = ""
-    path: str = ""
-    type: str = ""
     version: int = 0
     created_at: str = ""
     updated_at: str = ""
-    comment: str = ""
-    masked_value: str = ""
-    value_length: int = 0
-    used_by: list[SecretUsage] = []
 
 
 class SecretResponse(SecretItem):
-    """Metadata-only single secret response; never contains secret material."""
+    """Metadata-only single secret response serializing only metadata fields."""
 
 
 class SecretsListResponse(BaseModel):
