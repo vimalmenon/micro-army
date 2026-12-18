@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -52,3 +53,23 @@ def test_build_stage_counts_aggregates_populated_stages_and_total():
     assert all(isinstance(item, StageCount) for item in result.counts)
     assert result.total == 5
     list_leads_mock.assert_awaited_once_with(limit=25, raise_on_error=True)
+
+
+def test_build_stage_counts_logs_error_and_returns_empty_aggregation_on_clio_failure(caplog):
+    list_leads_mock = AsyncMock(side_effect=RuntimeError("clio unavailable"))
+    with patch("src.leads.list_leads", new=list_leads_mock), caplog.at_level(
+        logging.ERROR, logger="src.leads"
+    ):
+        result = asyncio.run(leads.build_stage_counts())
+
+    assert isinstance(result, StageCountResponse)
+    assert result.counts == [] and result.total == 0
+    assert result.model_dump() == {"counts": [], "total": 0}
+    list_leads_mock.assert_awaited_once_with(limit=1000, raise_on_error=True)
+    assert any(
+        rec.name in ("leads", "src.leads")
+        and rec.levelno == logging.ERROR
+        and "clio unavailable" in rec.getMessage()
+        and "Failed to build stage counts" in rec.getMessage()
+        for rec in caplog.records
+    )
