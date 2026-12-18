@@ -771,6 +771,42 @@ async def synthesize_speech(
     if not resolved.is_configured:
         raise TtsUpstreamError(f"TTS provider '{resolved.provider}' is not configured")
 
+    try:
+        return await _synthesize_with_provider(
+            resolved, text, model=model, voice=voice, response_format=response_format
+        )
+    except TtsUpstreamError as primary_exc:
+        fallback = _kokoro_fallback_settings(resolved)
+        if fallback is None:
+            raise
+        logger.warning(
+            "TTS provider %s failed; falling back to Kokoro: %s",
+            resolved.provider,
+            primary_exc,
+        )
+        return await _synthesize_with_provider(
+            fallback, text, model=model, voice=voice, response_format=response_format
+        )
+
+
+def _kokoro_fallback_settings(settings: TtsSettings) -> TtsSettings | None:
+    """Return Kokoro settings when an Azure primary has a fallback URL."""
+    if settings.provider != "azure":
+        return None
+    if not settings.kokoro_base_url.strip():
+        return None
+    return TtsSettings(provider="kokoro", kokoro_base_url=settings.kokoro_base_url)
+
+
+async def _synthesize_with_provider(
+    resolved: TtsSettings,
+    text: str,
+    *,
+    model: str,
+    voice: str,
+    response_format: str,
+) -> bytes:
+    """Request audio from one provider and log the upstream outcome."""
     payload = build_tts_payload(
         resolved, text, model=model, voice=voice, response_format=response_format
     )

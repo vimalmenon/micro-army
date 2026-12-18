@@ -1,10 +1,13 @@
 """Tests for orpheus FastAPI routes."""
 
 import asyncio
+import logging
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
+import httpx
 import main
+import models
 import pytest
 import youtube
 from fastapi import status
@@ -203,7 +206,11 @@ class TestUpdateVideo:
         self, client, mock_dynamo_transport
     ):
         original_created = "2025-01-02T03:04:05+00:00"
-        item = {**DEFAULT_VIDEO_ITEM, "id": "test-video", "created_at": original_created}
+        item = {
+            **DEFAULT_VIDEO_ITEM,
+            "id": "test-video",
+            "created_at": original_created,
+        }
         mock_dynamo_transport.item_response = {"item": item}
         put = AsyncMock(return_value={"ok": True})
 
@@ -594,3 +601,145 @@ def test_orpheus_main_dry_run_exits_zero_after_printing_counts_and_apply_writes(
         assert put_item.await_count == 2
         assert put_item.await_args_list == [call(record) for record in records]
         assert "DRY RUN" not in capsys.readouterr().out
+
+
+def test_tts_azure_primary_success_logs_info_with_primary_provider(
+    caplog, mock_tts_http
+):
+    settings = models.TtsSettings(
+        provider="azure",
+        azure_speech_key="azure-key",
+        azure_speech_region="eastus",
+        kokoro_base_url="http://kokoro.fallback:8880",
+    )
+    mock_tts_http.return_value = httpx.Response(200, content=b"AZURE-AUDIO")
+
+    with caplog.at_level(logging.INFO, logger=main.__name__):
+        audio = asyncio.run(main.synthesize_speech("Hello", settings=settings))
+
+    assert audio == b"AZURE-AUDIO"
+    mock_tts_http.assert_awaited_once()
+    args, kwargs = mock_tts_http.await_args
+    assert args == ("https://eastus.tts.speech.microsoft.com/v1/audio/speech",)
+    assert kwargs["headers"]["Authorization"] == "Bearer azure-key"
+    assert kwargs["json"]["input"] == "Hello"
+    assert any(
+        name == main.__name__
+        and level == logging.INFO
+        and "TTS synthesized with provider=azure" in message
+        and "bytes=11" in message
+        for name, level, message in caplog.record_tuples
+    )
+
+
+def test_tts_azure_primary_failure_falls_back_to_kokoro(caplog, mock_tts_http):
+    settings = models.TtsSettings(
+        provider="azure",
+        azure_speech_key="azure-key",
+        azure_speech_region="eastus",
+        kokoro_base_url="http://kokoro.fallback:8880",
+    )
+    mock_tts_http.side_effect = [
+        httpx.Response(503, text="azure down"),
+        httpx.Response(200, content=b"KOKORO-AUDIO"),
+    ]
+
+    with caplog.at_level(logging.INFO, logger=main.__name__):
+        audio = asyncio.run(main.synthesize_speech("Hello", settings=settings))
+
+    assert audio == b"KOKORO-AUDIO"
+    assert mock_tts_http.await_count == 2
+    primary, fallback = mock_tts_http.await_args_list
+    assert primary.args == ("https://eastus.tts.speech.microsoft.com/v1/audio/speech",)
+    assert primary.kwargs["headers"]["Authorization"] == "Bearer azure-key"
+    assert fallback.args == ("http://kokoro.fallback:8880/v1/audio/speech",)
+    assert "Authorization" not in fallback.kwargs["headers"]
+    assert fallback.kwargs["json"] == primary.kwargs["json"]
+    assert (
+        main.__name__,
+        logging.ERROR,
+        "TTS provider azure returned 503: azure down",
+    ) in caplog.record_tuples
+    assert any(
+        name == main.__name__
+        and level == logging.WARNING
+        and "falling back to Kokoro" in message
+        for name, level, message in caplog.record_tuples
+    )
+    assert any(
+        name == main.__name__
+        and level == logging.INFO
+        and "TTS synthesized with provider=kokoro" in message
+        and "bytes=12" in message
+        for name, level, message in caplog.record_tuples
+    )
+
+
+def test_tts_upstream_failure_on_both_providers_raises_with_pytest_raises(
+    caplog, mock_tts_http
+):
+    settings = models.TtsSettings(
+        provider="azure",
+        azure_speech_key="azure-key",
+        azure_speech_region="eastus",
+        kokoro_base_url="http://kokoro.fallback:8880",
+    )
+    mock_tts_http.side_effect = [
+        httpx.Response(500, text="azure failed"),
+        httpx.Response(502, text="kokoro failed"),
+    ]
+
+    with (
+        caplog.at_level(logging.WARNING, logger=main.__name__),
+        pytest.raises(main.TtsUpstreamError, match="TTS provider returned 502"),
+    ):
+        asyncio.run(main.synthesize_speech("Hello", settings=settings))
+
+    assert mock_tts_http.await_count == 2
+    assert (
+        main.__name__,
+        logging.ERROR,
+        "TTS provider azure returned 500: azure failed",
+    ) in caplog.record_tuples
+    assert any(
+        name == main.__name__
+        and level == logging.WARNING
+        and "falling back to Kokoro" in message
+        for name, level, message in caplog.record_tuples
+    )
+    assert (
+        main.__name__,
+        logging.ERROR,
+        "TTS provider kokoro returned 502: kokoro failed",
+    ) in caplog.record_tuples
+
+
+def test_tts_upstream_failure_returns_fail_soft_502_with_logger_error(
+    client, mock_tts_http, caplog, monkeypatch
+):
+    monkeypatch.setenv("TTS_PROVIDER", "azure")
+    monkeypatch.setenv("AZURE_SPEECH_KEY", "azure-key")
+    monkeypatch.setenv("AZURE_SPEECH_REGION", "eastus")
+    monkeypatch.setenv("KOKORO_BASE_URL", "http://kokoro.fallback:8880")
+    mock_tts_http.side_effect = [
+        httpx.Response(500, text="azure down"),
+        httpx.Response(500, text="kokoro down"),
+    ]
+
+    with caplog.at_level(logging.ERROR, logger=main.__name__):
+        resp = client.post(
+            "/tts/speech",
+            json={
+                "model": "tts-1",
+                "input": "Hello",
+                "voice": "alloy",
+                "response_format": "mp3",
+            },
+        )
+
+    assert resp.status_code == 502
+    detail = resp.json()["detail"]
+    assert detail.startswith("TTS synthesis failed:")
+    assert "TTS provider returned 500" in detail
+    assert (main.__name__, logging.ERROR, detail) in caplog.record_tuples
+    assert mock_tts_http.await_count == 2
