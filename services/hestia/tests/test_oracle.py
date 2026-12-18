@@ -2,6 +2,8 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+import pytest
 from oracle import (
     answer_question,
     ask_question,
@@ -92,6 +94,81 @@ def test_query_oracle_parses_json():
         result = _run(query_oracle("q"))
     assert result["decision"] == "go"
     assert result["guidelines_used"] == ["g1"]
+
+
+def test_query_oracle_retries_on_read_timeout():
+    scan = _scan_response([{"id": "g1", "title": "T", "content": "C", "priority": 1}])
+    raw = '{"decision": "go", "rationale": "because", "guideline_ids": ["g1"]}'
+    with (
+        patch("oracle.httpx.AsyncClient") as mc,
+        patch(
+            "oracle.generate_text",
+            new=AsyncMock(side_effect=[httpx.ReadTimeout("t"), raw]),
+        ) as generate,
+        patch("oracle._append_decision_to_wiki", new=AsyncMock()),
+    ):
+        mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=scan)
+        result = _run(query_oracle("q"))
+
+    assert result["decision"] == "go"
+    assert generate.await_count == 2
+
+
+def test_query_oracle_raises_after_repeated_read_timeout():
+    scan = _scan_response([{"id": "g1", "title": "T", "content": "C", "priority": 1}])
+    with (
+        patch("oracle.httpx.AsyncClient") as mc,
+        patch(
+            "oracle.generate_text",
+            new=AsyncMock(side_effect=[httpx.ReadTimeout("a"), httpx.ReadTimeout("b")]),
+        ) as generate,
+        patch("oracle._append_decision_to_wiki", new=AsyncMock()),
+    ):
+        mc.return_value.__aenter__.return_value.post = AsyncMock(return_value=scan)
+        with pytest.raises(httpx.ReadTimeout, match="^b$"):
+            _run(query_oracle("q"))
+
+    assert generate.await_count == 2
+
+
+def test_trim_oracle_wiki_content_bounds_size():
+    import oracle
+
+    content = "HEAD\n\n" + "\n\n".join(f"### {i} — q" + " x" * 2000 for i in range(40))
+    trimmed = oracle._trim_oracle_wiki_content(content)
+    assert len(trimmed) <= oracle.ORACLE_WIKI_MAX_CHARS
+    assert trimmed.startswith("HEAD\n\n")
+    assert trimmed.split("<!-- older decisions trimmed -->\n\n", 1)[1].startswith(
+        "### "
+    )
+
+    short = "HEAD\n\n### 0 — q"
+    assert oracle._trim_oracle_wiki_content(short) == short
+
+
+def test_append_decision_wiki_trims_large_content():
+    import oracle
+
+    content = "HEAD\n\n" + ("### old — q" + " x" * 2000 + "\n\n") * 40
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"item": {"id": "oracle", "content": content}}
+    decision = {
+        "created_at": "2026-12-18",
+        "question": "What next?",
+        "decision": "Ship it",
+        "clarifying_question": "",
+        "rationale": "Ready",
+        "guidelines_used": ["g1"],
+    }
+    with patch("oracle.httpx.AsyncClient") as mc:
+        client = mc.return_value.__aenter__.return_value
+        client.get = AsyncMock(return_value=response)
+        client.post = AsyncMock(return_value=MagicMock(status_code=200))
+        _run(oracle._append_decision_to_wiki(decision))
+
+    posted = client.post.await_args.kwargs["json"]["content"]
+    assert len(posted) <= oracle.ORACLE_WIKI_MAX_CHARS + 200
+    assert "- Decision: Ship it" in posted
 
 
 def test_query_oracle_prompt_includes_parameters_block():
