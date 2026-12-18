@@ -95,6 +95,13 @@ async def build_clio_startup_check(clio_url: str | None = None) -> dict[str, str
     return {"status": "ok", "url": url}
 
 
+def _record_key(record: dict[str, Any]) -> str:
+    """Return a non-sensitive app/id key identifying a batch record for logging."""
+    app = str(record.get("app") or APP_PARTITION)
+    identifier = str(record.get("identifier") or record.get("id") or "<unknown>")
+    return f"{app}/{identifier}"
+
+
 async def run_batch(
     records: list[dict[str, Any]],
     processor: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
@@ -117,6 +124,8 @@ async def run_batch(
             elif apply:
                 # The batch opt-in does not affect REST writes.
                 await _put_item(record)
+                story_key = _record_key(record)
+                logger.info("Applied put_item for %s", story_key)
         except Exception as exc:
             logger.error("Failed to process record: %s", exc)
             failed += 1
