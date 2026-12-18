@@ -1,10 +1,10 @@
 import logging
 from copy import deepcopy
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-
 import scope_profiles
+from pydantic import ValidationError
 
 PATH = "/api/v1/oracle/scope/profiles/allocations"
 STORED = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
@@ -12,12 +12,13 @@ STORED = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
 
 @pytest.fixture
 def allocation_store(monkeypatch):
-    store = {"item": None, "audit": AsyncMock()}
+    store = {"item": None, "audit": AsyncMock(), "put_calls": []}
 
     async def get_item(app, item_id):
         return deepcopy(store["item"])
 
     async def put_item(app, item_id, **fields):
+        store["put_calls"].append((app, item_id, deepcopy(fields)))
         store["item"] = deepcopy(fields)
         return deepcopy(store["item"])
 
@@ -60,7 +61,9 @@ def test_valid_allocation_put_echoes_persisted_values_and_logs(
         response = client.put(PATH, json=allocations, headers=admin_headers)
 
     assert response.status_code == 200
-    persisted = allocation_store["item"]["allocations"]
+    [(app, item_id, fields)] = allocation_store["put_calls"]
+    assert (app, item_id) == ("oracle-scope-profiles", "profiles")
+    persisted = fields["allocations"]
     assert response.json() == persisted == allocations
     assert (
         "sophia_routes",
@@ -140,3 +143,79 @@ def test_invalid_allocation_put_does_not_write(
     assert {error["field"]: error["code"] for error in errors} == expected_errors
     setter.assert_not_awaited()
     assert allocation_store["item"] == original
+
+
+@pytest.mark.parametrize(
+    ("payload", "field", "code", "message"),
+    [
+        (
+            {**STORED, "completeautomate": 49},
+            "allocations",
+            "cross_field",
+            "allocations must sum to exactly 100 (got 99)",
+        ),
+        (
+            {**STORED, "admin": "twenty"},
+            "admin",
+            "invalid_type",
+            "allocation for 'admin' must be an integer",
+        ),
+    ],
+    ids=["sum-99", "invalid-type"],
+)
+def test_invalid_allocation_put_returns_validation_message(
+    client, admin_headers, allocation_store, payload, field, code, message
+):
+    original = {
+        "profiles": {"admin": {"name": "admin"}},
+        "active_profile": "admin",
+        "allocations": STORED,
+        "version": 1,
+    }
+    allocation_store["item"] = deepcopy(original)
+
+    response = client.put(PATH, json=payload, headers=admin_headers)
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert message in detail["message"]
+    assert {"field": field, "code": code, "message": message} in detail["errors"]
+    assert message in response.text
+    assert allocation_store["put_calls"] == []
+    assert allocation_store["item"] == original
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (
+            ValueError("allocations_map rejected by schema"),
+            "allocations_map rejected by schema",
+        ),
+        (
+            ValidationError.from_exception_data(
+                "Allocations",
+                [{"type": "int_parsing", "loc": ("admin",), "input": "twenty"}],
+            ),
+            "Input should be a valid integer",
+        ),
+    ],
+    ids=["value-error", "pydantic-validation-error"],
+)
+def test_allocation_schema_exceptions_return_4xx(
+    client, admin_headers, allocation_store, error, message
+):
+    with (
+        patch("sophia_routes.validate_allocations", new=Mock(side_effect=error)),
+        patch("sophia_routes.get_stored_allocations", new=AsyncMock(return_value=None)),
+    ):
+        response = client.put(
+            PATH,
+            json={"admin": 25, "vimalmenon": 30, "completeautomate": 45},
+            headers=admin_headers,
+        )
+
+    assert 400 <= response.status_code < 500
+    assert message in response.json()["detail"]
+    assert message in response.text
+    assert allocation_store["put_calls"] == []
