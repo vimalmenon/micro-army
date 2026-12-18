@@ -1,6 +1,7 @@
 """Tests for story state transitions."""
 
 import asyncio
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import po
@@ -305,3 +306,78 @@ def test_decide_next_pick_swallows_definition_of_ready_rejection():
 
     assert result["decision"] == "pick"
     update_state.assert_not_awaited()
+
+
+def test_lead_stage_transition_persists_to_clio_with_state_transition_history(caplog):
+    lead = {
+        "id": "lead-1475",
+        "app": "CA#Lead",
+        "stage": "discovery",
+        "title": "Lead 1475",
+        "source": "reddit",
+        "history": [{"state": "discovery", "at": "2026-12-01T00:00:00+00:00"}],
+    }
+    put = AsyncMock(return_value={"ok": True})
+    with patch.object(po, "put_item", put), caplog.at_level("INFO", logger="po"):
+        result = asyncio.run(po.persist_lead_stage_transition(lead, "qualified"))
+
+    assert put.await_count == 2
+    first_call, second_call = put.await_args_list
+    assert first_call.args == ("CA#Lead", "lead-1475")
+    fields = first_call.kwargs
+    assert fields["stage"] == fields["state"] == "qualified"
+    assert fields["source"] == "reddit"
+    assert fields["title"] == "Lead 1475"
+
+    updated_at = fields["updated_at"]
+    parsed = datetime.fromisoformat(updated_at)
+    assert parsed.tzinfo is not None
+    assert parsed.utcoffset() is not None
+
+    history = fields["history"]
+    assert len(history) == 2
+    assert history[0] == lead["history"][0]
+    transition = history[-1]
+    assert transition["state"] == "qualified"
+    assert transition["at"] == updated_at
+    assert transition["old_stage"] == "discovery"
+    assert transition["new_stage"] == "qualified"
+    assert transition["from"] == "discovery"
+    assert transition["to"] == "qualified"
+    assert transition["from_stage"] == "discovery"
+    assert transition["to_stage"] == "qualified"
+    assert transition["previous_stage"] == "discovery"
+    assert second_call.args == first_call.args
+    assert second_call.kwargs == fields
+
+    assert result["history_recorded"] is True
+    assert result["put_result"] == {"ok": True}
+    assert result["stage"] == "qualified"
+    assert "stage transition discovery -> qualified" in caplog.text
+
+
+def test_lead_stage_transition_history_write_failure_is_fail_soft(caplog):
+    lead = {"id": "lead-1475", "state": "discovery", "title": "Lead 1475"}
+    put = AsyncMock(side_effect=[{"ok": True}, RuntimeError("history write failed")])
+    with patch.object(po, "put_item", put), caplog.at_level("INFO", logger="po"):
+        result = asyncio.run(po.persist_lead_stage_transition(lead, "contacted"))
+
+    assert put.await_count == 2
+    first_call = put.await_args_list[0]
+    assert first_call.args == ("CA#Lead", "lead-1475")
+    fields = first_call.kwargs
+    assert datetime.fromisoformat(fields["updated_at"]).tzinfo is not None
+
+    assert result["stage"] == result["state"] == "contacted"
+    assert result["history_recorded"] is False
+    assert result["put_result"] == {"ok": True}
+    history = result["history"]
+    assert len(history) == 1
+    transition = history[-1]
+    assert transition["old_stage"] == "discovery"
+    assert transition["new_stage"] == "contacted"
+    assert transition["at"] == fields["updated_at"]
+
+    assert "failed to record stage transition history" in caplog.text
+    assert "history write failed" in caplog.text
+    assert "stage transition discovery -> contacted" in caplog.text
