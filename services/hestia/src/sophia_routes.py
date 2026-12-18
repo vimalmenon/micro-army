@@ -973,6 +973,25 @@ def _read_suggest_snapshot_backlog(snapshot: object) -> list[NextSuggestion]:
         return []
 
 
+def _read_in_progress_snapshot_items(snapshot: object) -> list[InProgressItem]:
+    if not isinstance(snapshot, dict):
+        return []
+    try:
+        if not _is_valid_iso_timestamp(snapshot.get("computed_at")):
+            logger.warning("invalid in-progress snapshot timestamp")
+            return []
+        raw = snapshot.get("items")
+        if raw is None:
+            return []
+        if not isinstance(raw, list):
+            logger.warning("in-progress snapshot items is not a list")
+            return []
+        return [InProgressItem(**item) for item in raw]
+    except Exception as exc:
+        logger.warning("failed to read in-progress snapshot items: %s", exc)
+        return []
+
+
 def _empty_suggest_next_response() -> SuggestNextResponse:
     return SuggestNextResponse(
         recommendation="",
@@ -1031,14 +1050,20 @@ async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin))
 )
 async def po_in_progress():
     """Return the persisted In-Progress story snapshot (no Linear/LLM call)."""
-    snapshot = await load_in_progress_snapshot()
-    if snapshot is None:
-        return InProgressResponse(items=[], computed_at=None, stale=True)
-    return InProgressResponse(
-        items=[InProgressItem(**item) for item in (snapshot.get("items") or [])],
-        computed_at=snapshot.get("computed_at"),
-        stale=is_stale(snapshot.get("computed_at")),
-    )
+    try:
+        snapshot = await load_in_progress_snapshot()
+        if snapshot is not None:
+            items = _read_in_progress_snapshot_items(snapshot)
+            computed_at = snapshot.get("computed_at")
+            if _is_valid_iso_timestamp(computed_at):
+                return InProgressResponse(
+                    items=items,
+                    computed_at=computed_at,
+                    stale=is_stale(computed_at),
+                )
+    except Exception as exc:
+        logger.warning("failed to read in-progress snapshot: %s", exc)
+    return InProgressResponse(items=[], computed_at=None, stale=True)
 
 
 @router.get(
