@@ -3,12 +3,15 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import auth
+import httpx
 import service
 from backup import get_backup_status
 from config import settings
 from db import get_connection, init_db, table_counts, wal_mode
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from models import (
+    BACKLOG_SNAPSHOT_APP,
+    BACKLOG_SNAPSHOT_ID,
     ActivityResponse,
     AssigneeUpdateRequest,
     BackupStatus,
@@ -31,9 +34,10 @@ from models import (
     StateUpdateRequest,
     TableCounts,
     UserResponse,
+    build_backlog_snapshot_item,
 )
 
-from shared.correlation import CorrelationIdMiddleware
+from shared.correlation import CorrelationIdMiddleware, correlation_headers
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
 
@@ -59,6 +63,42 @@ app = FastAPI(
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
+
+
+async def put_item(app: str, id_: str, **fields) -> dict:
+    """Upsert a Clio KV item by app+id."""
+    item = {"app": app, "id": id_, **fields}
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(url, json=item, headers=correlation_headers())
+    if resp.status_code != 200:
+        logger.warning("clio put item returned %s", resp.status_code)
+        raise RuntimeError(f"clio put item returned {resp.status_code}")
+    return resp.json().get("item", item)
+
+
+async def persist_backlog_snapshot(
+    backlog: list[dict] | None = None, *, created_at: str | None = None
+) -> dict | None:
+    """Persist the focus-first backlog snapshot to Clio KV (fail-soft)."""
+    item = build_backlog_snapshot_item(backlog, created_at=created_at)
+    fields = {key: value for key, value in item.items() if key not in ("app", "id")}
+    try:
+        summary = await put_item(item["app"], item["id"], **fields)
+    except Exception as exc:  # noqa: BLE001 — KV failure must not break refresh
+        logger.error("failed to persist backlog snapshot: %s", exc)
+        return None
+    logger.info("persisted backlog snapshot with %d items", len(item["backlog"]))
+    return summary
+
+
+async def refresh_backlog_snapshot(
+    backlog: list[dict] | None = None, *, created_at: str | None = None
+) -> list[dict]:
+    """Return the computed backlog even when the KV snapshot write fails."""
+    rows = list(backlog or [])
+    await persist_backlog_snapshot(rows, created_at=created_at)
+    return rows
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
