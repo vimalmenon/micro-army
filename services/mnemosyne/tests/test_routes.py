@@ -1,6 +1,9 @@
 import asyncio
 from contextlib import closing
+from datetime import datetime
+from unittest.mock import AsyncMock, patch
 
+import main as main_module
 import pytest
 from db import get_connection
 from fastapi.testclient import TestClient
@@ -87,6 +90,84 @@ def test_create_and_get_issue(client: TestClient, headers):
         "url",
         "labels",
     } <= data["items"][0].keys()
+
+
+def test_list_issues_response_has_items_with_grooming_timestamp_keys(
+    client: TestClient, headers
+):
+    for title in ("Groomed issue", "Untouched issue"):
+        response = client.post("/api/v1/issues", json={"title": title}, headers=headers)
+        assert response.status_code == 201
+
+    for state in ("Grooming", "In Progress"):
+        response = client.post(
+            "/api/v1/issues/COM-1/state", json={"state": state}, headers=headers
+        )
+        assert response.status_code == 200
+
+    response = client.get("/api/v1/issues", headers=headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert isinstance(body["items"], list)
+    assert len(body["items"]) == 2
+    for item in body["items"]:
+        assert "grooming_started_at" in item and "grooming_completed_at" in item
+
+    issues = {item["identifier"]: item for item in body["items"]}
+    started_at = issues["COM-1"]["grooming_started_at"]
+    completed_at = issues["COM-1"]["grooming_completed_at"]
+    assert isinstance(started_at, str) and started_at
+    assert isinstance(completed_at, str) and completed_at
+    assert datetime.fromisoformat(started_at) <= datetime.fromisoformat(completed_at)
+    assert issues["COM-2"]["grooming_started_at"] is None
+    assert issues["COM-2"]["grooming_completed_at"] is None
+
+
+def test_list_issues_handler_returns_wrapper_with_grooming_fields_via_asyncio_run():
+    untouched_issue = {
+        "identifier": "COM-2",
+        "title": "Untouched issue",
+        "description": "",
+        "state": "Backlog",
+        "priority": None,
+        "parent": None,
+        "url": None,
+        "assignee": None,
+        "created_at": "2026-12-18T09:00:00+00:00",
+        "started_at": None,
+        "completed_at": None,
+    }
+    timestamps = {
+        "grooming_started_at": "2026-12-18T09:15:00+00:00",
+        "grooming_completed_at": "2026-12-18T09:30:00+00:00",
+    }
+    groomed_issue = {
+        **untouched_issue,
+        "identifier": "COM-1",
+        "title": "Groomed issue",
+        "state": "In Progress",
+        "started_at": timestamps["grooming_completed_at"],
+        **timestamps,
+    }
+    payload = {"items": [groomed_issue, untouched_issue], "total": 2, "next_cursor": None}
+    list_issues_mock = AsyncMock(return_value=payload)
+
+    async def run_handler():
+        with patch.object(main_module.service, "list_issues") as patched:
+            patched.return_value = await list_issues_mock()
+            return await main_module.list_issues(state=None, limit=50, offset=0)
+
+    result = asyncio.run(run_handler())
+
+    list_issues_mock.assert_awaited_once()
+    assert isinstance(result.items, list)
+    assert len(result.items) == 2
+    groomed, untouched = result.model_dump()["items"]
+    for item in (groomed, untouched):
+        assert timestamps.keys() <= item.keys()
+    assert {key: groomed[key] for key in timestamps} == timestamps
+    assert untouched["grooming_started_at"] is None
+    assert untouched["grooming_completed_at"] is None
 
 
 def test_list_state_filter_and_pagination(client: TestClient, headers):
