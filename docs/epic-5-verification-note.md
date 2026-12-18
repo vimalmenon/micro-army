@@ -52,3 +52,15 @@ Result: COM-884 confirmed Done with at least one linked evidence item.
 Recorded in Mnemosyne epic COM-126 (comment "Epic 5 verification note — COM-884"; also covered in the consolidated summary comment from COM-1451).
 
 Story: COM-1455 (P3)
+
+## Additional verification — COM-1458
+
+COM-876 — Responsive: clear responsive-lint allowlist (Portfolio/LeadDetail/AppShell/DataTable/Backlog) + extend Playwright gate to those routes
+- State: Done (Linear verified 2026-12-18)
+- Evidence links:
+  - Issue: https://linear.app/completeautomate/issue/COM-876/responsive-clear-responsive-lint-allowlist
+  - Evidence comment: https://linear.app/completeautomate/issue/COM-876/responsive-clear-responsive-lint-allowlist#comment-71e9844c (cleared 11 allowlist entries + extended Playwright 375px gate; PR #227 commit ffe1294; image ffe1294357d44439600117d9c911607d92d7af70)
+- Linked evidence present: yes (1 comment, attachments: none)
+- Result: COM-876 is Done with linked evidence.
+
+Story: COM-1458 (P3)
