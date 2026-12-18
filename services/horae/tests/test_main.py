@@ -107,3 +107,84 @@ def test_find_daily_retro_story_skips_non_dict_entries():
         main.clio_client, "query_items", new=AsyncMock(return_value=[None, story])
     ):
         assert asyncio.run(main.find_daily_retro_story(DAY)) == story
+
+
+def test_daily_retro_rerun_updates_existing_story_idempotently_without_duplicate_create(
+    monkeypatch,
+):
+    day = date.today().isoformat()
+    title = f"Retro — {day}"
+    existing = {
+        "id": "retro-existing",
+        "title": title,
+        "labels": [main.RETRO_LABEL],
+        "description": "old desc",
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "updated_at": "2026-01-01T00:00:00+00:00",
+        "extra": "kept",
+    }
+    with (
+        patch.object(
+            main.clio_client, "query_items", new=AsyncMock(return_value=[existing])
+        ) as q,
+        patch.object(
+            main.clio_client, "put_item", new=AsyncMock(return_value=existing)
+        ) as p,
+        patch.object(
+            main.clio_client, "add_comment", new=AsyncMock(return_value={})
+        ) as c,
+        patch.object(main.logger, "info") as info,
+    ):
+        result = asyncio.run(main.daily_retro(description="new desc"))
+
+    assert result["action"] == "updated"
+    assert result["id"] == "retro-existing"
+    assert result["title"] == title
+    assert result["description"] == "new desc"
+    assert result["updated_at"] != existing["updated_at"]
+    q.assert_awaited_once_with(main.RETRO_APP)
+    p.assert_awaited_once()
+    args, kwargs = p.await_args
+    assert args == (main.RETRO_APP, "retro-existing")
+    assert kwargs["description"] == "new desc"
+    assert kwargs["updated_at"] == result["updated_at"]
+    assert kwargs["created_at"] == existing["created_at"]
+    assert kwargs["title"] == title
+    assert kwargs["extra"] == "kept"
+    assert "id" not in kwargs and "app" not in kwargs
+    c.assert_awaited_once()
+    cargs, ckwargs = c.await_args
+    assert cargs == (main.RETRO_APP, "retro-existing", f"Retro updated for {day}")
+    assert not ckwargs
+    info.assert_called_with("updated daily retro story %s for %s", "retro-existing", day)
+
+
+def test_daily_retro_comment_failure_is_fail_soft_in_unit_path():
+    day = date.today().isoformat()
+    existing = {
+        "id": "retro-existing",
+        "title": f"Retro — {day}",
+        "labels": [main.RETRO_LABEL],
+    }
+    with (
+        patch.object(
+            main.clio_client, "query_items", new=AsyncMock(return_value=[existing])
+        ),
+        patch.object(
+            main.clio_client, "put_item", new=AsyncMock(return_value=existing)
+        ),
+        patch.object(
+            main.clio_client,
+            "add_comment",
+            new=AsyncMock(side_effect=RuntimeError("comment down")),
+        ),
+        patch.object(main.logger, "error") as error,
+    ):
+        result = asyncio.run(main.daily_retro(description="new desc"))
+
+    assert result["action"] == "updated"
+    assert result["id"] == "retro-existing"
+    error.assert_called_once()
+    message, identifier, exc = error.call_args.args
+    assert message == "retro story comment failed for %s: %s"
+    assert (identifier, str(exc)) == ("retro-existing", "comment down")
