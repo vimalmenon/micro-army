@@ -331,3 +331,60 @@ def test_delete_admin_user_other_upstream_failure_reraises_original():
         pytest.raises(RuntimeError, match="cognito down"),
     ):
         asyncio.run(sophia_routes.delete_admin_user("alice"))
+
+
+def test_admin_delete_endpoint_success_200_via_asyncio_run():
+    success = AsyncMock(return_value={"ResponseMetadata": {"HTTPStatusCode": 200}})
+    with patch.object(admin_routes, "delete_user", success):
+        result = asyncio.run(admin_routes.remove_user("alice", claims=None))
+    assert result.username == "alice"
+    assert result.deleted is True
+    success.assert_awaited_once_with("alice")
+
+
+def test_admin_delete_endpoint_non_admin_403_via_asyncio_run(
+    _cognito_configured, monkeypatch
+):
+    from auth.cognito import verifier
+    from auth.dependencies import require_admin_strict
+    from fastapi.security import HTTPAuthorizationCredentials
+
+    async def _verify(_token: str) -> CognitoClaims:
+        return CognitoClaims(
+            sub="google_user",
+            email="user@example.com",
+            cognito_groups=[],
+            token_use="access",
+        )
+
+    monkeypatch.setattr(verifier, "verify", _verify)
+    credentials = HTTPAuthorizationCredentials(
+        scheme="Bearer", credentials="non-admin-token"
+    )
+    delete = AsyncMock()
+    with patch.object(admin_routes, "delete_user", delete):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(require_admin_strict(credentials))
+    assert exc.value.status_code == 403
+    delete.assert_not_awaited()
+
+
+def test_admin_delete_endpoint_missing_user_404_via_asyncio_run():
+    missing = AsyncMock(side_effect=RuntimeError("UserNotFoundException"))
+    with patch.object(admin_routes, "delete_user", missing):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(admin_routes.remove_user("ghost", claims=None))
+    assert exc.value.status_code == 404
+    assert "ghost" in exc.value.detail
+
+
+def test_admin_delete_endpoint_upstream_failure_via_asyncio_run(caplog):
+    failure = AsyncMock(side_effect=RuntimeError("cognito down"))
+    with (
+        patch.object(admin_routes, "delete_user", failure),
+        caplog.at_level(logging.ERROR, logger="admin_routes"),
+        pytest.raises(HTTPException) as exc,
+    ):
+        asyncio.run(admin_routes.remove_user("alice", claims=None))
+    assert exc.value.status_code == 502
+    assert "Cognito admin operation failed: cognito down" in exc.value.detail
