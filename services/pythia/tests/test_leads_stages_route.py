@@ -1,4 +1,5 @@
 import inspect
+import logging
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -34,6 +35,24 @@ def test_get_leads_stages_delegates_and_returns_response_model():
         "total": 3,
     }
     mock.assert_awaited_once_with(limit=25)
+
+
+def test_leads_stages_route_degrades_to_empty_aggregation_on_failure(caplog):
+    mock = AsyncMock(side_effect=RuntimeError("clio down"))
+    with patch.object(main, "build_stage_counts", mock), caplog.at_level(
+        logging.ERROR, logger="pythia"
+    ):
+        response = TestClient(main.app).get("/leads/stages")
+
+    assert response.status_code == 200
+    assert response.json() == {"stages": [], "total": 0}
+    mock.assert_awaited_once_with(limit=1000)
+    assert any(
+        rec.levelno == logging.ERROR
+        and "Failed to build stage counts" in rec.getMessage()
+        and "clio down" in rec.getMessage()
+        for rec in caplog.records
+    )
 
 
 def test_middleware_and_metrics_route_intact():
