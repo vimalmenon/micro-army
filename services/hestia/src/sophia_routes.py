@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Sequence
 
+import admin_routes
 import blog_pipeline
 import httpx
 import intent_router
@@ -270,6 +271,37 @@ logger = logging.getLogger(__name__)
 SUGGEST_SNAPSHOT_BACKLOG_LIMIT = 20
 
 router = APIRouter()
+
+KNOWN_ADMIN_ROLES = frozenset({"Admin", "operators"})
+
+
+async def assign_user_role(username: str, role: str) -> dict[str, str]:
+    """Module-level helper wrapping AdminAddUserToGroup via admin_routes."""
+    return await admin_routes.add_user_to_group(username, role)
+
+
+@router.post(
+    "/admin/users/{username}/roles/{role}", dependencies=[Depends(require_admin)]
+)
+async def assign_admin_role(username: str, role: str) -> dict[str, str]:
+    """Assign a known Cognito role/group to a user."""
+    known = set(KNOWN_ADMIN_ROLES)
+    admin_group = str(getattr(settings, "cognito_admin_group_name", "") or "").strip()
+    if admin_group:
+        known.add(admin_group)
+    if role not in known:
+        raise HTTPException(status_code=400, detail=f"Unknown role '{role}'")
+
+    try:
+        await assign_user_role(username, role)
+    except Exception as exc:
+        logger.error("Cognito admin add role failed: %s", exc)
+        raise HTTPException(
+            status_code=502, detail=f"Cognito admin operation failed: {exc}"
+        ) from exc
+
+    logger.info("Assigned role %s to user %s", role, username)
+    return {"username": username, "role": role, "action": "add"}
 
 
 # ─── Agent registry ─────────────────────────────
