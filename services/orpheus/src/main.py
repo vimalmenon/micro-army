@@ -113,6 +113,30 @@ async def run_batch(
     return {"processed": processed, "failed": failed}
 
 
+def build_batch_exit_status(summary: dict[str, int]) -> int:
+    """Return a successful exit status if at least one record was processed."""
+    processed = int(summary.get("processed", 0))
+    return 0 if processed > 0 else 1
+
+
+async def run_batch_with_exit(
+    records: list[dict[str, Any]],
+    processor: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+    *,
+    startup_check: Callable[[], Awaitable[dict[str, str]]] | None = None,
+) -> int:
+    """Run a batch, log its counters, and return its exit status."""
+    summary = await run_batch(records, processor, startup_check=startup_check)
+    exit_code = build_batch_exit_status(summary)
+    logger.info(
+        "batch finished: processed=%d failed=%d exit=%d",
+        summary["processed"],
+        summary["failed"],
+        exit_code,
+    )
+    return exit_code
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting orpheus...")
@@ -767,9 +791,15 @@ async def tts_speech(body: SpeechRequest) -> Response:
     return Response(content=audio, media_type=f"audio/{body.response_format}")
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the Clio startup check and return a CLI exit code."""
+def main(
+    argv: Sequence[str] | None = None,
+    records: list[dict[str, Any]] | None = None,
+    processor: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+) -> int:
+    """Check Clio, optionally process a batch, and return a CLI exit code."""
     try:
+        if records is not None:
+            return asyncio.run(run_batch_with_exit(records, processor))
         asyncio.run(build_clio_startup_check())
     except ClioUnreachableError as exc:
         logger.error("startup Clio check failed: %s", exc)
