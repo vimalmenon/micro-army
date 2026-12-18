@@ -7,6 +7,7 @@ Linear backlog (and wiki) to the LLM. Propose-only — nothing is auto-created.
 import asyncio
 import json
 import logging
+import math
 import random
 import re
 import uuid
@@ -2614,6 +2615,24 @@ async def story_structure_compliance() -> dict:
     }
 
 
+def compute_burndown_rate(points: list[dict]) -> tuple[float, str]:
+    """Compute finished/day rate over the last 7 points or the full window.
+
+    Uses the last 7 points of the finished series and returns ``last_7_days``
+    when at least 7 points exist; otherwise uses the full window and returns
+    ``full_window``. Returns a zero rate when no points are finished.
+    """
+    if len(points) >= 7:
+        window = points[-7:]
+        basis = "last_7_days"
+    else:
+        window = points
+        basis = "full_window"
+    finished = sum(point.get("finished", 0) for point in window)
+    rate = finished / len(window) if window else 0.0
+    return rate, basis
+
+
 async def burn_down() -> dict:
     """Compute the sprint burn-down from story start + completion dates.
 
@@ -2658,6 +2677,9 @@ async def burn_down() -> dict:
             "completed": 0,
             "points": [],
             "empty": True,
+            "projected_days_to_finish": None,
+            "projected_finish_date": None,
+            "rate_basis": "full_window",
         }
 
     today = date.today()
@@ -2708,6 +2730,15 @@ async def burn_down() -> dict:
             }
         )
 
+    rate, rate_basis = compute_burndown_rate(points)
+    projected_days_to_finish = None
+    projected_finish_date = None
+    if rate > 0 and remaining > 0:
+        projected_days_to_finish = math.ceil(remaining / rate)
+        projected_finish_date = (
+            end + timedelta(days=projected_days_to_finish)
+        ).isoformat()
+
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
@@ -2716,6 +2747,9 @@ async def burn_down() -> dict:
         "completed": completed,
         "points": points,
         "empty": False,
+        "projected_days_to_finish": projected_days_to_finish,
+        "projected_finish_date": projected_finish_date,
+        "rate_basis": rate_basis,
     }
 
 
