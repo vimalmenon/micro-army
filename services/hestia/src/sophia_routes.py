@@ -2288,6 +2288,11 @@ async def refresh_suggest_snapshot(limit: int = SUGGEST_SNAPSHOT_LIMIT) -> dict:
         created_at = now
     try:
         result = await suggest_next(limit=limit)
+        if not isinstance(result, dict):
+            raise ValueError("suggest_next result must be a dict")
+        backlog_value = result.get("backlog")
+        if backlog_value is not None and not isinstance(backlog_value, list):
+            raise ValueError("suggest_next backlog must be a list")
     except Exception as exc:  # noqa: BLE001 — refresh must survive upstream failures
         logger.error("failed to refresh suggest-next snapshot: %s", exc)
         result = {}
