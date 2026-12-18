@@ -1,7 +1,7 @@
 """Shared fixtures for clio tests."""
 
 from collections.abc import Generator
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -55,3 +55,23 @@ def client(mock_dynamo_client: MagicMock) -> TestClient:
 
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def async_mock_store() -> MagicMock:
+    """Provide a store with async writes and a synchronous query."""
+    store = MagicMock()
+    store.update_item = AsyncMock(return_value={"Attributes": {}})
+    store.query = MagicMock(return_value=[])
+    store.put_item = AsyncMock(return_value={})
+    return store
+
+
+@pytest.fixture
+def mock_store(async_mock_store: MagicMock) -> MagicMock:
+    return async_mock_store
+
+
+@pytest.fixture
+def unparented_backfill_store(async_mock_store: MagicMock) -> MagicMock:
+    return async_mock_store
