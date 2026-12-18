@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from auth.cognito import CognitoClaims, verifier
 from config import settings
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+logger = logging.getLogger(__name__)
+
+# Dev-mode bypass flag: when Cognito is unconfigured (cognito_user_pool_id or
+# cognito_app_client_id unset), require_user/require_admin allow anonymous
+# access for local development. require_admin_strict ignores this bypass.
+DEV_MODE_BYPASS_ACTIVE = "cognito_user_pool_id/cognito_app_client_id unset"
 
 bearer_scheme = HTTPBearer(
     description="AWS Cognito ID token (JWT)",
@@ -123,14 +131,29 @@ async def require_internal(
 async def require_admin_strict(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> CognitoClaims:
-    """Require an admin for destructive user/role operations with no dev bypass."""
-    if settings.cognito_user_pool_id and settings.cognito_app_client_id:
-        claims = await require_admin(credentials)
-        if claims is not None:
-            return claims
+    """Require an admin for destructive user/role operations.
+
+    Fail-closed under the dev-mode bypass: when Cognito is unconfigured
+    (``cognito_user_pool_id`` or ``cognito_app_client_id`` unset), this
+    dependency always denies access with HTTP 403, regardless of any dev-mode
+    admin claims. Otherwise it delegates to ``require_admin`` and returns the
+    verified admin claims.
+    """
+    if not settings.cognito_user_pool_id or not settings.cognito_app_client_id:
+        logger.warning(
+            "require_admin_strict denied: %s (dev-mode bypass active)",
+            DEV_MODE_BYPASS_ACTIVE,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin user management requires Cognito configuration (dev-mode bypass active)",
+        )
+
+    claims = await require_admin(credentials)
+    if claims is not None:
+        return claims
 
     raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Not authenticated: Admin user management requires Cognito configuration",
-        headers={"WWW-Authenticate": "Bearer"},
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Admin access required",
     )

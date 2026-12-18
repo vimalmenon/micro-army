@@ -89,12 +89,12 @@ def test_require_admin_strict_fails_closed_without_cognito(
             continue
         with patch.object(admin_routes, wrapper) as upstream:
             response = client.request(method, path, headers=headers, json=body)
-        assert response.status_code == 401
+        assert response.status_code == 403
         assert "Cognito" in response.json()["detail"]
         upstream.assert_not_awaited()
 
 
-@pytest.mark.parametrize("configured,status_code", [(False, 401), (True, 401)])
+@pytest.mark.parametrize("configured,status_code", [(False, 403), (True, 401)])
 def test_require_admin_strict_without_credentials(
     monkeypatch, _cognito_configured, configured, status_code
 ):
