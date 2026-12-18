@@ -283,9 +283,16 @@ async def get_issue(identifier: str) -> IssueResponse:
     response_model=IssueResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def update_issue(identifier: str, body: IssueUpdateRequest) -> IssueResponse:
+async def update_issue(
+    identifier: str, body: IssueUpdateRequest, request: Request
+) -> IssueResponse:
     try:
-        service.update_issue(identifier, **body.model_dump())
+        service.update_issue(
+            identifier,
+            **body.model_dump(),
+            caller=auth.actor(request),
+            source="x-api-key",
+        )
     except ValueError as exc:
         raise _http_error(exc) from exc
 
