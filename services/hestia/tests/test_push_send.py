@@ -6,6 +6,7 @@ import pytest
 
 import sophia_routes
 from config import settings
+from fastapi import HTTPException
 from sophia_models import CustomNotificationRequest
 
 
@@ -124,3 +125,59 @@ def test_send_then_history_contains_recorded_notification(
         item["id"] == "ntf:flow" and item["title"] == "Hello"
         for item in history.json()["items"]
     )
+
+
+def test_require_admin_or_internal_service_key_via_asyncio_run(
+    monkeypatch, _cognito_configured
+):
+    monkeypatch.setattr(settings, "api_key", "svc-key")
+
+    for key in (None, "wrong-key"):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(
+                sophia_routes.require_admin_or_internal(x_api_key=key, credentials=None)
+            )
+        assert exc.value.status_code in (401, 403)
+
+    assert (
+        asyncio.run(
+            sophia_routes.require_admin_or_internal(
+                x_api_key="svc-key", credentials=None
+            )
+        )
+        is None
+    )
+
+
+def test_service_key_push_send_and_history_visibility_via_asyncio_run(
+    monkeypatch, notification
+):
+    monkeypatch.setattr(settings, "api_key", "svc-key")
+    sent_record = {**notification, "id": "ntf:svc", "title": "T", "body": "B"}
+    body = CustomNotificationRequest(title="T", body="B", message_id="msg-history")
+    with (
+        patch.object(
+            sophia_routes,
+            "send_notification",
+            AsyncMock(return_value={"sent": 1, "failed": 0, "results": []}),
+        ) as send,
+        patch.object(
+            sophia_routes, "record_notification", AsyncMock(return_value=sent_record)
+        ) as record,
+        patch.object(
+            sophia_routes, "list_notifications", AsyncMock(return_value=[sent_record])
+        ) as listed,
+    ):
+        claims = asyncio.run(
+            sophia_routes.require_admin_or_internal(
+                x_api_key="svc-key", credentials=None
+            )
+        )
+        response = asyncio.run(sophia_routes.push_send_custom(body, claims=claims))
+        history = asyncio.run(sophia_routes.push_list_history())
+
+    assert send.await_count == 1
+    assert record.await_count == 1
+    assert listed.await_count == 1
+    assert response.notification.id == "ntf:svc"
+    assert any(item.id == "ntf:svc" for item in history.items)
