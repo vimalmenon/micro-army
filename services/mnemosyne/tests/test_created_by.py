@@ -202,3 +202,134 @@ def test_reimport_preserves_creator(client: TestClient, headers, creator_fields)
     assert issue["title"] == "Revised"
     assert issue["state"] == "In Progress"
     assert issue["created_by"] == "alice"
+
+
+def _create_parent_and_child(client: TestClient, headers) -> None:
+    response = client.post("/api/v1/issues", json={"title": "Parent"}, headers=headers)
+    assert response.status_code == 201
+    response = client.post(
+        "/api/v1/issues", json={"title": "Child", "parent_id": "COM-1"}, headers=headers
+    )
+    assert response.status_code == 201
+
+
+def _install_started_at_audit(db_path: str) -> None:
+    with closing(get_connection(db_path)) as conn:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS started_at_audit (issue_id TEXT NOT NULL, value TEXT);
+            CREATE TRIGGER IF NOT EXISTS audit_started_at
+            AFTER UPDATE OF started_at ON issues
+            BEGIN
+                INSERT INTO started_at_audit (issue_id, value)
+                VALUES (NEW.id, NEW.started_at);
+            END;
+            """)
+        conn.commit()
+
+
+def _history_snapshot(db_path: str):
+    with closing(get_connection(db_path)) as conn:
+        return [
+            tuple(row)
+            for row in conn.execute(
+                "SELECT id, issue_id, field, old_value, new_value, actor, at "
+                "FROM issue_history WHERE issue_id IN ('COM-1','COM-2') ORDER BY rowid"
+            ).fetchall()
+        ]
+
+
+def test_propagation_writes_each_target_at_most_once(
+    client: TestClient, headers, db_path
+):
+    _create_parent_and_child(client, headers)
+    _install_started_at_audit(db_path)
+
+    response = client.post(
+        "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
+    )
+    assert response.status_code == 200
+
+    with closing(get_connection(db_path)) as conn:
+        rows = conn.execute(
+            "SELECT issue_id, value FROM started_at_audit ORDER BY rowid"
+        ).fetchall()
+
+    assert sorted(row["issue_id"] for row in rows) == ["COM-1", "COM-2"]
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row["issue_id"]] = counts.get(row["issue_id"], 0) + 1
+    assert all(count == 1 for count in counts.values())
+    values = {row["issue_id"]: row["value"] for row in rows}
+    assert values["COM-2"] is not None
+    assert values["COM-1"] == values["COM-2"]
+
+
+def test_propagation_does_not_call_update_state_recursively(
+    client: TestClient, headers, monkeypatch
+):
+    _create_parent_and_child(client, headers)
+    calls: list[tuple[str, str]] = []
+    original_update_state = service.update_state
+
+    def counting_update_state(identifier, state, *args, **kwargs):
+        calls.append((identifier, state))
+        return original_update_state(identifier, state, *args, **kwargs)
+
+    monkeypatch.setattr(service, "update_state", counting_update_state)
+    result = service.update_state("COM-2", "In Progress")
+
+    assert result == {"identifier": "COM-2", "state": "In Progress"}
+    assert calls == [("COM-2", "In Progress")]
+    parent = client.get("/api/v1/issues/COM-1", headers=headers)
+    assert parent.status_code == 200
+    assert parent.json()["started_at"] is not None
+
+
+def test_second_identical_update_state_writes_nothing_and_adds_no_history(
+    client: TestClient, headers, db_path
+):
+    _create_parent_and_child(client, headers)
+    first = client.post(
+        "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
+    )
+    assert first.status_code == 200
+    history_before = _history_snapshot(db_path)
+    with closing(get_connection(db_path)) as conn:
+        started_before = {
+            row["id"]: row["started_at"]
+            for row in conn.execute(
+                "SELECT id, started_at FROM issues WHERE id IN ('COM-1','COM-2')"
+            ).fetchall()
+        }
+    assert started_before["COM-1"] is not None
+    assert started_before["COM-1"] == started_before["COM-2"]
+
+    _install_started_at_audit(db_path)
+    service._propagate_parent_started_at(
+        {"identifier": "COM-2", "parent_id": "COM-1"}, started_before["COM-1"]
+    )
+    service._propagate_parent_started_at(
+        {"identifier": "COM-2", "parent_id": "COM-1"}, started_before["COM-1"]
+    )
+    second = client.post(
+        "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
+    )
+    assert second.status_code == 200
+    assert second.json()["state"] == "In Progress"
+
+    with closing(get_connection(db_path)) as conn:
+        audit_count = conn.execute("SELECT COUNT(*) FROM started_at_audit").fetchone()[
+            0
+        ]
+        started_after = {
+            row["id"]: row["started_at"]
+            for row in conn.execute(
+                "SELECT id, started_at FROM issues WHERE id IN ('COM-1','COM-2')"
+            ).fetchall()
+        }
+    assert audit_count == 0
+    assert _history_snapshot(db_path) == history_before
+    assert started_after == started_before
+    assert (
+        sum(1 for row in history_before if row[1] == "COM-2" and row[2] == "state") == 1
+    )
