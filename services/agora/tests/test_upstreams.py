@@ -1,6 +1,10 @@
+import asyncio
 import logging
 import os
+import sys
 import tempfile
+import types
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -10,6 +14,7 @@ from upstreams import (
     UpstreamEntry,
     load_upstreams,
     load_upstreams_by_name,
+    resolve_upstream_secrets,
 )
 
 _SEEDED_PATH = os.path.abspath(
@@ -215,3 +220,133 @@ def test_upstreams_must_be_a_list(caplog):
 
     assert "upstreams" in str(excinfo.value)
     assert _error_records(caplog)
+
+
+def test_resolve_upstream_secrets_resolves_known_references_with_async_resolver(caplog):
+    path = _write(
+        "upstreams:\n"
+        "  - name: clio\n"
+        "    base_url: http://clio:8000\n"
+        "    auth_mode: bearer\n"
+        "    secret_ref: secrets/clio-token\n"
+        "  - name: github\n"
+        "    base_url: https://api.github.com\n"
+    )
+    try:
+        entries = load_upstreams(path)
+    finally:
+        os.unlink(path)
+    resolver = AsyncMock(return_value={"token": "resolved-value"})
+
+    with caplog.at_level(logging.INFO, logger="upstreams"):
+        resolved = asyncio.run(resolve_upstream_secrets(entries, resolver=resolver))
+
+    resolver.assert_awaited_once_with("secrets/clio-token")
+    assert resolved == {"clio": {"token": "resolved-value"}}
+    assert any(
+        record.levelno == logging.INFO
+        and "resolved 1 upstream secret reference(s)" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_resolve_upstream_secrets_unknown_reference_raises_naming_upstream_and_secret_ref(
+    caplog,
+):
+    path = _write(
+        "upstreams:\n"
+        "  - name: clio\n"
+        "    base_url: http://clio:8000\n"
+        "    auth_mode: bearer\n"
+        "    secret_ref: secrets/missing-token\n"
+    )
+    try:
+        entries = load_upstreams(path)
+    finally:
+        os.unlink(path)
+    resolver = AsyncMock(side_effect=KeyError("missing secret"))
+
+    with caplog.at_level(logging.ERROR, logger="upstreams"):
+        with pytest.raises(UpstreamConfigError) as excinfo:
+            asyncio.run(resolve_upstream_secrets(entries, resolver=resolver))
+
+    resolver.assert_awaited_once_with("secrets/missing-token")
+    message = str(excinfo.value)
+    assert "upstream 'clio'" in message
+    assert "secret_ref" in message
+    assert "secrets/missing-token" in message
+    assert "unknown secret reference" in message
+    errors = _error_records(caplog)
+    assert any(message in record.getMessage() for record in errors)
+
+
+def test_resolve_upstream_secrets_none_payload_treated_as_unknown(caplog):
+    path = _write(
+        "upstreams:\n"
+        "  - name: github\n"
+        "    base_url: https://api.github.com\n"
+        "    secret_ref: secrets/github-token\n"
+    )
+    try:
+        entries = load_upstreams(path)
+    finally:
+        os.unlink(path)
+    resolver = AsyncMock(return_value=None)
+
+    with caplog.at_level(logging.ERROR, logger="upstreams"):
+        with pytest.raises(UpstreamConfigError) as excinfo:
+            asyncio.run(resolve_upstream_secrets(entries, resolver=resolver))
+
+    message = str(excinfo.value)
+    assert "upstream 'github'" in message
+    assert "secret_ref" in message
+    assert "secrets/github-token" in message
+    assert any(message in record.getMessage() for record in _error_records(caplog))
+
+
+def test_resolve_upstream_secrets_skips_entries_without_secret_ref():
+    path = _write(
+        "upstreams:\n" "  - name: grafana\n" "    base_url: http://grafana:3000\n"
+    )
+    try:
+        entries = load_upstreams(path)
+    finally:
+        os.unlink(path)
+    resolver = AsyncMock(return_value={"token": "unused"})
+
+    resolved = asyncio.run(resolve_upstream_secrets(entries, resolver=resolver))
+
+    resolver.assert_not_awaited()
+    assert resolved == {}
+
+
+def test_resolve_upstream_secrets_default_resolver_uses_shared_secret_manager(
+    monkeypatch,
+):
+    path = _write(
+        "upstreams:\n"
+        "  - name: clio\n"
+        "    base_url: http://clio:8000\n"
+        "    auth_mode: bearer\n"
+        "    secret_ref: prod/clio-token\n"
+    )
+    try:
+        entries = load_upstreams(path)
+    finally:
+        os.unlink(path)
+    calls = []
+
+    class _FakeSecretsManager:
+        @staticmethod
+        def get_secret(secret_id):
+            calls.append(secret_id)
+            return {"token": "from-shared"}
+
+    fake_module = types.ModuleType("shared.secret_manager")
+    fake_module.SecretsManager = _FakeSecretsManager
+    monkeypatch.setitem(sys.modules, "shared.secret_manager", fake_module)
+
+    resolved = asyncio.run(resolve_upstream_secrets(entries))
+
+    assert calls == ["prod/clio-token"]
+    assert resolved == {"clio": {"token": "from-shared"}}
