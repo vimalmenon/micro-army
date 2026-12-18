@@ -98,6 +98,28 @@ FEATURE_DOC_SLUGS: dict[str, str] = {
 }
 
 
+KOKORO_FEATURE_ENTRY: dict[str, object] = {
+    "id": "kokoro",
+    "name": "Kokoro",
+    "description": (
+        "Self-hosted Kokoro text-to-speech service with an OpenAI-compatible "
+        "/v1/audio/speech endpoint."
+    ),
+    "status": "live",
+    "owning_agent": "Kokoro",
+    "canonical_feature_key": None,
+    "aliases": [],
+    "docs_slug": None,
+    "routes": [],
+    "api_endpoints": ["POST /v1/audio/speech"],
+    "source": "manual",
+}
+
+STATIC_FEATURE_ENTRIES: dict[str, dict[str, object]] = {
+    "kokoro": KOKORO_FEATURE_ENTRY,
+}
+
+
 async def seed_feature_catalog() -> int:
     """Create missing curated feature catalog records."""
     existing = await query_items(FEATURE_CATALOG_APP)
@@ -207,10 +229,12 @@ async def build_feature_catalog() -> list[dict]:
 
     emitted_keys = set(FEATURE_KEYS)
     extras = []
+    extra_keys: set[str] = set()
     for item in curated:
         key = item.get("id")
         if not key or key in emitted_keys:
             continue
+        extra_keys.add(key)
 
         docs_slug = item.get("docs_slug") or None
         article = wiki_by_id.get(docs_slug) if docs_slug else None
@@ -233,6 +257,29 @@ async def build_feature_catalog() -> list[dict]:
                 "total": 0,
                 "last_updated": item.get("last_updated") or None,
                 "source": item.get("source") or "manual",
+            }
+        )
+
+    for key, static_entry in STATIC_FEATURE_ENTRIES.items():
+        if key in emitted_keys or key in extra_keys:
+            continue
+        extras.append(
+            {
+                "key": key,
+                "name": str(static_entry["name"]),
+                "description": str(static_entry["description"]),
+                "status": str(static_entry["status"]),
+                "owning_agent": str(static_entry["owning_agent"]),
+                "canonical_feature_key": static_entry["canonical_feature_key"],
+                "aliases": list(static_entry["aliases"]),
+                "docs_slug": static_entry["docs_slug"],
+                "docs_title": None,
+                "routes": list(static_entry["routes"]),
+                "api_endpoints": list(static_entry["api_endpoints"]),
+                "done": 0,
+                "total": 0,
+                "last_updated": None,
+                "source": str(static_entry["source"]),
             }
         )
 

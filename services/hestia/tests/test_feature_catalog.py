@@ -3,7 +3,11 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from feature_catalog import build_feature_catalog, seed_feature_catalog
+from feature_catalog import (
+    KOKORO_FEATURE_ENTRY,
+    build_feature_catalog,
+    seed_feature_catalog,
+)
 from feature_classifier import CANONICAL_FEATURES, FEATURE_KEYS, SLUG_BY_FEATURE
 
 
@@ -60,7 +64,7 @@ def test_build_degrades_to_curated_when_rollup_and_wiki_fail():
     ):
         entries = asyncio.run(build_feature_catalog())
 
-    assert len(entries) == 10
+    assert len(entries) == 11
     assert entries[0]["key"] == "product-owner"
     assert entries[0]["name"] == "Product Owner"
     assert entries[0]["done"] == 0
@@ -151,8 +155,8 @@ def test_build_includes_curated_process_entries():
         entries = asyncio.run(build_feature_catalog())
 
     keys = [e["key"] for e in entries]
-    # 10 canonical + 1 extra
-    assert len(entries) == 11
+    # 10 canonical + 2 extras (curated + static Kokoro)
+    assert len(entries) == 12
     assert "delivery-standards" in keys
     extra = next(e for e in entries if e["key"] == "delivery-standards")
     assert extra["source"] == "manual"
@@ -164,3 +168,27 @@ def test_build_includes_curated_process_entries():
     assert keys.index("delivery-standards") >= 10
     # canonical still present and unchanged
     assert "product-owner" in keys
+
+
+def test_build_includes_static_kokoro_feature_entry():
+    with (
+        patch("feature_catalog.query_items", new=AsyncMock(return_value=[])),
+        patch("feature_catalog.put_item", new=AsyncMock()),
+        patch(
+            "feature_catalog.rollup_story_features",
+            new=AsyncMock(return_value={"features": []}),
+        ),
+        patch("feature_catalog.list_articles", new=AsyncMock(return_value=[])),
+    ):
+        entries = asyncio.run(build_feature_catalog())
+
+    canonical_entry = entries[0]
+    kokoro = next(entry for entry in entries if entry["key"] == "kokoro")
+    assert kokoro["key"] == KOKORO_FEATURE_ENTRY["id"]
+    assert kokoro["name"] == "Kokoro"
+    assert kokoro["description"]
+    assert kokoro["status"] == "live"
+    assert kokoro["api_endpoints"] == ["POST /v1/audio/speech"]
+    assert set(kokoro) == set(canonical_entry)
+    assert [entry["key"] for entry in entries[:10]] == list(FEATURE_KEYS)
+    assert entries[-1]["key"] == "kokoro"
