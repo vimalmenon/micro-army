@@ -332,6 +332,8 @@ def update_issue(
     invalidate_qa: bool = False,
     qa_specs_revision: str | None = None,
     expected_qa_specs_revision: str | None = None,
+    caller: str | None = None,
+    source: str | None = None,
 ) -> dict:
     if (
         title is None
@@ -377,6 +379,13 @@ def update_issue(
             conn.execute(
                 "UPDATE issues SET qa_specs_revision=? WHERE id=?",
                 (qa_specs_revision, identifier),
+            )
+            logger.info(
+                "specs published identifier=%s caller=%s qa_specs_revision=%s source=%s",
+                identifier,
+                caller,
+                qa_specs_revision,
+                source,
             )
 
         new_title = row["title"] if title is None else title

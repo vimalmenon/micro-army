@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import closing
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -470,3 +471,21 @@ def test_zero_propagation_targets_makes_no_store_updates():
     asyncio.run(scenario())
 
     assert store_update.await_count == 0 == len(targets)
+
+
+def test_specs_publication_logs_audit_line(client, headers, caplog):
+    created = client.post("/api/v1/issues", json={"title": "Audit"}, headers=headers)
+    assert created.status_code == 201
+    caplog.set_level(logging.INFO)
+    response = client.patch(
+        "/api/v1/issues/COM-1",
+        json={"qa_specs_revision": "pending:rev1"},
+        headers={**headers, "X-Actor": "qa-sweeper"},
+    )
+    assert response.status_code == 200
+    records = [r for r in caplog.records if "specs published" in r.getMessage()]
+    assert records, "expected a specs published audit log line"
+    message = records[-1].getMessage()
+    assert "caller=qa-sweeper" in message
+    assert "qa_specs_revision=pending:rev1" in message
+    assert "source=x-api-key" in message
