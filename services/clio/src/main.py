@@ -53,6 +53,37 @@ def _build_key(app: str, id: str | None = None) -> dict:
     return key
 
 
+STORY_PARTITION = "story"
+
+
+def build_unparented_stories_backfill(
+    stories: list[dict] | None = None,
+) -> list[dict]:
+    """Return story records that have no parent (missing or empty ``parent``).
+
+    Queries the story partition through the DynamoDB gateway when ``stories``
+    is omitted. Records whose ``parent`` field is missing, ``None`` or a blank
+    string are included; records with a non-empty parent are excluded.
+    """
+    items = (
+        stories
+        if stories is not None
+        else dynamo.query(
+            settings.dynamo_table_name,
+            key_condition_expression="app = :app",
+            expression_attr_values={":app": STORY_PARTITION},
+        )
+    )
+    unparented: list[dict] = []
+    for story in items or []:
+        if not isinstance(story, dict):
+            continue
+        parent = story.get("parent")
+        if parent is None or (isinstance(parent, str) and not parent.strip()):
+            unparented.append(story)
+    return unparented
+
+
 # ─── Health ────────────────────────────────────────
 
 
