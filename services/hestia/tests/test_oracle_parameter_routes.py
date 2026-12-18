@@ -180,3 +180,55 @@ def test_rollback_parameter_rejects_scope_key(client, admin_headers):
 
     assert response.status_code == 400
     rollback.assert_not_called()
+
+
+def test_destructive_oracle_parameter_routes_fail_closed_403_under_dev_bypass(
+    client, dev_bypass_active
+):
+    update = client.put(
+        "/api/v1/oracle/parameters/risk_appetite",
+        json={"value": "aggressive"},
+    )
+    rollback = client.post(
+        "/api/v1/oracle/parameters/risk_appetite/rollback",
+        json={"version": 1},
+    )
+    assert update.status_code == 403
+    assert rollback.status_code == 403
+
+
+def test_non_destructive_oracle_parameter_routes_allow_dev_bypass(
+    client, dev_bypass_active
+):
+    with (
+        patch("src.main.get_parameters", new=AsyncMock(return_value=[])),
+        patch(
+            "src.main.list_parameter_versions",
+            new=AsyncMock(return_value=[]),
+        ),
+    ):
+        listed = client.get("/api/v1/oracle/parameters")
+        versions = client.get("/api/v1/oracle/parameters/risk_appetite/versions")
+    assert listed.status_code == 200
+    assert versions.status_code == 200
+
+
+def test_oracle_parameter_route_dependency_depths():
+    from auth.dependencies import require_admin, require_admin_strict
+    from fastapi.routing import APIRoute
+    from src.main import app
+
+    def _deps(path, method):
+        route = next(
+            r
+            for r in app.routes
+            if isinstance(r, APIRoute) and r.path == path and method in r.methods
+        )
+        return [dep.call for dep in route.dependant.dependencies]
+
+    assert require_admin_strict in _deps("/api/v1/oracle/parameters/{key}", "PUT")
+    assert require_admin_strict in _deps(
+        "/api/v1/oracle/parameters/{key}/rollback", "POST"
+    )
+    assert require_admin in _deps("/api/v1/oracle/parameters", "GET")
+    assert require_admin in _deps("/api/v1/oracle/parameters/{key}/versions", "GET")
