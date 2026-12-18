@@ -1,14 +1,18 @@
 import asyncio
+import logging
 import random
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from po import (
+    _UNPICKABLE_STATES,
+    CODING_PICKUP_STATES,
     _focus_feature_fail_soft,
     build_pick_reason,
     build_ranking_factors,
     suggest_next,
+    weighted_pick,
 )
 
 WEIGHTED_ALLOCATIONS = {"admin": 95, "vimalmenon": 3, "completeautomate": 2}
@@ -30,7 +34,7 @@ def _story(identifier, title, *, state="Ready", parent=None, priority=2):
     }
 
 
-def _suggest(backlog, recommendation="", allocations=None):
+def _suggest(backlog, recommendation="", allocation_reader=None, *, rng=None):
     with (
         patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
         patch("po.list_story_features", new=AsyncMock(return_value={})),
@@ -39,9 +43,12 @@ def _suggest(backlog, recommendation="", allocations=None):
         patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
         patch("po.get_focus", new=AsyncMock(return_value=None)),
         patch("po.oracle_focus", new=AsyncMock(return_value={})),
-        patch("po.get_allocations", new=AsyncMock(return_value=allocations)),
+        patch(
+            "po.get_allocations",
+            new=allocation_reader or AsyncMock(return_value=None),
+        ),
     ):
-        return asyncio.run(suggest_next(rng=random.Random(0)))
+        return asyncio.run(suggest_next(rng=rng or random.Random(0)))
 
 
 def test_build_pick_reason_variants():
@@ -68,14 +75,24 @@ def test_build_pick_reason_variants():
     )
 
 
-def test_suggest_next_allocation_weighted_ready_only_reasoning():
+def test_suggest_next_allocation_weighted_ready_only_reasoning(caplog):
     backlog = [
         _story("COM-A", "[admin] Story A", parent="MAIN", priority=3),
         _story("COM-B", "[vimalmenon] Story B", parent="MAIN", priority=2),
     ]
 
-    result = _suggest(backlog, "Recommend COM-B", WEIGHTED_ALLOCATIONS)
+    allocation_reader = AsyncMock(return_value=WEIGHTED_ALLOCATIONS)
+    rng = random.Random(0)
+    with (
+        caplog.at_level(logging.INFO, logger="po"),
+        patch("po.weighted_pick", wraps=weighted_pick) as pick,
+    ):
+        result = _suggest(backlog, "Recommend COM-B", allocation_reader, rng=rng)
 
+    allocation_reader.assert_awaited_once_with()
+    pick.assert_called_once()
+    assert pick.call_args.args[1:] == (WEIGHTED_ALLOCATIONS, rng)
+    assert "scope profile allocations" in caplog.text
     assert result["allocation_weighted"] is True
     assert result["ready_only"] is True
     assert result["sequencing_conflict"] is False
@@ -85,6 +102,54 @@ def test_suggest_next_allocation_weighted_ready_only_reasoning():
     )
     assert result["backlog"][0]["identifier"] == "COM-A"
     assert result["recommendation"] == "Recommend COM-B"
+
+
+def test_suggest_next_allocation_read_failure_falls_back_to_llm_order(caplog):
+    backlog = [
+        _story("COM-1", "[admin] Story A", parent="MAIN", priority=2),
+        _story("COM-2", "[vimalmenon] Story B", parent="MAIN", priority=3),
+    ]
+    allocation_reader = AsyncMock(side_effect=RuntimeError("clio unavailable"))
+    with (
+        caplog.at_level(logging.ERROR, logger="po"),
+        patch("po.weighted_pick") as pick,
+    ):
+        result = _suggest(backlog, "Recommend COM-2", allocation_reader)
+
+    allocation_reader.assert_awaited_once_with()
+    pick.assert_not_called()
+    assert result["allocation_weighted"] is False
+    assert [story["identifier"] for story in result["backlog"]] == ["COM-2", "COM-1"]
+    assert all(
+        story["factors"]["allocation_weight"] is None for story in result["backlog"]
+    )
+    assert "get_allocations failed, falling back to unweighted selection" in caplog.text
+    assert "clio unavailable" in caplog.text
+
+
+def test_suggest_next_filters_ineligible_states_before_weighting():
+    ready = _story("COM-1", "[admin] Ready story", parent="MAIN")
+    backlog = [
+        ready,
+        *(
+            _story(f"COM-{index}", f"[admin] {state} story", state=state, parent="MAIN")
+            for index, state in enumerate(
+                ("Blocked", "Done", "Todo", "Canceled", "Archived"), 2
+            )
+        ),
+    ]
+
+    with patch("po.weighted_pick", wraps=weighted_pick) as pick:
+        result = _suggest(
+            backlog, allocation_reader=AsyncMock(return_value=WEIGHTED_ALLOCATIONS)
+        )
+
+    pick.assert_called_once()
+    assert [story["identifier"] for story in pick.call_args.args[0]] == ["COM-1"]
+    assert [story["identifier"] for story in result["backlog"]] == ["COM-1"]
+    assert CODING_PICKUP_STATES == frozenset({"Ready"})
+    assert {"Blocked", "Done"} <= _UNPICKABLE_STATES
+    assert "Ready" not in _UNPICKABLE_STATES
 
 
 def test_suggest_next_ready_only_gate_and_pick_reason():
@@ -115,7 +180,9 @@ def test_suggest_next_excludes_non_compliant_orphan_story():
         _story("COM-ORPHAN", "[admin] Orphan story"),
     ]
 
-    result = _suggest(backlog, "Pick COM-ORPHAN", WEIGHTED_ALLOCATIONS)
+    result = _suggest(
+        backlog, "Pick COM-ORPHAN", AsyncMock(return_value=WEIGHTED_ALLOCATIONS)
+    )
 
     assert [story["identifier"] for story in result["backlog"]] == ["MAIN-A-1"]
 
@@ -127,7 +194,9 @@ def test_suggest_next_no_sequencing_conflict_when_pick_is_started_main_child():
         _story("COM-STANDALONE", "Other story"),
     ]
 
-    result = _suggest(backlog, "Pick MAIN-A-1", WEIGHTED_ALLOCATIONS)
+    result = _suggest(
+        backlog, "Pick MAIN-A-1", AsyncMock(return_value=WEIGHTED_ALLOCATIONS)
+    )
 
     assert result["backlog"][0]["identifier"] == "MAIN-A-1"
     assert result["allocation_weighted"] is True
@@ -251,7 +320,7 @@ def test_suggest_next_attaches_ranking_factors_to_each_backlog_item():
 
     result = _suggest(
         [admin_story, _story("COM-2", "Plain story", parent="MAIN")],
-        allocations=WEIGHTED_ALLOCATIONS,
+        allocation_reader=AsyncMock(return_value=WEIGHTED_ALLOCATIONS),
     )
 
     first, second = result["backlog"]
