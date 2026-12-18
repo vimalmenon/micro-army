@@ -60,7 +60,11 @@ def test_recorded_po_and_oracle_signoff_allows_apply(tmp_path):
 
     assert backfill.check_signoff(wiki) == []
     with patch.object(backfill, "fetch_stories", new=fetch):
-        result = asyncio.run(backfill.run_backfill(apply=True, signoff_path=wiki))
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=True, signoff_path=wiki, wiki_path=tmp_path / "wiki.md"
+            )
+        )
 
     fetch.assert_awaited_once()
     assert result["writes"] == 0
@@ -71,7 +75,11 @@ def test_dry_run_does_not_require_signoff(tmp_path):
     fetch = AsyncMock(return_value=[])
 
     with patch.object(backfill, "fetch_stories", new=fetch):
-        result = asyncio.run(backfill.run_backfill(apply=False, signoff_path=wiki))
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=False, signoff_path=wiki, wiki_path=tmp_path / "wiki.md"
+            )
+        )
 
     fetch.assert_awaited_once()
     assert result["writes"] == 0

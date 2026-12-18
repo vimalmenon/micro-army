@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import backfill_story_structure as backfill
 
 
-def test_dry_run_makes_zero_put_item_calls_and_prints_before_counts(capsys):
+def test_dry_run_makes_zero_put_item_calls_and_prints_before_counts(capsys, tmp_path):
     stories = [
         {
             "app": "story",
@@ -37,7 +37,9 @@ def test_dry_run_makes_zero_put_item_calls_and_prints_before_counts(capsys):
         patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
         patch.object(backfill, "put_item", new=put_item),
     ):
-        result = asyncio.run(backfill.run_backfill(apply=False))
+        result = asyncio.run(
+            backfill.run_backfill(apply=False, wiki_path=tmp_path / "wiki.md")
+        )
 
     put_item.assert_not_awaited()
     output = capsys.readouterr().out
@@ -78,7 +80,11 @@ def test_apply_mode_adds_acceptance_criteria_placeholders(tmp_path):
         patch.object(backfill, "put_item", new=put_item),
     ):
         result = asyncio.run(
-            backfill.run_backfill(apply=True, signoff_path=_approved_signoff(tmp_path))
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
         )
 
     assert result["placeholders"] == 1
@@ -111,7 +117,11 @@ def test_apply_mode_creates_main_story_wrappers_for_orphans(tmp_path):
         patch.object(backfill, "put_item", new=put_item),
     ):
         result = asyncio.run(
-            backfill.run_backfill(apply=True, signoff_path=_approved_signoff(tmp_path))
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
         )
 
     assert result["wrappers"] == 1

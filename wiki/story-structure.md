@@ -40,6 +40,13 @@ the approver and approval date after reviewing the dry-run output.
 - PO: _pending_ — owner approval required before `--apply`
 - Oracle: _pending_ — Oracle approval required before `--apply`
 
+## Backfill audit report
+
+| Metric | Before (dry-run) | After (apply) |
+| --- | --- | --- |
+| Missing acceptance criteria | _not run_ | _not run_ |
+| Unparented stories | _not run_ | _not run_ |
+
 ## Related
 
 - [Product decisions](./product-decisions.md)

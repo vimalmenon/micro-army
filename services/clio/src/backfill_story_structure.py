@@ -9,6 +9,7 @@ a main-story wrapper. Dry-run is the default and makes zero writes.
 import argparse
 import asyncio
 import copy
+import json
 import logging
 import os
 import re
@@ -32,6 +33,10 @@ SIGNOFF_PATH = Path(
     )
 )
 SIGNOFF_FORBIDDEN = ("pending", "todo", "tbd", "required", "template", "awaiting")
+HESTIA_URL = os.getenv("HESTIA_URL", "http://hestia:8000")
+HESTIA_TOKEN = os.getenv("HESTIA_ADMIN_TOKEN", os.getenv("HESTIA_API_KEY", ""))
+AUDIT_HEADING = "## Backfill audit report"
+AUDIT_DATA_RE = re.compile(r"<!--\s*backfill-audit:\s*(\{.*?\})\s*-->", re.DOTALL)
 
 
 class SignoffRequiredError(RuntimeError):
@@ -98,6 +103,103 @@ def _has_criteria(story: dict[str, Any]) -> bool:
     return False
 
 
+async def fetch_compliance_counts() -> dict[str, int]:
+    """Fetch missing-criteria and unparented counts from Hestia compliance."""
+    url = f"{HESTIA_URL.rstrip('/')}/po/story-structure/compliance"
+    headers = {"Authorization": f"Bearer {HESTIA_TOKEN}"} if HESTIA_TOKEN else {}
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.get(url, headers=headers)
+    if resp.status_code != 200:
+        raise RuntimeError(f"compliance endpoint returned {resp.status_code}")
+    data = resp.json() if isinstance(resp.json(), dict) else {}
+    return {
+        "missing_criteria": int(data.get("missing_acceptance_criteria", 0) or 0),
+        "unparented": int(data.get("unparented", 0) or 0),
+    }
+
+
+def _normalise_counts(counts: dict[str, Any]) -> dict[str, int]:
+    return {
+        "missing_criteria": int(
+            counts.get(
+                "missing_criteria",
+                counts.get("missing_acceptance_criteria", counts.get("missing", 0)),
+            )
+            or 0
+        ),
+        "unparented": int(
+            counts.get("unparented", counts.get("unparented_stories", 0)) or 0
+        ),
+    }
+
+
+def _render_audit_section(state: dict[str, Any]) -> str:
+    before = state.get("before") or {}
+    after = state.get("after") or {}
+
+    def cell(entry: dict[str, Any], key: str) -> str:
+        return str(entry[key]) if key in entry else "—"
+
+    lines = [
+        AUDIT_HEADING,
+        "",
+        f"<!-- backfill-audit: {json.dumps(state, sort_keys=True)} -->",
+        "",
+        "| Metric | Before (dry-run) | After (apply) |",
+        "| --- | --- | --- |",
+        "| Missing acceptance criteria | "
+        f"{cell(before, 'missing_criteria')} | {cell(after, 'missing_criteria')} |",
+        "| Unparented stories | "
+        f"{cell(before, 'unparented')} | {cell(after, 'unparented')} |",
+    ]
+    timestamps = []
+    if before.get("at"):
+        timestamps.append(f"Before recorded {before['at']}")
+    if after.get("at"):
+        timestamps.append(f"after recorded {after['at']}")
+    if timestamps:
+        lines.extend(["", "_" + "; ".join(timestamps) + "_"])
+    return "\n".join(lines)
+
+
+def update_audit_report(
+    wiki_path: Path | str | None,
+    *,
+    phase: str,
+    counts: dict[str, Any],
+    timestamp: str | None = None,
+    before_counts: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Append/update the before/after audit table in wiki/story-structure.md."""
+    path = Path(wiki_path) if wiki_path is not None else SIGNOFF_PATH
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    match = AUDIT_DATA_RE.search(text)
+    state: dict[str, Any] = {}
+    if match:
+        try:
+            loaded = json.loads(match.group(1))
+            if isinstance(loaded, dict):
+                state = loaded
+        except json.JSONDecodeError:
+            state = {}
+    if before_counts is not None and "before" not in state:
+        state["before"] = {
+            **_normalise_counts(before_counts),
+            "at": state.get("before", {}).get("at") or timestamp or _now(),
+        }
+    entry = {**_normalise_counts(counts), "at": timestamp or _now()}
+    state[phase] = entry
+    section = _render_audit_section(state)
+    existing = re.search(rf"(?ms)^{re.escape(AUDIT_HEADING)}\s*$.*?(?=^##\s|\Z)", text)
+    if existing:
+        text = text[: existing.start()] + section + text[existing.end() :]
+    else:
+        text = text.rstrip() + "\n\n" + section + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return state
+
+
 async def fetch_stories() -> list[dict[str, Any]]:
     """Scan Clio for story records."""
     url = f"{CLIO_URL.rstrip('/')}/vimal/scan"
@@ -155,7 +257,10 @@ def _existing_wrapper(stories: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 async def run_backfill(
-    *, apply: bool = False, signoff_path: Path | str | None = None
+    *,
+    apply: bool = False,
+    signoff_path: Path | str | None = None,
+    wiki_path: Path | str | None = None,
 ) -> dict[str, int]:
     """Run the story-structure backfill; dry-run unless apply=True."""
     if apply:
@@ -163,6 +268,7 @@ async def run_backfill(
     stories = await fetch_stories()
     missing = _find_missing_criteria(stories)
     orphans = _find_orphans(stories)
+    before_counts = {"missing_criteria": len(missing), "unparented": len(orphans)}
     print(f"Missing acceptance criteria: {len(missing)}")
     print(f"Unparented stories: {len(orphans)}")
     summary = {
@@ -174,6 +280,7 @@ async def run_backfill(
         "writes": 0,
     }
     if not apply:
+        update_audit_report(wiki_path, phase="before", counts=before_counts)
         return summary
 
     now = _now()
@@ -220,6 +327,17 @@ async def run_backfill(
             summary["writes"] += 1
             logger.info("linked orphan %s to wrapper %s", _story_id(story), wrapper_id)
 
+    try:
+        after_counts = await fetch_compliance_counts()
+    except Exception as exc:  # noqa: BLE001 — audit fetch must not break apply
+        logger.error("failed to fetch compliance counts after apply: %s", exc)
+        after_counts = before_counts
+    update_audit_report(
+        wiki_path,
+        phase="after",
+        counts=after_counts,
+        before_counts=before_counts,
+    )
     print(
         f"Wrote {summary['writes']} items: {summary['placeholders']} placeholders, "
         f"{summary['wrappers']} wrappers, {summary['linked_orphans']} linked orphans"
