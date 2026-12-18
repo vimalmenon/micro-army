@@ -128,10 +128,10 @@ from service_advisor import (
     suggest_decomposition,
 )
 from sophia_models import (
-    AgentRegistryEntry,
-    AgentRegistryListResponse,
     Agent,
     AgentListResponse,
+    AgentRegistryEntry,
+    AgentRegistryListResponse,
     AnomalyFeedResponse,
     AskLogsRequest,
     AskRequest,
@@ -854,6 +854,24 @@ async def push_send_test(body: PushTestRequest | None = None):
     return PushTestResponse(**result)
 
 
+async def send_push_notification(
+    title: str, body: str, url: str | None = None
+) -> dict[str, Any]:
+    """Send a custom push notification and return the push service result."""
+    try:
+        result = await send_notification(title, body, url)
+    except UpstreamError as exc:
+        logger.error("upstream error sending custom notification: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    logger.info(
+        "custom push notification sent: title=%s sent=%s failed=%s",
+        title,
+        result.get("sent", 0),
+        result.get("failed", 0),
+    )
+    return result
+
+
 # shortcut: process-local and unbounded; use a shared expiring store for durable dedupe.
 _PUSH_MESSAGE_CACHE: dict[str, dict[str, Any]] = {}
 
@@ -873,8 +891,8 @@ async def push_send_custom(
         logger.info("duplicate push message_id skipped: %s", body.message_id)
         return CustomNotificationResponse(**_PUSH_MESSAGE_CACHE[body.message_id])
 
+    result = await send_push_notification(body.title, body.body, body.url)
     try:
-        result = await send_notification(body.title, body.body, body.url)
         notification = await record_notification(body.title, body.body, sender)
     except UpstreamError as exc:
         logger.error("upstream error sending custom notification: %s", exc)
