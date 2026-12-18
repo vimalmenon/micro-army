@@ -63,18 +63,63 @@ async def health() -> HealthResponse:
     return build_health("horae")
 
 
-async def find_existing_retro_story(day: str) -> dict | None:
-    """Return today's daily retro story from Clio, or None when absent."""
-    title = f"Retro — {day}"
+def _has_retro_daily_label(item: dict) -> bool:
+    """Return True when a Clio story item carries the exact retro:daily label."""
+    labels = item.get("labels")
+    if isinstance(labels, str):
+        return labels == RETRO_LABEL
+    if not isinstance(labels, (list, tuple)):
+        return False
+    return any(
+        label == RETRO_LABEL
+        or (
+            isinstance(label, dict)
+            and any(label.get(key) == RETRO_LABEL for key in ("name", "label", "value"))
+        )
+        for label in labels
+    )
+
+
+async def find_daily_retro_story(
+    day: date | str,
+    app: str = RETRO_APP,
+    id_: str | None = None,
+) -> dict | None:
+    """Return the existing daily retro story from Clio KV, or None if absent.
+
+    Queries Clio KV by app and returns the first item with the exact title
+    ``Retro — YYYY-MM-DD``, the ``retro:daily`` label, and the optional id.
+    Failures or invalid response shapes are logged and return None.
+    """
+    day_text = day.isoformat() if isinstance(day, date) else str(day)
+    title = f"Retro — {day_text}"
     try:
-        items = await clio_client.query_items(RETRO_APP)
+        items = await clio_client.query_items(app)
     except Exception as exc:
-        logger.error("retro story lookup failed: %s", exc)
+        logger.error("failed to query daily retro story from Clio KV: %s", exc)
         return None
+    if not isinstance(items, list):
+        logger.error("invalid daily retro story response from Clio KV: expected a list")
+        return None
+
     for item in items:
-        if item.get("title") == title and RETRO_LABEL in (item.get("labels") or []):
+        if (
+            isinstance(item, dict)
+            and item.get("title") == title
+            and _has_retro_daily_label(item)
+            and (id_ is None or item.get("id") == id_)
+        ):
             return item
     return None
+
+
+async def find_existing_retro_story(
+    day: date | str,
+    app: str = RETRO_APP,
+    id_: str | None = None,
+) -> dict | None:
+    """Return the existing daily retro story, optionally filtered by id."""
+    return await find_daily_retro_story(day, app=app, id_=id_)
 
 
 @app.post("/api/v1/retro/daily", tags=["retro"])
