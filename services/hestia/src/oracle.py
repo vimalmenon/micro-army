@@ -47,6 +47,8 @@ KNOWLEDGE_ID = "current"
 DIGEST_STATE_APP = "oracle-digest-state"
 DIGEST_STATE_ID = "current"
 COMPLETED_WINDOW_HOURS = 24
+ORACLE_WIKI_MAX_CHARS = 50000
+ORACLE_WIKI_HEAD_CHARS = 2000
 
 
 def _now() -> str:
@@ -214,9 +216,30 @@ async def delete_guideline(guideline_id: str) -> bool:
     return True
 
 
+async def _with_read_timeout_retry(call, *args, **kwargs):
+    for attempt in range(2):
+        try:
+            return await call(*args, **kwargs)
+        except httpx.ReadTimeout:
+            if attempt == 1:
+                raise
+            logger.warning("oracle: ReadTimeout; retrying once")
+
+
+def _trim_oracle_wiki_content(content: str) -> str:
+    if len(content) <= ORACLE_WIKI_MAX_CHARS:
+        return content
+    head = content[:ORACLE_WIKI_HEAD_CHARS]
+    tail = content[-(ORACLE_WIKI_MAX_CHARS - ORACLE_WIKI_HEAD_CHARS) :]
+    idx = tail.find("\n### ")
+    if idx != -1:
+        tail = tail[idx + 1 :]
+    return f"{head.rstrip()}\n\n<!-- older decisions trimmed -->\n\n{tail}"
+
+
 async def _append_decision_to_wiki(decision: dict) -> None:
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/wiki"
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with httpx.AsyncClient(timeout=30.0) as client:
         response = await client.get(
             url,
             params={"id": "oracle"},
@@ -244,7 +267,8 @@ async def _append_decision_to_wiki(decision: dict) -> None:
             f"- Rationale: {decision['rationale']}\n"
             f"- Guidelines used: {', '.join(decision['guidelines_used'])}"
         )
-        wiki_item["content"] = f"{wiki_item.get('content', '')}\n\n{block}"
+        content = f"{wiki_item.get('content', '')}\n\n{block}"
+        wiki_item["content"] = _trim_oracle_wiki_content(content)
         wiki_item["updated_at"] = _now()
 
         save_response = await client.post(
@@ -320,7 +344,7 @@ async def query_oracle(question: str) -> dict:
             f"{knowledge_block}"
             f"{parameters_block}"
         )
-        raw_text = await generate_text(prompt, system)
+        raw_text = await _with_read_timeout_retry(generate_text, prompt, system)
         cleaned_text = raw_text.strip()
 
         if cleaned_text.startswith("```"):
@@ -360,7 +384,7 @@ async def query_oracle(question: str) -> dict:
         "correct": None,
         "created_at": _now(),
     }
-    await _append_decision_to_wiki(decision)
+    await _with_read_timeout_retry(_append_decision_to_wiki, decision)
     return decision
 
 
