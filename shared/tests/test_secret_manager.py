@@ -1,8 +1,9 @@
 """Tests for shared.secret_manager module."""
 
+import asyncio
 import json
 import os
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import botocore
 import pytest
@@ -217,3 +218,44 @@ class TestAzureSpeechSecrets:
 
         assert result is None
         assert "prod/azure-speech" in caplog.text
+
+
+def test_secret_value_absent_from_list_and_get_responses():
+    secret_value = "super-secret-plaintext-value"
+    created_at = "2026-01-01T00:00:00+00:00"
+    updated_at = "2026-01-02T00:00:00+00:00"
+    secret_manager.clear_secret_metadata()
+
+    try:
+        with patch(
+            "secret_manager._store_secret_metadata",
+            new=AsyncMock(wraps=secret_manager._store_secret_metadata),
+        ) as store:
+            created = asyncio.run(
+                secret_manager.create_secret(
+                    "db-password",
+                    secret_value,
+                    version=3,
+                    created_at=created_at,
+                    updated_at=updated_at,
+                )
+            )
+            listing = asyncio.run(secret_manager.list_secrets())
+            got = asyncio.run(secret_manager.get_secret_metadata("db-password"))
+    finally:
+        secret_manager.clear_secret_metadata()
+
+    list_json = json.dumps(listing)
+    get_json = json.dumps(got)
+    assert secret_value not in list_json
+    assert secret_value not in get_json
+    assert secret_value not in json.dumps(created)
+    assert store.await_count == 1
+
+    assert listing["count"] == 1
+    list_item = listing["secrets"][0]
+    for payload in (created, list_item, got):
+        assert payload["name"] == "db-password"
+        assert payload["created_at"] == created_at
+        assert payload["updated_at"] == updated_at
+        assert payload["version"] == 3

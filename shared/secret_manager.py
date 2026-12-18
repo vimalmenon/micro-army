@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
 
@@ -165,3 +166,59 @@ class SecretsManager:
         """Reset the client (useful during testing)."""
         cls._client = None
         cls.clear_cache()
+
+
+# ── Metadata-only secret handlers ──────────────────────────────────────────
+_SECRET_METADATA: dict[str, dict[str, Any]] = {}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def _store_secret_metadata(metadata: dict[str, Any]) -> None:
+    """Persist secret metadata (never the plaintext value)."""
+    _SECRET_METADATA[metadata["name"]] = dict(metadata)
+
+
+async def create_secret(
+    name: str,
+    value: str,
+    *,
+    version: int = 1,
+    created_at: str | None = None,
+    updated_at: str | None = None,
+) -> dict[str, Any]:
+    """Create a secret and return metadata only (never the plaintext value).
+
+    The plaintext ``value`` is accepted for the create operation but is never
+    stored or returned; callers only receive ``name``, ``version``, and ISO
+    ``created_at``/``updated_at`` timestamps.
+    """
+    now = _now_iso()
+    metadata: dict[str, Any] = {
+        "name": name,
+        "version": version,
+        "created_at": created_at or now,
+        "updated_at": updated_at or now,
+    }
+    await _store_secret_metadata(metadata)
+    logger.info("secret created: %s", name)
+    return dict(metadata)
+
+
+async def list_secrets() -> dict[str, Any]:
+    """List secret metadata entries as ``{secrets: [...], count}``."""
+    secrets = [dict(item) for item in _SECRET_METADATA.values()]
+    return {"secrets": secrets, "count": len(secrets)}
+
+
+async def get_secret_metadata(name: str) -> dict[str, Any] | None:
+    """Return metadata for one secret by name (never the plaintext value)."""
+    metadata = _SECRET_METADATA.get(name)
+    return dict(metadata) if metadata is not None else None
+
+
+def clear_secret_metadata() -> None:
+    """Clear the in-memory secret metadata registry (for tests)."""
+    _SECRET_METADATA.clear()
