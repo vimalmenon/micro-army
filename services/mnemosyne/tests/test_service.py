@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import service
 
@@ -75,3 +75,92 @@ def test_row_to_dict_preserves_other_timestamps():
     assert result["completed_at"] == row["completed_at"]
     assert result["grooming_started_at"] is None
     assert result["grooming_completed_at"] is None
+
+
+def _derive_conn(started_at):
+    conn = AsyncMock()
+    updates = []
+
+    def execute(sql, params):
+        cursor = MagicMock()
+        if sql.startswith("SELECT started_at"):
+            cursor.fetchone.return_value = {"started_at": started_at}
+        elif sql.startswith("UPDATE issues SET started_at"):
+            updates.append(params)
+        return cursor
+
+    conn.execute = MagicMock(side_effect=execute)
+    return conn, updates
+
+
+async def _derive(conn, children, identifier="COM-1"):
+    service._derive_started_at_from_children(conn, identifier, children)
+
+
+def test_terminal_transition_sets_null_started_at_to_min_child_started_at():
+    conn, updates = _derive_conn(None)
+    children = [
+        {"id": "COM-2", "started_at": "2026-12-18T09:30:00+00:00"},
+        {"id": "COM-3", "started_at": "2026-12-18T09:00:00+00:00"},
+        {"id": "COM-4", "started_at": None},
+        None,
+        {"id": "COM-5", "started_at": ""},
+    ]
+
+    asyncio.run(_derive(conn, children))
+
+    assert updates == [("2026-12-18T09:00:00+00:00", "COM-1")]
+
+
+def test_terminal_transition_does_not_overwrite_existing_started_at():
+    conn, updates = _derive_conn("2026-12-18T08:00:00+00:00")
+    children = [
+        {"id": "COM-2", "started_at": "2026-12-18T09:30:00+00:00"},
+        {"id": "COM-3", "started_at": "2026-12-18T09:00:00+00:00"},
+    ]
+
+    asyncio.run(_derive(conn, children))
+
+    assert not updates
+    conn.execute.assert_called_once_with(
+        "SELECT started_at FROM issues WHERE id=?", ("COM-1",)
+    )
+
+
+def test_terminal_transition_with_empty_children_is_soft_noop():
+    conn, updates = _derive_conn(None)
+
+    asyncio.run(_derive(conn, []))
+
+    assert not updates
+    conn.execute.assert_called_once_with(
+        "SELECT started_at FROM issues WHERE id=?", ("COM-1",)
+    )
+
+
+def test_terminal_transition_with_all_null_child_timestamps_is_soft_noop():
+    conn, updates = _derive_conn(None)
+    children = [
+        {"id": "COM-2", "started_at": None},
+        {"id": "COM-3", "started_at": None},
+    ]
+
+    asyncio.run(_derive(conn, children))
+
+    assert not updates
+    conn.execute.assert_called_once_with(
+        "SELECT started_at FROM issues WHERE id=?", ("COM-1",)
+    )
+
+
+def test_terminal_transition_child_lookup_errors_are_logged_softly():
+    conn, _ = _derive_conn(None)
+    conn.execute.side_effect = RuntimeError("boom")
+
+    with patch.object(service.logger, "error") as error:
+        asyncio.run(_derive(conn, [{"id": "COM-2", "started_at": None}]))
+
+    error.assert_called_once()
+    conn.execute.assert_called_once_with(
+        "SELECT started_at FROM issues WHERE id=?", ("COM-1",)
+    )
