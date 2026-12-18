@@ -1,6 +1,8 @@
 import asyncio
+from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
+import oracle_scope
 import pytest
 import scope_audit
 import scope_profiles
@@ -553,6 +555,76 @@ def test_set_allocations_leaves_active_profile_and_scope_text_byte_identical():
     assert put_item.await_args.kwargs["profiles"]["admin"]["scope_text"] == "Scope text"
     assert put_item.await_args.kwargs["profiles"]["admin"]["in_scope"] == ["a"]
     assert put_item.await_args.kwargs["profiles"]["admin"]["out_of_scope"] == ["b"]
+
+
+def test_set_allocations_leaves_oracle_scope_byte_identical():
+    scope_key = ("oracle-scope", "current")
+    profiles_key = ("oracle-scope-profiles", "profiles")
+    scope = {
+        "scope_text": "  Exact scope text\n\twith whitespace & symbols \u2014 \u2713  ",
+        "in_scope": ["platform"],
+        "out_of_scope": ["finance"],
+        "version": 3,
+        "updated_by": "admin",
+        "updated_at": "2026-12-17T00:00:00+00:00",
+        "history": [],
+    }
+    collection = {
+        "profiles": {
+            "admin": {
+                "name": "admin",
+                "label": "Admin",
+                "scope_text": "Profile scope text",
+                "in_scope": ["platform"],
+                "out_of_scope": ["finance"],
+                "created_at": "",
+                "updated_at": "",
+                "source_profile_id": None,
+                "last_applied_at": None,
+                "last_applied_by": None,
+                "oracle_query_count": 0,
+                "po_pick_count": 0,
+            }
+        },
+        "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+        "active_profile": "admin",
+        "version": 1,
+        "updated_at": "2026-12-17T00:00:00+00:00",
+    }
+    store = deepcopy({scope_key: scope, profiles_key: collection})
+
+    async def get_item(app, id_):
+        return store.get((app, id_))
+
+    async def put_item(app, id_, **fields):
+        store[(app, id_)] = fields
+        return fields
+
+    profiles_put = AsyncMock(side_effect=put_item)
+    scope_put = AsyncMock(side_effect=put_item)
+    allocations = {"admin": 25, "vimalmenon": 25, "completeautomate": 50}
+    with (
+        patch("scope_profiles.get_item", new=AsyncMock(side_effect=get_item)),
+        patch("scope_profiles.put_item", new=profiles_put),
+        patch("oracle_scope.get_item", new=AsyncMock(side_effect=get_item)),
+        patch("oracle_scope.put_item", new=scope_put),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()),
+    ):
+        before = asyncio.run(oracle_scope.get_scope())
+        result = asyncio.run(scope_profiles.set_allocations(allocations))
+        after = asyncio.run(oracle_scope.get_scope())
+
+    assert result == allocations
+    assert profiles_put.await_args.kwargs["allocations"] == allocations
+    assert before == scope
+    assert after["scope_text"] == before["scope_text"]
+    assert after["scope_text"].encode("utf-8") == before["scope_text"].encode("utf-8")
+    assert after == before
+    scope_put.assert_not_awaited()
+    assert store[scope_key] == scope
+    assert store[profiles_key]["profiles"] == collection["profiles"]
+    assert store[profiles_key]["active_profile"] == collection["active_profile"]
+    assert store[profiles_key]["allocations"] == allocations
 
 
 def test_set_allocations_audits_on_success_only():
