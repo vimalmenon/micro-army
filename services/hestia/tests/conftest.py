@@ -67,6 +67,14 @@ def split_store(monkeypatch):
     return items
 
 
+@pytest.fixture(autouse=True)
+def _stub_upstream_secret_resolution(monkeypatch):
+    """Keep hestia TestClient startup offline: stub upstreams.yaml secret_ref lookup."""
+    import upstreams
+
+    monkeypatch.setattr(upstreams, "resolve_secret", lambda ref: {"ref": ref})
+
+
 @pytest.fixture
 def app():
     """Import the app fresh for each test."""

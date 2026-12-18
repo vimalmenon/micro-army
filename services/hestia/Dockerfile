@@ -10,6 +10,7 @@ COPY --from=builder /usr/local/lib/python3.13/site-packages /usr/local/lib/pytho
 COPY --from=builder /usr/local/bin /usr/local/bin
 COPY services/hestia/src/ ./src/
 COPY shared/ ./shared/
+COPY services/hestia/upstreams.yaml ./upstreams.yaml
 ENV PYTHONPATH=/app/src:/app/shared
 
 EXPOSE 8000
