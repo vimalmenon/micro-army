@@ -98,6 +98,35 @@ def _story_id(story: dict[str, Any]) -> str:
     return str(story.get("identifier") or story.get("id") or "")
 
 
+def build_backfill_record(
+    story: dict[str, Any], *, now: str | None = None
+) -> dict[str, Any]:
+    """Validate a story and return a detached, timestamped record ready to write."""
+    if not isinstance(story, dict):
+        raise ValueError("story must be a dict")
+    story_id = _story_id(story)
+    if not story_id:
+        raise ValueError("story is missing an id or identifier")
+
+    item = copy.deepcopy(story)
+    item.setdefault("app", STORY_APP)
+    item.setdefault("id", story_id)
+    for field in ("app", "id"):
+        if not isinstance(item[field], str) or not item[field].strip():
+            raise ValueError(f"{field} must be a non-empty string")
+    for field in ("created_at", "updated_at"):
+        if field in item:
+            try:
+                datetime.fromisoformat(str(item[field]).replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError(f"{field} must be a valid ISO timestamp: {exc}") from exc
+
+    timestamp = now or _now()
+    item.setdefault("created_at", timestamp)
+    item["updated_at"] = timestamp
+    return item
+
+
 def _is_wrapper(story: dict[str, Any]) -> bool:
     return bool(story.get("main_story")) or _story_id(story) == WRAPPER_ID
 
@@ -298,13 +327,20 @@ async def run_backfill(
 
     now = _now()
     updated_stories = {}
+    invalid_stories = set()
     for story in missing:
-        item = copy.deepcopy(story)
-        item.setdefault("app", STORY_APP)
-        item.setdefault("id", _story_id(story))
+        try:
+            item = build_backfill_record(story, now=now)
+        except Exception as exc:
+            logger.error(
+                "failed to build backfill record for %s: %s",
+                _story_id(story) or "<unknown>",
+                exc,
+            )
+            summary["failures"] += 1
+            invalid_stories.add(id(story))
+            continue
         item["acceptance_criteria"] = PLACEHOLDER
-        item.setdefault("created_at", now)
-        item["updated_at"] = now
         try:
             await put_item(item)
         except Exception as exc:
@@ -320,6 +356,7 @@ async def run_backfill(
         summary["writes"] += 1
         logger.info("added acceptance criteria placeholder to %s", _story_id(story))
 
+    orphans = [story for story in orphans if id(story) not in invalid_stories]
     wrapper = _existing_wrapper(stories)
     wrapper_id = _story_id(wrapper) if wrapper else ""
     if not wrapper and orphans:
@@ -393,6 +430,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         asyncio.run(run_backfill(apply=args.apply))
     except SignoffRequiredError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except Exception as exc:
+        logger.error("backfill run failed: %s", exc)
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
     return 0
