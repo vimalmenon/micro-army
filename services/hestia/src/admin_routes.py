@@ -130,10 +130,6 @@ def _is_user_not_found(exc: Exception) -> bool:
     )
 
 
-@router.delete(
-    "/users/{username}",
-    response_model=DeleteUserResponse,
-)
 async def remove_user(
     username: str,
     claims: CognitoClaims | None = Depends(require_admin_strict),

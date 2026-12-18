@@ -43,14 +43,14 @@ def test_admin_router_mounted_under_expected_prefix(app):
 
 
 def test_admin_paths_do_not_conflict_with_sophia_routes():
-    for route in sophia_router.routes:
-        if route.path.startswith("/admin"):
-            assert route.path == "/admin/users/{username}/roles/{role}"
-            assert route.methods == {"POST"}
     sophia_paths = {
         (method, route.path)
         for route in sophia_router.routes
         for method in getattr(route, "methods", ())
+    }
+    assert {key for key in sophia_paths if key[1].startswith("/admin")} == {
+        ("POST", "/admin/users/{username}/roles/{role}"),
+        ("DELETE", "/admin/users/{username}"),
     }
     admin_paths = {
         (method, route.path)
@@ -58,7 +58,7 @@ def test_admin_paths_do_not_conflict_with_sophia_routes():
         for method in getattr(route, "methods", ())
     }
     assert sophia_paths.isdisjoint(admin_paths)
-    assert len(admin_routes.router.routes) >= 5
+    assert len(admin_routes.router.routes) >= 4
 
 
 @pytest.mark.parametrize("method,path,body,wrapper", ADMIN_REQUESTS)
@@ -80,7 +80,6 @@ def test_require_admin_strict_fails_closed_without_cognito(
 
     for method, path, body, wrapper in ADMIN_REQUESTS:
         if wrapper not in {
-            "delete_user",
             "remove_user_from_group",
         }:
             continue
