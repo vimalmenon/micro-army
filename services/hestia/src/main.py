@@ -26,7 +26,7 @@ from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
 from athena_client import UpstreamError
-from auth.dependencies import require_admin, require_internal
+from auth.dependencies import require_admin, require_admin_strict, require_internal
 from backlog_cleanup import run_cleanup
 from backup_routes import router as backup_router
 from backup_status import get_backup_status
