@@ -390,4 +390,33 @@ class TtsSettings(BaseModel):
         return cls()
 
 
+# ─── Narration models ─────────────────────────
+
+
+class NarrationRequest(BaseModel):
+    """Request to synthesize narration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, description="Text to narrate")
+    voice: str | None = None
+
+    @field_validator("text")
+    @classmethod
+    def reject_blank_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("text must not be blank")
+        return value
+
+
+class NarrationResponse(BaseModel):
+    """Synthesized narration or a fail-soft error."""
+
+    success: bool
+    audio_base64: str | None = None
+    content_type: str | None = None
+    error: str | None = None
+
+
 TTSSettings = TtsSettings
