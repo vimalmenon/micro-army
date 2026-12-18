@@ -128,6 +128,7 @@ from service_advisor import (
     suggest_decomposition,
 )
 from sophia_models import (
+    AgentRegistryEntry,
     Agent,
     AnomalyFeedResponse,
     AskLogsRequest,
@@ -344,6 +345,38 @@ async def build_agents(
         if agent is not None:
             agents.append(agent)
     return agents
+
+
+def _registry_datetime(value: object, fallback: datetime) -> datetime:
+    """Parse a KV ISO timestamp string, falling back when missing/invalid."""
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+    return fallback
+
+
+async def build_agent_registry(
+    app: str = AGENTS_APP,
+    agent_ids: Sequence[str] | None = None,
+) -> list[AgentRegistryEntry]:
+    """Read agent registry entries from Clio KV keyed by app + id."""
+    agents = await build_agents(app=app, agent_ids=agent_ids)
+    now = datetime.now(timezone.utc)
+    return [
+        AgentRegistryEntry(
+            id=agent.id,
+            name=agent.name,
+            role=agent.role,
+            reports_to=agent.reports_to,
+            created_at=_registry_datetime(agent.created_at, now),
+            updated_at=_registry_datetime(agent.updated_at, now),
+        )
+        for agent in agents
+    ]
 
 
 # ─── Q&A ────────────────────────────────────────
@@ -2359,9 +2392,7 @@ async def update_oracle_scope_allocations(body: dict) -> ScopeAllocations:
     """Replace the per-profile work allocations (validated, sum must be 100)."""
     try:
         current = await get_stored_allocations()
-        validated = validate_allocations(
-            body, current=current, names=ALLOCATION_NAMES
-        )
+        validated = validate_allocations(body, current=current, names=ALLOCATION_NAMES)
         result = await set_allocations(validated, actor="admin")
     except ProfileValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
