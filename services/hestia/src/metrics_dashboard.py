@@ -231,6 +231,12 @@ def _parse_prometheus_scalar(series: list[dict]) -> float | None:
 
 
 async def build_analytics() -> dict[str, Any]:
+    """Aggregate Hestia business analytics from Clio, Prometheus, and the portfolio.
+
+    Return ``leads_per_month`` from Clio, ``response_time`` as Prometheus p95
+    Pythia latency in milliseconds, and ``portfolio_value``. Missing or failed
+    upstream data falls back to an empty lead series or ``None``.
+    """
     degraded: list[str] = []
     leads: list[dict] = []
     try:
@@ -269,6 +275,7 @@ async def build_analytics() -> dict[str, Any]:
 
     return {
         "leads_per_month": leads_per_month,
+        "response_time": response_time_ms,
         "response_time_ms": response_time_ms,
         "lead_response_time_hours": lead_response_time_hours,
         "portfolio_value": portfolio_value,
