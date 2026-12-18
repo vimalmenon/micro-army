@@ -83,9 +83,12 @@ async def publish_daily_retro(day: date, description: str) -> dict:
     if existing is not None:
         identifier = existing["identifier"]
         await mnemosyne_client.update_issue(identifier, description=description)
-        await mnemosyne_client.add_comment(
-            identifier, f"Retro update for {day.isoformat()}"
-        )
+        try:
+            await mnemosyne_client.add_comment(
+                identifier, f"Retro update for {day.isoformat()}"
+            )
+        except Exception as exc:
+            logger.error("retro story comment failed for %s: %s", identifier, exc)
         logger.info("retro story updated for %s: %s", day.isoformat(), identifier)
         return {"action": "updated", "identifier": identifier}
 
@@ -94,8 +97,11 @@ async def publish_daily_retro(day: date, description: str) -> dict:
     )
     identifier = created["identifier"]
     await mnemosyne_client.add_label(identifier, RETRO_LABEL)
-    await mnemosyne_client.add_comment(
-        identifier, f"Retro generated for {day.isoformat()}"
-    )
+    try:
+        await mnemosyne_client.add_comment(
+            identifier, f"Retro generated for {day.isoformat()}"
+        )
+    except Exception as exc:
+        logger.error("retro story comment failed for %s: %s", identifier, exc)
     logger.info("retro story created for %s: %s", day.isoformat(), identifier)
     return {"action": "created", "identifier": identifier}
