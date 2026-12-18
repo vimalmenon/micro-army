@@ -1379,6 +1379,8 @@ _RETRO_NON_METRIC_KEYS = {
     "qualitative",
     "bullets",
     "qualitative_bullets",
+    "labels",
+    "priority",
 } | {key for aliases in _RETRO_QUALITATIVE_SECTIONS.values() for key in aliases}
 
 
@@ -1489,6 +1491,20 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 — retro report must survive failure
         logger.error("failed to read qa_evidence for retro report: %s", exc)
         qa_evidence = []
+    try:
+        labels = await mnemosyne_client.get_labels()
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 — retro report must survive upstream failure
+        logger.error("failed to read Mnemosyne labels for retro report: %s", exc)
+        labels = []
+    try:
+        priority = await mnemosyne_client.get_priority()
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 — retro report must survive upstream failure
+        logger.error("failed to read Mnemosyne priority for retro report: %s", exc)
+        priority = None
     base = (
         retro.build_retro_report(
             issues=issues,
@@ -1518,6 +1534,8 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
         "qa_verdict": qa_verdict,
         "qa_reviewer": qa_reviewer,
         "qa_evidence": qa_evidence,
+        "labels": labels,
+        "priority": priority,
     }
 
 
