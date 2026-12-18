@@ -1,8 +1,17 @@
 import json
+from datetime import datetime
+
+import pytest
 
 from pydantic import BaseModel
 
 import sophia_models as models
+from sophia_models import (
+    IntegrationCreate,
+    IntegrationListResponse,
+    IntegrationRead,
+    IntegrationUpdate,
+)
 
 
 def test_integration_models_are_pydantic_basemodels():
@@ -98,3 +107,69 @@ def test_integration_request_response_models_instantiate_and_serialize():
     )
     assert disconnected.disconnected is True
     assert disconnected.status == "disconnected"
+
+
+READ_FIELDS = {"id", "app", "name", "config", "status", "created_at", "updated_at"}
+
+
+def test_all_models_subclass_base_model():
+    assert issubclass(IntegrationCreate, BaseModel)
+    assert issubclass(IntegrationUpdate, BaseModel)
+    assert issubclass(IntegrationRead, BaseModel)
+    assert issubclass(IntegrationListResponse, BaseModel)
+
+
+def test_integration_read_has_expected_fields():
+    assert set(IntegrationRead.model_fields) == READ_FIELDS
+
+
+def test_models_serialize_snake_case_and_iso_timestamps():
+    record = IntegrationRead(
+        id="i1",
+        app="integrations",
+        name="Slack",
+        config={"token": "x"},
+        status="active",
+        created_at="2026-01-01T00:00:00+00:00",
+        updated_at="2026-01-02T03:04:05Z",
+    )
+
+    assert set(record.model_dump()) == READ_FIELDS
+    payload = json.loads(record.model_dump_json())
+    assert set(payload) == READ_FIELDS
+    assert payload["created_at"] == "2026-01-01T00:00:00+00:00"
+    assert payload["updated_at"] == "2026-01-02T03:04:05Z"
+    for field in ("created_at", "updated_at"):
+        datetime.fromisoformat(payload[field].replace("Z", "+00:00"))
+
+
+def test_integration_list_response_items():
+    record = IntegrationRead(id="i1", app="integrations", name="Slack")
+    items = IntegrationListResponse(items=[record]).model_dump()["items"]
+
+    assert len(items) == 1
+    assert items[0]["id"] == "i1"
+
+
+def test_create_and_update_models_serialize():
+    create = IntegrationCreate(name="Slack", config={"a": 1})
+    assert create.model_dump() == {
+        "app": "integrations",
+        "name": "Slack",
+        "config": {"a": 1},
+        "status": "active",
+    }
+
+    update = IntegrationUpdate(status="inactive", config={"a": 2})
+    assert update.model_dump(exclude_none=True) == {"status": "inactive", "config": {"a": 2}}
+
+
+def test_invalid_timestamp_rejected():
+    with pytest.raises(ValueError, match="must be an ISO 8601 timestamp"):
+        IntegrationRead(
+            id="x",
+            app="integrations",
+            name="X",
+            created_at="not-a-date",
+            updated_at="2026-01-01T00:00:00Z",
+        )
