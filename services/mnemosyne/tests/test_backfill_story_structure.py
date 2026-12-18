@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -87,11 +88,15 @@ def test_apply_updates_stories_and_second_run_is_idempotent(tmp_path, stories):
         first = asyncio.run(
             backfill.run_backfill(apply=True, signoff_path=signoff, wiki_path=wiki)
         )
-        assert first["placeholders"] == first["wrappers"] == first["linked_orphans"] == 1
+        assert (
+            first["placeholders"] == first["wrappers"] == first["linked_orphans"] == 1
+        )
         assert first["writes"] == len(writes) == 3
         assert store["S-1"]["acceptance_criteria"] == backfill.PLACEHOLDER
         assert store["S-1"]["created_at"] == stories[0]["created_at"]
-        assert datetime.fromisoformat(store["S-1"]["updated_at"]).utcoffset() is not None
+        assert (
+            datetime.fromisoformat(store["S-1"]["updated_at"]).utcoffset() is not None
+        )
         assert store[backfill.WRAPPER_ID]["main_story"] is True
         assert store["S-2"]["parent"] == backfill.WRAPPER_ID
 
@@ -157,7 +162,9 @@ def http_client(monkeypatch):
 
 def test_fetch_stories_posts_scan_and_filters_non_dicts(http_client):
     story = {"app": "story", "id": "S-1"}
-    http_client.post.return_value = httpx.Response(200, json={"items": [story, None, 1]})
+    http_client.post.return_value = httpx.Response(
+        200, json={"items": [story, None, 1]}
+    )
 
     assert asyncio.run(backfill.fetch_stories()) == [story]
     http_client.post.assert_awaited_once_with(
@@ -211,7 +218,12 @@ def test_fetch_compliance_counts_maps_counts_and_sets_bearer_header(
             "post",
             "clio put item returned 503",
         ),
-        (backfill.fetch_compliance_counts, (), "get", "compliance endpoint returned 503"),
+        (
+            backfill.fetch_compliance_counts,
+            (),
+            "get",
+            "compliance endpoint returned 503",
+        ),
     ],
 )
 def test_http_helpers_raise_on_non_200(http_client, operation, args, method, message):
@@ -219,3 +231,78 @@ def test_http_helpers_raise_on_non_200(http_client, operation, args, method, mes
 
     with pytest.raises(RuntimeError, match=message):
         asyncio.run(operation(*args))
+
+
+import importlib.util as _importlib_util
+import logging
+
+_MNEMO_BACKFILL_SCRIPT = (
+    Path(__file__).resolve().parents[1] / "scripts" / "backfill_story_structure.py"
+)
+_mnemo_spec = _importlib_util.spec_from_file_location(
+    "mnemosyne_backfill_dry_run", _MNEMO_BACKFILL_SCRIPT
+)
+mnemo_backfill = _importlib_util.module_from_spec(_mnemo_spec)
+_mnemo_spec.loader.exec_module(mnemo_backfill)
+
+
+def _mock_count_conn(descriptions, parent_ids):
+    conn = MagicMock()
+
+    def execute(sql):
+        result = MagicMock()
+        if "description" in sql:
+            result.fetchall.return_value = [(value,) for value in descriptions]
+        elif "parent_id" in sql:
+            result.fetchall.return_value = [(value,) for value in parent_ids]
+        else:
+            result.fetchall.return_value = []
+        return result
+
+    conn.execute.side_effect = execute
+    return conn
+
+
+def test_dry_run_count_helpers_with_mocked_store_connection():
+    conn = _mock_count_conn(
+        ["## Acceptance Criteria\n- done", "", "No criteria"], ["P", None, ""]
+    )
+
+    assert mnemo_backfill.count_stories_missing_acceptance_criteria(conn) == 2
+    assert mnemo_backfill.count_unparented_stories(conn) == 2
+    executed = [call.args[0] for call in conn.execute.call_args_list]
+    assert executed == [
+        "SELECT description FROM issues",
+        "SELECT parent_id FROM issues",
+    ]
+    assert all(sql.lstrip().upper().startswith("SELECT") for sql in executed)
+
+
+def test_dry_run_prints_banner_and_counts_exits_zero_and_never_writes(
+    monkeypatch, capsys, caplog
+):
+    conn = _mock_count_conn(["## Acceptance Criteria", ""], ["P", None])
+
+    monkeypatch.setattr(mnemo_backfill, "_connect", lambda db_path=None: conn)
+
+    with caplog.at_level(logging.INFO):
+        exit_code = mnemo_backfill.main(["--db", "ignored.db"])
+
+    assert exit_code == 0
+    output = capsys.readouterr().out
+    assert "DRY RUN" in output
+    assert "Stories missing acceptance criteria: 1" in output
+    assert "Unparented stories: 1" in output
+    assert "Stories missing acceptance criteria: 1" in "\n".join(
+        record.getMessage() for record in caplog.records
+    )
+    conn.commit.assert_not_called()
+    conn.executescript.assert_not_called()
+    executed = [call.args[0] for call in conn.execute.call_args_list]
+    assert all(sql.lstrip().upper().startswith("SELECT") for sql in executed)
+    assert not any(
+        re.search(
+            r"\b(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|COMMIT)\b", sql, re.I
+        )
+        for sql in executed
+    )
