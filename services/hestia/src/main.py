@@ -7,12 +7,15 @@ decoupling the Helios admin dashboard from Angelos and Pythia.
 """
 
 import asyncio
+import hmac
 import logging
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
+import retro
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from admin_routes import router as admin_router
@@ -31,7 +34,7 @@ from design_suggest import generate_suggestions
 from designer_agent import run_designer_review
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -1156,6 +1159,40 @@ async def internal_grooming_split() -> SplitPassResponse:
         return SplitPassResponse(**result)
     except Exception as exc:
         logger.error("internal grooming split failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+async def require_retro_daily_auth(
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    hestia_api_key: str | None = Header(default=None, alias="HESTIA_API_KEY"),
+) -> None:
+    """Require the HESTIA_API_KEY on retro internal routes; 401 when missing/invalid."""
+    provided = x_api_key or hestia_api_key
+    candidates = [key for key in (settings.api_key, os.environ.get("HESTIA_API_KEY")) if key]
+    if not provided or not candidates or not any(
+        hmac.compare_digest(provided.encode(), candidate.encode()) for candidate in candidates
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="invalid or missing HESTIA_API_KEY",
+        )
+
+
+@app.post(
+    "/internal/retro/daily",
+    tags=["internal"],
+    dependencies=[Depends(require_retro_daily_auth)],
+)
+async def internal_retro_daily(
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    hestia_api_key: str | None = Header(default=None, alias="HESTIA_API_KEY"),
+) -> dict:
+    """Service-to-service daily retro pass (idempotent daily retro story write)."""
+    provided = x_api_key or hestia_api_key
+    try:
+        return await retro.run_retro_daily(api_key=provided)
+    except Exception as exc:
+        logger.error("internal retro daily failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
