@@ -149,7 +149,9 @@ def test_internal_post_story_questions_logs_comment_and_state_failures(
         if record.name == "main" and record.levelno == logging.ERROR
     ]
     assert "failed to post clarification comment for COM-10: comment down" in errors
-    assert "failed to set COM-10 to Blocked after posting questions: state down" in errors
+    assert (
+        "failed to set COM-10 to Blocked after posting questions: state down" in errors
+    )
 
 
 def test_internal_post_story_questions_route_delegates_to_publish():
@@ -180,3 +182,36 @@ def test_internal_post_story_questions_route_delegates_to_publish():
     publish.assert_awaited_once_with("COM-10", body.questions)
     comment.assert_awaited_once()
     state.assert_awaited_once_with("COM-10", "Blocked")
+
+
+def test_build_retro_report_degrades_when_mnemosyne_upstream_fails(caplog):
+    get_issues = AsyncMock(side_effect=RuntimeError("mnemosyne issues down"))
+    get_history = AsyncMock(side_effect=RuntimeError("mnemosyne history down"))
+
+    with (
+        patch.object(main.mnemosyne_client, "get_issues", new=get_issues),
+        patch.object(main.mnemosyne_client, "get_issue_history", new=get_history),
+        caplog.at_level(logging.ERROR, logger="main"),
+    ):
+        result = asyncio.run(main.build_retro_report("2026-12-18"))
+
+    assert result == {
+        "day": "2026-12-18",
+        "metrics": {"groomed": 0, "completed": 0},
+        "bullets": [],
+    }
+    get_issues.assert_awaited_once_with()
+    get_history.assert_awaited_once_with()
+    errors = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "main" and record.levelno == logging.ERROR
+    ]
+    assert (
+        "failed to read Mnemosyne issues for retro report: mnemosyne issues down"
+        in errors
+    )
+    assert (
+        "failed to read Mnemosyne issue history for retro report: mnemosyne history down"
+        in errors
+    )
