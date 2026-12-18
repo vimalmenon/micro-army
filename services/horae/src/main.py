@@ -122,6 +122,34 @@ async def find_existing_retro_story(
     return await find_daily_retro_story(day, app=app, id_=id_)
 
 
+async def update_existing_retro_story(
+    existing: dict, day: str, title: str, description: str, now: str
+) -> dict:
+    """Update the existing daily retro story and append a fail-soft comment."""
+    identifier = existing.get("id") or f"retro-{day}"
+    fields = {
+        **{k: v for k, v in existing.items() if k not in {"app", "id"}},
+        "title": title,
+        "labels": existing.get("labels") or [RETRO_LABEL],
+        "description": description,
+        "created_at": existing.get("created_at") or now,
+        "updated_at": now,
+    }
+    await clio_client.put_item(RETRO_APP, identifier, **fields)
+    logger.info("updated daily retro story %s for %s", identifier, day)
+    try:
+        await clio_client.add_comment(RETRO_APP, identifier, f"Retro updated for {day}")
+    except Exception as exc:
+        logger.error("retro story comment failed for %s: %s", identifier, exc)
+    return {
+        "action": "updated",
+        "id": identifier,
+        "title": title,
+        "description": description,
+        "updated_at": now,
+    }
+
+
 @app.post("/api/v1/retro/daily", tags=["retro"])
 async def daily_retro(description: str = "Daily retrospective") -> dict:
     """Create or update the per-day retro story (idempotent per day)."""
@@ -130,30 +158,19 @@ async def daily_retro(description: str = "Daily retrospective") -> dict:
     now = datetime.now(timezone.utc).isoformat()
     existing = await find_existing_retro_story(day)
     if existing is not None:
-        identifier = existing.get("id") or f"retro-{day}"
-        fields = {
-            **{k: v for k, v in existing.items() if k not in {"app", "id"}},
-            "title": title,
-            "labels": existing.get("labels") or [RETRO_LABEL],
-            "description": description,
-            "created_at": existing.get("created_at") or now,
-            "updated_at": now,
-        }
-        await clio_client.put_item(RETRO_APP, identifier, **fields)
-        logger.info("updated daily retro story %s for %s", identifier, day)
         try:
-            await clio_client.add_comment(
-                RETRO_APP, identifier, f"Retro updated for {day}"
+            return await update_existing_retro_story(
+                existing, day, title, description, now
             )
         except Exception as exc:
-            logger.error("retro story comment failed for %s: %s", identifier, exc)
-        return {
-            "action": "updated",
-            "id": identifier,
-            "title": title,
-            "description": description,
-            "updated_at": now,
-        }
+            logger.error("retro story update failed for %s: %s", day, exc)
+            return {
+                "action": "update_failed",
+                "error": str(exc),
+                "title": title,
+                "description": description,
+                "updated_at": now,
+            }
     identifier = f"retro-{day}"
     fields = {
         "title": title,
