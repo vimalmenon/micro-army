@@ -41,6 +41,8 @@ from models import (
     FileAttachRequest,
     FileAttachResponse,
     HealthResponse,
+    KnowledgeEntry,
+    KnowledgeListResponse,
     PublishRequest,
     PublishResponse,
     UpdateArticleRequest,
@@ -331,39 +333,95 @@ async def list_articles(
 # ─── Browse knowledge entries (read-only) ────────
 
 
-def _knowledge_entry(item: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "app": item.get("app", APP_PARTITION),
-        "id": item.get("id", ""),
-        "title": item.get("title", ""),
-        "body": item.get("body") or item.get("content", ""),
-        "tags": item.get("tags", []),
-        "metadata": item.get("metadata", {}),
-        "author": item.get("author", "unknown"),
-        "created_at": item.get("created_at", ""),
-        "updated_at": item.get("updated_at", ""),
-    }
+async def fetch_knowledge_body(item: dict[str, Any]) -> str | None:
+    """Fetch the entry body from S3, or return None if unavailable."""
+    key = item.get("body_s3_key") or item.get("s3_body_key") or item.get("s3_key")
+    if not str(key or "").strip():
+        return None
+    try:
+        resp = await _call_s3(
+            "GET",
+            "/bytes",
+            name=str(item.get("body_name") or item.get("id") or ""),
+            key=str(key),
+        )
+        if resp is not None and getattr(resp, "content", None):
+            return resp.content.decode("utf-8", errors="replace")
+        return None
+    except Exception as exc:
+        logger.error("knowledge S3 body fetch failed for %s: %s", item.get("id"), exc)
+        return None
 
 
-@app.get("/wiki/knowledge", tags=["knowledge"])
-async def browse_knowledge() -> dict[str, Any]:
-    """Read-only browse of tag-based wiki knowledge entries."""
-    items = await _fetch_all_items(APP_PARTITION)
-    entries = [_knowledge_entry(item) for item in items if isinstance(item, dict)]
-    logger.info("Knowledge entries browsed: count=%d", len(entries))
-    return {"items": entries}
+async def build_knowledge_entry(item: dict[str, Any]) -> KnowledgeEntry:
+    """Build a knowledge entry, fetching its body if it is not stored inline."""
+    body = str(item.get("body") or item.get("content") or "")
+    if not body:
+        fetched = await fetch_knowledge_body(item)
+        if fetched is not None:
+            body = fetched
+    return KnowledgeEntry(
+        app=str(item.get("app") or APP_PARTITION),
+        id=str(item.get("id") or ""),
+        title=str(item.get("title") or ""),
+        body=body,
+        tags=list(item.get("tags") or []),
+        metadata=dict(item.get("metadata") or {}),
+        author=str(item.get("author") or "unknown"),
+        created_at=str(item.get("created_at") or ""),
+        updated_at=str(item.get("updated_at") or ""),
+    )
 
 
-@app.get("/wiki/knowledge/{entry_id}", tags=["knowledge"])
-async def get_knowledge_entry(entry_id: str) -> dict[str, Any]:
-    """Read-only fetch of a single knowledge entry by id."""
+async def build_knowledge_entries(
+    items: list[dict[str, Any]] | None = None,
+) -> list[KnowledgeEntry]:
+    """Build entries from the supplied records or fetch the wiki partition."""
+    records = items if items is not None else await _fetch_all_items(APP_PARTITION)
+    entries = []
+    for item in records:
+        if isinstance(item, dict):
+            entries.append(await build_knowledge_entry(item))
+    return entries
+
+
+async def fetch_knowledge_entry(entry_id: str) -> KnowledgeEntry | None:
+    """Fetch and build an entry by ID, or return None if it does not exist."""
     item = await _fetch_item(APP_PARTITION, entry_id)
     if item is None:
+        return None
+    return await build_knowledge_entry(item)
+
+
+@app.get("/wiki/knowledge", response_model=KnowledgeListResponse, tags=["knowledge"])
+@app.get("/knowledge", response_model=KnowledgeListResponse, tags=["knowledge"])
+async def browse_knowledge() -> KnowledgeListResponse:
+    """Read-only browse of tag-based wiki knowledge entries."""
+    try:
+        entries = await build_knowledge_entries()
+    except Exception as exc:
+        logger.error("knowledge list failed: %s", exc)
+        entries = []
+    logger.info("Knowledge entries browsed: count=%d", len(entries))
+    return KnowledgeListResponse(items=entries)
+
+
+@app.get("/wiki/knowledge/{entry_id}", response_model=KnowledgeEntry, tags=["knowledge"])
+@app.get("/knowledge/{entry_id}", response_model=KnowledgeEntry, tags=["knowledge"])
+async def get_knowledge_entry(entry_id: str) -> KnowledgeEntry:
+    """Read-only fetch of a single knowledge entry by id."""
+    entry = await fetch_knowledge_entry(entry_id)
+    if entry is None:
         raise HTTPException(
             status_code=404, detail=f"Knowledge entry '{entry_id}' not found"
         )
-    logger.info("Knowledge entry read: id=%s", entry_id)
-    return _knowledge_entry(item)
+    logger.info("Fetched knowledge entry: id=%s", entry_id)
+    return entry
+
+
+list_knowledge_entries = browse_knowledge
+list_knowledge = browse_knowledge
+get_knowledge = get_knowledge_entry
 
 
 # ─── Get single article ──────────────────────────
