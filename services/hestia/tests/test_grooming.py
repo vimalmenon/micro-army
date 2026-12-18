@@ -264,7 +264,9 @@ def test_mixed_backlog(upstream, split_pass):
 
     result = asyncio.run(grooming.run_grooming_pass())
 
-    split_pass.assert_awaited_once_with(upstream.get_backlog.return_value, limit=2)
+    split_pass.assert_awaited_once_with(
+        upstream.get_backlog.return_value, limit=grooming.MAX_SPLITS_PER_PASS
+    )
     assert result["split"] == {**summary, "error": None}
     assert counts(result) == dict(
         total=7,
