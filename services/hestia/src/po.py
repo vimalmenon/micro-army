@@ -100,6 +100,15 @@ REVIEW_STATE = "In Review"
 QA_AGENT = "quality-analyst"
 QA_VERDICTS = {"pass", "fail"}
 
+# The story-structure rule every PO story-generation prompt must state.
+_STORY_STRUCTURE_RULE = (
+    "Story structure rule: every story must be a main story or a sub-story "
+    "linked to a parent (never a standalone story with neither). A main story "
+    "must include acceptance criteria. Follow the lifecycle "
+    "Ready -> In Progress -> In Review -> Done; In Review is the QA sign-off "
+    "gate before a story may be marked Done."
+)
+
 
 class NotReadyError(UpstreamError):
     """Raised when a story does not meet its Definition of Ready."""
@@ -1253,6 +1262,7 @@ async def suggest_story(user_id: str = "default") -> dict:
         "story that duplicates or closely restates any of these; propose only a genuinely NEW gap:\n\n"
         f"{_existing_titles_text(backlog)}\n\n"
         f"{template_line}"
+        f"{_STORY_STRUCTURE_RULE}\n\n"
         "Propose ONE new roadmap story aligned with the focus area — a feature or fix that fills a gap in the "
         'backlog. Return ONLY a JSON object with "title" (short and imperative), '
         '"description" (2-4 sentences including acceptance criteria), and '
@@ -2010,9 +2020,10 @@ async def create_story_from_input(input_text: str) -> dict:
         "microservices + homelab). A stakeholder gave this input:\n\n"
         f'"""{input_text}"""\n\n'
         f"{template_line}"
+        f"{_STORY_STRUCTURE_RULE}\n\n"
         "Turn it into a well-formed backlog story. Return ONLY a JSON object with "
         '"title" (short and imperative), "description" (2-4 sentences; include acceptance '
-        'criteria if useful), and "priority" (1=Urgent, 2=High, 3=Medium, 4=Low).'
+        'criteria required on a main story), and "priority" (1=Urgent, 2=High, 3=Medium, 4=Low).'
     )
     raw = await generate_text(prompt)
     data = _parse_json_object(raw)

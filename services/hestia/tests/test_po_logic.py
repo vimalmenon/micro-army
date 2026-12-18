@@ -1237,6 +1237,59 @@ class TestCreateStoryFromInput:
         create_mock.assert_called_once_with("build a thing", "", 3)
 
 
+class TestStoryStructureRulePrompts:
+    def test_rule_constant_states_three_requirements(self):
+        from po import _STORY_STRUCTURE_RULE
+
+        lowered = _STORY_STRUCTURE_RULE.lower()
+        assert "acceptance criteria" in lowered
+        assert "main story" in lowered
+        assert "sub-story" in lowered
+        assert "parent" in lowered
+        assert "in review" in lowered
+        assert "sign-off" in lowered
+
+    def test_suggest_story_prompt_contains_rule(self):
+        from po import _STORY_STRUCTURE_RULE
+
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=[])),
+            patch("po.get_article", new=AsyncMock(return_value={"content": ""})),
+            patch("po.get_focus", new=AsyncMock(return_value=None)),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(
+                    return_value='{"title":"","description":"","priority":2}'
+                ),
+            ) as generate_mock,
+        ):
+            asyncio.run(po.suggest_story())
+
+        prompt = generate_mock.await_args.args[0]
+        assert _STORY_STRUCTURE_RULE in prompt
+
+    def test_create_story_from_input_prompt_contains_rule(self):
+        from po import _STORY_STRUCTURE_RULE
+
+        with (
+            patch("po.get_article", new=AsyncMock(return_value={"content": ""})),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(
+                    return_value='{"title":"Dark mode","description":"Add a toggle","priority":2}'
+                ),
+            ) as generate_mock,
+            patch(
+                "po.create_issue",
+                new=AsyncMock(return_value={"identifier": "COM-161", "url": "u"}),
+            ),
+        ):
+            asyncio.run(po.create_story_from_input("add dark mode to admin"))
+
+        prompt = generate_mock.await_args.args[0]
+        assert _STORY_STRUCTURE_RULE in prompt
+
+
 class TestDecide:
     def test_approve_creates_story_and_records(self):
         with (
