@@ -50,9 +50,7 @@ def test_refresh_suggest_snapshot_passes_limit_20_persists_app_id_key_and_iso_ti
 def test_refresh_suggest_snapshot_preserves_focus_first_order_and_caps_payload_at_20(
     size, expected_size
 ):
-    identifiers = ["COM-9", "COM-3", "VIM-1"] + [
-        f"ADM-{i}" for i in range(22, 0, -1)
-    ]
+    identifiers = ["COM-9", "COM-3", "VIM-1"] + [f"ADM-{i}" for i in range(22, 0, -1)]
     result = {
         "backlog": [
             {"identifier": identifier, "title": f"Story {identifier}", "priority": 2}
@@ -98,3 +96,82 @@ def test_build_focus_backlog_is_module_level_typed_and_documented():
         {"identifier": identifier, "analysis_truncated": True}
         for identifier in identifiers[:20]
     ]
+
+
+# ─── COM-1555 admin role route coverage ───────────────────────────
+import asyncio
+import logging
+from unittest.mock import AsyncMock, patch
+
+import admin_routes
+from auth.cognito import CognitoClaims
+from fastapi import HTTPException
+
+
+def test_admin_role_endpoints_forbid_non_admin_with_asyncmock(
+    client, non_admin_headers
+):
+    with (
+        patch.object(admin_routes, "add_user_to_group", AsyncMock()) as add,
+        patch.object(admin_routes, "remove_user_from_group", AsyncMock()) as remove,
+    ):
+        for method in ("post", "delete"):
+            url = "/admin/users/alice/roles/Admin"
+            assert getattr(client, method)(url).status_code == 401
+            response = getattr(client, method)(url, headers=non_admin_headers)
+            assert response.status_code == 403
+    add.assert_not_awaited()
+    remove.assert_not_awaited()
+
+
+@pytest.mark.parametrize("role", ["superadmin", "root"])
+def test_admin_role_invalid_path_role_returns_400_with_asyncio_run(role):
+    with (
+        patch.object(admin_routes, "add_user_to_group", AsyncMock()) as add,
+        patch.object(admin_routes, "remove_user_from_group", AsyncMock()) as remove,
+    ):
+        for fn in (admin_routes.add_role, admin_routes.remove_role):
+            with pytest.raises(HTTPException) as exc:
+                asyncio.run(
+                    fn("alice", role, claims=None)
+                    if fn is admin_routes.remove_role
+                    else fn("alice", role)
+                )
+            assert exc.value.status_code in (400, 404)
+            assert "Unknown role" in exc.value.detail
+    add.assert_not_awaited()
+    remove.assert_not_awaited()
+
+
+def test_admin_role_self_demotion_guard_rejects_delete_with_asyncio_run():
+    claims = CognitoClaims(
+        sub="google_admin",
+        email="vimal.webs@gmail.com",
+        username="google_admin",
+        cognito_groups=["Admin"],
+        token_use="access",
+    )
+    with patch.object(admin_routes, "remove_user_from_group", AsyncMock()) as remove:
+        for target in ("google_admin", "vimal.webs@gmail.com", "google_admin"):
+            with pytest.raises(HTTPException) as exc:
+                asyncio.run(admin_routes.remove_role(target, "Admin", claims=claims))
+            assert exc.value.status_code in (400, 403)
+    remove.assert_not_awaited()
+
+
+def test_admin_role_fail_soft_upstream_error_returns_502_with_asyncio_run(caplog):
+    error = AsyncMock(side_effect=RuntimeError("cognito down"))
+    with (
+        patch.object(admin_routes, "add_user_to_group", error),
+        patch.object(admin_routes, "remove_user_from_group", error),
+        caplog.at_level(logging.ERROR, logger="admin_routes"),
+    ):
+        for fn in (admin_routes.add_role, admin_routes.remove_role):
+            with pytest.raises(HTTPException) as exc:
+                if fn is admin_routes.remove_role:
+                    asyncio.run(fn("alice", "Admin", claims=None))
+                else:
+                    asyncio.run(fn("alice", "Admin"))
+            assert exc.value.status_code == 502
+            assert "Cognito admin operation failed" in exc.value.detail
+    assert any("cognito down" in record.getMessage() for record in caplog.records)
