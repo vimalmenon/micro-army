@@ -10,6 +10,7 @@ from athena_client import UpstreamError
 from po import (
     ANALYSIS_TOP_N,
     _active_stories,
+    _analysis_is_truncated,
     _format_review_block,
     _is_duplicate_title,
     _is_ux_story,
@@ -227,6 +228,21 @@ class TestOrderFocusFirst:
         list_features.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("analysis", "expected"),
+    [
+        (None, False),
+        ({}, False),
+        ({"analysis_truncated": False}, False),
+        ({"analysis_truncated": True}, True),
+        ("bad", False),
+        ([], False),
+    ],
+)
+def test_analysis_is_truncated(analysis, expected):
+    assert _analysis_is_truncated(analysis) is expected
+
+
 class TestSuggestNext:
     def test_analysis_top_n(self):
         assert ANALYSIS_TOP_N == 5
@@ -236,18 +252,13 @@ class TestSuggestNext:
         backlog = [
             {
                 "identifier": f"COM-{149 + i}",
-                "title": f"S1.{i + 1}",
+                "title": f"[admin] S1.{i + 1}" if i % 2 else f"S1.{i + 1}",
                 "parent": "COM-146",
                 "state": "Ready",
                 "priority": 2,
             }
             for i in range(count)
         ]
-        analyses = {
-            "COM-150": {"affected_files": [f"file{i}.py" for i in range(10)]},
-            "COM-151": {"analysis_truncated": False},
-            "COM-152": {"analysis_truncated": True},
-        }
         with (
             patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
             patch("po.list_story_features", new=AsyncMock(return_value={})),
@@ -258,27 +269,34 @@ class TestSuggestNext:
             patch(
                 "po.analysis_for_story",
                 new=AsyncMock(
-                    side_effect=lambda story: analyses.get(story["identifier"])
+                    side_effect=[
+                        None,
+                        {"affected_files": ["a.py"]},
+                        {"analysis_truncated": False},
+                        {"analysis_truncated": True},
+                        "bad",
+                    ]
                 ),
             ),
             patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
             patch("po.get_focus", new=AsyncMock(return_value=None)),
             patch("po.oracle_focus", new=AsyncMock(return_value={})),
             patch("po.get_allocations", new=AsyncMock(return_value=None)),
+            patch("po.record_profile_usage", new=AsyncMock()),
         ):
             result = asyncio.run(suggest_next())
 
         assert result["total_available"] == count
         assert result["backlog_truncated"] is truncated
-        assert len(result["backlog"]) == min(count, 5)
-        flags = {
-            story["identifier"]: story["analysis_truncated"]
-            for story in result["backlog"]
-        }
-        assert flags == {
-            story["identifier"]: story["identifier"] == "COM-152"
-            for story in backlog[:5]
-        }
+        stories = sorted(result["backlog"], key=lambda story: story["identifier"])
+        assert len(stories) == min(count, ANALYSIS_TOP_N)
+        assert [story["identifier"] for story in stories] == [
+            story["identifier"] for story in backlog[:ANALYSIS_TOP_N]
+        ]
+        assert all("analysis_truncated" in story for story in stories)
+        flags = [story["analysis_truncated"] for story in stories]
+        expected_flags = [False, False, False, True, False]
+        assert flags == expected_flags[:count]
 
     @staticmethod
     def _suggest_ranked_stories(
