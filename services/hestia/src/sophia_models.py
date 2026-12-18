@@ -2500,6 +2500,12 @@ class AgentRegistryEntry(BaseModel):
     updated_at: datetime
 
 
+class AgentRegistryListResponse(BaseModel):
+    """List of agent registry entries with an items wrapper."""
+
+    items: list[AgentRegistryEntry] = []
+
+
 class AgentListResponse(BaseModel):
     """List of agents with an items wrapper."""
 
