@@ -27,6 +27,18 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 logger = logging.getLogger(__name__)
 
+# Azure Speech secrets live in Infisical (envSlug=prod) at the confirmed
+# secretsPath ``/`` used by the cluster InfisicalSecret manifests. The narration
+# job reads AZURE_SPEECH_KEY and AZURE_SPEECH_REGION from that path's secret
+# payload (mirrored into AWS Secrets Manager as JSON under this secret id).
+AZURE_SPEECH_INFISICAL_PATH = "/"
+AZURE_SPEECH_INFISICAL_ENV = "prod"
+AZURE_SPEECH_SECRET_ID = "prod/azure-speech"
+AZURE_SPEECH_KEY_FIELD = "AZURE_SPEECH_KEY"
+AZURE_SPEECH_REGION_FIELD = "AZURE_SPEECH_REGION"
+_LOWER_AZURE_SPEECH_KEY_FIELD = "azure_speech_key"
+_LOWER_AZURE_SPEECH_REGION_FIELD = "azure_speech_region"
+
 
 class SecretsManager:
     """Fetch secrets from AWS Secrets Manager with in-memory caching.
@@ -87,6 +99,61 @@ class SecretsManager:
         except (ClientError, BotoCoreError) as e:
             logger.error("Failed to fetch secret '%s': %s", secret_id, e)
             raise
+
+    @classmethod
+    def get_azure_speech_secrets(cls) -> dict[str, str] | None:
+        """Read the Azure Speech key and region via the cached boto3 client.
+
+        Reads the secret at the confirmed Infisical path ``/`` (envSlug
+        ``prod``) using :data:`AZURE_SPEECH_SECRET_ID` and accepts both
+        ``AZURE_SPEECH_KEY`` / ``AZURE_SPEECH_REGION`` and their snake_case
+        equivalents. Returns ``{"key": ..., "region": ...}`` on success.
+
+        Fail-soft: returns ``None`` and logs an error (never the secret
+        values, only the secret id/field names/error type) when the secret
+        is missing, unreadable, malformed, or lacks either field.
+        """
+        try:
+            data = cls.get_secret(AZURE_SPEECH_SECRET_ID)
+        except (ClientError, BotoCoreError, ValueError, TypeError) as exc:
+            logger.error(
+                "Failed to read Azure Speech secret '%s': %s",
+                AZURE_SPEECH_SECRET_ID,
+                type(exc).__name__,
+            )
+            return None
+        if not isinstance(data, dict):
+            logger.error(
+                "Azure Speech secret '%s' is not a JSON object",
+                AZURE_SPEECH_SECRET_ID,
+            )
+            return None
+        key = data.get(AZURE_SPEECH_KEY_FIELD) or data.get(
+            _LOWER_AZURE_SPEECH_KEY_FIELD
+        )
+        region = data.get(AZURE_SPEECH_REGION_FIELD) or data.get(
+            _LOWER_AZURE_SPEECH_REGION_FIELD
+        )
+        if not isinstance(key, str) or not key.strip():
+            logger.error(
+                "Azure Speech secret '%s' is missing %s",
+                AZURE_SPEECH_SECRET_ID,
+                AZURE_SPEECH_KEY_FIELD,
+            )
+            return None
+        if not isinstance(region, str) or not region.strip():
+            logger.error(
+                "Azure Speech secret '%s' is missing %s",
+                AZURE_SPEECH_SECRET_ID,
+                AZURE_SPEECH_REGION_FIELD,
+            )
+            return None
+        return {"key": key.strip(), "region": region.strip()}
+
+    @classmethod
+    def get_azure_speech_config(cls) -> dict[str, str] | None:
+        """Alias for :meth:`get_azure_speech_secrets`."""
+        return cls.get_azure_speech_secrets()
 
     @classmethod
     def clear_cache(cls):
