@@ -259,3 +259,83 @@ def test_secret_value_absent_from_list_and_get_responses():
         assert payload["created_at"] == created_at
         assert payload["updated_at"] == updated_at
         assert payload["version"] == 3
+
+
+def _reset_secret_store_after(fn):
+    secret_manager.clear_secret_metadata()
+    try:
+        return fn()
+    finally:
+        secret_manager.clear_secret_metadata()
+
+
+def test_create_secret_handler_uses_asyncmock_and_asyncio_run():
+    store = AsyncMock(wraps=secret_manager._store_secret_metadata)
+    with patch("secret_manager._store_secret_metadata", new=store):
+        created = _reset_secret_store_after(
+            lambda: asyncio.run(
+                secret_manager.create_secret(
+                    "api-key",
+                    "plaintext-api-key",
+                    version=1,
+                    created_at="2026-01-01T00:00:00+00:00",
+                    updated_at="2026-01-01T00:00:00+00:00",
+                )
+            )
+        )
+
+    assert store.await_count == 1
+    assert created["name"] == "api-key"
+    assert created["version"] == 1
+    assert "plaintext-api-key" not in json.dumps(created)
+
+
+def test_rotate_secret_handler_uses_asyncmock_and_asyncio_run():
+    secret_manager.clear_secret_metadata()
+    try:
+        asyncio.run(
+            secret_manager.create_secret(
+                "api-key",
+                "plaintext-api-key",
+                version=1,
+                created_at="2026-01-01T00:00:00+00:00",
+                updated_at="2026-01-01T00:00:00+00:00",
+            )
+        )
+        store = AsyncMock(wraps=secret_manager._store_secret_metadata)
+        with patch("secret_manager._store_secret_metadata", new=store):
+            rotated = asyncio.run(
+                secret_manager.rotate_secret(
+                    "api-key",
+                    "new-plaintext-value",
+                    updated_at="2026-01-03T00:00:00+00:00",
+                )
+            )
+        missing = asyncio.run(secret_manager.rotate_secret("does-not-exist"))
+    finally:
+        secret_manager.clear_secret_metadata()
+
+    assert store.await_count == 1
+    assert rotated is not None
+    assert rotated["version"] == 2
+    assert rotated["updated_at"] == "2026-01-03T00:00:00+00:00"
+    assert "new-plaintext-value" not in json.dumps(rotated)
+    assert missing is None
+
+
+def test_delete_secret_handler_uses_asyncmock_and_asyncio_run():
+    secret_manager.clear_secret_metadata()
+    try:
+        asyncio.run(secret_manager.create_secret("api-key", "plaintext-api-key"))
+        delete_helper = AsyncMock(wraps=secret_manager._delete_secret_metadata)
+        with patch("secret_manager._delete_secret_metadata", new=delete_helper):
+            deleted = asyncio.run(secret_manager.delete_secret("api-key"))
+        remaining = asyncio.run(secret_manager.list_secrets())
+        missing = asyncio.run(secret_manager.delete_secret("api-key"))
+    finally:
+        secret_manager.clear_secret_metadata()
+
+    assert delete_helper.await_count == 1
+    assert deleted is True
+    assert remaining == {"secrets": [], "count": 0}
+    assert missing is False
