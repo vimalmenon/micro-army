@@ -146,5 +146,16 @@ class AnswerPayload(BaseModel):
         return self
 
 
+class AnswerRequest(BaseModel):
+    option_id: str | None = None
+    text: str | None = None
+
+    @model_validator(mode="after")
+    def _require_exactly_one_answer(self) -> "AnswerRequest":
+        if bool(self.option_id) == bool(self.text and self.text.strip()):
+            raise ValueError("Exactly one of option_id or text must be provided")
+        return self
+
+
 Question = BlockedQuestion
 QuestionAnswerPayload = AnswerPayload
