@@ -1,9 +1,8 @@
 import httpx
-import pytest
-from fastapi.testclient import TestClient
-
 import main
 import openapi_aggregation as oa
+import pytest
+from fastapi.testclient import TestClient
 
 
 class _FakeAsyncClient:
@@ -31,9 +30,9 @@ class _FakeAsyncClient:
 
 @pytest.fixture(autouse=True)
 def _reset_openapi_schema():
-    main.app.openapi_schema = None
+    main.reset_aggregated_openapi_cache()
     yield
-    main.app.openapi_schema = None
+    main.reset_aggregated_openapi_cache()
 
 
 def _athena_schema():
@@ -117,6 +116,77 @@ def test_app_openapi_schema_caches_merged_schema_after_first_request(monkeypatch
     assert len(fake.calls) == 1
     assert second.json() == first.json()
     assert main.app.openapi() is cached
+
+
+def test_reset_aggregated_openapi_cache_is_importable_and_clears_both_caches(
+    monkeypatch,
+):
+    from main import reset_aggregated_openapi_cache
+
+    assert reset_aggregated_openapi_cache is main.reset_aggregated_openapi_cache
+    assert callable(reset_aggregated_openapi_cache)
+    fake = _FakeAsyncClient({"http://athena.test/openapi.json": _athena_schema()})
+    monkeypatch.setattr(
+        oa, "default_upstreams", lambda: [("athena", "http://athena.test")]
+    )
+    monkeypatch.setattr(oa, "_make_client", lambda: fake)
+    client = TestClient(main.app)
+
+    first = client.get("/openapi.json")
+
+    assert first.status_code == 200
+    assert first.json()["x-aggregated"] is True
+    assert main._AGGREGATED_OPENAPI_CACHE is not None
+    assert main.app.openapi_schema is main._AGGREGATED_OPENAPI_CACHE
+
+    main.app.openapi_schema = None
+    assert client.get("/openapi.json").json() == first.json()
+    assert main.app.openapi_schema is main._AGGREGATED_OPENAPI_CACHE
+    assert len(fake.calls) == 1
+
+    reset_aggregated_openapi_cache()
+
+    assert main.app.openapi_schema is None
+    assert main._AGGREGATED_OPENAPI_CACHE is None
+
+    second = client.get("/openapi.json")
+
+    assert second.status_code == 200
+    assert second.json()["x-aggregated"] is True
+    assert len(fake.calls) == 2
+    assert main._AGGREGATED_OPENAPI_CACHE is not None
+    assert main.app.openapi_schema is main._AGGREGATED_OPENAPI_CACHE
+
+
+def test_refresh_rebuilds_schema_with_changed_upstream_payload(monkeypatch):
+    upstream_url = "http://athena.test/openapi.json"
+    fake = _FakeAsyncClient({upstream_url: _athena_schema()})
+    monkeypatch.setattr(
+        oa, "default_upstreams", lambda: [("athena", "http://athena.test")]
+    )
+    monkeypatch.setattr(oa, "_make_client", lambda: fake)
+    client = TestClient(main.app)
+
+    first = client.get("/openapi.json")
+    assert "/athena/api/v1/wiki/items" in first.json()["paths"]
+
+    fake.responses[upstream_url] = {
+        "openapi": "3.1.0",
+        "paths": {
+            "/api/v1/wiki/changed": {
+                "get": {"responses": {"200": {"description": "ok"}}}
+            }
+        },
+        "components": {"schemas": {}},
+    }
+    main.reset_aggregated_openapi_cache()
+
+    second = client.get("/openapi.json")
+    body = second.json()
+    assert "/athena/api/v1/wiki/changed" in body["paths"]
+    assert "/athena/api/v1/wiki/items" not in body["paths"]
+    assert len(fake.calls) == 2
+    assert body["x-upstreams"]["athena"]["status"] == "merged"
 
 
 def test_metrics_route_remains_excluded_from_schema(monkeypatch):

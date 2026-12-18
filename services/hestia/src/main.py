@@ -39,10 +39,10 @@ from designer_agent import run_designer_review
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
-from fastapi.openapi.utils import get_openapi
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, Response
 from feature_catalog import build_feature_catalog
 from feature_classifier import (
@@ -3491,11 +3491,25 @@ def custom_openapi() -> dict[str, Any]:
 app.openapi = custom_openapi
 
 
+_AGGREGATED_OPENAPI_CACHE: dict[str, Any] | None = None
+
+
+def reset_aggregated_openapi_cache() -> None:
+    """Clear the cached aggregated OpenAPI schema from the app and module cache."""
+    global _AGGREGATED_OPENAPI_CACHE
+    _AGGREGATED_OPENAPI_CACHE = None
+    app.openapi_schema = None
+
+
 async def aggregated_openapi(request: Request) -> JSONResponse:
-    """Serve the aggregated OpenAPI schema, caching it on app.openapi_schema."""
+    """Serve the aggregated OpenAPI schema using the app and module caches."""
+    global _AGGREGATED_OPENAPI_CACHE
     schema = app.openapi_schema
     if not schema or not schema.get(AGGREGATED_MARKER):
-        schema = await build_aggregated_openapi(_build_local_openapi())
+        schema = _AGGREGATED_OPENAPI_CACHE
+        if not schema or not schema.get(AGGREGATED_MARKER):
+            schema = await build_aggregated_openapi(_build_local_openapi())
+            _AGGREGATED_OPENAPI_CACHE = schema
         app.openapi_schema = schema
     return JSONResponse(content=schema)
 
