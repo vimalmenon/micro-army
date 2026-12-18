@@ -613,7 +613,8 @@ async def po_burndown():
     except UpstreamError as exc:
         logger.error("upstream error computing burn-down: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
-    return BurndownResponse(**result)
+    # The response model validates and serializes the payload, including ETA fields.
+    return result
 
 
 @router.post(
