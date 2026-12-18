@@ -85,3 +85,23 @@ def test_helper_has_type_annotations_and_docstring():
         for parameter in signature.parameters.values()
     )
     assert signature.return_annotation is not inspect.Signature.empty
+
+
+def test_no_recommended_option_preserves_input_order():
+    options = [
+        {"label": "Full"},
+        {"label": "Minimal", "recommended": False},
+        {"label": "Balanced"},
+    ]
+
+    first = grooming.build_clarification_question("Choose", options)
+    second = grooming.build_clarification_question("Choose", options)
+
+    assert first == second
+    assert [option["label"] for option in first["options"]] == [
+        "Full",
+        "Minimal",
+        "Balanced",
+    ]
+    assert all(option["recommended"] is False for option in first["options"])
+    assert first["allow_other"] is True
