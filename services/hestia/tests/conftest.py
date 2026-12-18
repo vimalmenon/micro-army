@@ -52,7 +52,8 @@ def split_store(monkeypatch):
         ):
             if (
                 item.get("split_owner") not in (None, condition_attr_values[":owner"])
-                and item.get("split_owner_expires_at", 0) > condition_attr_values[":now"]
+                and item.get("split_owner_expires_at", 0)
+                > condition_attr_values[":now"]
             ):
                 raise ClioConflictError("already claimed")
         if condition_expression == "split_owner = :owner":
@@ -79,6 +80,7 @@ def _stub_upstream_secret_resolution(monkeypatch):
 def app():
     """Import the app fresh for each test."""
     from src.main import app
+
     return app
 
 
@@ -92,6 +94,7 @@ def client(app):
 @pytest.fixture
 def mock_dynamo_scan():
     """Mock dynamo-svc scan endpoint. Returns configured items list."""
+
     def _make(items: list[dict] | None = None, status: int = 200):
         mock_resp = MagicMock()
         mock_resp.status_code = status
@@ -99,7 +102,9 @@ def mock_dynamo_scan():
 
         patcher = patch("src.main.httpx.AsyncClient")
         mock_client = patcher.start()
-        mock_client.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
+        mock_client.return_value.__aenter__.return_value.post = AsyncMock(
+            return_value=mock_resp
+        )
         yield mock_client
         patcher.stop()
 
@@ -109,6 +114,7 @@ def mock_dynamo_scan():
 @pytest.fixture
 def mock_dynamo_get():
     """Mock dynamo-svc get endpoint."""
+
     def _make(item: dict | None = None, status: int = 200):
         mock_resp = MagicMock()
         mock_resp.status_code = status
@@ -116,7 +122,9 @@ def mock_dynamo_get():
 
         patcher = patch("src.main.httpx.AsyncClient")
         mock_client = patcher.start()
-        mock_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=mock_resp)
+        mock_client.return_value.__aenter__.return_value.get = AsyncMock(
+            return_value=mock_resp
+        )
         yield mock_client
         patcher.stop()
 
@@ -126,13 +134,16 @@ def mock_dynamo_get():
 @pytest.fixture
 def mock_dynamo_put():
     """Mock dynamo-svc put/update endpoint."""
+
     def _make(status: int = 200):
         mock_resp = MagicMock()
         mock_resp.status_code = status
 
         patcher = patch("src.main.httpx.AsyncClient")
         mock_client = patcher.start()
-        mock_client.return_value.__aenter__.return_value.put = AsyncMock(return_value=mock_resp)
+        mock_client.return_value.__aenter__.return_value.put = AsyncMock(
+            return_value=mock_resp
+        )
         yield mock_client
         patcher.stop()
 
@@ -142,13 +153,16 @@ def mock_dynamo_put():
 @pytest.fixture
 def mock_dynamo_delete():
     """Mock dynamo-svc delete endpoint."""
+
     def _make(status: int = 200):
         mock_resp = MagicMock()
         mock_resp.status_code = status
 
         patcher = patch("src.main.httpx.AsyncClient")
         mock_client = patcher.start()
-        mock_client.return_value.__aenter__.return_value.delete = AsyncMock(return_value=mock_resp)
+        mock_client.return_value.__aenter__.return_value.delete = AsyncMock(
+            return_value=mock_resp
+        )
         yield mock_client
         patcher.stop()
 
@@ -158,6 +172,7 @@ def mock_dynamo_delete():
 @pytest.fixture
 def mock_pythia():
     """Mock Pythia leads endpoints."""
+
     def _make(data: dict | None = None, status: int = 200):
         mock_resp = MagicMock()
         mock_resp.status_code = status
@@ -165,8 +180,12 @@ def mock_pythia():
 
         patcher = patch("src.main.httpx.AsyncClient")
         mock_client = patcher.start()
-        mock_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=mock_resp)
-        mock_client.return_value.__aenter__.return_value.patch = AsyncMock(return_value=mock_resp)
+        mock_client.return_value.__aenter__.return_value.get = AsyncMock(
+            return_value=mock_resp
+        )
+        mock_client.return_value.__aenter__.return_value.patch = AsyncMock(
+            return_value=mock_resp
+        )
         yield mock_client, mock_resp
         patcher.stop()
 
@@ -229,3 +248,39 @@ def non_admin_headers(_cognito_configured, monkeypatch):
 
     monkeypatch.setattr(verifier, "verify", _verify)
     return {"Authorization": "Bearer test-user-token"}
+
+
+@pytest.fixture
+def dev_bypass_active(monkeypatch):
+    """Auth dev bypass: Cognito is unconfigured so require_admin allows access."""
+    from config import settings
+
+    monkeypatch.setattr(settings, "cognito_user_pool_id", "")
+    monkeypatch.setattr(settings, "cognito_app_client_id", "")
+    return settings
+
+
+@pytest.fixture
+def admin_claims():
+    from auth.cognito import CognitoClaims
+
+    return CognitoClaims(
+        sub="google_admin",
+        email="vimal.webs@gmail.com",
+        username="google_admin",
+        cognito_groups=["Admin"],
+        token_use="access",
+    )
+
+
+@pytest.fixture
+def non_admin_claims():
+    from auth.cognito import CognitoClaims
+
+    return CognitoClaims(
+        sub="google_user",
+        email="someone@gmail.com",
+        username="google_user",
+        cognito_groups=[],
+        token_use="access",
+    )
