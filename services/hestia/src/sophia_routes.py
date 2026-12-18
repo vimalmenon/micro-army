@@ -129,6 +129,7 @@ from service_advisor import (
 )
 from sophia_models import (
     AgentRegistryEntry,
+    AgentRegistryListResponse,
     Agent,
     AgentListResponse,
     AnomalyFeedResponse,
@@ -2496,3 +2497,16 @@ async def list_agents() -> AgentListResponse:
     items = await build_agents()
     logger.info("agents listed: count=%d", len(items))
     return AgentListResponse(items=items)
+
+
+@router.get("/agents/registry", response_model=AgentRegistryListResponse)
+@router.get("/agent-registry", response_model=AgentRegistryListResponse)
+async def list_agent_registry() -> AgentRegistryListResponse:
+    """List agent registry entries from Clio KV."""
+    items = await build_agent_registry()
+    logger.info("agent registry listed: count=%d", len(items))
+    return AgentRegistryListResponse(items=items)
+
+
+get_agent_registry = list_agent_registry
+list_agents_registry = list_agent_registry
