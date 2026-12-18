@@ -41,3 +41,20 @@ class ListResponse(BaseModel):
     """A list of users returned by the admin API."""
 
     items: list[User] = Field(default_factory=list)
+
+
+class UserRead(BaseModel):
+    """Admin user read payload with ISO 8601 timestamp strings."""
+
+    id: str
+    email: str
+    name: str
+    active: bool = True
+    created_at: str
+    updated_at: str
+
+
+class UserListResponse(BaseModel):
+    """Admin user list response exposing an items list."""
+
+    items: list[UserRead] = Field(default_factory=list)

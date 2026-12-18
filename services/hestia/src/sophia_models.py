@@ -2438,6 +2438,33 @@ class RoleAssignmentRequest(BaseModel):
 # ─── Response models ───
 
 
+class UserCreate(BaseModel):
+    """Admin user create payload."""
+
+    email: str
+    name: str
+    active: bool = True
+
+
+class UserUpdate(BaseModel):
+    """Admin user partial update payload."""
+
+    email: str | None = None
+    name: str | None = None
+    active: bool | None = None
+
+
+class UserRead(BaseModel):
+    """Admin user read payload with ISO 8601 timestamp strings."""
+
+    id: str
+    email: str
+    name: str
+    active: bool = True
+    created_at: str
+    updated_at: str
+
+
 class UserListItem(BaseModel):
     """A user in the admin list, including Cognito status and group memberships."""
 
@@ -2453,7 +2480,7 @@ class UserListItem(BaseModel):
 class UserListResponse(BaseModel):
     """Admin user list and total user count."""
 
-    items: list[UserListItem] = []
+    items: list[UserListItem | UserRead] = []
     total: int = 0
 
 
