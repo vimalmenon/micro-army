@@ -112,6 +112,18 @@ class LeadStateUpdate(BaseModel):
     state: str
 
 
+class StageCount(BaseModel):
+    """A single pipeline stage WIP count."""
+    stage: str
+    count: int = 0
+
+
+class StageCountResponse(BaseModel):
+    """List of stage counts with total."""
+    counts: list[StageCount] = []
+    total: int = 0
+
+
 class GenerateRequest(BaseModel):
     """Request body for the generic LLM generate endpoint."""
     prompt: str
@@ -127,3 +139,7 @@ class DigestMessage(BaseModel):
     """Formatted Telegram digest."""
     text: str
     stats: dict = {}
+
+
+StageCountsResponse = StageCountResponse
+StageCountListResponse = StageCountResponse
