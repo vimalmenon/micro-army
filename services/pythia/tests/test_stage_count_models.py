@@ -23,5 +23,20 @@ def test_stage_count_response_exposes_list_and_total():
         "total": 5,
     }
     assert StageCountResponse().model_dump() == {"counts": [], "total": 0}
-    assert StageCountsResponse is StageCountResponse
     assert StageCountListResponse is StageCountResponse
+
+
+def test_stage_counts_response_exposes_stages_and_total():
+    response = StageCountsResponse(
+        stages=[
+            StageCount(stage="discovery", count=2),
+            StageCount(stage="contacted", count=3),
+        ],
+        total=5,
+    )
+
+    assert response.model_dump() == {
+        "stages": [{"stage": "discovery", "count": 2}, {"stage": "contacted", "count": 3}],
+        "total": 5,
+    }
+    assert StageCountsResponse().model_dump() == {"stages": [], "total": 0}

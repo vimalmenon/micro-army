@@ -124,6 +124,12 @@ class StageCountResponse(BaseModel):
     total: int = 0
 
 
+class StageCountsResponse(BaseModel):
+    """Stage counts payload with stages list and total."""
+    stages: list[StageCount] = []
+    total: int = 0
+
+
 class GenerateRequest(BaseModel):
     """Request body for the generic LLM generate endpoint."""
     prompt: str
@@ -141,5 +147,4 @@ class DigestMessage(BaseModel):
     stats: dict = {}
 
 
-StageCountsResponse = StageCountResponse
 StageCountListResponse = StageCountResponse
