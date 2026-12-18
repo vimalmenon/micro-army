@@ -6,11 +6,14 @@ a placeholder from an earlier run) are skipped, and the routine returns the
 number of writes actually performed.
 """
 
+import argparse
+import asyncio
 import copy
 import logging
 import os
+import sys
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Sequence
 
 import httpx
 
@@ -179,3 +182,27 @@ async def apply_placeholders(
 ) -> int:
     """Alias for apply_story_structure returning the actual write counter."""
     return await apply_story_structure(stories)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Backfill story structure in Clio.")
+    parser.add_argument(
+        "--apply", action="store_true", help="Write changes to Clio instead of a dry run."
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the story-structure CLI, writing changes only with --apply."""
+    args = build_parser().parse_args(sys.argv[1:] if argv is None else argv)
+    if not args.apply:
+        print("DRY RUN — no changes written")
+        return 0
+
+    writes = asyncio.run(apply_story_structure())
+    print(f"Apply summary: {writes} writes")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
