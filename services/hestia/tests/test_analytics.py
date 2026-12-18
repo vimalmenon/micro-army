@@ -4,8 +4,13 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import auth.dependencies as auth_deps
 import metrics_dashboard as md
 import pytest
+from analytics_models import AnalyticsResponse
+from fastapi import HTTPException
+from src import main
+from src.auth.cognito import CognitoClaims
 
 ANALYTICS_PATH = "/api/v1/analytics"
 
@@ -203,3 +208,63 @@ def test_analytics_endpoint_payload_shape(client, admin_headers, analytics_paylo
 
     assert response.status_code == 200
     assert response.json() == payload
+
+
+def test_analytics_handler_returns_response_model(analytics_payload):
+    with patch(
+        "src.main.build_analytics", new=AsyncMock(return_value=analytics_payload)
+    ):
+        result = asyncio.run(main.analytics())
+
+    assert isinstance(result, AnalyticsResponse)
+    assert result.generated_at == analytics_payload["generated_at"]
+    assert result.portfolio_value == 1234.57
+    assert [lead.model_dump() for lead in result.leads_per_month] == analytics_payload[
+        "leads_per_month"
+    ]
+    assert result.model_dump() == analytics_payload
+
+
+def test_require_admin_raises_401_for_missing_credentials(monkeypatch):
+    monkeypatch.setattr(auth_deps.settings, "cognito_user_pool_id", "pool")
+    monkeypatch.setattr(auth_deps.settings, "cognito_app_client_id", "client")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(auth_deps.require_admin(None))
+
+    assert exc.value.status_code == 401
+    assert "Not authenticated" in exc.value.detail
+
+
+def test_require_admin_raises_403_for_non_admin_claims(monkeypatch):
+    monkeypatch.setattr(auth_deps.settings, "cognito_user_pool_id", "pool")
+    monkeypatch.setattr(auth_deps.settings, "cognito_app_client_id", "client")
+    monkeypatch.setattr(auth_deps.settings, "cognito_admin_group_name", "Admin")
+    monkeypatch.setattr(
+        auth_deps.verifier,
+        "verify",
+        AsyncMock(return_value=CognitoClaims(sub="user-1", cognito_groups=["Users"])),
+    )
+    credentials = SimpleNamespace(credentials="token-123")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(auth_deps.require_admin(credentials))
+
+    assert exc.value.status_code == 403
+    assert "Admin access required" in exc.value.detail
+
+
+def test_require_admin_returns_claims_for_admin(monkeypatch):
+    monkeypatch.setattr(auth_deps.settings, "cognito_user_pool_id", "pool")
+    monkeypatch.setattr(auth_deps.settings, "cognito_app_client_id", "client")
+    monkeypatch.setattr(auth_deps.settings, "cognito_admin_group_name", "Admin")
+    claims = CognitoClaims(sub="admin-1", cognito_groups=["Admin"])
+    verify = AsyncMock(return_value=claims)
+    monkeypatch.setattr(auth_deps.verifier, "verify", verify)
+
+    result = asyncio.run(
+        auth_deps.require_admin(SimpleNamespace(credentials="token-123"))
+    )
+
+    assert result is claims
+    verify.assert_awaited_once_with("token-123")
