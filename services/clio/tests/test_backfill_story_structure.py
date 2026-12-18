@@ -747,3 +747,78 @@ def test_cli_dry_run_exits_zero_prints_main_and_orphan_counts_and_no_writes(
     assert "Unparented stories: 1" in out
     put_item.assert_not_called()
     put_item.assert_not_awaited()
+
+
+@pytest.mark.parametrize("writes", [0, 3])
+def test_run_pipeline_returns_write_counter_from_run_backfill(writes):
+    run_backfill = AsyncMock(return_value={"writes": writes, "failures": 0})
+    with patch.object(backfill, "run_backfill", new=run_backfill):
+        result = asyncio.run(
+            backfill.run_pipeline(apply=True, signoff_path="s", wiki_path="w")
+        )
+
+    assert result == writes
+    run_backfill.assert_awaited_once_with(apply=True, signoff_path="s", wiki_path="w")
+
+
+def test_cli_apply_zero_change_run_prints_zero_changes(capsys, tmp_path, monkeypatch):
+    monkeypatch.setattr(backfill, "SIGNOFF_PATH", _approved_signoff(tmp_path))
+    stories = [
+        {
+            "id": "S-1",
+            "identifier": "S-1",
+            "app": "story",
+            "acceptance_criteria": "Done",
+            "parent": "MAIN-1",
+        }
+    ]
+    put_item = AsyncMock()
+
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+        patch.object(backfill, "update_audit_report", new=MagicMock()),
+    ):
+        assert backfill.main(["--apply"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Applied 0 changes" in out
+    assert "Wrote 0 items" in out
+    put_item.assert_not_awaited()
+
+
+def test_cli_apply_n_change_run_prints_n_changes(capsys, tmp_path, monkeypatch):
+    monkeypatch.setattr(backfill, "SIGNOFF_PATH", _approved_signoff(tmp_path))
+    stories = [
+        {
+            "id": story_id,
+            "identifier": story_id,
+            "app": "story",
+            "acceptance_criteria": "",
+            "parent": "MAIN-1",
+        }
+        for story_id in ("S-1", "S-2")
+    ]
+    put_item = AsyncMock(return_value={"ok": True})
+
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+        patch.object(backfill, "update_audit_report", new=MagicMock()),
+    ):
+        assert backfill.main(["--apply"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Applied 2 changes" in out
+    assert "Wrote 2 items" in out
+    assert put_item.await_count == 2

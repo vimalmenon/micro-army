@@ -530,6 +530,19 @@ async def run_backfill(
     return summary
 
 
+async def run_pipeline(
+    *,
+    apply: bool = False,
+    signoff_path: Path | str | None = None,
+    wiki_path: Path | str | None = None,
+) -> int:
+    """Run the backfill pipeline and return the number of writes performed."""
+    summary = await run_backfill(
+        apply=apply, signoff_path=signoff_path, wiki_path=wiki_path
+    )
+    return int(summary.get("writes", 0))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Backfill story structure in Clio KV")
     parser.add_argument(
@@ -537,7 +550,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        asyncio.run(run_backfill(apply=args.apply))
+        summary = asyncio.run(run_backfill(apply=args.apply))
     except SignoffRequiredError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -545,6 +558,9 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("backfill run failed: %s", exc)
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(1)
+    if args.apply:
+        writes = summary.get("writes", 0) if isinstance(summary, dict) else 0
+        print(f"Applied {writes} changes")
     return 0
 
 
