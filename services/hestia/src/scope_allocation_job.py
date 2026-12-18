@@ -19,6 +19,7 @@ from story_states import OPEN_STATES
 logger = logging.getLogger(__name__)
 
 PROPOSALS_APP = "scope-allocation-proposals"
+PROPOSAL_JOB_SEED = 0
 UNTOUCHED_DAYS_DEFAULT = 14
 CREATED_WINDOW_DAYS_DEFAULT = 30
 WEBSITE_LABELS = {
@@ -280,7 +281,8 @@ async def run_proposal_job(
         logger.error("allocation job could not read focus: %s", exc)
         focus = None
 
-    proposed = propose_allocations(current, signals, focus=focus, rng=rng)
+    proposal_rng = rng if rng is not None else random.Random(PROPOSAL_JOB_SEED)
+    proposed = propose_allocations(current, signals, focus=focus, rng=proposal_rng)
     if proposed is None:
         note = (
             "No allocation improvement proposed: backlog pressure is flat or guarded."
