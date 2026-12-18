@@ -101,8 +101,12 @@ async def list_all_leads(limit: int = 100):
 
 @app.get("/leads/stages", response_model=StageCountsResponse)
 async def get_lead_stages(limit: int = 1000) -> StageCountsResponse:
-    """Return StageCountsResponse from build_stage_counts."""
-    return await build_stage_counts(limit=limit)
+    """Return StageCountsResponse from build_stage_counts; logs and degrades to an empty aggregation (200) if aggregation raises."""
+    try:
+        return await build_stage_counts(limit=limit)
+    except Exception as exc:
+        logger.error("Failed to build stage counts: %s", exc)
+        return StageCountsResponse(stages=[], total=0)
 
 
 @app.get("/leads/stage-count")
