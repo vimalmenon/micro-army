@@ -11,7 +11,7 @@ import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from urllib.parse import quote as url_quote
 
 import httpx
@@ -1162,15 +1162,61 @@ async def internal_grooming_split() -> SplitPassResponse:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+def build_retro_story_description(report: dict) -> str:
+    """Render the retro metrics block and qualitative bullets for a story."""
+    lines = [
+        "## Metrics",
+        f"- Groomed: {report.get('groomed', 0)}",
+        f"- Completed: {report.get('completed', 0)}",
+        f"- QA pass: {report.get('qa_pass', 0)}",
+        f"- QA fail: {report.get('qa_fail', 0)}",
+    ]
+    note = report.get("line")
+    if note:
+        lines.append(f"- Note: {note}")
+    lines.append("")
+    for heading, key in (
+        ("What went well", "went_well"),
+        ("What went wrong", "went_wrong"),
+    ):
+        lines.append(f"## {heading}")
+        items = report.get(key) or []
+        if items:
+            lines.extend(f"- {item}" for item in items)
+        else:
+            lines.append("- no data")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+async def create_daily_retro_story(
+    day: date | None = None, report: dict | None = None
+) -> dict:
+    """Create or update today's retro story with metrics and qualitative bullets."""
+    target_day = day or date.today()
+    if report is None:
+        report = retro.build_retro_report(day=target_day.isoformat())
+    description = build_retro_story_description(report)
+    result = await retro.publish_daily_retro(target_day, description)
+    return {**result, "description": description}
+
+
 async def require_retro_daily_auth(
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     hestia_api_key: str | None = Header(default=None, alias="HESTIA_API_KEY"),
 ) -> None:
     """Require the HESTIA_API_KEY on retro internal routes; 401 when missing/invalid."""
     provided = x_api_key or hestia_api_key
-    candidates = [key for key in (settings.api_key, os.environ.get("HESTIA_API_KEY")) if key]
-    if not provided or not candidates or not any(
-        hmac.compare_digest(provided.encode(), candidate.encode()) for candidate in candidates
+    candidates = [
+        key for key in (settings.api_key, os.environ.get("HESTIA_API_KEY")) if key
+    ]
+    if (
+        not provided
+        or not candidates
+        or not any(
+            hmac.compare_digest(provided.encode(), candidate.encode())
+            for candidate in candidates
+        )
     ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
