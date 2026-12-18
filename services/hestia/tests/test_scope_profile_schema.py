@@ -246,6 +246,26 @@ def test_schema_metadata_matches_enforced_limits():
             "invalid_value",
         ),
         (
+            {"admin": True, "vimalmenon": 30, "completeautomate": 50},
+            "admin",
+            "invalid_type",
+        ),
+        (
+            {"admin": -5, "vimalmenon": 30, "completeautomate": 50},
+            "admin",
+            "invalid_value",
+        ),
+        (
+            {"admin": 0, "vimalmenon": 30, "completeautomate": 50},
+            "admin",
+            "invalid_value",
+        ),
+        (
+            {"admin": 101, "vimalmenon": 30, "completeautomate": 50},
+            "admin",
+            "invalid_value",
+        ),
+        (
             {"admin": 20, "vimalmenon": 30, "completeautomate": 49},
             "allocations",
             "cross_field",
@@ -274,6 +294,11 @@ def test_validate_allocations_rejects_non_map():
 
     assert exc_info.value.errors[0]["field"] == "allocations"
     assert exc_info.value.errors[0]["code"] == "invalid_type"
+
+
+def test_validate_allocations_accepts_valid_map():
+    allocations = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+    assert validate_allocations(allocations) == allocations
 
 
 def test_create_profile_raises_structured_error_without_persisting():
