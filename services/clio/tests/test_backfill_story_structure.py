@@ -747,3 +747,97 @@ def test_cli_dry_run_exits_zero_prints_main_and_orphan_counts_and_no_writes(
     assert "Unparented stories: 1" in out
     put_item.assert_not_called()
     put_item.assert_not_awaited()
+
+
+def test_apply_run_reports_n_changes_for_n_differing_records(capsys, tmp_path):
+    stories = [
+        {
+            "app": "story",
+            "id": sid,
+            "identifier": sid,
+            "title": "Missing",
+            "acceptance_criteria": "",
+            "parent": "MAIN-1",
+            "created_at": "2026-01-01T00:00:00+00:00",
+        }
+        for sid in ("S-1", "S-2", "S-3")
+    ]
+    put_item = AsyncMock(return_value={"ok": True})
+
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+    ):
+        summary = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    assert summary["writes"] == 3
+    assert summary["placeholders"] == 3
+    assert put_item.await_count == 3
+    assert "Wrote 3 items" in capsys.readouterr().out
+
+
+def test_second_apply_cli_prints_zero_changes_and_returns_zero_writes(
+    monkeypatch, capsys, tmp_path
+):
+    store = {
+        "S-1": {"id": "S-1", "acceptance_criteria": "", "parent": "MAIN-1"},
+        "S-2": {"id": "S-2", "acceptance_criteria": "Done", "parent": None},
+    }
+
+    async def fetch():
+        return deepcopy(list(store.values()))
+
+    async def put(item):
+        store[item["id"]] = deepcopy(item)
+        return item
+
+    put_item = AsyncMock(side_effect=put)
+    signoff = _approved_signoff(tmp_path)
+    monkeypatch.setattr(backfill, "SIGNOFF_PATH", signoff)
+
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(side_effect=fetch)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+    ):
+        first = asyncio.run(
+            backfill.run_backfill(
+                apply=True, signoff_path=signoff, wiki_path=tmp_path / "wiki.md"
+            )
+        )
+        assert first["writes"] > 0
+        capsys.readouterr()
+
+        second = asyncio.run(
+            backfill.run_backfill(
+                apply=True, signoff_path=signoff, wiki_path=tmp_path / "wiki.md"
+            )
+        )
+        assert second["writes"] == 0
+        assert second["placeholders"] == 0
+        assert second["wrappers"] == 0
+        assert second["linked_orphans"] == 0
+        assert "Wrote 0 items" in capsys.readouterr().out
+
+        calls = put_item.await_count
+        rc = backfill.main(["--apply"])
+        out = capsys.readouterr().out
+
+    assert rc == 0
+    assert "Wrote 0 items" in out
+    assert put_item.await_count == calls
