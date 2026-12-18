@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 # ─── Request models ─────────────────────────────
@@ -139,3 +139,37 @@ class PublishResponse(BaseModel):
     id: str
     created_at: str = ""
     updated_at: str = ""
+
+
+class KnowledgeEntry(BaseModel):
+    """A tag-based wiki knowledge entry."""
+
+    app: str = Field(default="wiki", description="DynamoDB partition key")
+    id: str = Field(..., min_length=1, description="Entry identifier")
+    title: str = Field(default="", description="Entry title")
+    body: str = Field(default="", description="Markdown body of the entry")
+    tags: list[str] = Field(default_factory=list, description="Entry tags")
+    metadata: dict[str, Any] = Field(
+        default_factory=dict, description="Optional key/value metadata"
+    )
+    author: str = Field(default="unknown", description="Entry author")
+    created_at: str = Field(default="", description="ISO 8601 creation timestamp")
+    updated_at: str = Field(default="", description="ISO 8601 update timestamp")
+
+    @field_validator("created_at", "updated_at")
+    @classmethod
+    def validate_iso_timestamps(cls, value: str) -> str:
+        """Validate that a non-empty timestamp is ISO 8601."""
+        if not value:
+            return value
+        try:
+            datetime.fromisoformat(value)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("must be an ISO 8601 timestamp") from exc
+        return value
+
+
+class KnowledgeListResponse(BaseModel):
+    """Knowledge browse list wrapper emitting ``{"items": [...]}``."""
+
+    items: list[KnowledgeEntry] = Field(default_factory=list)
