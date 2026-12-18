@@ -59,6 +59,83 @@ def test_refresh_suggest_snapshot_uses_limit_20_and_persists_focus_first_order()
     assert summary == {"ok": True}
 
 
+def test_refresh_suggest_snapshot_persists_20_items_flags_and_round_trips_order():
+    identifiers = [
+        "VIM-4",
+        "ADM-2",
+        "COM-9",
+        "VIM-1",
+        "ADM-8",
+        "COM-3",
+        "ADM-12",
+        "VIM-7",
+        "COM-11",
+        "ADM-5",
+        "COM-2",
+        "VIM-10",
+        "ADM-1",
+        "COM-6",
+        "VIM-3",
+        "ADM-9",
+        "VIM-2",
+        "COM-4",
+        "ADM-6",
+        "COM-1",
+    ]
+    result = {
+        "recommendation": "Pick VIM-4",
+        "pick_reason": "VIM-4 matches the current focus",
+        "focus_mapped": True,
+        "total_available": 57,
+        "backlog_truncated": True,
+        "backlog": [
+            {
+                "identifier": story_id,
+                "title": f"Title {story_id}",
+                "priority": 2,
+                "epic": "Focus" if i < 5 else "Other",
+                "factors": {"focus_match": i < 5},
+                "analysis_truncated": i >= 5,
+            }
+            for i, story_id in enumerate(identifiers)
+        ],
+    }
+
+    with (
+        patch("sophia_routes.get_item", new=AsyncMock(return_value=None)),
+        patch(
+            "sophia_routes.suggest_next", new=AsyncMock(return_value=result)
+        ) as suggest,
+        patch(
+            "sophia_routes.put_item",
+            new=AsyncMock(return_value={"ok": True}),
+        ) as put_item,
+    ):
+        summary = asyncio.run(sophia_routes.refresh_suggest_snapshot())
+
+    suggest.assert_awaited_once_with(limit=20)
+    assert sophia_routes.SUGGEST_SNAPSHOT_LIMIT == 20
+    put_item.assert_awaited_once()
+    assert put_item.await_args.args == ("po", "suggest-next-snapshot")
+    kwargs = put_item.await_args.kwargs
+    expected_flags = [False] * 5 + [True] * 15
+    assert len(kwargs["backlog"]) == 20
+    assert [story["identifier"] for story in kwargs["backlog"]] == identifiers
+    assert kwargs["backlog"] == result["backlog"]
+    assert [
+        story["analysis_truncated"] for story in kwargs["backlog"]
+    ] == expected_flags
+    assert kwargs["pick_reason"] == result["pick_reason"]
+    assert summary == {"ok": True}
+    for field in ("created_at", "updated_at", "computed_at"):
+        assert datetime.fromisoformat(kwargs[field]).tzinfo is not None
+
+    parsed = sophia_routes._read_suggest_snapshot_backlog(kwargs)
+    assert len(parsed) == 20
+    assert [item.identifier for item in parsed] == identifiers
+    assert [item.analysis_truncated for item in parsed] == expected_flags
+
+
 def test_refresh_suggest_snapshot_preserves_existing_created_at():
     earlier = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
     existing = {"created_at": earlier, "backlog": []}
@@ -198,7 +275,10 @@ def _assert_degraded_refresh(caplog, suggest_next, expected):
 def test_refresh_suggest_snapshot_degraded_refresh_preserves_created_at():
     earlier = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
     with (
-        patch("sophia_routes.get_item", new=AsyncMock(return_value={"created_at": earlier})),
+        patch(
+            "sophia_routes.get_item",
+            new=AsyncMock(return_value={"created_at": earlier}),
+        ),
         patch(
             "sophia_routes.suggest_next",
             new=AsyncMock(side_effect=RuntimeError("suggest upstream down")),
