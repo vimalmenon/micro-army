@@ -4,8 +4,10 @@ import asyncio
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import main
 import pytest
-
+from config import settings
+from pydantic import ValidationError
 from src.main import answer_blocked_question
 from src.models import AnswerPayload
 
@@ -320,3 +322,122 @@ def test_last_blocked_question_transitions_state_to_todo():
     assert kwargs["blocked_questions"] == []
     add_comment.assert_awaited_once()
     assert "Ship it" in add_comment.await_args.args[1]
+
+
+def _answer_test_question(qid: str, text: str = "Which lane should take this?") -> dict:
+    return {
+        "id": qid,
+        "text": text,
+        "options": [{"label": "Frontend", "recommended": True}],
+        "allow_other": True,
+        "asked_at": "2026-12-18T09:00:00+00:00",
+        "asked_by": "oracle",
+    }
+
+
+def _answer_specs(questions: list[dict]) -> dict:
+    return {
+        "acceptance_criteria": "Keep criteria",
+        "blocked_questions": questions,
+        "created_at": "2026-12-18T09:00:00+00:00",
+    }
+
+
+def _run_answer(identifier: str, qid: str, body: AnswerPayload, *, specs: dict):
+    get_item = AsyncMock(return_value=specs)
+    put_item = AsyncMock(return_value={})
+    add_comment = AsyncMock(return_value={})
+    update_state = AsyncMock(return_value={})
+    with (
+        patch.object(main.clio_client, "get_item_strict", new=get_item),
+        patch.object(main.clio_client, "put_item", new=put_item),
+        patch.object(main, "add_comment", new=add_comment),
+        patch.object(main, "update_state", new=update_state),
+    ):
+        result = asyncio.run(main.answer_blocked_question(identifier, qid, body))
+    return result, put_item, add_comment, update_state
+
+
+class TestBlockedQuestionAnswers:
+    def test_option_id_answer_appends_comment(self):
+        result, _, add_comment, update_state = _run_answer(
+            "COM-10",
+            "q1",
+            AnswerPayload(option_id="Frontend"),
+            specs=_answer_specs(
+                [_answer_test_question("q1"), _answer_test_question("q2")]
+            ),
+        )
+
+        assert result == {
+            "identifier": "COM-10",
+            "question_id": "q1",
+            "remaining": 1,
+            "state_changed": False,
+        }
+        add_comment.assert_awaited_once_with(
+            "COM-10",
+            "Answer to blocked question q1 (Which lane should take this?): Frontend",
+        )
+        update_state.assert_not_awaited()
+
+    def test_free_text_answer_appends_comment(self):
+        result, _, add_comment, update_state = _run_answer(
+            "COM-10",
+            "q1",
+            AnswerPayload(free_text="  Use the existing flow  "),
+            specs=_answer_specs(
+                [_answer_test_question("q1"), _answer_test_question("q2")]
+            ),
+        )
+
+        assert result["remaining"] == 1
+        assert result["state_changed"] is False
+        add_comment.assert_awaited_once_with(
+            "COM-10",
+            "Answer to blocked question q1 (Which lane should take this?): Use the existing flow",
+        )
+        update_state.assert_not_awaited()
+
+    def test_answer_removes_question_from_blocked_questions(self):
+        remaining_question = _answer_test_question("q2", "Which screen is affected?")
+        result, put_item, _, _ = _run_answer(
+            "COM-10",
+            "q1",
+            AnswerPayload(option_id="Frontend"),
+            specs=_answer_specs([_answer_test_question("q1"), remaining_question]),
+        )
+
+        assert result["remaining"] == 1
+        put_item.assert_awaited_once()
+        args, kwargs = put_item.await_args
+        assert args == ("po", "specs:COM-10")
+        assert kwargs["blocked_questions"] == [remaining_question]
+        assert [question["id"] for question in kwargs["blocked_questions"]] == ["q2"]
+        assert kwargs["acceptance_criteria"] == "Keep criteria"
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {},
+            {"option_id": None, "free_text": None},
+            {"option_id": None, "free_text": "   "},
+        ],
+    )
+    def test_answer_without_option_or_text_fails_validation(self, payload):
+        with pytest.raises(ValidationError, match="Either option_id or free text"):
+            AnswerPayload(**payload)
+
+    @pytest.mark.parametrize("payload", [{}, {"option_id": None, "text": "  "}])
+    def test_answer_route_rejects_missing_option_and_text(
+        self, client, monkeypatch, payload
+    ):
+        monkeypatch.setattr(settings, "api_key", "internal-secret")
+        resp = client.post(
+            "/internal/stories/COM-10/questions/q1/answer",
+            json=payload,
+            headers={"X-API-Key": "internal-secret"},
+        )
+
+        assert resp.status_code == 422
+        assert "Exactly one of option_id or text must be provided" in resp.text
