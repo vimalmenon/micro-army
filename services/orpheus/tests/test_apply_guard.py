@@ -28,7 +28,7 @@ def test_run_batch_apply_true_writes_each_record_via_put_item():
         result = asyncio.run(main.run_batch(records, startup_check=startup, apply=True))
 
     assert result == {"processed": 2, "failed": 0}
-    assert put.await_count == 2
+    assert put.await_count == len(records)
     assert [call.args[0] for call in put.await_args_list] == records
 
 
@@ -43,7 +43,7 @@ def test_run_batch_apply_failure_logs_increments_failed_and_continues(caplog):
             )
 
     assert result == {"processed": 1, "failed": 1}
-    assert put.await_count == 2
+    assert put.await_count == len(records)
     assert "Failed to process record: clio boom" in caplog.messages
 
 
@@ -70,7 +70,7 @@ def test_main_apply_flag_writes_records_via_put_item(capsys, monkeypatch):
         rc = main.main(["--apply"], records=records)
 
     assert rc == 0
-    assert put.await_count == 2
+    assert put.await_count == len(records)
     assert "DRY RUN" not in capsys.readouterr().out
 
 

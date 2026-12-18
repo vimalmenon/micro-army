@@ -18,7 +18,7 @@ def test_apply_success_logs_info_once_per_record_with_story_key(caplog):
         result = asyncio.run(main.run_batch(records, startup_check=startup, apply=True))
 
     assert result == {"processed": 2, "failed": 0}
-    assert put_item.await_count == 2
+    assert put_item.await_count == len(records)
     info_records = [
         r
         for r in caplog.records
@@ -43,7 +43,7 @@ def test_apply_failure_logs_error_only_and_no_info_for_failed_record(caplog):
         result = asyncio.run(main.run_batch(records, startup_check=startup, apply=True))
 
     assert result == {"processed": 1, "failed": 1}
-    assert put_item.await_count == 2
+    assert put_item.await_count == len(records)
     info_records = [
         r
         for r in caplog.records
