@@ -725,3 +725,50 @@ def test_schema_route_returns_versioned_schema(client, admin_headers):
     assert "allocations" in body["fields"]["name"]["reserved"]
     assert body["fields"]["scope_text"]["max_length"] == 4000
     assert body["cross_field"]
+
+
+@pytest.fixture
+def allocation_put_item():
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+            "active_profile": "admin",
+            "version": 1,
+        }
+    )
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ):
+        yield put_item
+
+
+def test_set_allocations_rejects_profile_below_minimum(allocation_put_item):
+    proposed = {"admin": 9, "vimalmenon": 41, "completeautomate": 50}
+    with pytest.raises(ProfileValidationError, match="at least 10") as exc_info:
+        asyncio.run(scope_profiles.set_allocations(proposed))
+
+    assert exc_info.value.errors[0]["field"] == "admin"
+    assert exc_info.value.errors[0]["code"] == "invalid_value"
+    allocation_put_item.assert_not_awaited()
+
+
+def test_set_allocations_rejects_swing_over_limit(allocation_put_item):
+    proposed = {"admin": 31, "vimalmenon": 30, "completeautomate": 39}
+    with pytest.raises(ProfileValidationError, match="more than 10 points") as exc_info:
+        asyncio.run(scope_profiles.set_allocations(proposed))
+
+    fields = {error["field"] for error in exc_info.value.errors}
+    assert fields == {"admin", "completeautomate"}
+    allocation_put_item.assert_not_awaited()
+
+
+def test_set_allocations_persists_new_map_on_happy_path(allocation_put_item):
+    proposed = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+    with patch("scope_profiles.record_allocation_change", new_callable=AsyncMock):
+        result = asyncio.run(scope_profiles.set_allocations(proposed))
+
+    assert result == proposed
+    allocation_put_item.assert_awaited_once()
+    assert allocation_put_item.await_args.kwargs["allocations"] == proposed
+    assert asyncio.run(scope_profiles.get_allocations()) == proposed
