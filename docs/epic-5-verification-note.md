@@ -64,3 +64,23 @@ COM-876 — Responsive: clear responsive-lint allowlist (Portfolio/LeadDetail/Ap
 - Result: COM-876 is Done with linked evidence.
 
 Story: COM-1458 (P3)
+
+---
+
+Epic verification note — child story evidence check (COM-1460)
+
+COM-874 — Responsive fix: shared primitives (PONav/StoryRow/PageHeader) + Backlog page — no horizontal scroll @375px
+- State: Done (Linear verified 2026-12-18; completedAt 2026-12-13T22:19:22.716Z, archivedAt 2026-12-15T03:18:28.721Z)
+- Evidence links:
+  - Issue: https://linear.app/completeautomate/issue/COM-874/responsive-fix-shared-primitives-ponavstoryrowpageheader-backlog-page
+  - Evidence comment (2026-12-13T22:19:22.333Z): shipped Tabs.tsx w-fit -> w-full, StoryRow.tsx break-all / flex-col sm:flex-row / shrink-0 badges, PageHeader (index.tsx) min-w-0 + break-words, Badge shrink-0, Button aria-label/title forwarding, BacklogPage compact chevron pagination
+  - PR: vimalmenon/web#225 → squash commit b7f732c425eca866c9a108021ee6d5354c7768da ("feat(admin): responsive fixes for PO primitives + Backlog pagination (COM-874) (#225)")
+  - Image: ghcr.io/vimalmenon/web-admin:b7f732c… (PR #225 admin-image auto-bump; helios live == b7f732c; ArgoCD Synced/Healthy)
+  - Tests: 262 admin tests; coverage StoryRow 84.6%, Tabs 90.7%, index 100%, BacklogPage 70.8% (all ≥70%); tsc/prettier/oxlint/responsive-lint/build:admin green
+  - PO/epic helper check: services/hestia/src/po.py `_readiness_links` links COM-874 as a child of epic COM-126 (state Done); `_structure_compliant_stories`, `_prioritize_started_main_children`, and `_prioritize_nearly_done_epics` accept it; `main_story_merge_ready` and `story_structure_compliance` are the existing epic merge-readiness helpers.
+- Linked evidence present: yes (1 Linear evidence comment, PR vimalmenon/web#225 / commit b7f732c425eca866c9a108021ee6d5354c7768da, tests)
+
+Result: COM-874 confirmed Done with at least one linked evidence item.
+Recorded in Mnemosyne epic COM-126 (comment "Epic 5 verification note — COM-874"; also covered in the consolidated summary comment from COM-1451).
+
+Story: COM-1460 (P3)
