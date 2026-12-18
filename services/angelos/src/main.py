@@ -15,16 +15,16 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import httpx
-from config import settings
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
-from models import CreateMessageRequest, HealthResponse, MessageResponse
-from notifications import send_contact_notification
-
 from shared.correlation import CorrelationIdMiddleware, correlation_headers
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
+
+from config import settings
+from models import CreateMessageRequest, HealthResponse, MessageResponse
+from notifications import send_contact_notification
 
 setup_logging("angelos")
 logger = logging.getLogger(__name__)
@@ -72,6 +72,24 @@ app.add_route("/metrics", metrics_handler, include_in_schema=False)
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+async def _notify_hestia(message: dict) -> bool:
+    """Best-effort Hestia push for a created contact message (never raises)."""
+    subject = str(message.get("subject") or "").strip()
+    body = str(message.get("message") or "").strip()
+    message_id = message.get("id")
+    url = f"/messages/{message_id}" if message_id else None
+    try:
+        return await send_contact_notification(
+            "New contact message",
+            (subject or body)[:1000],
+            url,
+            message_id=message_id,
+        )
+    except Exception as exc:
+        logger.warning("contact notification failed: %s", exc)
+        return False
 
 
 def _client_ip(request: Request) -> str:
@@ -158,14 +176,8 @@ async def submit_message(body: CreateMessageRequest, request: Request):
         item["email"],
         item["subject"],
     )
-    notification_body = body.subject.strip() or body.message.strip()
     try:
-        await send_contact_notification(
-            "New contact message",
-            notification_body[:1000],
-            f"/messages/{item['id']}",
-            message_id=item["id"],
-        )
+        await _notify_hestia(item)
     except Exception as exc:
         logger.warning("contact notification failed: %s", exc)
     return MessageResponse(id=item["id"])
