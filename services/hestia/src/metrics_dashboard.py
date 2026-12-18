@@ -242,7 +242,7 @@ async def build_analytics() -> dict[str, Any]:
     try:
         leads = await query_items(ANALYTICS_LEADS_APP)
     except Exception as exc:
-        logger.error("analytics leads query failed: %s", exc)
+        logger.error("analytics leads query failed: %s", exc, exc_info=True)
         degraded.append("leads")
     leads_per_month = aggregate_leads_per_month(leads)
     lead_response_time_hours = average_lead_response_hours(leads)
@@ -254,7 +254,7 @@ async def build_analytics() -> dict[str, Any]:
         if seconds is not None:
             response_time_ms = round(seconds * 1000, 2)
     except Exception as exc:
-        logger.error("analytics response-time query failed: %s", exc)
+        logger.error("analytics response-time query failed: %s", exc, exc_info=True)
         degraded.append("response_time")
 
     portfolio_value: float | None = None

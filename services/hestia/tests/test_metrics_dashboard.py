@@ -218,6 +218,7 @@ def test_build_analytics_clio_kv_failure_is_fail_soft_logs_error(caplog):
         rec.name == "metrics_dashboard"
         and rec.levelno == logging.ERROR
         and "analytics leads query failed: clio kv down" in rec.getMessage()
+        and rec.exc_info is not None
         for rec in caplog.records
     )
 
@@ -246,6 +247,7 @@ def test_build_analytics_prometheus_failure_is_fail_soft_logs_error(caplog):
         rec.name == "metrics_dashboard"
         and rec.levelno == logging.ERROR
         and "analytics response-time query failed: prometheus down" in rec.getMessage()
+        and rec.exc_info is not None
         for rec in caplog.records
     )
 
