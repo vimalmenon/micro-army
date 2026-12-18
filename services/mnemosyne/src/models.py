@@ -193,6 +193,13 @@ class DeleteIssueResponse(BaseModel):
     deleted: bool
 
 
+class ComplianceReport(BaseModel):
+    """Story-structure compliance counts."""
+
+    missing_acceptance_criteria: int = 0
+    unparented_stories: int = 0
+
+
 class UserResponse(BaseModel):
     id: str
     name: str
