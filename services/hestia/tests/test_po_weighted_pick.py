@@ -156,7 +156,10 @@ def test_suggest_next_absent_allocations_falls_back_to_unweighted_llm_order(abse
     allocation_reader.assert_awaited_once_with()
     pick.assert_called_once()
     assert pick.call_args.args[1] == DEFAULT_ALLOCATIONS
-    assert [story["identifier"] for story in pick.call_args.args[0]] == ["COM-1", "COM-2"]
+    assert [story["identifier"] for story in pick.call_args.args[0]] == [
+        "COM-1",
+        "COM-2",
+    ]
     assert result["allocation_weighted"] is False
     assert [story["identifier"] for story in result["backlog"]] == ["COM-2", "COM-1"]
     assert all(
@@ -165,7 +168,9 @@ def test_suggest_next_absent_allocations_falls_back_to_unweighted_llm_order(abse
 
 
 def test_suggest_next_allocations_read_raises_falls_back_to_unweighted(caplog):
-    allocation_reader = AsyncMock(side_effect=RuntimeError("scope profiles unavailable"))
+    allocation_reader = AsyncMock(
+        side_effect=RuntimeError("scope profiles unavailable")
+    )
     with (
         caplog.at_level(logging.ERROR, logger="po"),
         patch("po.weighted_pick", new_callable=Mock) as pick,
@@ -181,3 +186,101 @@ def test_suggest_next_allocations_read_raises_falls_back_to_unweighted(caplog):
     )
     assert "get_allocations failed, falling back to unweighted selection" in caplog.text
     assert "scope profiles unavailable" in caplog.text
+
+
+def test_suggest_next_unpickable_story_never_returned_even_with_highest_weight():
+    """Exclude blocked stories before applying profile weights."""
+    backlog = [
+        {
+            "identifier": "COM-1",
+            "title": "[admin] Blocked admin story",
+            "state": "Blocked",
+            "parent": "MAIN",
+            "priority": 1,
+        },
+        {
+            "identifier": "COM-2",
+            "title": "[admin] Ready admin story",
+            "state": "Ready",
+            "parent": "MAIN",
+            "priority": 2,
+        },
+        {
+            "identifier": "COM-3",
+            "title": "[vimalmenon] Ready story",
+            "state": "Ready",
+            "parent": "MAIN",
+            "priority": 3,
+        },
+    ]
+    allocation_reader = AsyncMock(
+        return_value={"admin": 90, "vimalmenon": 5, "completeautomate": 5}
+    )
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("po.list_story_features", new=AsyncMock(return_value={})),
+        patch(
+            "po.generate_text",
+            new=AsyncMock(return_value="Recommend COM-2 for the next pickup."),
+        ),
+        patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+        patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch("po.get_focus", new=AsyncMock(return_value=None)),
+        patch("po.oracle_focus", new=AsyncMock(return_value={})),
+        patch("po.get_allocations", new=allocation_reader),
+        patch("po.weighted_pick", wraps=weighted_pick) as pick,
+    ):
+        result = asyncio.run(suggest_next(rng=random.Random(0)))
+
+    pick.assert_called_once()
+    assert {story["identifier"] for story in pick.call_args.args[0]} == {
+        "COM-2",
+        "COM-3",
+    }
+    assert "COM-1" not in {story["identifier"] for story in result["backlog"]}
+
+
+def test_suggest_next_weighted_pick_cannot_promote_feature_over_ux():
+    """Apply profile weights only to UX stories when one is pickable."""
+    from po import _is_ux_story
+
+    backlog = [
+        {
+            "identifier": "COM-1",
+            "title": "UX: Fix mobile header",
+            "state": "Ready",
+            "parent": "MAIN",
+            "priority": 2,
+        },
+        {
+            "identifier": "COM-2",
+            "title": "[admin] Feature story",
+            "state": "Ready",
+            "parent": "MAIN",
+            "priority": 1,
+        },
+    ]
+    allocation_reader = AsyncMock(
+        return_value={"admin": 90, "vimalmenon": 5, "completeautomate": 5}
+    )
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("po.list_story_features", new=AsyncMock(return_value={})),
+        patch(
+            "po.generate_text",
+            new=AsyncMock(return_value="Recommend COM-2 for the next pickup."),
+        ),
+        patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+        patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch("po.get_focus", new=AsyncMock(return_value=None)),
+        patch("po.oracle_focus", new=AsyncMock(return_value={})),
+        patch("po.get_allocations", new=allocation_reader),
+        patch("po.weighted_pick", wraps=weighted_pick) as pick,
+    ):
+        result = asyncio.run(suggest_next(rng=random.Random(0)))
+
+    pick.assert_called_once()
+    candidates = pick.call_args.args[0]
+    assert candidates and all(_is_ux_story(story, {}) for story in candidates)
+    assert "COM-2" not in {story["identifier"] for story in candidates}
+    assert result["backlog"][0]["identifier"] == "COM-1"
