@@ -43,31 +43,39 @@ class SignoffRequiredError(RuntimeError):
     """Raised when --apply is attempted without recorded PO/Oracle sign-off."""
 
 
-def check_signoff(path: Path | str | None = None) -> list[str]:
-    """Return missing roles (PO/Oracle) from the wiki sign-off section."""
-    signoff_path = Path(path) if path is not None else SIGNOFF_PATH
-    if not signoff_path.is_file():
-        return ["PO", "Oracle"]
-    text = signoff_path.read_text(encoding="utf-8", errors="ignore")
+def _recorded_roles(text: str) -> set[str]:
     section = text
     match = re.search(r"(?im)^##\s+sign-off\s*$(.*?)(?=^##\s|\Z)", text, re.DOTALL)
     if match:
         section = match.group(1)
-    missing: list[str] = []
+    recorded: set[str] = set()
     for role in ("PO", "Oracle"):
         pattern = re.compile(
-            rf"(?im)^\s*[-*]?\s*{role}\s*(?:sign[- ]?off)?\s*:\s*(.+?)\s*$"
+            rf"(?im)^\s*[-*]?\s*{role}\s*(?:sign[- ]?off)?\s*[:=]\s*(.+?)\s*$"
         )
-        found = False
         for line in pattern.finditer(section):
             value = line.group(1).strip()
             lowered = value.lower()
             if value and not any(word in lowered for word in SIGNOFF_FORBIDDEN):
-                found = True
+                recorded.add(role)
                 break
-        if not found:
-            missing.append(role)
-    return missing
+    return recorded
+
+
+def check_signoff(path: Path | str | None = None) -> list[str]:
+    """Return missing roles (PO/Oracle) from env sign-off or wiki section."""
+    signoff_path = Path(path) if path is not None else SIGNOFF_PATH
+    recorded: set[str] = set()
+    env_signoff = (
+        os.getenv("BACKFILL_SIGNOFF", "").replace(";", "\n").replace("|", "\n")
+    )
+    if env_signoff.strip():
+        recorded |= _recorded_roles(env_signoff)
+    if signoff_path.is_file():
+        recorded |= _recorded_roles(
+            signoff_path.read_text(encoding="utf-8", errors="ignore")
+        )
+    return [role for role in ("PO", "Oracle") if role not in recorded]
 
 
 def ensure_signoff(path: Path | str | None = None) -> None:
@@ -382,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
         asyncio.run(run_backfill(apply=args.apply))
     except SignoffRequiredError as exc:
         print(f"Error: {exc}", file=sys.stderr)
-        return 1
+        sys.exit(1)
     return 0
 
 

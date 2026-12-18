@@ -91,10 +91,49 @@ def test_cli_apply_aborts_with_clear_error_when_signoff_missing(
     wiki = _write_signoff(tmp_path, "# No sign-off\n")
     monkeypatch.setattr(backfill, "SIGNOFF_PATH", wiki)
 
-    exit_code = backfill.main(["--apply"])
+    with pytest.raises(SystemExit) as exc:
+        backfill.main(["--apply"])
 
     captured = capsys.readouterr()
-    assert exit_code == 1
+    assert exc.value.code == 1
     assert "Error:" in captured.err
     assert "PO and Oracle sign-off" in captured.err
     assert "wiki/story-structure.md" in captured.err
+
+
+def test_cli_apply_missing_signoff_exits_before_any_store_write(
+    tmp_path, monkeypatch, capsys
+):
+    wiki = _write_signoff(tmp_path, "# No sign-off\n")
+    monkeypatch.setattr(backfill, "SIGNOFF_PATH", wiki)
+    monkeypatch.delenv("BACKFILL_SIGNOFF", raising=False)
+    fetch = AsyncMock()
+    put_item = AsyncMock()
+
+    with (
+        patch.object(backfill, "fetch_stories", new=fetch),
+        patch.object(backfill, "put_item", new=put_item),
+        pytest.raises(SystemExit),
+    ):
+        backfill.main(["--apply"])
+
+    fetch.assert_not_awaited()
+    put_item.assert_not_awaited()
+    assert "PO and Oracle sign-off" in capsys.readouterr().err
+
+
+def test_env_signoff_allows_apply_without_file_record(tmp_path, monkeypatch):
+    wiki = _write_signoff(tmp_path, "# No sign-off\n")
+    monkeypatch.setenv("BACKFILL_SIGNOFF", "PO: Elara; Oracle: Approved 2026-12-18")
+    fetch = AsyncMock(return_value=[])
+
+    assert backfill.check_signoff(wiki) == []
+    with patch.object(backfill, "fetch_stories", new=fetch):
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=True, signoff_path=wiki, wiki_path=tmp_path / "wiki.md"
+            )
+        )
+
+    fetch.assert_awaited_once()
+    assert result["writes"] == 0
