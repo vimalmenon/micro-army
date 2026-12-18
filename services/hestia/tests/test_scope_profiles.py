@@ -2,6 +2,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import scope_audit
 import scope_profiles
 import scope_validation
 
@@ -583,6 +584,74 @@ def test_set_allocations_audits_on_success_only():
         audit2.assert_not_awaited()
 
 
+def test_set_allocations_audit_entry_has_old_new_and_actor():
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+            "active_profile": "admin",
+            "version": 1,
+        }
+    )
+    allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+        asyncio.run(scope_profiles.set_allocations(allocations, actor="elara"))
+
+    audit.assert_awaited_once_with(
+        actor="elara",
+        old_allocations={"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+        new_allocations=allocations,
+    )
+
+
+def test_set_allocations_audit_defaults_actor_to_admin():
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+            "active_profile": "admin",
+            "version": 1,
+        }
+    )
+    allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+        asyncio.run(scope_profiles.set_allocations(allocations))
+
+    audit.assert_awaited_once_with(
+        actor="admin",
+        old_allocations={"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+        new_allocations=allocations,
+    )
+
+
+def test_record_allocation_change_persists_audit_fields():
+    old_allocations = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+    new_allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+    with patch("scope_audit.put_item", new=AsyncMock(return_value={})) as put_item:
+        asyncio.run(
+            scope_audit.record_allocation_change(
+                actor="admin",
+                old_allocations=old_allocations,
+                new_allocations=new_allocations,
+            )
+        )
+
+    put_item.assert_awaited_once()
+    app, event_id = put_item.await_args.args
+    assert app == "scope-allocation-audit"
+    assert event_id.startswith("alloc-")
+    fields = put_item.await_args.kwargs
+    assert fields["id"] == event_id
+    assert fields["actor"] == "admin"
+    assert fields["old_allocations"] == old_allocations
+    assert fields["new_allocations"] == new_allocations
+    assert isinstance(fields["changed_at"], str) and fields["changed_at"]
+
+
 def test_list_route_includes_allocations(client, admin_headers):
     with patch("src.main.list_profiles", new=AsyncMock(return_value=[])), patch(
         "src.main.get_active_profile", new=AsyncMock(return_value="admin")
@@ -651,6 +720,34 @@ def test_put_allocations_route_validates_and_audits(client, admin_headers):
     assert resp.status_code == 200
     assert resp.json() == {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
     audit.assert_awaited_once()
+
+
+def test_put_allocations_route_emits_exactly_one_audit_with_actor(client, admin_headers):
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+            "active_profile": "admin",
+            "version": 1,
+        }
+    )
+    allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+    with patch("scope_profiles.get_item", get_item), patch(
+        "scope_profiles.put_item", put_item
+    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+        resp = client.put(
+            "/api/v1/oracle/scope/profiles/allocations",
+            json=allocations,
+            headers=admin_headers,
+        )
+
+    assert resp.status_code == 200
+    audit.assert_awaited_once()
+    assert audit.await_args.kwargs == {
+        "actor": "admin",
+        "old_allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+        "new_allocations": allocations,
+    }
 
 
 def test_put_allocations_route_422_without_audit(client, admin_headers):
