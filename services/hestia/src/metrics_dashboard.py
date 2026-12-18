@@ -159,9 +159,14 @@ async def get_service_metrics(
 
 
 ANALYTICS_LEADS_APP = "CA#Lead"
-PYTHIA_LATENCY_PROMQL = (
+RESPONSE_TIME_PROMQL = (
     "histogram_quantile(0.95, sum(rate("
-    'http_request_duration_seconds_bucket{namespace="microservices", service="pythia"}[5m])) by (le))'
+    'http_request_duration_seconds_bucket{namespace="microservices", service="hestia"}[5m])) by (le))'
+)
+# Backwards-compatible alias for existing callers.
+PYTHIA_LATENCY_PROMQL = RESPONSE_TIME_PROMQL
+PORTFOLIO_VALUE_PROMQL = (
+    'sum(hestia_portfolio_value{namespace="microservices", service="hestia"})'
 )
 
 
@@ -234,7 +239,7 @@ async def build_analytics() -> dict[str, Any]:
     """Aggregate Hestia business analytics from Clio, Prometheus, and the portfolio.
 
     Return ``leads_per_month`` from Clio, ``response_time`` as Prometheus p95
-    Pythia latency in milliseconds, and ``portfolio_value``. Missing or failed
+    Hestia latency in milliseconds, and ``portfolio_value``. Missing or failed
     upstream data falls back to an empty lead series or ``None``.
     """
     degraded: list[str] = []
@@ -249,12 +254,12 @@ async def build_analytics() -> dict[str, Any]:
 
     response_time_ms: float | None = None
     try:
-        series = await query(PYTHIA_LATENCY_PROMQL)
+        series = await query(RESPONSE_TIME_PROMQL)
         seconds = _parse_prometheus_scalar(series)
         if seconds is not None:
             response_time_ms = round(seconds * 1000, 2)
     except Exception as exc:
-        logger.error("analytics response-time query failed: %s", exc)
+        logger.error("analytics response-time query failed: %s", exc, exc_info=True)
         degraded.append("response_time")
 
     portfolio_value: float | None = None
@@ -272,6 +277,18 @@ async def build_analytics() -> dict[str, Any]:
     except Exception as exc:
         logger.error("analytics portfolio fetch failed: %s", exc, exc_info=True)
         degraded.append("portfolio")
+    else:
+        if raw_value is None:
+            try:
+                portfolio_series = await query(PORTFOLIO_VALUE_PROMQL)
+                portfolio_metric = _parse_prometheus_scalar(portfolio_series)
+                if portfolio_metric is not None:
+                    portfolio_value = round(portfolio_metric, 2)
+            except Exception as exc:
+                logger.error(
+                    "analytics portfolio value query failed: %s", exc, exc_info=True
+                )
+                degraded.append("portfolio")
 
     return {
         "leads_per_month": leads_per_month,
