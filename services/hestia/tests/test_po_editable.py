@@ -157,19 +157,44 @@ def test_patch_lead_stage_update_persists_to_clio_and_records_transition_history
     assert body["history"][-1] == clio_put.await_args_list[0].kwargs["history"][-1]
 
 
-def test_patch_lead_stage_error_path_raises_when_clio_rejects_non_editable_write(
-    monkeypatch,
+def test_patch_lead_stage_error_path_returns_fail_soft_when_clio_rejects_write(
+    monkeypatch, caplog
 ):
     monkeypatch.setattr(main.settings, "pythia_svc_url", "http://pythia.test")
     client = _lead_upstream()
     clio_put = AsyncMock(side_effect=RuntimeError("clio write rejected"))
 
-    with (
-        patch.object(main.httpx, "AsyncClient", MagicMock(return_value=client)),
-        patch.object(po, "put_item", clio_put),
-    ):
-        with pytest.raises(RuntimeError, match="clio write rejected"):
-            asyncio.run(main.update_lead_state("lead-1", {"stage": "qualified"}))
+    with caplog.at_level("WARNING", logger=main.logger.name):
+        with (
+            patch.object(main.httpx, "AsyncClient", MagicMock(return_value=client)),
+            patch.object(po, "put_item", clio_put),
+        ):
+            response = asyncio.run(
+                main.update_lead_state("lead-1", {"stage": "qualified"})
+            )
 
     client.patch.assert_awaited_once()
+    clio_put.assert_awaited_once()
+    assert response.status_code == 200
+    body = json.loads(response.body)
+    assert body == {
+        "success": True,
+        "lead_id": "lead-1",
+        "state": "qualified",
+        "history_recorded": False,
+    }
+    assert (
+        "failed to persist stage transition for lead lead-1: clio write rejected"
+        in caplog.text
+    )
+
+
+def test_persist_lead_stage_transition_error_path_raises_when_clio_rejects_write():
+    lead = {"id": "lead-1", "state": "discovery", "stage": "discovery"}
+    clio_put = AsyncMock(side_effect=RuntimeError("clio write rejected"))
+
+    with patch.object(po, "put_item", clio_put):
+        with pytest.raises(RuntimeError, match="clio write rejected"):
+            asyncio.run(po.persist_lead_stage_transition(lead, "qualified"))
+
     clio_put.assert_awaited_once()
