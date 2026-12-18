@@ -2543,7 +2543,8 @@ async def burn_down() -> dict:
     start date (specs.started_at, else Linear created_at) and an optional
     completion date (specs.completed_at). The window runs from the earliest
     start date (clamped to at most 30 days back) to today; each day reports the
-    remaining count and the ideal (linear) count.
+    remaining count, the ideal (linear) count, and daily creation and completion
+    counts.
     """
     backlog = await get_backlog()
     specs = {spec["identifier"]: spec for spec in await list_story_specs()}
@@ -2562,6 +2563,7 @@ async def burn_down() -> dict:
         scope.append(
             {
                 "start": start_at,
+                "created": item.get("created_at"),
                 "completed": (
                     completed_at if item.get("state") in _DONE_STATES else None
                 ),
@@ -2615,11 +2617,15 @@ async def burn_down() -> dict:
             if (completed_at := to_date(item["completed"])) is not None
             and completed_at <= day
         )
+        created_by = sum(1 for item in scope if to_date(item["created"]) == day)
+        finished_by = sum(1 for item in scope if to_date(item["completed"]) == day)
         points.append(
             {
                 "date": day.isoformat(),
                 "remaining": total - done_by,
                 "ideal": round(total * (1 - i / total_days), 2),
+                "created": created_by,
+                "finished": finished_by,
             }
         )
 

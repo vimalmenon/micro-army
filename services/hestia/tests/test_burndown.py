@@ -85,6 +85,50 @@ def test_burndown_counts_remaining_and_ideal():
     assert all(0 <= point["remaining"] <= 4 for point in result["points"])
 
 
+def test_burndown_counts_created_and_finished():
+    today = date.today()
+    active_created = (today - timedelta(days=3)).isoformat()
+    done_created = (today - timedelta(days=2)).isoformat()
+    done_finished = (today - timedelta(days=1)).isoformat()
+    backlog = [
+        {
+            "identifier": "COM-1",
+            "state": "In Progress",
+            "parent": None,
+            "created_at": active_created,
+        },
+        {
+            "identifier": "COM-2",
+            "state": "Done",
+            "parent": None,
+            "created_at": done_created,
+        },
+    ]
+    specs = [
+        {
+            "identifier": "COM-2",
+            "started_at": f"{done_finished}T00:00:00Z",
+            "completed_at": f"{done_finished}T23:59:59Z",
+        },
+    ]
+
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("po.list_story_specs", new=AsyncMock(return_value=specs)),
+    ):
+        result = asyncio.run(burn_down())
+
+    assert {
+        point["date"]: (point["created"], point["finished"])
+        for point in result["points"]
+    } == {
+        active_created: (1, 0),
+        done_created: (1, 0),
+        done_finished: (0, 1),
+        today.isoformat(): (0, 0),
+    }
+
+
 def test_epics_are_excluded_from_scope():
     backlog = [
         {

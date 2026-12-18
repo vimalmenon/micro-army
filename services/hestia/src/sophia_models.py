@@ -1857,6 +1857,8 @@ class BurndownPoint(BaseModel):
     date: str
     remaining: int
     ideal: float
+    created: int = 0
+    finished: int = 0
 
 
 class BurndownResponse(BaseModel):
