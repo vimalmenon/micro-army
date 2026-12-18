@@ -1870,6 +1870,9 @@ class BurndownResponse(BaseModel):
     completed: int = 0
     points: list[BurndownPoint] = []
     empty: bool = False
+    projected_days_to_finish: int | None = None
+    projected_finish_date: str | None = None
+    rate_basis: str | None = None
 
 
 class QAQuestion(BaseModel):

@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 from sophia_models import (
+    BurndownResponse,
     CreateUserRequest,
     DeleteUserResponse,
     GroupListItem,
@@ -150,3 +151,55 @@ def test_role_assignment_request_rejects_invalid_action():
         RoleAssignmentRequest.model_validate(
             {"username": "alice", "group_name": "operators", "action": "delete"}
         )
+
+
+def test_burndown_response_eta_fields_are_optional_with_none_defaults():
+    model = BurndownResponse()
+    dumped = model.model_dump()
+    assert dumped == {
+        "start": None,
+        "end": None,
+        "total": 0,
+        "remaining": 0,
+        "completed": 0,
+        "points": [],
+        "empty": False,
+        "projected_days_to_finish": None,
+        "projected_finish_date": None,
+        "rate_basis": None,
+    }
+    fields = BurndownResponse.model_fields
+    assert fields["projected_days_to_finish"].annotation == int | None
+    assert fields["projected_finish_date"].annotation == str | None
+    assert fields["rate_basis"].annotation == str | None
+
+
+def test_burndown_response_accepts_populated_eta_fields():
+    model = BurndownResponse(
+        projected_days_to_finish=4,
+        projected_finish_date="2026-12-22",
+        rate_basis="7-day",
+    )
+    dumped = model.model_dump()
+    assert dumped["projected_days_to_finish"] == 4
+    assert dumped["projected_finish_date"] == "2026-12-22"
+    assert dumped["rate_basis"] == "7-day"
+    assert model.total == 0
+    assert model.remaining == 0
+    assert model.completed == 0
+    assert model.points == []
+    assert model.empty is False
+
+
+def test_burndown_response_existing_field_defaults_are_unchanged():
+    fields = BurndownResponse.model_fields
+    defaults = {
+        "start": None,
+        "end": None,
+        "total": 0,
+        "remaining": 0,
+        "completed": 0,
+        "points": [],
+        "empty": False,
+    }
+    assert {name: fields[name].default for name in defaults} == defaults
