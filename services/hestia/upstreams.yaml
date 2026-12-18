@@ -7,6 +7,7 @@ upstreams:
   - name: clio
     base_url: http://clio.microservices.svc.cluster.local:8000
     auth_mode: none
+    secret_ref: secrets/hestia/clio-token
     timeout: 10
     cache_ttl: 60
     rate_limit:
