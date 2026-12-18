@@ -4,7 +4,7 @@ import random
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import DEFAULT, AsyncMock, Mock, patch
 
 import pytest
 
@@ -196,6 +196,37 @@ def test_run_proposal_job_proposes_without_applying():
     assert result["status"] == "proposed"
     assert put_item.await_args.args[0] == saj.PROPOSALS_APP
     set_allocations.assert_not_awaited()
+
+
+def test_run_proposal_job_passes_explicit_seeded_rng_to_propose_allocations():
+    assert saj.PROPOSAL_JOB_SEED == 0
+    backlog = [_story("[admin] work", datetime.now(timezone.utc).isoformat())]
+
+    def check_seed(*args, rng, **kwargs):
+        # Check before the wrapped planner draws from the RNG.
+        assert isinstance(rng, random.Random)
+        assert rng.getstate() == random.Random(0).getstate()
+        return DEFAULT
+
+    spy = Mock(wraps=saj.propose_allocations, side_effect=check_seed)
+    with patch(
+        "scope_allocation_job.get_allocations",
+        new=AsyncMock(return_value=dict(DEFAULT_ALLOCATIONS)),
+    ), patch(
+        "scope_allocation_job.get_backlog", new=AsyncMock(return_value=backlog)
+    ), patch(
+        "scope_allocation_job.get_focus", new=AsyncMock(return_value=None)
+    ), patch(
+        "scope_allocation_job.put_item", new_callable=AsyncMock
+    ) as put_item, patch(
+        "scope_allocation_job.propose_allocations", new=spy
+    ):
+        result = asyncio.run(saj.run_proposal_job())
+
+    spy.assert_called_once()
+    assert result["status"] == "proposed"
+    put_item.assert_awaited_once()
+    assert put_item.await_args.args == (saj.PROPOSALS_APP, result["proposal_id"])
 
 
 def test_record_proposal_puts_full_doc_to_proposals_app(caplog):
