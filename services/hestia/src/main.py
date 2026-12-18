@@ -6,7 +6,6 @@ Provides admin read/update endpoints for messages (from Clio) and leads (from Py
 decoupling the Helios admin dashboard from Angelos and Pythia.
 """
 
-import asyncio
 import hmac
 import logging
 import os
@@ -203,7 +202,7 @@ from screenshot_client import (
     get_screenshot_image,
     list_screenshots,
 )
-from secrets_browser import list_secrets_browser
+from secrets_routes import router as secrets_router
 from self_health import get_self_health
 from service_health import ServiceStatus, check_all_services
 from service_history import get_service_history
@@ -431,6 +430,7 @@ app.include_router(sophia_router)
 app.include_router(rag_proxy_router)
 app.include_router(integration_router)
 app.include_router(backup_router)
+app.include_router(secrets_router)
 app.include_router(admin_router)
 
 
@@ -630,12 +630,6 @@ async def unified_search(request: UnifiedSearchRequest):
 async def logs_services():
     """List application labels available in Loki."""
     return {"services": await list_app_labels()}
-
-
-@app.get("/api/v1/secrets", tags=["system"], dependencies=[Depends(require_admin)])
-async def secrets_browser():
-    """List Infisical secrets with masked values + usage metadata (read-only)."""
-    return await asyncio.to_thread(list_secrets_browser)
 
 
 @app.get(
