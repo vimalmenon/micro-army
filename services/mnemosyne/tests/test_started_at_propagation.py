@@ -376,14 +376,16 @@ def test_update_state_persists_child_when_parent_propagation_fails_soft(
 ):
     _create_parent_and_child(client, headers)
     with closing(get_connection(db_path)) as conn:
-        conn.execute("""
+        conn.execute(
+            """
             CREATE TRIGGER fail_parent_started_at
             BEFORE UPDATE OF started_at ON issues
             WHEN NEW.id = 'COM-1'
             BEGIN
                 SELECT RAISE(ABORT, 'forced parent started_at failure');
             END
-            """)
+            """
+        )
         conn.commit()
 
     with caplog.at_level(logging.ERROR, logger="service"):
@@ -500,3 +502,49 @@ def test_second_identical_update_state_call_performs_no_additional_started_at_wr
             ("COM-1", "COM-2"),
         ).fetchall()
     assert not rows
+
+
+def test_helper_propagation_is_single_pass_and_never_calls_update_state(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    conn = AsyncMock()
+    conn.execute = MagicMock()
+    conn.commit = MagicMock()
+    conn.close = MagicMock()
+    conn.rollback = MagicMock()
+    calls = []
+
+    def execute(sql, params=()):
+        normalized = " ".join(sql.split())
+        calls.append(normalized)
+        cursor = MagicMock()
+        if normalized.startswith("SELECT started_at FROM issues WHERE id=?"):
+            cursor.fetchone.return_value = {"started_at": None}
+            cursor.rowcount = 0
+        elif normalized.startswith("UPDATE issues SET started_at=?"):
+            cursor.rowcount = 1
+        return cursor
+
+    conn.execute.side_effect = execute
+    update_state_calls = []
+
+    def fail_update_state(*args, **kwargs):
+        update_state_calls.append((args, kwargs))
+        raise AssertionError("update_state must not be called during propagation")
+
+    monkeypatch.setattr(service, "get_connection", lambda: conn)
+    monkeypatch.setattr(service, "update_state", fail_update_state)
+
+    service._propagate_parent_started_at(
+        {"identifier": "COM-2", "parent_id": "COM-1"}, "2025-02-01T00:00:00Z"
+    )
+
+    assert update_state_calls == []
+    assert calls == [
+        "BEGIN IMMEDIATE",
+        "SELECT started_at FROM issues WHERE id=?",
+        "UPDATE issues SET started_at=? WHERE id=? AND started_at IS NULL",
+    ]
+    assert conn.commit.call_count == 1
+    assert conn.close.call_count == 1
+    conn.rollback.assert_not_called()
