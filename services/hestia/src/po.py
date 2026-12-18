@@ -79,6 +79,19 @@ _UNPICKABLE_STATES = _DONE_STATES | {"Blocked"}
 # drift functions that need the full non-terminal backlog.
 CODING_PICKUP_STATES: frozenset[str] = frozenset({"Ready"})
 ANALYSIS_TOP_N = 5
+_analysis_refresh_calls = 0
+
+
+def reset_analysis_call_count() -> None:
+    """Reset the per-refresh analysis_for_story call counter."""
+    global _analysis_refresh_calls
+    _analysis_refresh_calls = 0
+
+
+def get_analysis_call_count() -> int:
+    """Return analysis_for_story invocations in the current refresh."""
+    return _analysis_refresh_calls
+
 
 # Non-terminal workflow states a story can be transitioned between via the UI.
 _ACTIVE_STATES = set(ACTIVE_STATES)
@@ -900,12 +913,29 @@ def _analysis_is_truncated(analysis: dict | None) -> bool:
     return False
 
 
+async def _analysis_for_story_counted(story: dict) -> dict | None:
+    """Count calls per refresh and warn past the budget without raising.
+
+    Large snapshot refreshes still complete.
+    """
+    global _analysis_refresh_calls
+    _analysis_refresh_calls += 1
+    if _analysis_refresh_calls > ANALYSIS_TOP_N:
+        logger.warning(
+            "po: analysis_for_story called %d times in one refresh (budget %d)",
+            _analysis_refresh_calls,
+            ANALYSIS_TOP_N,
+        )
+    return await analysis_for_story(story)
+
+
 async def suggest_next(
     limit: int = ANALYSIS_TOP_N,
     user_id: str = "default",
     rng: "random.Random | None" = None,
 ) -> dict:
     """Suggest the next story to pick up, with LLM reasoning."""
+    reset_analysis_call_count()
     backlog = await get_backlog()
     feature_map = await _load_story_features_fail_soft()
     started_ids = _started_main_story_ids(backlog)
@@ -947,7 +977,7 @@ async def suggest_next(
         )
     analyses: dict[str, dict | None] = {}
     for s in analysis_stories:
-        analyses[s["identifier"]] = await analysis_for_story(s)
+        analyses[s["identifier"]] = await _analysis_for_story_counted(s)
 
     analysis_block = "\n".join(
         f"- {s.get('identifier')}: "
