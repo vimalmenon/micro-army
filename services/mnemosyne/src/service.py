@@ -461,6 +461,70 @@ def _propagation_targets(conn, identifier: str) -> tuple[str | None, list[dict]]
     return parent_id, list(children.values())
 
 
+def _propagate_parent_started_at(
+    child: dict[str, str | None], transitioned_at: str
+) -> None:
+    """Write a parent's started_at when a child transitions to In Progress/In Review.
+
+    Only writes when the parent exists and its started_at is NULL. Uses a direct
+    store update (never re-enters update_state) and fails soft: missing parents
+    and store errors are logged and never raised.
+    """
+    child_identifier = child.get("identifier")
+    parent_id = child.get("parent_id")
+    if parent_id is None:
+        logger.info(
+            "parent started_at propagation skipped for %s: no parent",
+            child_identifier,
+        )
+        return
+
+    try:
+        conn = get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            parent = conn.execute(
+                "SELECT started_at FROM issues WHERE id=?", (parent_id,)
+            ).fetchone()
+            if parent is None:
+                conn.rollback()
+                logger.info(
+                    "parent started_at propagation skipped for %s: parent %s not found",
+                    child_identifier,
+                    parent_id,
+                )
+                return
+            if parent["started_at"] is not None:
+                conn.rollback()
+                logger.info(
+                    "parent started_at propagation skipped for %s: parent %s already started",
+                    child_identifier,
+                    parent_id,
+                )
+                return
+            cursor = conn.execute(
+                "UPDATE issues SET started_at=? WHERE id=? AND started_at IS NULL",
+                (transitioned_at, parent_id),
+            )
+            conn.commit()
+            if cursor.rowcount:
+                logger.info(
+                    "parent started_at propagated: %s started_at=%s from child %s",
+                    parent_id,
+                    transitioned_at,
+                    child_identifier,
+                )
+        finally:
+            conn.close()
+    except Exception:
+        logger.error(
+            "parent started_at propagation failed for child %s (parent %s)",
+            child_identifier,
+            parent_id,
+            exc_info=True,
+        )
+
+
 def _set_started_at_if_null(conn, target_id: str, value: str) -> None:
     """Set a target issue's started_at to value only when it is currently NULL."""
     conn.execute(
@@ -563,10 +627,6 @@ def update_state(
         if row["state"] == "Grooming" and state != "Grooming":
             grooming_completed_at = _iso_now()
 
-        if row["state"] != state:
-            if state in {"In Progress", "In Review"} and parent_id is not None:
-                _set_started_at_if_null(conn, parent_id, started_at)
-
         conn.execute(
             """
             UPDATE issues
@@ -591,6 +651,14 @@ def update_state(
             _write_history(conn, identifier, "state", row["state"], state, actor)
 
         conn.commit()
+        if (
+            row["state"] != state
+            and state in {"In Progress", "In Review"}
+            and started_at is not None
+        ):
+            _propagate_parent_started_at(
+                {"identifier": identifier, "parent_id": parent_id}, started_at
+            )
         return {"identifier": identifier, "state": state}
     finally:
         conn.close()
