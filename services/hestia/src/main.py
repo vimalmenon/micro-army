@@ -73,12 +73,13 @@ from horae_client import (
     update_job,
 )
 from integration_routes import router as integration_router
-from issue_client import get_backlog
+from issue_client import add_comment, get_backlog, update_state
 from linear_importer import run_import_and_verify
 from log_explorer import search_logs
 from loki_client import list_app_labels
 from metrics_dashboard import build_analytics, get_service_metrics
 from models import (
+    AnswerPayload,
     HealthResponse,
     MessageDeleteResponse,
     MessageDetail,
@@ -1162,6 +1163,107 @@ async def internal_grooming_split() -> SplitPassResponse:
     except Exception as exc:
         logger.error("internal grooming split failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+async def _append_answer_comment(identifier: str, body_text: str) -> None:
+    """Append the owner's answer comment fail-soft."""
+    try:
+        await add_comment(identifier, body_text)
+    except Exception as exc:  # noqa: BLE001 — comment append is optional
+        logger.error("failed to append answer comment for %s: %s", identifier, exc)
+
+
+async def _move_to_todo_after_questions_cleared(
+    identifier: str, remaining: list
+) -> bool:
+    """Move the story to Todo once no blocked questions remain."""
+    if remaining:
+        return False
+    try:
+        await update_state(identifier, "Todo")
+    except Exception as exc:  # noqa: BLE001 — state bump is optional
+        logger.error(
+            "failed to set %s to Todo after answering blocked question: %s",
+            identifier,
+            exc,
+        )
+        return False
+    logger.info("%s moved to Todo: no blocked questions remain", identifier)
+    return True
+
+
+async def answer_blocked_question(
+    identifier: str, qid: str, body: AnswerPayload
+) -> dict:
+    """Record an answer, clear the question, and move to Todo when none remain."""
+    try:
+        item = await clio_client.get_item_strict("po", f"specs:{identifier}") or {}
+    except Exception as exc:  # noqa: BLE001 — handled fail-soft
+        logger.error("failed to load specs for %s: %s", identifier, exc)
+        return {
+            "identifier": identifier,
+            "question_id": qid,
+            "remaining": None,
+            "state_changed": False,
+            "error": "specs_unavailable",
+        }
+
+    blocked = list(item.get("blocked_questions") or [])
+    answered = next(
+        (q for q in blocked if isinstance(q, dict) and q.get("id") == qid), None
+    )
+    remaining = [q for q in blocked if not (isinstance(q, dict) and q.get("id") == qid)]
+    fields = {key: value for key, value in item.items() if key not in ("app", "id")}
+    fields["blocked_questions"] = remaining
+    fields["updated_at"] = _now()
+    persisted = True
+    try:
+        await clio_client.put_item("po", f"specs:{identifier}", **fields)
+        logger.info(
+            "answered blocked question %s on %s; %d remaining",
+            qid,
+            identifier,
+            len(remaining),
+        )
+    except Exception as exc:  # noqa: BLE001 — handled fail-soft
+        logger.error(
+            "failed to persist answer for %s question %s: %s",
+            identifier,
+            qid,
+            exc,
+        )
+        persisted = False
+
+    answer_text = body.option_id or (body.free_text or "").strip()
+    question_text = (answered or {}).get("text") if isinstance(answered, dict) else None
+    comment_body = f"Answer to blocked question {qid}"
+    if question_text:
+        comment_body += f" ({question_text})"
+    comment_body += f": {answer_text}"
+    await _append_answer_comment(identifier, comment_body)
+
+    state_changed = False
+    if persisted and not remaining:
+        state_changed = await _move_to_todo_after_questions_cleared(
+            identifier, remaining
+        )
+    return {
+        "identifier": identifier,
+        "question_id": qid,
+        "remaining": len(remaining),
+        "state_changed": state_changed,
+    }
+
+
+@app.post(
+    "/internal/stories/{identifier}/questions/{qid}/answer",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_answer_blocked_question(
+    identifier: str, qid: str, body: AnswerPayload
+):
+    return await answer_blocked_question(identifier, qid, body)
 
 
 def build_retro_story_description(report: dict) -> str:
