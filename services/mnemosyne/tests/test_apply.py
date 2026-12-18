@@ -145,3 +145,40 @@ def test_repeated_apply_runs_produce_byte_identical_record_state():
     assert second_writes == 0
     assert second_put_calls == 0
     assert state_after_second_run == state_after_first_run
+
+
+def test_second_apply_run_cli_prints_zero_writes_summary(capsys):
+    store = _initial_store()
+
+    async def query_items(app="story"):
+        return [dict(item) for item in store.values()]
+
+    async def get_item(app, id_):
+        item = store.get(id_)
+        return dict(item) if isinstance(item, dict) else None
+
+    async def put_item(item):
+        store[item["id"]] = dict(item)
+        return item
+
+    query = AsyncMock(side_effect=query_items)
+    get = AsyncMock(side_effect=get_item)
+    put = AsyncMock(side_effect=put_item)
+
+    with (
+        patch.object(apply, "query_items", new=query),
+        patch.object(apply, "get_item", new=get),
+        patch.object(apply, "put_item", new=put),
+    ):
+        assert apply.main(["--apply"]) == 0
+        first_out = capsys.readouterr().out
+        assert "Apply summary: 3 writes" in first_out
+        first_put_calls = put.await_count
+
+        assert apply.main(["--apply"]) == 0
+        second_out = capsys.readouterr().out
+        second_put_calls = put.await_count - first_put_calls
+
+    assert second_put_calls == 0
+    assert "Apply summary: 0 writes" in second_out
+    assert first_out != second_out
