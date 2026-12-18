@@ -1,5 +1,7 @@
 import asyncio
 import time
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import metrics_dashboard as md
@@ -140,3 +142,48 @@ def test_classify_telemetry_unit():
         md.TELEMETRY_FRESH,
         700,
     )
+
+
+def test_build_analytics_happy_path_aggregates_leads_response_time_and_portfolio():
+    leads = [
+        {
+            "seen_at": "2026-11-05T10:00:00Z",
+            "history": [{"state": "contacted", "at": "2026-11-05T12:00:00Z"}],
+        },
+        {
+            "seen_at": "2026-12-01T10:00:00Z",
+            "history": [{"state": "contacted", "at": "2026-12-01T11:00:00Z"}],
+        },
+        {
+            "seen_at": "2026-12-20T10:00:00Z",
+            "history": [],
+        },
+    ]
+    clio_query_items = AsyncMock(return_value=leads)
+    prometheus_query = AsyncMock(
+        return_value=[{"metric": {}, "value": [1700000000, "0.25"]}]
+    )
+    portfolio_fetch = AsyncMock(
+        return_value=SimpleNamespace(total_value=1234.567, currency="EUR")
+    )
+
+    with (
+        patch.object(md, "query_items", clio_query_items),
+        patch.object(md, "query", prometheus_query),
+        patch.object(md, "get_portfolio", portfolio_fetch),
+    ):
+        result = asyncio.run(md.build_analytics())
+
+    assert result["leads_per_month"] == [
+        {"month": "2026-11", "count": 1},
+        {"month": "2026-12", "count": 2},
+    ]
+    assert result["response_time_ms"] == 250.0
+    assert result["lead_response_time_hours"] == 1.5
+    assert result["portfolio_value"] == 1234.57
+    assert result["portfolio_currency"] == "EUR"
+    assert result["degraded"] == []
+    assert datetime.fromisoformat(result["generated_at"]).utcoffset() == timedelta(0)
+    clio_query_items.assert_awaited_once_with(md.ANALYTICS_LEADS_APP)
+    prometheus_query.assert_awaited_once_with(md.PYTHIA_LATENCY_PROMQL)
+    portfolio_fetch.assert_awaited_once_with()
