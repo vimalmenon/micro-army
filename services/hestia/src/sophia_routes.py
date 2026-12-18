@@ -1,7 +1,7 @@
 """RAG, product-owner, content, and anomaly routes."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 import blog_pipeline
 import httpx
@@ -14,7 +14,7 @@ from auth.cognito import CognitoClaims
 from auth.dependencies import require_admin, require_admin_or_internal
 from backlog_cleanup import is_deletable
 from blog_writer import suggest_blog_topics
-from clio_client import put_wiki_article, update_wiki_article
+from clio_client import get_item, put_item, put_wiki_article, update_wiki_article
 from code_analysis import (
     accept_suggestion,
     analyze_story,
@@ -83,6 +83,7 @@ from po import (
     submit_qa_review,
     suggest_focus,
     suggest_improvements,
+    suggest_next,
     suggest_story,
     sync_roadmap,
     transition_story,
@@ -2259,3 +2260,39 @@ async def update_oracle_scope_allocations(body: dict) -> ScopeAllocations:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     logger.info("Updated scope allocations: %s", result)
     return ScopeAllocations(**result)
+
+
+# ─── Suggest-next snapshot (COM-1742) ───
+
+SUGGEST_SNAPSHOT_APP = "po"
+SUGGEST_SNAPSHOT_ID = "suggest-next-snapshot"
+SUGGEST_SNAPSHOT_LIMIT = 20
+
+
+async def refresh_suggest_snapshot(limit: int = SUGGEST_SNAPSHOT_LIMIT) -> dict:
+    """Call suggest_next(limit=20) and persist the focus-first backlog snapshot.
+
+    Writes the returned backlog to the Clio KV snapshot item keyed by
+    (SUGGEST_SNAPSHOT_APP, SUGGEST_SNAPSHOT_ID), preserving suggest_next's
+    focus-first ordering and ISO created_at/updated_at timestamps.
+    """
+    try:
+        existing = await get_item(SUGGEST_SNAPSHOT_APP, SUGGEST_SNAPSHOT_ID)
+    except Exception as exc:  # noqa: BLE001 — refresh must survive read failures
+        logger.warning("failed to load existing suggest snapshot: %s", exc)
+        existing = None
+
+    now = datetime.now(timezone.utc).isoformat()
+    created_at = existing.get("created_at") if isinstance(existing, dict) else None
+    if not isinstance(created_at, str) or not created_at:
+        created_at = now
+    result = await suggest_next(limit=limit)
+    backlog = list(result.get("backlog") or [])
+    snapshot = {
+        **result,
+        "backlog": backlog,
+        "created_at": created_at,
+        "updated_at": now,
+        "computed_at": now,
+    }
+    return await put_item(SUGGEST_SNAPSHOT_APP, SUGGEST_SNAPSHOT_ID, **snapshot)
