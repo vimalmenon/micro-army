@@ -26,6 +26,7 @@ from models import (
     CreateVideoRequest,
     DeleteResponse,
     HealthResponse,
+    MeasuredCost,
     PublishVideoRequest,
     ScheduleVideoRequest,
     SpeechRequest,
@@ -857,6 +858,65 @@ async def tts_speech(body: SpeechRequest) -> Response:
             status_code=502, detail=f"TTS synthesis failed: {exc}"
         ) from exc
     return Response(content=audio, media_type=f"audio/{body.response_format}")
+
+
+# Published TTS billing rates in USD per 1,000,000 characters.
+TTS_COST_PER_MILLION_CHARS: dict[str, float] = {
+    "azure": 15.0,
+    "kokoro": 0.0,
+}
+
+
+async def build_tts_cost_measurement(
+    text: str,
+    *,
+    client: Callable[..., Awaitable[bytes]] | None = None,
+    voice: str | None = None,
+    response_format: str = "mp3",
+    settings: TtsSettings | None = None,
+    secrets: Mapping[str, str] | None = None,
+) -> MeasuredCost:
+    """Render a script through the provider and measure its real billed cost.
+
+    Calls the provider client (``synthesize_speech`` unless ``client`` is
+    supplied) with the full script, then records the actual character count
+    sent and the billed cost at the chosen provider's published rate. Upstream
+    failures are logged via ``logger.error`` and degrade to a zero-cost
+    measurement instead of raising.
+    """
+    resolved = settings if settings is not None else build_tts_settings(secrets)
+    script = text.strip()
+    character_count = len(script)
+    synthesize = client if client is not None else synthesize_speech
+    try:
+        await synthesize(
+            script,
+            voice=voice or "alloy",
+            response_format=response_format,
+            settings=resolved,
+        )
+    except Exception as exc:
+        logger.error(
+            "TTS cost measurement failed for provider %s: %s",
+            resolved.provider,
+            exc,
+        )
+        character_count = 0
+
+    billed_cost = round(
+        character_count
+        * TTS_COST_PER_MILLION_CHARS.get(resolved.provider, 0.0)
+        / 1_000_000,
+        6,
+    )
+    timestamp = _now()
+    return MeasuredCost(
+        character_count=character_count,
+        billed_cost=billed_cost,
+        audio_format=response_format,
+        created_at=timestamp,
+        updated_at=timestamp,
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
