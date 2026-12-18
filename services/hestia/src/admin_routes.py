@@ -133,9 +133,22 @@ def _is_user_not_found(exc: Exception) -> bool:
 @router.delete(
     "/users/{username}",
     response_model=DeleteUserResponse,
-    dependencies=[Depends(require_admin_strict)],
 )
-async def remove_user(username: str) -> DeleteUserResponse:
+async def remove_user(
+    username: str,
+    claims: CognitoClaims | None = Depends(require_admin_strict),
+) -> DeleteUserResponse:
+    if isinstance(claims, CognitoClaims):
+        self_identifiers = {
+            str(value).strip().lower()
+            for value in (claims.email, claims.username, claims.sub)
+            if value
+        }
+        if username.strip().lower() in self_identifiers:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot delete your own admin account",
+            )
     try:
         await delete_user(username)
         return DeleteUserResponse(username=username, deleted=True)
