@@ -6,6 +6,7 @@ Video files are stored in S3 (via s3-svc) and uploaded to YouTube on demand.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ import tempfile
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Awaitable, Callable, Sequence
 
 import httpx
 from config import settings
@@ -66,6 +67,50 @@ setup_logging("orpheus")
 logger = logging.getLogger(__name__)
 
 APP_PARTITION = "youtube"
+
+
+class ClioUnreachableError(RuntimeError):
+    """Raised when the startup health check cannot reach a healthy Clio."""
+
+
+async def build_clio_startup_check(clio_url: str | None = None) -> dict[str, str]:
+    """Check Clio's health endpoint before startup proceeds."""
+    url = (
+        clio_url or os.getenv("CLIO_SVC_URL", "http://clio.secrets.svc.cluster.local")
+    ).rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(f"{url}/health")
+    except Exception as exc:
+        raise ClioUnreachableError(f"Clio unreachable at startup: {url}: {exc}") from exc
+
+    if response.status_code != 200:
+        raise ClioUnreachableError(
+            f"Clio unreachable at startup: {url} returned HTTP {response.status_code}"
+        )
+    return {"status": "ok", "url": url}
+
+
+async def run_batch(
+    records: list[dict[str, Any]],
+    processor: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+    *,
+    startup_check: Callable[[], Awaitable[dict[str, str]]] | None = None,
+) -> dict[str, int]:
+    """Await the startup check first, then process records independently."""
+    await (startup_check or build_clio_startup_check)()
+
+    processed = failed = 0
+    for record in records:
+        try:
+            if processor is not None:
+                await processor(record)
+        except Exception as exc:
+            logger.error("Failed to process record: %s", exc)
+            failed += 1
+        else:
+            processed += 1
+    return {"processed": processed, "failed": failed}
 
 
 @asynccontextmanager
@@ -720,3 +765,17 @@ async def tts_speech(body: SpeechRequest) -> Response:
             status_code=502, detail=f"TTS synthesis failed: {exc}"
         ) from exc
     return Response(content=audio, media_type=f"audio/{body.response_format}")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the Clio startup check and return a CLI exit code."""
+    try:
+        asyncio.run(build_clio_startup_check())
+    except ClioUnreachableError as exc:
+        logger.error("startup Clio check failed: %s", exc)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
