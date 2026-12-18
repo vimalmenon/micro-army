@@ -1,14 +1,18 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 import auth
+import clio_client
 import service
 from backup import get_backup_status
 from config import settings
 from db import get_connection, init_db, table_counts, wal_mode
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from models import (
+    BACKLOG_SNAPSHOT_APP,
+    BACKLOG_SNAPSHOT_ID,
     ActivityResponse,
     AssigneeUpdateRequest,
     BackupStatus,
@@ -31,6 +35,7 @@ from models import (
     StateUpdateRequest,
     TableCounts,
     UserResponse,
+    build_backlog_snapshot_item,
 )
 
 from shared.correlation import CorrelationIdMiddleware
@@ -39,6 +44,59 @@ from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("mnemosyne")
 logger = logging.getLogger(__name__)
+
+
+async def put_item(app: str, id_: str, **fields: Any) -> dict:
+    """Upsert a Clio KV item via the existing Clio client."""
+    return await clio_client.put_item(app, id_, **fields)
+
+
+async def persist_backlog_snapshot(
+    backlog: list[dict[str, Any]] | dict[str, Any] | None = None,
+    *,
+    item: dict[str, Any] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> bool:
+    """Write a backlog snapshot to Clio KV and report whether it succeeded."""
+    if isinstance(backlog, dict):
+        if item is None:
+            item = backlog
+        backlog = None
+
+    snapshot = (
+        item
+        if isinstance(item, dict)
+        else build_backlog_snapshot_item(backlog, metadata=metadata)
+    )
+    app = str(snapshot.get("app") or BACKLOG_SNAPSHOT_APP)
+    snapshot_id = str(snapshot.get("id") or BACKLOG_SNAPSHOT_ID)
+    fields = {key: value for key, value in snapshot.items() if key not in ("app", "id")}
+    try:
+        await put_item(app, snapshot_id, **fields)
+    except Exception as exc:
+        logger.error(
+            "failed to persist backlog snapshot to Clio KV app=%s id=%s: %s",
+            app,
+            snapshot_id,
+            exc,
+        )
+        return False
+
+    logger.info(
+        "persisted backlog snapshot to Clio KV app=%s id=%s items=%d",
+        app,
+        snapshot_id,
+        len(fields.get("backlog") or []),
+    )
+    return True
+
+
+async def refresh_backlog_snapshot(limit: int = 250) -> dict[str, Any]:
+    """Compute the backlog snapshot and persist it to Clio KV (fail-soft)."""
+    data = service.list_issues(limit=limit)
+    backlog = list(data.get("items") or [])
+    await persist_backlog_snapshot(backlog)
+    return data
 
 
 @asynccontextmanager

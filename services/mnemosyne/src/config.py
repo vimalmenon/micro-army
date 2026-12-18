@@ -30,6 +30,11 @@ class Settings:
     off_pvc_url: str = field(
         default_factory=lambda: os.getenv("MNEMOSYNE_OFF_PVC_URL", "")
     )
+    clio_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "CLIO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
+        )
+    )
 
 
 settings = Settings()
