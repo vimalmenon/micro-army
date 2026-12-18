@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -10,6 +11,7 @@ from scope_profile_schema import (
     ProfileValidationError,
     default_allocations_map,
     resolve_allocations_map,
+    stored_allocation_violations,
     validate_allocations,
     validate_profile_payload,
 )
@@ -772,3 +774,114 @@ def test_set_allocations_persists_new_map_on_happy_path(allocation_put_item):
     allocation_put_item.assert_awaited_once()
     assert allocation_put_item.await_args.kwargs["allocations"] == proposed
     assert asyncio.run(scope_profiles.get_allocations()) == proposed
+
+
+def test_stored_allocation_violations_returns_empty_without_stored_map():
+    proposed = dict(DEFAULT_ALLOCATIONS_MAP)
+    assert stored_allocation_violations(proposed, None) == []
+    assert stored_allocation_violations(proposed, DEFAULT_ALLOCATIONS_MAP) == []
+
+
+def test_stored_allocation_violations_reports_swing_identifying_profile_and_guardrail():
+    proposed = {"admin": 31, "vimalmenon": 30, "completeautomate": 39}
+
+    errors = stored_allocation_violations(proposed, DEFAULT_ALLOCATIONS_MAP)
+
+    assert errors == [
+        {
+            "field": name,
+            "code": "cross_field",
+            "message": (
+                f"allocation for '{name}' may not change by more than 10 points "
+                "(change is 11)"
+            ),
+        }
+        for name in ("admin", "completeautomate")
+    ]
+
+
+@pytest.mark.parametrize(
+    "stored_admin,code,reason",
+    [
+        ({}, "required", "is required"),
+        ({"admin": "20"}, "invalid_type", "must be an integer"),
+        ({"admin": True}, "invalid_type", "must be an integer"),
+    ],
+)
+def test_stored_allocation_violations_handles_missing_and_non_int_stored_values(
+    stored_admin, code, reason
+):
+    proposed = dict(DEFAULT_ALLOCATIONS_MAP)
+    current = {"vimalmenon": 30, "completeautomate": 50, **stored_admin}
+    before_proposed, before_current = deepcopy((proposed, current))
+
+    assert stored_allocation_violations(proposed, current) == [
+        {
+            "field": "admin",
+            "code": code,
+            "message": f"stored allocation for 'admin' {reason}",
+        }
+    ]
+    assert proposed == before_proposed
+    assert current == before_current
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{}, {"current": DEFAULT_ALLOCATIONS_MAP}], ids=["omitted", "stored"]
+)
+def test_validate_allocations_below_minimum_rejected_with_and_without_current(kwargs):
+    proposed = {"admin": 9, "vimalmenon": 41, "completeautomate": 50}
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_allocations(proposed, **kwargs)
+
+    assert exc_info.value.errors == [
+        {
+            "field": "admin",
+            "code": "invalid_value",
+            "message": "allocation for 'admin' must be at least 10",
+        }
+    ]
+
+
+def test_validate_allocations_without_stored_map_preserves_range_and_sum_checks():
+    assert validate_allocations(DEFAULT_ALLOCATIONS_MAP) == DEFAULT_ALLOCATIONS_MAP
+
+    with pytest.raises(ProfileValidationError) as sum_error:
+        validate_allocations({"admin": 20, "vimalmenon": 30, "completeautomate": 49})
+    assert sum_error.value.errors == [
+        {
+            "field": "allocations",
+            "code": "cross_field",
+            "message": "allocations must sum to exactly 100 (got 99)",
+        }
+    ]
+
+    with pytest.raises(ProfileValidationError) as range_error:
+        validate_allocations({"admin": 101, "vimalmenon": 30, "completeautomate": 50})
+    assert range_error.value.errors == [
+        {
+            "field": "admin",
+            "code": "invalid_value",
+            "message": "allocation for 'admin' must be at most 100",
+        }
+    ]
+
+
+def test_validate_allocations_swing_error_messages_identify_profile_and_guardrail():
+    proposed = {"admin": 31, "vimalmenon": 30, "completeautomate": 39}
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_allocations(proposed, current=DEFAULT_ALLOCATIONS_MAP)
+
+    assert exc_info.value.to_detail()["errors"] == [
+        {
+            "field": name,
+            "code": "cross_field",
+            "message": (
+                f"allocation for '{name}' may not change by more than 10 points "
+                "(change is 11)"
+            ),
+        }
+        for name in ("admin", "completeautomate")
+    ]
