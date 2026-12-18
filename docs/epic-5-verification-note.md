@@ -19,3 +19,16 @@ Recorded in Linear epic COM-126:
 - https://linear.app/completeautomate/issue/COM-126/epic-5-platform-and-admin#comment-de42a51c
 
 Story: COM-1448 (P3)
+
+## Additional verification — COM-1454
+
+COM-885 — Agent org chart (3/3): per-agent roles & responsibilities detail + infra service (Greek) mapping
+- State: Done (Linear verified 2026-12-18)
+- Evidence links:
+  - Issue: https://linear.app/completeautomate/issue/COM-885/agent-org-chart-33-per-agent-roles-and-responsibilities-detail-infra
+  - Evidence comment: https://linear.app/completeautomate/issue/COM-885/agent-org-chart-33-per-agent-roles-and-responsibilities-detail-infra#comment-8a01ead8 (shipped role detail/legend/Agent tools nav, PR web #235 commit 7f23f61, image 7f23f6176c97bc7f5c7b7081a4c7e6c06f2fa155)
+  - Additional context comment: https://linear.app/completeautomate/issue/COM-885/agent-org-chart-33-per-agent-roles-and-responsibilities-detail-infra#comment-b5d9270d
+- Linked evidence present: yes (2 comments, attachments: none)
+- Result: COM-885 is Done with linked evidence.
+
+Story: COM-1454 (P3)
