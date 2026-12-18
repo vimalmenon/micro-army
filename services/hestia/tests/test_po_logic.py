@@ -1182,7 +1182,8 @@ class TestCancelDeleteStory:
         di.assert_called_once_with("COM-127")
         assert result == {"identifier": "COM-127", "deleted": True}
 
-    def test_pick_story(self):
+    @pytest.mark.parametrize("usage_error", [None, RuntimeError("clio unavailable")])
+    def test_pick_story(self, usage_error, caplog):
         with (
             patch(
                 "po.get_issue",
@@ -1202,11 +1203,18 @@ class TestCancelDeleteStory:
             patch("po._auto_assign_story", new=AsyncMock()),
             patch("po._record_agent", new=AsyncMock()),
             patch("po._audit", new=AsyncMock()),
-            patch("po.record_active_profile_usage", new=AsyncMock()),
+            patch(
+                "po.record_active_profile_usage", new=AsyncMock(side_effect=usage_error)
+            ) as record_usage,
         ):
             result = asyncio.run(pick_story("COM-127"))
         up.assert_called_once_with("COM-127", "Ready")
+        record_usage.assert_awaited_once_with("po_pick")
         assert result == {"identifier": "COM-127", "state": "Ready"}
+        if usage_error:
+            assert (
+                "scope profile usage recording failed: clio unavailable" in caplog.text
+            )
 
 
 class TestDigest:

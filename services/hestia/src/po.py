@@ -995,11 +995,14 @@ async def suggest_next(
     if rng is None:
         rng = random.Random()
     try:
-        allocations = await get_allocations()
+        allocations = _normalize_allocations(await get_allocations())
     except Exception as exc:  # noqa: BLE001 — fail-soft, PO still works
-        logger.error("po: get_allocations failed, using defaults: %s", exc)
-        allocations = dict(DEFAULT_ALLOCATIONS)
-    allocations = _normalize_allocations(allocations)
+        logger.error(
+            "po: get_allocations failed, falling back to unweighted selection: %s", exc
+        )
+        allocations = {}
+    else:
+        logger.info("po: using scope profile allocations: %s", allocations)
 
     backlog_out = [
         {
@@ -1024,7 +1027,11 @@ async def suggest_next(
         }
         for s in active
     ]
-    weighted = weighted_pick(ux_stories if has_ux else active, allocations, rng)
+    weighted = (
+        weighted_pick(ux_stories if has_ux else active, allocations, rng)
+        if allocations
+        else None
+    )
     if weighted is not None:
         weighted_id = weighted.get("identifier")
         for index, story in enumerate(backlog_out):
