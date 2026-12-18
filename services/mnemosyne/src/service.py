@@ -353,6 +353,16 @@ def update_issue(
         if not row:
             raise ValueError(f"issue {identifier} not found")
 
+        # Preserve Done+pass sign-off unless the PATCH explicitly invalidates QA.
+        if (
+            qa_specs_revision is not None
+            and qa_specs_revision.startswith("pending:")
+            and row["state"] == "Done"
+            and row["qa_verdict"] == "pass"
+            and not invalidate_qa
+        ):
+            return {"identifier": identifier, "title": row["title"]}
+
         begin_edit = False
         previous_revision = row["qa_specs_revision"]
         if qa_specs_revision is not None and qa_specs_revision != previous_revision:
