@@ -7,6 +7,7 @@ import json
 import logging
 import urllib.parse
 from datetime import datetime, timezone
+from typing import Any
 
 import httpx
 from config import settings
@@ -97,6 +98,16 @@ async def list_leads(
         return []
 
 
+async def put_item(payload: dict[str, Any]) -> bool:
+    """Persist a lead item mutation in Clio (PUT /vimal/item)."""
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.put(
+            f"{settings.dynamo_svc_url}/vimal/item",
+            json=payload,
+        )
+        return resp.status_code in (200, 201)
+
+
 async def update_lead_state(lead_id: str, new_state: str) -> bool:
     """Update lead state and append to history atomically via Clio's update endpoint.
 
@@ -116,24 +127,20 @@ async def update_lead_state(lead_id: str, new_state: str) -> bool:
     new_history = [h.model_dump() for h in current.history]
     new_history.append(transition)
 
+    payload = {
+        "key": {"app": LEAD_PARTITION, "id": lead_id},
+        "update_expression": "SET #st = :s, #hist = :h",
+        "expression_attr_values": {
+            ":s": new_state,
+            ":h": json.dumps(new_history),
+        },
+        "expression_attr_names": {
+            "#st": "state",
+            "#hist": "history",
+        },
+    }
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.put(
-                f"{settings.dynamo_svc_url}/vimal/item",
-                json={
-                    "key": {"app": LEAD_PARTITION, "id": lead_id},
-                    "update_expression": "SET #st = :s, #hist = :h",
-                    "expression_attr_values": {
-                        ":s": new_state,
-                        ":h": json.dumps(new_history),
-                    },
-                    "expression_attr_names": {
-                        "#st": "state",
-                        "#hist": "history",
-                    },
-                },
-            )
-            return resp.status_code in (200, 201)
+        return await put_item(payload)
     except httpx.RequestError as e:
         logger.warning("Failed to update lead state %s: %s", lead_id, e)
         return False
