@@ -5,6 +5,7 @@ import logging
 import random
 from unittest.mock import AsyncMock, patch
 
+import po
 import pytest
 from athena_client import UpstreamError
 from po import (
@@ -371,6 +372,68 @@ class TestSuggestNext:
         assert [story["analysis_truncated"] for story in result["backlog"]] == [False] * 3
         assert not any(
             record.name == "po" and "truncated" in record.getMessage()
+            for record in caplog.records
+        )
+
+    def test_analysis_budget_guard_warns_on_sixth_call(self, caplog):
+        po.reset_analysis_call_count()
+        with (
+            caplog.at_level(logging.WARNING, logger="po"),
+            patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+        ):
+            for i in range(6):
+                asyncio.run(po._analysis_for_story_counted({"identifier": f"COM-{i}"}))
+
+        assert po.get_analysis_call_count() == 6
+        warnings = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "po" and record.levelno == logging.WARNING
+        ]
+        assert len(warnings) == 1
+        assert "called 6 times in one refresh" in warnings[0]
+        assert "budget 5" in warnings[0]
+
+    def test_suggest_next_survives_analysis_for_story_failure(self, caplog):
+        ranked_ids = [f"COM-{i}" for i in range(100, 105)]
+        backlog = [
+            {
+                "identifier": identifier,
+                "title": "Story",
+                "parent": "COM-146",
+                "state": "Ready",
+                "priority": 2,
+            }
+            for identifier in reversed(ranked_ids)
+        ]
+        with (
+            caplog.at_level(logging.WARNING, logger="po"),
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.list_story_features", new=AsyncMock(return_value={})),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value="Pick COM-100 next because..."),
+            ),
+            patch(
+                "po.analysis_for_story",
+                new=AsyncMock(side_effect=RuntimeError("analysis upstream down")),
+            ),
+            patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
+            patch("po.get_focus", new=AsyncMock(return_value=None)),
+            patch("po.oracle_focus", new=AsyncMock(return_value={})),
+            patch("po.get_allocations", new=AsyncMock(return_value=None)),
+        ):
+            result = asyncio.run(suggest_next(limit=20))
+
+        assert [story["identifier"] for story in result["backlog"]] == ranked_ids
+        for story in result["backlog"]:
+            assert story["analysis"] is None
+            assert story["analysis_summary"] == ""
+            assert story["analysis_truncated"] is False
+        assert any(
+            record.name == "po"
+            and record.levelno == logging.WARNING
+            and "analysis upstream down" in record.getMessage()
             for record in caplog.records
         )
 

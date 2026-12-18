@@ -926,7 +926,13 @@ async def _analysis_for_story_counted(story: dict) -> dict | None:
             _analysis_refresh_calls,
             ANALYSIS_TOP_N,
         )
-    return await analysis_for_story(story)
+    try:
+        return await analysis_for_story(story)
+    except Exception as exc:
+        logger.warning(
+            "po: analysis_for_story failed for %s: %s", story.get("identifier"), exc
+        )
+        return None
 
 
 async def suggest_next(
