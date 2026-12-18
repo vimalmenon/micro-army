@@ -478,7 +478,8 @@ def update_state(
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT state, started_at, completed_at, qa_verdict, qa_specs_revision "
+            "SELECT state, started_at, completed_at, grooming_started_at, "
+            "grooming_completed_at, qa_verdict, qa_specs_revision "
             "FROM issues WHERE id=?",
             (identifier,),
         ).fetchone()
@@ -514,6 +515,17 @@ def update_state(
             if completed_at is None:
                 completed_at = _iso_now()
 
+        grooming_started_at = row["grooming_started_at"]
+        grooming_completed_at = row["grooming_completed_at"]
+        if (
+            state == "Grooming"
+            and row["state"] != "Grooming"
+            and grooming_started_at is None
+        ):
+            grooming_started_at = _iso_now()
+        if row["state"] == "Grooming" and state != "Grooming":
+            grooming_completed_at = _iso_now()
+
         if row["state"] != state:
             if state in {"In Progress", "In Review"} and parent_id is not None:
                 _set_started_at_if_null(conn, parent_id, started_at)
@@ -529,10 +541,18 @@ def update_state(
         conn.execute(
             """
             UPDATE issues
-            SET state=?, started_at=?, completed_at=?
+            SET state=?, started_at=?, completed_at=?,
+                grooming_started_at=?, grooming_completed_at=?
             WHERE id=?
             """,
-            (state, started_at, completed_at, identifier),
+            (
+                state,
+                started_at,
+                completed_at,
+                grooming_started_at,
+                grooming_completed_at,
+                identifier,
+            ),
         )
 
         if row["state"] != state:
