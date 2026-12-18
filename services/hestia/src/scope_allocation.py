@@ -74,6 +74,7 @@ def compute_quota(
                 "actual_count": actual_count,
                 "delta_pct": delta_pct,
                 "on_target": abs(actual_pct - target_pct) <= tolerance_pct,
+                "within_tolerance": abs(delta_pct) <= tolerance_pct,
             }
         )
 
