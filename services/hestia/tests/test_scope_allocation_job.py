@@ -1,10 +1,13 @@
 import asyncio
+import logging
 import random
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+import scope_allocation_apply as saa
 import scope_allocation_job as saj
 from scope_profiles import DEFAULT_ALLOCATIONS, _validate_allocations
 
@@ -194,6 +197,45 @@ def test_run_proposal_job_proposes_without_applying():
     set_allocations.assert_not_awaited()
 
 
+def test_record_proposal_puts_full_doc_to_proposals_app(caplog):
+    current = dict(DEFAULT_ALLOCATIONS)
+    proposed = {**current, "admin": 25, "vimalmenon": 25}
+    signals = {"admin": {"open_volume": 1, "untouched_count": 0}}
+    with caplog.at_level(logging.INFO, logger="scope_allocation_job"), patch(
+        "scope_allocation_job.put_item", new_callable=AsyncMock
+    ) as put_item:
+        doc = asyncio.run(
+            saj.record_proposal(proposed, current, "Backlog pressure", signals)
+        )
+
+    proposal_id = doc["id"]
+    assert proposal_id.startswith("proposal-")
+    put_item.assert_awaited_once_with(
+        "scope-allocation-proposals",
+        proposal_id,
+        id=proposal_id,
+        status="pending",
+        proposed=proposed,
+        current=current,
+        rationale="Backlog pressure",
+        signal_snapshot=signals,
+        actor="allocation-job",
+        created_at=doc["created_at"],
+    )
+    assert f"allocation proposal written: {proposal_id}" in caplog.messages
+
+
+def test_job_module_and_scheduled_path_do_not_import_set_allocations():
+    src = Path(__file__).resolve().parents[1] / "src"
+    assert "set_allocations" not in (src / "scope_allocation_job.py").read_text()
+    main_source = (src / "main.py").read_text()
+    assert not any(
+        "import" in line and "set_allocations" in line
+        for line in main_source.splitlines()
+    )
+    assert "scope_allocation_job import run_proposal_job" in main_source
+
+
 def test_list_proposals_strips_clio_fields_and_filters():
     items = [
         {"app": saj.PROPOSALS_APP, "id": "p1", "status": "pending"},
@@ -276,13 +318,13 @@ def test_apply_proposal_coerces_string_values_and_marks_applied():
             ]
         ),
     ), patch(
-        "scope_allocation_job.set_allocations",
+        "scope_allocation_apply.set_allocations",
         new=set_allocations,
     ), patch(
         "scope_allocation_job.put_item",
         new=AsyncMock(return_value={}),
     ):
-        result = asyncio.run(saj.apply_proposal("p1"))
+        result = asyncio.run(saa.apply_proposal("p1"))
 
     assert set_allocations.await_args.args[0] == {
         "admin": 25,
@@ -299,11 +341,25 @@ def test_apply_proposal_rejects_non_pending_without_applying():
         "scope_allocation_job.list_proposals",
         new=AsyncMock(return_value=[proposal]),
     ), patch(
-        "scope_allocation_job.set_allocations",
+        "scope_allocation_apply.set_allocations",
         new=set_allocations,
     ):
         with pytest.raises(ValueError, match="proposal p1 is not pending"):
-            asyncio.run(saj.apply_proposal("p1"))
+            asyncio.run(saa.apply_proposal("p1"))
+
+    set_allocations.assert_not_awaited()
+
+
+def test_apply_proposal_rejects_malformed_proposed_map():
+    proposal = {"id": "p1", "status": "pending", "proposed": {}}
+    with patch(
+        "scope_allocation_job.list_proposals",
+        new=AsyncMock(return_value=[proposal]),
+    ), patch(
+        "scope_allocation_apply.set_allocations", new_callable=AsyncMock
+    ) as set_allocations:
+        with pytest.raises(ValueError, match="proposal p1 has a malformed proposed map"):
+            asyncio.run(saa.apply_proposal("p1"))
 
     set_allocations.assert_not_awaited()
 
@@ -315,7 +371,7 @@ def test_reject_proposal_marks_rejected_without_applying():
         "scope_allocation_job.list_proposals",
         new=AsyncMock(return_value=[proposal]),
     ), patch(
-        "scope_allocation_job.set_allocations",
+        "scope_allocation_apply.set_allocations",
         new=set_allocations,
     ), patch(
         "scope_allocation_job.put_item",
