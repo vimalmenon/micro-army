@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -2486,6 +2487,17 @@ class Agent(BaseModel):
     reports_to: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
+
+
+class AgentRegistryEntry(BaseModel):
+    """An agent registry entry with ISO datetime timestamps."""
+
+    id: str
+    name: str
+    role: str
+    reports_to: str | None = None
+    created_at: datetime
+    updated_at: datetime
 
 
 class AgentListResponse(BaseModel):
