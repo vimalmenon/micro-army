@@ -105,3 +105,27 @@ def test_no_recommended_option_preserves_input_order():
     ]
     assert all(option["recommended"] is False for option in first["options"])
     assert first["allow_other"] is True
+
+
+def test_build_clarification_question_preserves_text_and_enforces_cap_and_ordering():
+    text = "Which lane should take this story?"
+    result = grooming.build_clarification_question(
+        text,
+        [
+            {"label": "API", "recommended": False},
+            {"label": "UI", "recommended": True},
+            {"label": "Docs"},
+            {"label": "Infra"},
+            {"label": "QA", "recommended": False},
+        ],
+    )
+
+    assert result["text"] == text
+    assert result["allow_other"] is True
+    assert len(result["options"]) == 4
+    assert result["options"][0] == {"label": "UI", "recommended": True}
+    assert [option["label"] for option in result["options"][1:]] == [
+        "API",
+        "Docs",
+        "Infra",
+    ]
