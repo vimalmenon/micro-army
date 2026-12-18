@@ -17,6 +17,7 @@ from urllib.parse import quote as url_quote
 
 import clio_client
 import httpx
+import mnemosyne_client
 import po
 import retro
 from actions import execute_action, list_action_log, log_action
@@ -1445,7 +1446,24 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     report_day = (
         day.isoformat() if isinstance(day, date) else (day or date.today().isoformat())
     )
-    base = retro.build_retro_report(day=report_day) or {}
+    try:
+        issues = await mnemosyne_client.get_issues()
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 — retro report must survive upstream failure
+        logger.error("failed to read Mnemosyne issues for retro report: %s", exc)
+        issues = []
+    try:
+        issue_history = await mnemosyne_client.get_issue_history()
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 — retro report must survive upstream failure
+        logger.error("failed to read Mnemosyne issue history for retro report: %s", exc)
+        issue_history = []
+    base = (
+        retro.build_retro_report(issues=issues, history=issue_history, day=report_day)
+        or {}
+    )
     metrics = {
         key: value
         for key, value in base.items()

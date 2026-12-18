@@ -6,6 +6,10 @@ from unittest.mock import patch
 import main
 
 
+async def _empty():
+    return []
+
+
 def test_build_retro_report_returns_metrics_block_and_bullets_list():
     result = asyncio.run(main.build_retro_report())
 
@@ -15,24 +19,28 @@ def test_build_retro_report_returns_metrics_block_and_bullets_list():
 
 
 def test_build_retro_report_uses_report_values_and_bullets():
-    with patch.object(
-        main.retro,
-        "build_retro_report",
-        return_value={
-            "day": "2026-12-18",
-            "groomed": 4,
-            "completed": 3,
-            "no_data": False,
-            "line": "",
-            "bullets": ["Shipped COM-1", "CI green"],
-        },
-    ) as builder:
+    with (
+        patch.object(main.mnemosyne_client, "get_issues", new=lambda: _empty()),
+        patch.object(main.mnemosyne_client, "get_issue_history", new=lambda: _empty()),
+        patch.object(
+            main.retro,
+            "build_retro_report",
+            return_value={
+                "day": "2026-12-18",
+                "groomed": 4,
+                "completed": 3,
+                "no_data": False,
+                "line": "",
+                "bullets": ["Shipped COM-1", "CI green"],
+            },
+        ) as builder,
+    ):
         result = asyncio.run(main.build_retro_report("2026-12-18"))
 
     assert result["day"] == "2026-12-18"
     assert result["metrics"] == {"groomed": 4, "completed": 3}
     assert result["bullets"] == ["Shipped COM-1", "CI green"]
-    builder.assert_called_once_with(day="2026-12-18")
+    builder.assert_called_once_with(issues=[], history=[], day="2026-12-18")
 
 
 def test_build_retro_report_empty_data_defaults():
