@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -105,3 +106,80 @@ def test_refresh_suggest_snapshot_is_fail_soft_on_get_item_error():
     kwargs = put_item.await_args.kwargs
     assert datetime.fromisoformat(kwargs["created_at"]).tzinfo is not None
     assert datetime.fromisoformat(kwargs["updated_at"]).tzinfo is not None
+
+
+def test_refresh_suggest_snapshot_logs_info_with_item_count(caplog):
+    result = {
+        "backlog": [
+            {"identifier": f"COM-{i}", "title": f"T{i}", "priority": 2, "epic": None}
+            for i in range(1, 4)
+        ],
+        "recommendation": "Pick COM-1",
+    }
+
+    with (
+        patch("sophia_routes.get_item", new=AsyncMock(return_value=None)),
+        patch("sophia_routes.suggest_next", new=AsyncMock(return_value=result)),
+        patch("sophia_routes.put_item", new=AsyncMock(return_value={"ok": True})),
+        caplog.at_level(logging.INFO, logger="sophia_routes"),
+    ):
+        asyncio.run(sophia_routes.refresh_suggest_snapshot())
+
+    assert (
+        "sophia_routes",
+        logging.INFO,
+        "refreshed suggest-next snapshot with 3 items",
+    ) in caplog.record_tuples
+
+
+def test_refresh_suggest_snapshot_logs_error_and_degrades_on_upstream_failure(caplog):
+    with (
+        patch("sophia_routes.get_item", new=AsyncMock(return_value=None)),
+        patch(
+            "sophia_routes.suggest_next",
+            new=AsyncMock(side_effect=RuntimeError("suggest upstream down")),
+        ),
+        patch(
+            "sophia_routes.put_item",
+            new=AsyncMock(return_value={"ok": True}),
+        ) as put_item,
+        caplog.at_level(logging.INFO, logger="sophia_routes"),
+    ):
+        result = asyncio.run(sophia_routes.refresh_suggest_snapshot())
+
+    assert result == {"ok": True}
+    assert (
+        "sophia_routes",
+        logging.ERROR,
+        "failed to refresh suggest-next snapshot: suggest upstream down",
+    ) in caplog.record_tuples
+    assert (
+        "sophia_routes",
+        logging.INFO,
+        "refreshed suggest-next snapshot with 0 items",
+    ) in caplog.record_tuples
+    put_item.assert_awaited_once()
+    kwargs = put_item.await_args.kwargs
+    assert kwargs["backlog"] == []
+    for field in ("created_at", "updated_at", "computed_at"):
+        assert datetime.fromisoformat(kwargs[field]).tzinfo is not None
+
+
+def test_refresh_suggest_snapshot_degraded_refresh_preserves_created_at():
+    earlier = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    with (
+        patch("sophia_routes.get_item", new=AsyncMock(return_value={"created_at": earlier})),
+        patch(
+            "sophia_routes.suggest_next",
+            new=AsyncMock(side_effect=RuntimeError("suggest upstream down")),
+        ),
+        patch(
+            "sophia_routes.put_item",
+            new=AsyncMock(return_value={"ok": True}),
+        ) as put_item,
+    ):
+        asyncio.run(sophia_routes.refresh_suggest_snapshot())
+
+    kwargs = put_item.await_args.kwargs
+    assert kwargs["created_at"] == earlier
+    assert kwargs["updated_at"] != kwargs["created_at"]
