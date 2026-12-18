@@ -363,7 +363,8 @@ def test_create_cannot_use_its_allocated_identifier_as_parent(client, headers):
 def test_specs_publication_blocks_resubmission_including_import(client, headers, issue):
     token = _move(client, headers, "In Review").json()["qa_submission_token"]
     assert _review(client, headers, evidence=[EVIDENCE]).status_code == 200
-    begin = {"qa_specs_revision": "pending:new"}
+    # Reopening a Done+pass story requires explicit QA invalidation.
+    begin = {"qa_specs_revision": "pending:new", "invalidate_qa": True}
     opened = client.patch(ISSUE, headers=headers, json=begin)
     assert opened.status_code == 200
     assert opened.json()["state"] == "In Progress"
@@ -388,6 +389,32 @@ def test_specs_publication_blocks_resubmission_including_import(client, headers,
     assert _move(client, headers, "In Review").json()["qa_submission_token"] != token
     assert client.patch(ISSUE, headers=headers, json=begin).status_code == 422
     assert _review(client, headers, evidence=[EVIDENCE]).status_code == 200
+
+
+def test_pending_revision_patch_preserves_done_pass_without_invalidate_qa(
+    client, headers, issue
+):
+    token = _move(client, headers, "In Review").json()["qa_submission_token"]
+    assert _review(client, headers, evidence=[EVIDENCE]).status_code == 200
+    before = client.get(ISSUE, headers=headers).json()
+    assert before["state"] == "Done"
+    assert before["qa_verdict"] == "pass"
+    assert before["qa_submission_token"] == token
+    saved_completed_at = before["completed_at"]
+
+    response = client.patch(
+        ISSUE, headers=headers, json={"qa_specs_revision": "pending:new"}
+    )
+    assert response.status_code == 200
+    after = response.json()
+    assert after["state"] == "Done"
+    assert after["completed_at"] == saved_completed_at
+    assert after["qa_verdict"] == "pass"
+    assert after["qa_submission_token"] == token
+    assert after["qa_specs_revision"] == before["qa_specs_revision"]
+    assert after["qa_evidence"] == before["qa_evidence"]
+    assert after["qa_reviewed_at"] == before["qa_reviewed_at"]
+    assert client.get(ISSUE, headers=headers).json() == after
 
 
 @pytest.mark.parametrize("signed_off", [False, True])
