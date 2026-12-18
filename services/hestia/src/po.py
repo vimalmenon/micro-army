@@ -938,14 +938,21 @@ async def suggest_next(
             "sequencing_conflict": False,
         }
 
+    analysis_stories = active[:ANALYSIS_TOP_N]
+    if len(active) > ANALYSIS_TOP_N:
+        logger.info(
+            "po: code analysis truncated to top %d of %d ranked stories",
+            ANALYSIS_TOP_N,
+            len(active),
+        )
     analyses: dict[str, dict | None] = {}
-    for s in active:
+    for s in analysis_stories:
         analyses[s["identifier"]] = await analysis_for_story(s)
 
     analysis_block = "\n".join(
         f"- {s.get('identifier')}: "
         f"{analysis_line(analyses.get(s.get('identifier'))) or '(no code analysis)'}"
-        for s in active
+        for s in analysis_stories
     )
 
     try:
@@ -1014,9 +1021,8 @@ async def suggest_next(
             "agent": s.get("finished_by_agent") or s.get("picked_by_agent"),
             "analysis": analyses.get(s.get("identifier")),
             "analysis_summary": analysis_line(analyses.get(s.get("identifier"))),
-            "analysis_truncated": _analysis_is_truncated(
-                analyses.get(s.get("identifier"))
-            ),
+            "analysis_truncated": ranked_index >= ANALYSIS_TOP_N
+            or _analysis_is_truncated(analyses.get(s.get("identifier"))),
             "factors": build_ranking_factors(
                 s,
                 feature_map=feature_map,
@@ -1026,7 +1032,7 @@ async def suggest_next(
                 ux=(s.get("identifier") in ux_ids),
             ),
         }
-        for s in active
+        for ranked_index, s in enumerate(active)
     ]
     weighted = (
         weighted_pick(ux_stories if has_ux else active, allocations, rng)
