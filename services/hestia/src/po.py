@@ -2615,22 +2615,33 @@ async def story_structure_compliance() -> dict:
     }
 
 
-def compute_burndown_rate(points: list[dict]) -> tuple[float, str]:
+def compute_burndown_rate(points: list[dict] | None) -> tuple[float, str]:
     """Compute finished/day rate over the last 7 points or the full window.
 
     Uses the last 7 points of the finished series and returns ``last_7_days``
     when at least 7 points exist; otherwise uses the full window and returns
-    ``full_window``. Returns a zero rate when no points are finished.
+    ``full_window``. Returns a zero rate when no points are finished, and
+    tolerates None/non-dict points and non-numeric finished values.
     """
-    if len(points) >= 7:
-        window = points[-7:]
+    series = [point for point in (points or []) if isinstance(point, dict)]
+    if len(series) >= 7:
+        window = series[-7:]
         basis = "last_7_days"
     else:
-        window = points
+        window = series
         basis = "full_window"
-    finished = sum(point.get("finished", 0) for point in window)
-    rate = finished / len(window) if window else 0.0
-    return rate, basis
+    if not window:
+        return 0.0, basis
+    finished = 0.0
+    for point in window:
+        value = point.get("finished") or 0
+        try:
+            finished += float(value)
+        except (TypeError, ValueError):
+            continue
+    if finished <= 0:
+        return 0.0, basis
+    return finished / len(window), basis
 
 
 async def burn_down() -> dict:
