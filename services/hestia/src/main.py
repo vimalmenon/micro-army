@@ -3463,8 +3463,18 @@ async def update_lead_state(lead_id: str, body: dict):
         lead_payload = {**current, **updated}
         lead_payload.setdefault("id", lead_id)
         lead_payload.update(stage=current_stage, state=current_stage)
-        persisted = await po.persist_lead_stage_transition(lead_payload, new_stage)
-        content = {**updated, **persisted}
+        try:
+            persisted = await po.persist_lead_stage_transition(lead_payload, new_stage)
+        except Exception as exc:
+            logger.warning(
+                "failed to persist stage transition for lead %s: %s", lead_id, exc
+            )
+            content = {**updated, "history_recorded": False}
+        else:
+            content = {**updated, **persisted}
+            logger.info(
+                "lead %s stage changed %s -> %s", lead_id, current_stage, new_stage
+            )
     return JSONResponse(content=content, status_code=resp.status_code)
 
 
