@@ -854,6 +854,10 @@ async def push_send_test(body: PushTestRequest | None = None):
     return PushTestResponse(**result)
 
 
+# shortcut: process-local and unbounded; use a shared expiring store for durable dedupe.
+_PUSH_MESSAGE_CACHE: dict[str, dict[str, Any]] = {}
+
+
 @router.post(
     "/push/send",
     response_model=CustomNotificationResponse,
@@ -865,16 +869,25 @@ async def push_send_custom(
     claims: CognitoClaims | None = Depends(require_admin_or_internal),
 ):
     sender = "angelos" if claims is None else claims.email or claims.username or "admin"
+    if body.message_id and body.message_id in _PUSH_MESSAGE_CACHE:
+        logger.info("duplicate push message_id skipped: %s", body.message_id)
+        return CustomNotificationResponse(**_PUSH_MESSAGE_CACHE[body.message_id])
+
     try:
         result = await send_notification(body.title, body.body, body.url)
         notification = await record_notification(body.title, body.body, sender)
     except UpstreamError as exc:
         logger.error("upstream error sending custom notification: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
-    return CustomNotificationResponse(
-        **result,
-        notification=NotificationRecord(**notification),
-    )
+    payload = {
+        "sent": result.get("sent", 0),
+        "failed": result.get("failed", 0),
+        "results": result.get("results", []),
+        "notification": NotificationRecord(**notification),
+    }
+    if body.message_id:
+        _PUSH_MESSAGE_CACHE[body.message_id] = payload
+    return CustomNotificationResponse(**payload)
 
 
 @router.get(
