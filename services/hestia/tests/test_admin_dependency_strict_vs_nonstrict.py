@@ -44,3 +44,19 @@ def test_non_admin_claims_denied_with_403_for_both_dependencies(
                 asyncio.run(dependency(_credentials()))
             assert exc.value.status_code == 403
             assert exc.value.detail == "Admin access required (group 'Admin')"
+
+
+def test_require_admin_strict_fail_closed_403_under_dev_bypass_with_admin_claims(
+    dev_bypass_active, admin_claims
+):
+    from auth.dependencies import DEV_MODE_BYPASS_ACTIVE
+
+    verify = AsyncMock(return_value=admin_claims)
+    with patch.object(verifier, "verify", verify):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(require_admin_strict(_credentials()))
+    assert exc.value.status_code == 403
+    assert "dev-mode bypass" in exc.value.detail.lower()
+    verify.assert_not_awaited()
+    assert "dev-mode bypass" in require_admin_strict.__doc__.lower()
+    assert DEV_MODE_BYPASS_ACTIVE
