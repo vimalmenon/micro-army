@@ -1,7 +1,7 @@
 """Load and validate Hestia's declarative upstreams.yaml registry.
 
-Invalid configuration and unknown or otherwise unresolvable secret references
-are logged and raise UpstreamConfigError, aborting startup.
+Invalid configuration raises UpstreamConfigError, aborting startup.
+Unresolvable secret references are logged as warnings and do not abort startup.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ DEFAULT_UPSTREAMS_PATH = str(Path(__file__).resolve().parent.parent / "upstreams
 
 
 class UpstreamConfigError(ValueError):
-    """Raised when the registry or one of its secret references is invalid."""
+    """Raised when the registry configuration is invalid."""
 
 
 class AuthMode(str, Enum):
@@ -106,7 +106,7 @@ def _resolve_secret_ref(entry: UpstreamEntry) -> None:
 
 
 def load_upstreams(path: str | None = None) -> list[UpstreamEntry]:
-    """Load validated upstream entries and check that their secrets resolve."""
+    """Load validated upstream entries and warn if a secret cannot be resolved."""
     resolved_path = path or os.getenv("UPSTREAMS_PATH", DEFAULT_UPSTREAMS_PATH)
     try:
         with open(resolved_path, "r", encoding="utf-8") as fh:
@@ -159,13 +159,13 @@ def load_upstreams(path: str | None = None) -> list[UpstreamEntry]:
             continue
         try:
             _resolve_secret_ref(entry)
-        except Exception as exc:
-            message = (
-                f"upstream '{entry.name}' secret_ref '{entry.secret_ref}' "
-                "could not be resolved"
+        except Exception:
+            logger.warning(
+                "upstream '%s' secret_ref '%s' could not be resolved; "
+                "continuing without it",
+                entry.name,
+                entry.secret_ref,
             )
-            logger.error(message)
-            raise UpstreamConfigError(message) from exc
 
     logger.info("loaded %d upstream(s) from %s", len(entries), resolved_path)
     return entries
