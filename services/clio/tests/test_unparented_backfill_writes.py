@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
@@ -73,3 +74,50 @@ class TestUnparentedBackfillWriteHarness:
                 call.kwargs["expression_attr_values"][":updated_at"]
             )
             assert "acceptance_criteria" in call.kwargs["update_expression"]
+
+    def test_skip_parent_branch_makes_zero_update_item_calls(
+        self, async_mock_store, monkeypatch
+    ):
+        stories = [
+            {"app": "story", "id": "S-P1", "parent": "MAIN-1"},
+            {"app": "story", "id": "S-P2", "parent": "TOP"},
+        ]
+        monkeypatch.setattr(main.dynamo, "update_item", async_mock_store.update_item)
+
+        count = _run_async_entrypoint(
+            main.apply_unparented_stories_backfill, apply=True, stories=stories
+        )
+
+        assert count == 0
+        assert async_mock_store.update_item.await_count == 0
+        assert async_mock_store.update_item.await_args_list == []
+
+    def test_dry_run_without_apply_makes_zero_writes_and_no_mutation(
+        self, async_mock_store, monkeypatch, capsys
+    ):
+        stories = [
+            {"app": "story", "id": "S-1", "acceptance_criteria": "", "parent": None},
+            {"app": "story", "id": "S-2", "parent": ""},
+        ]
+        snapshot = deepcopy(stories)
+        monkeypatch.setattr(main.dynamo, "update_item", async_mock_store.update_item)
+        monkeypatch.setattr(
+            main.dynamo, "query", MagicMock(return_value=[deepcopy(s) for s in snapshot])
+        )
+
+        count = _run_async_entrypoint(
+            main.apply_unparented_stories_backfill, apply=False, stories=stories
+        )
+
+        assert count == 0
+        assert async_mock_store.update_item.await_count == 0
+        assert stories == snapshot
+
+        rc = main.main([])
+        out = capsys.readouterr().out
+
+        assert rc == 0
+        assert "DRY RUN" in out
+        assert async_mock_store.update_item.await_count == 0
+        assert stories == snapshot
+        assert async_mock_store.update_item.await_args_list == []
