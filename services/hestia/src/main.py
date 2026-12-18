@@ -1460,8 +1460,28 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     ) as exc:  # noqa: BLE001 — retro report must survive upstream failure
         logger.error("failed to read Mnemosyne issue history for retro report: %s", exc)
         issue_history = []
+    try:
+        comments = await mnemosyne_client.get_issue_comments()
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 — retro report must survive upstream failure
+        logger.error("failed to read Mnemosyne comments for retro report: %s", exc)
+        comments = []
+    try:
+        timestamps = await mnemosyne_client.get_issue_timestamps()
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 — retro report must survive upstream failure
+        logger.error("failed to read Mnemosyne timestamps for retro report: %s", exc)
+        timestamps = []
     base = (
-        retro.build_retro_report(issues=issues, history=issue_history, day=report_day)
+        retro.build_retro_report(
+            issues=issues,
+            history=issue_history,
+            comments=comments,
+            timestamps=timestamps,
+            day=report_day,
+        )
         or {}
     )
     metrics = {

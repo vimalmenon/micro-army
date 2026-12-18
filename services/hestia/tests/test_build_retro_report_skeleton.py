@@ -11,7 +11,8 @@ async def _empty():
 
 
 def test_build_retro_report_returns_metrics_block_and_bullets_list():
-    result = asyncio.run(main.build_retro_report())
+    with patch.object(main.mnemosyne_client, "get_backlog", new=_empty):
+        result = asyncio.run(main.build_retro_report())
 
     assert isinstance(result, dict)
     assert isinstance(result["metrics"], dict)
@@ -22,6 +23,8 @@ def test_build_retro_report_uses_report_values_and_bullets():
     with (
         patch.object(main.mnemosyne_client, "get_issues", new=lambda: _empty()),
         patch.object(main.mnemosyne_client, "get_issue_history", new=lambda: _empty()),
+        patch.object(main.mnemosyne_client, "get_issue_comments", new=_empty),
+        patch.object(main.mnemosyne_client, "get_issue_timestamps", new=_empty),
         patch.object(
             main.retro,
             "build_retro_report",
@@ -40,20 +43,25 @@ def test_build_retro_report_uses_report_values_and_bullets():
     assert result["day"] == "2026-12-18"
     assert result["metrics"] == {"groomed": 4, "completed": 3}
     assert result["bullets"] == ["Shipped COM-1", "CI green"]
-    builder.assert_called_once_with(issues=[], history=[], day="2026-12-18")
+    builder.assert_called_once_with(
+        issues=[], history=[], comments=[], timestamps=[], day="2026-12-18"
+    )
 
 
 def test_build_retro_report_empty_data_defaults():
-    with patch.object(
-        main.retro,
-        "build_retro_report",
-        return_value={
-            "day": "2026-12-18",
-            "groomed": 0,
-            "completed": 0,
-            "no_data": True,
-            "line": "no data",
-        },
+    with (
+        patch.object(main.mnemosyne_client, "get_backlog", new=_empty),
+        patch.object(
+            main.retro,
+            "build_retro_report",
+            return_value={
+                "day": "2026-12-18",
+                "groomed": 0,
+                "completed": 0,
+                "no_data": True,
+                "line": "no data",
+            },
+        ),
     ):
         result = asyncio.run(main.build_retro_report(date(2026, 12, 18)))
 

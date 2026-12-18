@@ -84,6 +84,50 @@ async def get_issue_history() -> list[dict]:
     return history
 
 
+async def get_issue_comments() -> list[dict]:
+    """Read comments from every Mnemosyne issue's comments endpoint."""
+    issues = await get_backlog()
+    comments: list[dict] = []
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        for issue in issues:
+            identifier = issue.get("identifier") if isinstance(issue, dict) else None
+            if not identifier:
+                continue
+            resp = await client.get(
+                _url(f"/api/v1/issues/{identifier}/comments"),
+                headers=_headers(),
+            )
+            if not 200 <= resp.status_code < 300:
+                raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+            data = resp.json()
+            items = data.get("items") if isinstance(data, dict) else None
+            if isinstance(items, list):
+                comments.extend(items)
+    return comments
+
+
+async def get_issue_timestamps() -> list[dict]:
+    """Read per-issue lifecycle timestamps from the Mnemosyne backlog."""
+    issues = await get_backlog()
+    timestamps: list[dict] = []
+    for issue in issues:
+        if not isinstance(issue, dict) or not issue.get("identifier"):
+            continue
+        entry = {
+            "identifier": issue["identifier"],
+            "grooming_started_at": issue.get("grooming_started_at"),
+            "grooming_completed_at": issue.get("grooming_completed_at"),
+            "started_at": issue.get("started_at"),
+            "completed_at": issue.get("completed_at"),
+        }
+        timestamps.append(entry)
+    return timestamps
+
+
+get_comments = get_issue_comments
+get_timestamps = get_issue_timestamps
+
+
 async def create_issue(
     title: str,
     description: str = "",
