@@ -24,6 +24,7 @@ from auth.dependencies import require_admin, require_internal
 from backlog_cleanup import run_cleanup
 from backup_status import get_backup_status
 from cluster_nodes import get_cluster_nodes
+from cluster_schedules import list_cluster_cronjobs
 from config import settings
 from daily_digest import get_config, get_latest, run_digest, set_config
 from design_suggest import generate_suggestions
@@ -790,6 +791,37 @@ async def list_schedules_endpoint():
         return {"items": await list_jobs()}
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/schedules/cluster",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_cluster_schedules_endpoint():
+    """List Horae registry jobs and additional Kubernetes CronJobs."""
+    try:
+        jobs = await list_jobs()
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    cronjobs = await list_cluster_cronjobs()
+    namespaces = {}
+    for cronjob in cronjobs:
+        namespaces.setdefault(cronjob["name"], cronjob["namespace"])
+
+    merged = [
+        {**job, "namespace": namespaces.get(job["name"], "microservices")}
+        for job in jobs
+    ]
+    horae_names = {job["name"] for job in jobs}
+    merged.extend(
+        sorted(
+            (cronjob for cronjob in cronjobs if cronjob["name"] not in horae_names),
+            key=lambda item: (item["namespace"], item["name"]),
+        )
+    )
+    return {"items": merged}
 
 
 @app.post(
