@@ -425,7 +425,9 @@ TTSSettings = TtsSettings
 class MeasuredCost(BaseModel):
     """Measured billing details for a text-to-speech response."""
 
-    character_count: int = Field(..., ge=0, description="Measured character count billed")
+    character_count: int = Field(
+        ..., ge=0, description="Measured character count billed"
+    )
     billed_cost: float = Field(..., ge=0, description="Billed cost in USD")
     audio_format: str = Field(
         ..., min_length=1, description="Returned audio format (e.g. mp3, wav)"
@@ -446,3 +448,50 @@ class MeasuredCost(BaseModel):
 TtsMeasurement = MeasuredCost
 CostMeasurement = MeasuredCost
 MeasuredCostResponse = MeasuredCost
+
+
+SCRIPT_60S: str = (
+    "Complete Automate is a self-hosted automation platform that runs on a "
+    "Kubernetes cluster in a homelab. It is organized as a set of "
+    "microservices, with each service responsible for a particular task. "
+    "The services run in containers, and Kubernetes schedules those "
+    "containers on the machines that make up the cluster. When a container "
+    "stops unexpectedly, the cluster can start a replacement. Services "
+    "can communicate over the cluster network without needing to know "
+    "which machine is running each container. Configuration can be kept "
+    "separate from the container images, so a service can be updated "
+    "without rebuilding the rest of the platform. The homelab provides "
+    "a place to run routine workflows and observe how the system behaves "
+    "as services are deployed, updated, or restarted. The homelab operator "
+    "manages the cluster and decides which services to expose outside it."
+)
+
+
+class TTSRequest(BaseModel):
+    """Request to synthesize a script with a specific TTS provider."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: TtsProvider = Field(..., description="TTS provider to use (azure|kokoro)")
+    script: str = Field(..., min_length=1, description="Script text to synthesize")
+
+    @field_validator("script")
+    @classmethod
+    def reject_blank_script(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("script must not be blank")
+        return value
+
+
+class TTSResult(BaseModel):
+    """Result of a text-to-speech synthesis call."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    audio: bytes = Field(..., description="Synthesized audio bytes")
+    duration_seconds: float = Field(
+        ..., ge=0, description="Measured audio duration in seconds"
+    )
+    byte_length: int = Field(..., ge=0, description="Audio byte length")
+    status: str = Field(default="ok", description="Synthesis status (ok|error)")
