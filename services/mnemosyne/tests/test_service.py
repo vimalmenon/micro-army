@@ -164,3 +164,115 @@ def test_terminal_transition_child_lookup_errors_are_logged_softly():
     conn.execute.assert_called_once_with(
         "SELECT started_at FROM issues WHERE id=?", ("COM-1",)
     )
+
+
+def _state_store(initial_state="Backlog", parent_id="COM-1"):
+    conn = AsyncMock()
+    conn.execute = MagicMock()
+    conn.commit = MagicMock()
+    conn.close = MagicMock()
+    row = {
+        "id": "COM-2",
+        "state": initial_state,
+        "started_at": None,
+        "completed_at": None,
+        "grooming_started_at": None,
+        "grooming_completed_at": None,
+        "qa_verdict": None,
+        "qa_specs_revision": None,
+        "parent_id": parent_id,
+    }
+    parent_row = {"started_at": None}
+    executes = []
+    history = []
+    started_writes = []
+
+    def execute(sql, params=()):
+        normalized = " ".join(sql.split())
+        executes.append((normalized, params))
+        cursor = MagicMock()
+        if normalized.startswith("SELECT state, started_at, completed_at"):
+            cursor.fetchone.return_value = dict(row)
+        elif normalized == "SELECT parent_id FROM issues WHERE id=?":
+            cursor.fetchone.return_value = {"parent_id": row["parent_id"]}
+        elif normalized == "SELECT id, started_at FROM issues WHERE parent_id=?":
+            cursor.__iter__.return_value = iter(())
+        elif normalized == "SELECT started_at FROM issues WHERE id=?":
+            cursor.fetchone.return_value = dict(parent_row)
+        elif (
+            normalized
+            == "UPDATE issues SET started_at=? WHERE id=? AND started_at IS NULL"
+        ):
+            value, target_id = params
+            parent_row["started_at"] = value
+            cursor.rowcount = 1
+            started_writes.append(("propagate", target_id, value))
+        elif normalized.startswith("UPDATE issues SET state=?"):
+            (
+                state,
+                started_at,
+                completed_at,
+                grooming_started_at,
+                grooming_completed_at,
+                issue_id,
+            ) = params
+            row.update(
+                state=state,
+                started_at=started_at,
+                completed_at=completed_at,
+                grooming_started_at=grooming_started_at,
+                grooming_completed_at=grooming_completed_at,
+            )
+            started_writes.append(("self", issue_id, started_at))
+        elif normalized.startswith("INSERT INTO issue_history"):
+            history.append(params)
+        return cursor
+
+    conn.execute.side_effect = execute
+    return conn, row, executes, history, started_writes
+
+
+def test_second_identical_update_state_adds_no_history_or_started_at_write():
+    conn, row, executes, history, started_writes = _state_store()
+
+    async def scenario():
+        with patch.object(service, "get_connection", return_value=conn):
+            first = service.update_state("COM-2", "In Progress")
+            first_writes = list(started_writes)
+            first_history = len(history)
+            first_started = row["started_at"]
+            second = service.update_state("COM-2", "In Progress")
+            return first, first_started, second, first_writes, first_history
+
+    first, first_started, second, first_writes, first_history = asyncio.run(scenario())
+    assert first == second == {"identifier": "COM-2", "state": "In Progress"}
+    assert first_history == len(history) == 1
+    assert len(started_writes) == len(first_writes)
+    assert first_writes == [
+        ("self", "COM-2", first_started),
+        ("propagate", "COM-1", first_started),
+    ]
+    sqls = [sql for sql, _ in executes]
+    assert sum(sql.startswith("UPDATE issues SET state=?") for sql in sqls) == 1
+    assert sum(sql.startswith("INSERT INTO issue_history") for sql in sqls) == 1
+
+
+def test_propagation_does_not_reenter_update_state():
+    conn, row, _, history, started_writes = _state_store()
+
+    async def scenario():
+        with patch.object(service, "get_connection", return_value=conn):
+            with patch.object(
+                service, "update_state", wraps=service.update_state
+            ) as spy:
+                result = service.update_state("COM-2", "In Progress")
+                return result, spy.call_count
+
+    result, call_count = asyncio.run(scenario())
+    assert result == {"identifier": "COM-2", "state": "In Progress"}
+    assert call_count == 1
+    assert started_writes == [
+        ("self", "COM-2", row["started_at"]),
+        ("propagate", "COM-1", row["started_at"]),
+    ]
+    assert len(history) == 1

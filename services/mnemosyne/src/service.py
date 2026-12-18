@@ -601,7 +601,7 @@ def update_state(
         _require_done_sign_off(row, state)
         _require_specs_published(row, state)
         parent_id, children = _propagation_targets(conn, identifier)
-        if row["state"] == state == "Done":
+        if row["state"] == state:
             return {"identifier": identifier, "state": state}
 
         started_at = row["started_at"]
