@@ -139,7 +139,15 @@ async def apply_story_structure(
         item["acceptance_criteria"] = PLACEHOLDER
         item.setdefault("created_at", now)
         item["updated_at"] = now
-        await put_item(item)
+        try:
+            await put_item(item)
+        except Exception as exc:
+            logger.error(
+                "failed to write acceptance criteria placeholder for %s: %s",
+                story_id,
+                exc,
+            )
+            continue
         updated_items[id(story)] = item
         writes += 1
         logger.info("added acceptance criteria placeholder to %s", story_id)
@@ -148,6 +156,7 @@ async def apply_story_structure(
     if orphans:
         existing_wrapper = await get_item(STORY_APP, WRAPPER_ID)
         if isinstance(existing_wrapper, dict) and existing_wrapper:
+            wrapper_created = False
             logger.info("main-story wrapper %s already exists; skipping", WRAPPER_ID)
         else:
             wrapper_item = {
@@ -160,16 +169,34 @@ async def apply_story_structure(
                 "created_at": now,
                 "updated_at": now,
             }
-            await put_item(wrapper_item)
-            writes += 1
-            logger.info("created main-story wrapper %s", WRAPPER_ID)
+            try:
+                await put_item(wrapper_item)
+            except Exception as exc:
+                logger.error(
+                    "failed to create main-story wrapper %s: %s", WRAPPER_ID, exc
+                )
+                wrapper_created = False
+            else:
+                wrapper_created = True
+                writes += 1
+                logger.info("created main-story wrapper %s", WRAPPER_ID)
+        if wrapper_created:
             for orphan in orphans:
                 item = copy.deepcopy(updated_items.get(id(orphan), orphan))
                 item["app"] = STORY_APP
                 item["id"] = _story_id(orphan)
                 item["parent"] = WRAPPER_ID
                 item["updated_at"] = now
-                await put_item(item)
+                try:
+                    await put_item(item)
+                except Exception as exc:
+                    logger.error(
+                        "failed to link orphan %s to wrapper %s: %s",
+                        _story_id(orphan),
+                        WRAPPER_ID,
+                        exc,
+                    )
+                    continue
                 writes += 1
                 logger.info(
                     "linked orphan %s to wrapper %s", _story_id(orphan), WRAPPER_ID
