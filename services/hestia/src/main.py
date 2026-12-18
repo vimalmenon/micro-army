@@ -29,6 +29,7 @@ from analytics_models import AnalyticsResponse
 from athena_client import UpstreamError
 from auth.dependencies import require_admin, require_internal
 from backlog_cleanup import run_cleanup
+from backup_routes import router as backup_router
 from backup_status import get_backup_status
 from cluster_nodes import get_cluster_nodes
 from cluster_schedules import list_cluster_cronjobs
@@ -429,6 +430,7 @@ app.add_route("/metrics", metrics_handler, include_in_schema=False)
 app.include_router(sophia_router)
 app.include_router(rag_proxy_router)
 app.include_router(integration_router)
+app.include_router(backup_router)
 app.include_router(admin_router)
 
 
