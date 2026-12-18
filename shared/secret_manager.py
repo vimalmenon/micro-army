@@ -181,6 +181,11 @@ async def _store_secret_metadata(metadata: dict[str, Any]) -> None:
     _SECRET_METADATA[metadata["name"]] = dict(metadata)
 
 
+async def _delete_secret_metadata(name: str) -> None:
+    """Delete stored secret metadata by name."""
+    _SECRET_METADATA.pop(name, None)
+
+
 async def create_secret(
     name: str,
     value: str,
@@ -205,6 +210,35 @@ async def create_secret(
     await _store_secret_metadata(metadata)
     logger.info("secret created: %s", name)
     return dict(metadata)
+
+
+async def rotate_secret(
+    name: str,
+    value: str | None = None,
+    *,
+    updated_at: str | None = None,
+) -> dict[str, Any] | None:
+    """Rotate a secret, incrementing its version and returning metadata only."""
+    metadata = _SECRET_METADATA.get(name)
+    if metadata is None:
+        return None
+    rotated = {
+        **metadata,
+        "version": int(metadata.get("version", 0)) + 1,
+        "updated_at": updated_at or _now_iso(),
+    }
+    await _store_secret_metadata(rotated)
+    logger.info("secret rotated: %s", name)
+    return dict(rotated)
+
+
+async def delete_secret(name: str) -> bool:
+    """Delete a secret by name, returning whether it existed."""
+    if name not in _SECRET_METADATA:
+        return False
+    await _delete_secret_metadata(name)
+    logger.info("secret deleted: %s", name)
+    return True
 
 
 async def list_secrets() -> dict[str, Any]:
