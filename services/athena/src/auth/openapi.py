@@ -55,6 +55,57 @@ def get_swagger_ui_init_oauth() -> dict[str, Any] | None:
     }
 
 
+BROWSE_ENDPOINT_PATHS = ("/wiki/knowledge", "/wiki/knowledge/{entry_id}")
+BROWSE_SECURITY_SCOPES = ["openid", "email", "profile"]
+
+
+def _security_scheme_definition(domain: str) -> dict[str, Any]:
+    return {
+        "type": "oauth2",
+        "flows": {
+            "authorizationCode": {
+                "authorizationUrl": f"https://{domain}/oauth2/authorize",
+                "tokenUrl": f"https://{domain}/oauth2/token",
+                "refreshUrl": f"https://{domain}/oauth2/token",
+                "scopes": {
+                    "openid": "OpenID Connect identity",
+                    "email": "Access your email address",
+                    "profile": "Access your profile information",
+                },
+            }
+        },
+    }
+
+
+def inject_browse_security(
+    schema: dict[str, Any], paths: tuple[str, ...] = BROWSE_ENDPOINT_PATHS
+) -> dict[str, Any]:
+    """Document read-only browse endpoints under CognitoOAuth2 security.
+
+    Mirrors the app-level wiring used for ``/metrics``: the browse operations
+    are registered in the generated schema with the Cognito OAuth2 scheme
+    applied, ensuring they appear in Swagger UI as authenticated reads.
+    """
+    domain = _build_cognito_domain() or "cognito-idp.us-east-1.amazonaws.com"
+    components = schema.setdefault("components", {})
+    schemes = components.setdefault("securitySchemes", {})
+    schemes.setdefault("CognitoOAuth2", _security_scheme_definition(domain))
+    security = [{"CognitoOAuth2": BROWSE_SECURITY_SCOPES}]
+    schema_paths = schema.setdefault("paths", {})
+    for path in paths:
+        operation = schema_paths.setdefault(path, {}).setdefault(
+            "get",
+            {
+                "tags": ["knowledge"],
+                "summary": "Browse knowledge entries",
+                "responses": {"200": {"description": "Successful Response"}},
+            },
+        )
+        operation["tags"] = ["knowledge"]
+        operation["security"] = security
+    return schema
+
+
 def inject_security_scheme(schema: dict[str, Any]) -> dict[str, Any]:
     """Add the Cognito OAuth2 security scheme to an OpenAPI schema dict.
 

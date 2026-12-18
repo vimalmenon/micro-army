@@ -4,6 +4,7 @@ Articles are stored in DynamoDB (via dynamo-svc) with `app="wiki"`.
 File attachments go to S3 (via s3-svc). Tags enable flexible categorisation
 for homelab configs, video scripts, blog posts, AI memory, and more.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -26,7 +27,11 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import Response
 
 from auth.dependencies import require_user
-from auth.openapi import get_swagger_ui_init_oauth, inject_security_scheme
+from auth.openapi import (
+    get_swagger_ui_init_oauth,
+    inject_browse_security,
+    inject_security_scheme,
+)
 from config import settings
 from models import (
     ArticleListResponse,
@@ -79,6 +84,7 @@ def custom_openapi() -> dict[str, Any]:
         routes=app.routes,
     )
     schema = inject_security_scheme(schema)
+    schema = inject_browse_security(schema)
     app.openapi_schema = schema
     return schema
 
@@ -106,10 +112,14 @@ async def _call_dynamo(method: str, path: str, json_body: dict | None = None) ->
     """Call dynamo-svc and return parsed JSON response. Raises on non-200."""
     url = _dynamo_url(path)
     async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.request(method, url, json=json_body, headers=correlation_headers())
+        resp = await client.request(
+            method, url, json=json_body, headers=correlation_headers()
+        )
 
     if resp.status_code != 200:
-        logger.error("dynamo-svc %s %s → %s: %s", method, path, resp.status_code, resp.text[:300])
+        logger.error(
+            "dynamo-svc %s %s → %s: %s", method, path, resp.status_code, resp.text[:300]
+        )
         raise HTTPException(
             status_code=502,
             detail=f"Upstream error: dynamo-svc returned {resp.status_code}",
@@ -126,12 +136,16 @@ async def _call_s3(method: str, path: str, **params) -> httpx.Response | None:
     """Call s3-svc. Returns None for 404s (not found), raises for errors."""
     url = f"{settings.s3_svc_url.rstrip('/')}{path}"
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.request(method, url, params=params, headers=correlation_headers())
+        resp = await client.request(
+            method, url, params=params, headers=correlation_headers()
+        )
 
     if resp.status_code == 404:
         return None
     if resp.status_code != 200:
-        logger.error("s3-svc %s %s → %s: %s", method, path, resp.status_code, resp.text[:300])
+        logger.error(
+            "s3-svc %s %s → %s: %s", method, path, resp.status_code, resp.text[:300]
+        )
         raise HTTPException(
             status_code=502,
             detail=f"Upstream error: s3-svc returned {resp.status_code}",
@@ -177,7 +191,10 @@ async def persist_knowledge_entry(payload: PublishRequest) -> PublishResponse:
         or hashlib.sha256(payload.body.encode("utf-8")).hexdigest()[:16]
     )
     stripped_body = payload.body.strip()
-    title = str(metadata.get("title") or (stripped_body.splitlines()[0][:80] if stripped_body else entry_id))
+    title = str(
+        metadata.get("title")
+        or (stripped_body.splitlines()[0][:80] if stripped_body else entry_id)
+    )
     item = {
         "app": APP_PARTITION,
         "id": entry_id,
@@ -200,7 +217,9 @@ persist_publish = persist_knowledge_entry
 persist_entry = persist_knowledge_entry
 
 
-async def put_item(item: dict[str, Any], *, apply: bool = False) -> dict[str, Any] | None:
+async def put_item(
+    item: dict[str, Any], *, apply: bool = False
+) -> dict[str, Any] | None:
     """Write a backfill item only when explicitly applying changes."""
     if not apply:
         logger.info("dry-run: skipping put_item for id=%s", item.get("id"))
@@ -214,7 +233,9 @@ async def run_backfill(
     items: list[dict[str, Any]] | None = None, *, apply: bool = False
 ) -> dict[str, int]:
     """Count eligible backfill records and write them only in apply mode."""
-    records = list(items) if items is not None else await _fetch_all_items(APP_PARTITION)
+    records = (
+        list(items) if items is not None else await _fetch_all_items(APP_PARTITION)
+    )
     eligible = [record for record in records if isinstance(record, dict)]
     written = 0
     if apply:
@@ -307,6 +328,44 @@ async def list_articles(
     return ArticleListResponse(articles=articles, count=len(articles))
 
 
+# ─── Browse knowledge entries (read-only) ────────
+
+
+def _knowledge_entry(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "app": item.get("app", APP_PARTITION),
+        "id": item.get("id", ""),
+        "title": item.get("title", ""),
+        "body": item.get("body") or item.get("content", ""),
+        "tags": item.get("tags", []),
+        "metadata": item.get("metadata", {}),
+        "author": item.get("author", "unknown"),
+        "created_at": item.get("created_at", ""),
+        "updated_at": item.get("updated_at", ""),
+    }
+
+
+@app.get("/wiki/knowledge", tags=["knowledge"])
+async def browse_knowledge() -> dict[str, Any]:
+    """Read-only browse of tag-based wiki knowledge entries."""
+    items = await _fetch_all_items(APP_PARTITION)
+    entries = [_knowledge_entry(item) for item in items if isinstance(item, dict)]
+    logger.info("Knowledge entries browsed: count=%d", len(entries))
+    return {"items": entries}
+
+
+@app.get("/wiki/knowledge/{entry_id}", tags=["knowledge"])
+async def get_knowledge_entry(entry_id: str) -> dict[str, Any]:
+    """Read-only fetch of a single knowledge entry by id."""
+    item = await _fetch_item(APP_PARTITION, entry_id)
+    if item is None:
+        raise HTTPException(
+            status_code=404, detail=f"Knowledge entry '{entry_id}' not found"
+        )
+    logger.info("Knowledge entry read: id=%s", entry_id)
+    return _knowledge_entry(item)
+
+
 # ─── Get single article ──────────────────────────
 
 
@@ -340,8 +399,17 @@ async def search_articles(query: str):
 # ─── Create article ──────────────────────────────
 
 
-@app.post("/wiki", response_model=ArticleResponse, status_code=201, tags=["wiki"], dependencies=[Depends(require_user)])
-async def create_article(body: CreateArticleRequest, author: str = Query("elara", description="Article author")):
+@app.post(
+    "/wiki",
+    response_model=ArticleResponse,
+    status_code=201,
+    tags=["wiki"],
+    dependencies=[Depends(require_user)],
+)
+async def create_article(
+    body: CreateArticleRequest,
+    author: str = Query("elara", description="Article author"),
+):
     """Create a new wiki article."""
     now = _now()
     item = {
@@ -361,12 +429,29 @@ async def create_article(body: CreateArticleRequest, author: str = Query("elara"
     except HTTPException:
         raise  # re-raise 502 from upstream
 
-    logger.info("Article created: id=%s title=%s tags=%s", item["id"], item["title"], item["tags"])
+    logger.info(
+        "Article created: id=%s title=%s tags=%s",
+        item["id"],
+        item["title"],
+        item["tags"],
+    )
     return ArticleResponse.from_dynamo(item)
 
 
-@app.post("/wiki/publish", response_model=PublishResponse, status_code=201, tags=["wiki"], dependencies=[Depends(require_user)])
-@app.post("/publish", response_model=PublishResponse, status_code=201, tags=["wiki"], dependencies=[Depends(require_user)])
+@app.post(
+    "/wiki/publish",
+    response_model=PublishResponse,
+    status_code=201,
+    tags=["wiki"],
+    dependencies=[Depends(require_user)],
+)
+@app.post(
+    "/publish",
+    response_model=PublishResponse,
+    status_code=201,
+    tags=["wiki"],
+    dependencies=[Depends(require_user)],
+)
 async def publish_knowledge(body: PublishRequest) -> PublishResponse:
     """Publish a knowledge entry to the Athena wiki."""
     return await persist_knowledge_entry(body)
@@ -375,7 +460,12 @@ async def publish_knowledge(body: PublishRequest) -> PublishResponse:
 # ─── Update article ──────────────────────────────
 
 
-@app.put("/wiki/{article_id}", response_model=ArticleResponse, tags=["wiki"], dependencies=[Depends(require_user)])
+@app.put(
+    "/wiki/{article_id}",
+    response_model=ArticleResponse,
+    tags=["wiki"],
+    dependencies=[Depends(require_user)],
+)
 async def update_article(article_id: str, body: UpdateArticleRequest):
     """Update an existing wiki article. Only provided fields are changed."""
     existing = await _fetch_item(APP_PARTITION, article_id)
@@ -399,7 +489,12 @@ async def update_article(article_id: str, body: UpdateArticleRequest):
 # ─── Delete article ──────────────────────────────
 
 
-@app.delete("/wiki/{article_id}", response_model=DeleteResponse, tags=["wiki"], dependencies=[Depends(require_user)])
+@app.delete(
+    "/wiki/{article_id}",
+    response_model=DeleteResponse,
+    tags=["wiki"],
+    dependencies=[Depends(require_user)],
+)
 async def delete_article(article_id: str):
     """Delete a wiki article and its file attachments."""
     # Fetch the article first to clean up files
@@ -410,23 +505,37 @@ async def delete_article(article_id: str):
     # Delete any attached files from S3
     for f in existing.get("files", []):
         try:
-            await _call_s3("DELETE", "/delete", name=f.get("name", ""), key=f.get("key", ""))
+            await _call_s3(
+                "DELETE", "/delete", name=f.get("name", ""), key=f.get("key", "")
+            )
         except HTTPException:
             logger.warning("Failed to delete S3 file: %s", f.get("key", "unknown"))
 
     # Delete the DynamoDB item
     deleted = await _delete_item(APP_PARTITION, article_id)
     if not deleted:
-        raise HTTPException(status_code=500, detail="Failed to delete article from database")
+        raise HTTPException(
+            status_code=500, detail="Failed to delete article from database"
+        )
 
-    logger.info("Article deleted: id=%s files_cleaned=%d", article_id, len(existing.get("files", [])))
+    logger.info(
+        "Article deleted: id=%s files_cleaned=%d",
+        article_id,
+        len(existing.get("files", [])),
+    )
     return DeleteResponse(deleted=True, id=article_id)
 
 
 # ─── Attach file ─────────────────────────────────
 
 
-@app.post("/wiki/{article_id}/files", response_model=FileAttachResponse, status_code=201, tags=["files"], dependencies=[Depends(require_user)])
+@app.post(
+    "/wiki/{article_id}/files",
+    response_model=FileAttachResponse,
+    status_code=201,
+    tags=["files"],
+    dependencies=[Depends(require_user)],
+)
 async def attach_file(article_id: str, body: FileAttachRequest):
     """Upload a file attachment to an existing wiki article."""
     # Verify article exists
@@ -440,12 +549,17 @@ async def attach_file(article_id: str, body: FileAttachRequest):
     # Upload to S3 via s3-svc — organise under images/wiki/{article_id}/
     s3_key = f"images/wiki/{article_id}"
     import base64 as b64
+
     data_b64 = b64.b64encode(raw_data).decode()
 
     # Call s3-svc upload
     url = f"{settings.s3_svc_url.rstrip('/')}/upload"
     async with httpx.AsyncClient(timeout=60.0) as client:
-        resp = await client.post(url, json={"name": safe_name, "data": data_b64, "key": s3_key}, headers=correlation_headers())
+        resp = await client.post(
+            url,
+            json={"name": safe_name, "data": data_b64, "key": s3_key},
+            headers=correlation_headers(),
+        )
 
     if resp.status_code != 200:
         logger.error("s3-svc upload failed: %s: %s", resp.status_code, resp.text[:300])
@@ -461,8 +575,15 @@ async def attach_file(article_id: str, body: FileAttachRequest):
     existing["updated_at"] = _now()
     await _put_item(existing)
 
-    logger.info("File attached: article=%s file=%s size=%d", article_id, safe_name, len(raw_data))
-    return FileAttachResponse(success=True, s3_key=full_s3_key, name=safe_name, size=len(raw_data))
+    logger.info(
+        "File attached: article=%s file=%s size=%d",
+        article_id,
+        safe_name,
+        len(raw_data),
+    )
+    return FileAttachResponse(
+        success=True, s3_key=full_s3_key, name=safe_name, size=len(raw_data)
+    )
 
 
 # ─── Download file ───────────────────────────────
@@ -477,12 +598,19 @@ async def download_file(article_id: str, file_name: str):
         raise HTTPException(status_code=404, detail=f"Article '{article_id}' not found")
 
     # Find the file in the article's files list
-    file_entry = next((f for f in existing.get("files", []) if f.get("name") == file_name), None)
+    file_entry = next(
+        (f for f in existing.get("files", []) if f.get("name") == file_name), None
+    )
     if file_entry is None:
-        raise HTTPException(status_code=404, detail=f"File '{file_name}' not found on article '{article_id}'")
+        raise HTTPException(
+            status_code=404,
+            detail=f"File '{file_name}' not found on article '{article_id}'",
+        )
 
     # Fetch from s3-svc
-    resp = await _call_s3("GET", "/bytes", name=file_name, key=f"images/wiki/{article_id}")
+    resp = await _call_s3(
+        "GET", "/bytes", name=file_name, key=f"images/wiki/{article_id}"
+    )
     if resp is None:
         raise HTTPException(status_code=404, detail="File not found in S3")
 
@@ -505,7 +633,9 @@ async def list_files(article_id: str):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run the Athena backfill.")
-    parser.add_argument("--apply", action="store_true", default=False, help="Write eligible records.")
+    parser.add_argument(
+        "--apply", action="store_true", default=False, help="Write eligible records."
+    )
     return parser
 
 
