@@ -264,7 +264,7 @@ async def build_analytics() -> dict[str, Any]:
         if raw_value is not None:
             portfolio_value = round(float(raw_value), 2)
     except Exception as exc:
-        logger.error("analytics portfolio fetch failed: %s", exc)
+        logger.error("analytics portfolio fetch failed: %s", exc, exc_info=True)
         degraded.append("portfolio")
 
     return {
