@@ -2,7 +2,7 @@
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import yaml
 
@@ -15,6 +15,15 @@ class Upstream:
     base_url: str
     auth: str = "none"
     timeout: float = 15.0
+    secret_ref: str = ""
+    token: str = field(default="", repr=False)
+    password: str = field(default="", repr=False)
+
+    def __repr__(self) -> str:
+        return (
+            f"Upstream(name={self.name!r}, base_url={self.base_url!r}, auth={self.auth!r}, "
+            f"timeout={self.timeout!r}, secret_ref={self.secret_ref!r}, credentials=<redacted>)"
+        )
 
 
 def load_upstreams(path: str | None = None) -> dict[str, Upstream]:
@@ -36,6 +45,9 @@ def load_upstreams(path: str | None = None) -> dict[str, Upstream]:
             base_url=base_url,
             auth=raw.get("auth", "none"),
             timeout=float(raw.get("timeout", 15)),
+            secret_ref=str(raw.get("secret_ref") or ""),
+            token=str(raw.get("token") or ""),
+            password=str(raw.get("password") or ""),
         )
     if not upstreams:
         logger.warning("no upstreams configured in %s", path)

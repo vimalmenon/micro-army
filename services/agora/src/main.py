@@ -4,14 +4,14 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
 
 from auth.dependencies import require_user
 from config import settings
 from proxy import proxy
 from registry import load_upstreams
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("agora")
 logger = logging.getLogger(__name__)
@@ -20,7 +20,11 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.registry = load_upstreams(settings.upstreams_path)
-    logger.info("Agora started with %d upstream(s)", len(app.state.registry))
+    logger.info(
+        "Agora started with %d upstream(s): %s",
+        len(app.state.registry),
+        ", ".join(sorted(app.state.registry)) or "none",
+    )
     yield
     logger.info("Shutting down agora...")
 
@@ -46,8 +50,12 @@ async def v1_health():
     return {"status": "ok", "service": "agora", "upstreams": len(app.state.registry)}
 
 
-@app.api_route("/v1/{upstream}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
-async def route(upstream: str, path: str, request: Request, _user=Depends(require_user)):
+@app.api_route(
+    "/v1/{upstream}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"]
+)
+async def route(
+    upstream: str, path: str, request: Request, _user=Depends(require_user)
+):
     """Proxy a request to a registered upstream (JWT-gated)."""
     registry = app.state.registry
     if upstream not in registry:
