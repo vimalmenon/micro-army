@@ -39,6 +39,7 @@ from designer_agent import run_designer_review
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi.openapi.utils import get_openapi
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -2201,7 +2202,11 @@ async def hub_browse_knowledge() -> dict[str, Any]:
     "/api/v1/hub/knowledge/publish",
     response_model=HubKnowledgePublishResponse,
     tags=["hub"],
+    summary="Publish a hub knowledge item",
+    description="Publish a knowledge item to the hub (Cognito admin bearer required).",
+    operation_id="publish_hub_knowledge",
     dependencies=[Depends(require_admin)],
+    openapi_extra={"security": [{"CognitoOAuth2": []}]},
 )
 async def hub_publish_knowledge(
     body: HubKnowledgePublishRequest,
@@ -3439,3 +3444,45 @@ async def update_lead_state(lead_id: str, body: dict):
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.patch(f"{pythia_url}/leads/{lead_id}", json=body)
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
+
+
+COGNITO_OAUTH2_SCHEME = "CognitoOAuth2"
+
+
+def custom_openapi() -> dict[str, Any]:
+    """Generate the OpenAPI schema with the Cognito OAuth2 security scheme."""
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+    region = settings.cognito_region or "us-east-1"
+    domain = (
+        os.getenv("COGNITO_HOSTED_UI_DOMAIN")
+        or f"cognito-{region}.auth.{region}.amazoncognito.com"
+    )
+    components = schema.setdefault("components", {})
+    schemes = components.setdefault("securitySchemes", {})
+    schemes[COGNITO_OAUTH2_SCHEME] = {
+        "type": "oauth2",
+        "description": "Cognito OAuth2 access token (Bearer)",
+        "flows": {
+            "authorizationCode": {
+                "authorizationUrl": f"https://{domain}/oauth2/authorize",
+                "tokenUrl": f"https://{domain}/oauth2/token",
+                "scopes": {
+                    "openid": "OpenID Connect",
+                    "email": "Email address",
+                    "profile": "User profile",
+                },
+            }
+        },
+    }
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = custom_openapi
