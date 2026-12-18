@@ -7,6 +7,7 @@ Linear backlog (and wiki) to the LLM. Propose-only — nothing is auto-created.
 import asyncio
 import json
 import logging
+import math
 import random
 import re
 import uuid
@@ -2614,6 +2615,26 @@ async def story_structure_compliance() -> dict:
     }
 
 
+def _compute_eta_rate(points: list[dict]) -> tuple[float, str]:
+    """Compute finished stories per day for ETA projection.
+
+    Uses the last 7 days of the finished series when the window has at least
+    7 points (rate_basis "last_7_days"); otherwise falls back to the full
+    window (rate_basis "full_window"). Returns rate 0.0 when there are no
+    finished points or no points at all.
+    """
+    if not points:
+        return 0.0, "full_window"
+    if len(points) >= 7:
+        window = points[-7:]
+        basis = "last_7_days"
+    else:
+        window = points
+        basis = "full_window"
+    finished = sum(point.get("finished", 0) or 0 for point in window)
+    return finished / len(window), basis
+
+
 async def burn_down() -> dict:
     """Compute the sprint burn-down from story start + completion dates.
 
@@ -2650,6 +2671,7 @@ async def burn_down() -> dict:
         )
 
     if not scope:
+        _, rate_basis = _compute_eta_rate([])
         return {
             "start": None,
             "end": None,
@@ -2658,6 +2680,9 @@ async def burn_down() -> dict:
             "completed": 0,
             "points": [],
             "empty": True,
+            "projected_days_to_finish": None,
+            "projected_finish_date": None,
+            "rate_basis": rate_basis,
         }
 
     today = date.today()
@@ -2708,6 +2733,14 @@ async def burn_down() -> dict:
             }
         )
 
+    rate, rate_basis = _compute_eta_rate(points)
+    if rate > 0 and remaining > 0:
+        projected_days = math.ceil(remaining / rate)
+        projected_finish_date = (today + timedelta(days=projected_days)).isoformat()
+    else:
+        projected_days = None
+        projected_finish_date = None
+
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
@@ -2716,6 +2749,9 @@ async def burn_down() -> dict:
         "completed": completed,
         "points": points,
         "empty": False,
+        "projected_days_to_finish": projected_days,
+        "projected_finish_date": projected_finish_date,
+        "rate_basis": rate_basis,
     }
 
 

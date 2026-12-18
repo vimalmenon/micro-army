@@ -152,3 +152,28 @@ def test_epics_are_excluded_from_scope():
         result = asyncio.run(burn_down())
 
     assert result["total"] == 1
+
+
+def test_burndown_eta_uses_last_7_day_rate_and_ceil():
+    today = date.today()
+    start = (today - timedelta(days=14)).isoformat()
+    yesterday = (today - timedelta(days=1)).isoformat()
+    backlog = [
+        {"identifier": f"COM-{i}", "state": state, "created_at": start}
+        for i, state in enumerate(("Done", "Done", "Done", "Todo"), start=1)
+    ]
+    specs = [
+        {"identifier": f"COM-{i}", "completed_at": completed_at}
+        for i, completed_at in enumerate((start, yesterday, yesterday), start=1)
+    ]
+
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("po.list_story_specs", new=AsyncMock(return_value=specs)),
+    ):
+        result = asyncio.run(burn_down())
+
+    assert result["remaining"] == 1
+    assert result["projected_days_to_finish"] == 4
+    assert result["projected_finish_date"] == (today + timedelta(days=4)).isoformat()
+    assert result["rate_basis"] == "last_7_days"
