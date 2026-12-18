@@ -1,5 +1,8 @@
+import logging
 from contextlib import closing
 
+import pytest
+import service
 from db import get_connection
 
 
@@ -87,6 +90,111 @@ def test_terminal_transition_derives_own_started_at_from_children(client, header
     parent = client.get("/api/v1/issues/COM-100", headers=headers)
     assert parent.status_code == 200
     assert parent.json()["started_at"] == "2025-01-02T10:00:00Z"
+
+
+def _import_parent_with_child_timestamps(client, headers, parent_start, child_starts):
+    issues = [
+        {
+            "identifier": "COM-100",
+            "title": "Parent",
+            "state": "Backlog",
+            "started_at": parent_start,
+        },
+        *(
+            {
+                "identifier": f"COM-{number}",
+                "title": f"Child {number}",
+                "state": "Backlog" if started_at is None else "In Progress",
+                "started_at": started_at,
+                "parent_id": "COM-100",
+            }
+            for number, started_at in enumerate(child_starts, start=101)
+        ),
+    ]
+    response = client.post(
+        "/api/v1/issues/import", json={"issues": issues}, headers=headers
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("parent_start", "child_starts", "expected_start"),
+    [
+        (
+            "2025-01-01T09:00:00Z",
+            ["2024-12-31T09:00:00Z"],
+            "2025-01-01T09:00:00Z",
+        ),
+        (None, [None, None], None),
+        (
+            None,
+            [None, "2025-02-02T00:00:00Z", "2025-01-01T00:00:00Z"],
+            "2025-01-01T00:00:00Z",
+        ),
+    ],
+    ids=["preserves-existing-start", "all-null-children", "mixed-child-starts"],
+)
+def test_terminal_transition_with_children(
+    client, headers, parent_start, child_starts, expected_start
+):
+    _import_parent_with_child_timestamps(client, headers, parent_start, child_starts)
+
+    response = client.post(
+        "/api/v1/issues/COM-100/state", json={"state": "Canceled"}, headers=headers
+    )
+    assert response.status_code == 200
+    parent = client.get("/api/v1/issues/COM-100", headers=headers)
+    assert parent.status_code == 200
+    assert parent.json()["state"] == "Canceled"
+    assert parent.json()["started_at"] == expected_start
+
+
+def test_terminal_transition_without_children_leaves_started_at_null(client, headers):
+    response = client.post("/api/v1/issues", json={"title": "Issue"}, headers=headers)
+    assert response.status_code == 201
+
+    response = client.post(
+        "/api/v1/issues/COM-1/state", json={"state": "Canceled"}, headers=headers
+    )
+    assert response.status_code == 200
+    issue = client.get("/api/v1/issues/COM-1", headers=headers)
+    assert issue.status_code == 200
+    assert issue.json()["state"] == "Canceled"
+    assert issue.json()["started_at"] is None
+
+
+def test_terminal_transition_logs_child_started_at_store_failure(
+    client, headers, monkeypatch, caplog
+):
+    child_start = "2025-01-02T10:00:00Z"
+    _import_parent_with_child_timestamps(client, headers, None, [child_start])
+    writes = []
+
+    def fail_write(conn, identifier, value):
+        state = conn.execute(
+            "SELECT state FROM issues WHERE id=?", (identifier,)
+        ).fetchone()["state"]
+        writes.append((identifier, value, state))
+        raise RuntimeError("simulated store failure")
+
+    monkeypatch.setattr(service, "_set_started_at_if_null", fail_write)
+    with caplog.at_level(logging.ERROR, logger=service.__name__):
+        response = client.post(
+            "/api/v1/issues/COM-100/state", json={"state": "Canceled"}, headers=headers
+        )
+
+    assert response.status_code == 200
+    assert writes == [("COM-100", child_start, "Canceled")]
+    parent = client.get("/api/v1/issues/COM-100", headers=headers)
+    assert parent.status_code == 200
+    assert parent.json()["state"] == "Canceled"
+    assert parent.json()["started_at"] is None
+    assert any(
+        record.levelno == logging.ERROR
+        and "Failed to derive terminal started_at for COM-100" in record.getMessage()
+        for record in caplog.records
+    )
+    assert "simulated store failure" in caplog.text
 
 
 def test_propagation_does_not_write_duplicate_history(client, headers, db_path):

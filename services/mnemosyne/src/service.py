@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -468,6 +469,38 @@ def _set_started_at_if_null(conn, target_id: str, value: str) -> None:
     )
 
 
+def _derive_started_at_from_children(
+    conn: sqlite3.Connection, identifier: str, children: list[dict]
+) -> None:
+    """Backfill a terminal issue's missing started_at from its children."""
+    try:
+        row = conn.execute(
+            "SELECT started_at FROM issues WHERE id=?", (identifier,)
+        ).fetchone()
+        if row is None or row["started_at"] is not None:
+            return
+
+        child_start_times: list[str] = []
+        for child in children:
+            if child is None:
+                continue
+            value = child.get("started_at")
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise TypeError("child started_at must be a string or None")
+            if value:
+                child_start_times.append(value)
+        if child_start_times:
+            _set_started_at_if_null(conn, identifier, min(child_start_times))
+    except Exception:
+        logger.error(
+            "Failed to derive terminal started_at for %s from child timestamps",
+            identifier,
+            exc_info=True,
+        )
+
+
 def update_state(
     identifier: str,
     state: str,
@@ -533,14 +566,6 @@ def update_state(
         if row["state"] != state:
             if state in {"In Progress", "In Review"} and parent_id is not None:
                 _set_started_at_if_null(conn, parent_id, started_at)
-            elif state in _TERMINAL_STATES and started_at is None:
-                child_start_times = sorted(
-                    child["started_at"]
-                    for child in children
-                    if child["started_at"] is not None
-                )
-                if child_start_times:
-                    started_at = child_start_times[0]
 
         conn.execute(
             """
@@ -560,6 +585,8 @@ def update_state(
         )
 
         if row["state"] != state:
+            if state in _TERMINAL_STATES:
+                _derive_started_at_from_children(conn, identifier, children)
             _invalidate_qa_review(conn, identifier, row["state"], state)
             _write_history(conn, identifier, "state", row["state"], state, actor)
 
