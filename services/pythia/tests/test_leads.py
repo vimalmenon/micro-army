@@ -4,7 +4,7 @@ import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from models import StageCount, StageCountResponse
+from models import StageCount, StageCountsResponse
 from src import leads
 
 
@@ -13,7 +13,7 @@ def test_build_stage_counts_is_module_level_typed_and_documented():
     assert inspect.iscoroutinefunction(leads.build_stage_counts)
     assert leads.build_stage_counts.__doc__
     signature = inspect.signature(leads.build_stage_counts)
-    assert "StageCountResponse" in str(signature.return_annotation)
+    assert "StageCountsResponse" in str(signature.return_annotation)
     assert signature.parameters["limit"].annotation is not inspect.Parameter.empty
 
 
@@ -22,10 +22,10 @@ def test_build_stage_counts_empty_store_returns_empty_list_and_zero_total():
     with patch("src.leads.list_leads", new=list_leads_mock):
         result = asyncio.run(leads.build_stage_counts())
 
-    assert isinstance(result, StageCountResponse)
-    assert result.counts == []
+    assert isinstance(result, StageCountsResponse)
+    assert result.stages == []
     assert result.total == 0
-    assert result.model_dump() == {"counts": [], "total": 0}
+    assert result.model_dump() == {"stages": [], "total": 0}
     list_leads_mock.assert_awaited_once_with(limit=1000, raise_on_error=True)
 
 
@@ -35,23 +35,24 @@ def test_build_stage_counts_aggregates_populated_stages_and_total():
         SimpleNamespace(state="discovery"),
         SimpleNamespace(state="qualified"),
         SimpleNamespace(state="won"),
+        SimpleNamespace(state="not_interested"),
         SimpleNamespace(),
     ]
     list_leads_mock = AsyncMock(return_value=leads_list)
     with patch("src.leads.list_leads", new=list_leads_mock):
         result = asyncio.run(leads.build_stage_counts(limit=25))
 
-    assert isinstance(result, StageCountResponse)
+    assert isinstance(result, StageCountsResponse)
     assert result.model_dump() == {
-        "counts": [
+        "stages": [
             {"stage": "discovery", "count": 3},
             {"stage": "qualified", "count": 1},
             {"stage": "won", "count": 1},
+            {"stage": "not_interested", "count": 1},
         ],
-        "total": 5,
+        "total": 6,
     }
-    assert all(isinstance(item, StageCount) for item in result.counts)
-    assert result.total == 5
+    assert all(isinstance(item, StageCount) for item in result.stages)
     list_leads_mock.assert_awaited_once_with(limit=25, raise_on_error=True)
 
 
@@ -62,9 +63,9 @@ def test_build_stage_counts_logs_error_and_returns_empty_aggregation_on_clio_fai
     ):
         result = asyncio.run(leads.build_stage_counts())
 
-    assert isinstance(result, StageCountResponse)
-    assert result.counts == [] and result.total == 0
-    assert result.model_dump() == {"counts": [], "total": 0}
+    assert isinstance(result, StageCountsResponse)
+    assert result.stages == [] and result.total == 0
+    assert result.model_dump() == {"stages": [], "total": 0}
     list_leads_mock.assert_awaited_once_with(limit=1000, raise_on_error=True)
     assert any(
         rec.name in ("leads", "src.leads")
