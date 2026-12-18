@@ -324,6 +324,23 @@ logger = logging.getLogger(__name__)
 # DynamoDB partition key for contact submissions (same as Angelos)
 APP_PARTITION = "CA#ContactSubmission"
 
+KOKORO_MEDIA_TYPES = {
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "opus": "audio/ogg",
+    "ogg": "audio/ogg",
+    "flac": "audio/flac",
+    "pcm": "audio/wav",
+}
+
+
+class KokoroSpeechRequest(BaseModel):
+    input: str | None = None
+    text: str | None = None
+    model: str = "kokoro"
+    voice: str = "af_heart"
+    response_format: str = "mp3"
+
 
 async def synthesize_kokoro_speech(
     text: str,
@@ -411,6 +428,33 @@ app.include_router(sophia_router)
 app.include_router(rag_proxy_router)
 app.include_router(integration_router)
 app.include_router(admin_router)
+
+
+@app.post("/internal/kokoro/speech")
+@app.post("/kokoro/speech")
+async def kokoro_speech_handler(body: KokoroSpeechRequest) -> Response:
+    """Synthesize speech with Kokoro and return the audio."""
+    text = body.input if body.input is not None else (body.text or "")
+    content_type = KOKORO_MEDIA_TYPES.get(
+        body.response_format.lower(), "application/octet-stream"
+    )
+    result = await synthesize_kokoro_speech(
+        text, voice=body.voice, response_format=body.response_format, model=body.model
+    )
+    if isinstance(result, tuple):
+        audio, maybe_type = result
+        content_type = maybe_type or content_type
+    else:
+        audio = result
+    if not audio:
+        return JSONResponse(
+            status_code=502, content={"detail": "Kokoro speech unavailable"}
+        )
+    return Response(content=audio, media_type=content_type)
+
+
+kokoro_tts_endpoint = kokoro_speech_handler
+kokoro_speech_response = kokoro_speech_handler
 
 # ─── Scope profile schema validation errors (COM-949) ───
 # Scope profile routes speak one field-level error shape so the admin UI can
