@@ -321,6 +321,8 @@ class CustomNotificationResponse(BaseModel):
     sent: int = 0
     failed: int = 0
     results: list[PushTestResult] = []
+    deduped: bool = False
+    skipped: bool = False
     notification: NotificationRecord
 
 
