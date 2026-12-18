@@ -121,3 +121,65 @@ class TestUnparentedBackfillWriteHarness:
         assert async_mock_store.update_item.await_count == 0
         assert stories == snapshot
         assert async_mock_store.update_item.await_args_list == []
+
+    def test_second_apply_run_performs_zero_writes_against_same_store(
+        self, unparented_backfill_store, monkeypatch
+    ):
+        stories = [
+            {"app": "story", "id": "S-1", "parent": None, "acceptance_criteria": ""},
+            {
+                "app": "story",
+                "id": "S-2",
+                "parent": "MAIN-1",
+                "acceptance_criteria": "",
+            },
+            {"app": "story", "id": "S-3", "parent": "", "acceptance_criteria": None},
+        ]
+        by_id = {story["id"]: story for story in stories}
+
+        async def persist_update(
+            table_name, *, key, update_expression, expression_attr_values
+        ):
+            story = by_id[key["id"]]
+            story["acceptance_criteria"] = expression_attr_values[":criteria"]
+            story["updated_at"] = expression_attr_values[":updated_at"]
+            return {"Attributes": story}
+
+        store = unparented_backfill_store
+        store.update_item = AsyncMock(side_effect=persist_update)
+        store.query = MagicMock(return_value=stories)
+        monkeypatch.setattr(main.dynamo, "update_item", store.update_item)
+        monkeypatch.setattr(main.dynamo, "query", store.query)
+
+        first_run = _run_async_entrypoint(
+            main.apply_unparented_stories_backfill, apply=True
+        )
+
+        assert first_run == 2
+        assert store.update_item.await_count == 2
+        assert store.update_item.await_args_list[0].kwargs["key"] == {
+            "app": "story",
+            "id": "S-1",
+        }
+        assert store.update_item.await_args_list[1].kwargs["key"] == {
+            "app": "story",
+            "id": "S-3",
+        }
+
+        store.update_item.reset_mock()
+
+        second_run = _run_async_entrypoint(
+            main.apply_unparented_stories_backfill, apply=True
+        )
+
+        assert second_run == 0
+        assert store.update_item.await_count == 0
+        assert store.update_item.await_args_list == []
+        assert (
+            by_id["S-1"]["acceptance_criteria"] == "Acceptance criteria to be defined."
+        )
+        assert (
+            by_id["S-3"]["acceptance_criteria"] == "Acceptance criteria to be defined."
+        )
+        assert "updated_at" not in by_id["S-2"]
+        assert store.query.call_count == 2

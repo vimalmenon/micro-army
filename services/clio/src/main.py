@@ -172,8 +172,15 @@ async def apply_backfill_updates(
 async def apply_unparented_stories_backfill(
     apply: bool = False, stories: list[dict] | None = None
 ) -> int:
-    """Write acceptance-criteria placeholders to unparented stories when enabled."""
-    records = build_unparented_stories_backfill(stories)
+    """Write acceptance-criteria placeholders to unparented stories when enabled.
+
+    Skips stories that already have a parent and stories whose
+    ``acceptance_criteria`` is already populated, so repeated ``--apply`` runs
+    apply zero updates.
+    """
+    unparented = build_unparented_stories_backfill(stories)
+    pending_ids = {id(story) for story in build_backfill_updates(unparented)}
+    records = [story for story in unparented if id(story) in pending_ids]
     if not apply:
         logger.info(
             "dry-run: skipping unparented backfill writes for %d records", len(records)
