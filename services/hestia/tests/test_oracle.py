@@ -1,9 +1,11 @@
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from athena_client import UpstreamError
 from oracle import (
     answer_question,
     ask_question,
@@ -894,3 +896,47 @@ def test_focus_chat_includes_knowledge_context():
         _run(oracle.focus_chat("do something"))
 
     assert "UNIQUE_KNOWLEDGE_MARKER" in gen.await_args.args[0]
+
+
+def test_get_knowledge_context_success_reads_clio_knowledge_item():
+    import oracle
+
+    assert oracle.KNOWLEDGE_APP == "oracle-knowledge"
+    assert oracle.KNOWLEDGE_ID == "current"
+    get_item = AsyncMock(
+        return_value={
+            "app": oracle.KNOWLEDGE_APP,
+            "id": oracle.KNOWLEDGE_ID,
+            "content": "  Latest Oracle digest line  \n",
+            "updated_at": "2026-12-18T00:00:00+00:00",
+        }
+    )
+
+    with patch.object(oracle, "get_item", new=get_item):
+        context = asyncio.run(oracle.get_knowledge_context())
+
+    assert context == "Latest Oracle digest line"
+    get_item.assert_awaited_once_with(oracle.KNOWLEDGE_APP, oracle.KNOWLEDGE_ID)
+
+
+def test_get_knowledge_context_failure_path_raises_upstream_and_fails_soft(caplog):
+    import oracle
+
+    error = UpstreamError("clio get item failed: HTTP 503")
+    failing_reader = AsyncMock(side_effect=error)
+
+    with patch.object(oracle, "get_item", new=failing_reader):
+        with pytest.raises(UpstreamError) as excinfo:
+            asyncio.run(failing_reader(oracle.KNOWLEDGE_APP, oracle.KNOWLEDGE_ID))
+        with caplog.at_level(logging.ERROR, logger=oracle.__name__):
+            context = asyncio.run(oracle.get_knowledge_context())
+
+    assert excinfo.value is error
+    assert context == ""
+    assert failing_reader.await_count == 2
+    assert any(
+        record.levelno == logging.ERROR
+        and record.name == oracle.__name__
+        and "oracle: failed to load knowledge context" in record.getMessage()
+        for record in caplog.records
+    )
