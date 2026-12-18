@@ -1,9 +1,9 @@
 import asyncio
+import logging
 from unittest.mock import AsyncMock, patch
 
 import main
 import models
-import pytest
 from fastapi.testclient import TestClient
 
 
@@ -48,16 +48,29 @@ def test_compliance_endpoint_returns_200_zero_violations_without_pytest_asyncio(
     assert query.await_count == 2
 
 
-def test_compliance_upstream_clio_failure_path(client):
+def test_compliance_upstream_clio_failure_path(client, caplog):
+    caplog.set_level(logging.ERROR, logger="main")
     query = AsyncMock(side_effect=RuntimeError("clio down"))
+    expected = models.ComplianceReport(
+        missing_acceptance_criteria=0, unparented_stories=0
+    )
 
     with patch.object(main, "query_items", new=query):
-        with pytest.raises(RuntimeError, match="clio down"):
-            asyncio.run(main.build_compliance_report())
-        with pytest.raises(RuntimeError, match="clio down"):
-            asyncio.run(main.compliance())
+        assert asyncio.run(main.build_compliance_report()) == expected
+        assert asyncio.run(main.compliance()) == expected
 
         with TestClient(main.app, raise_server_exceptions=False) as bare:
             resp = bare.get("/compliance")
 
-    assert resp.status_code == 500
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "missing_acceptance_criteria": 0,
+        "unparented_stories": 0,
+    }
+    assert any(
+        record.name == "main"
+        and record.levelno == logging.ERROR
+        and "failed to query Clio stories for compliance report: clio down"
+        in record.getMessage()
+        for record in caplog.records
+    )
