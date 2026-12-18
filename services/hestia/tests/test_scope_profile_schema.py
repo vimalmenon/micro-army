@@ -2,7 +2,6 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 import scope_profile_schema
 import scope_profiles
 from scope_profile_schema import (
@@ -354,12 +353,25 @@ def test_validate_allocations_field_errors(bad, field, code):
     assert exc_info.value.errors[0]["code"] == code
 
 
-def test_validate_allocations_collects_every_field_error():
+@pytest.mark.parametrize("current", [None, DEFAULT_ALLOCATIONS_MAP])
+def test_validate_allocations_collects_every_field_error(current):
     with pytest.raises(ProfileValidationError) as exc_info:
-        validate_allocations({"admin": 5, "vimalmenon": 30, "completeautomate": 101})
+        validate_allocations(
+            {"admin": 5, "vimalmenon": 30, "completeautomate": 101}, current=current
+        )
 
-    fields = {e["field"] for e in exc_info.value.errors}
-    assert fields == {"admin", "completeautomate"}
+    assert exc_info.value.errors == [
+        {
+            "field": "admin",
+            "code": "invalid_value",
+            "message": "allocation for 'admin' must be at least 10",
+        },
+        {
+            "field": "completeautomate",
+            "code": "invalid_value",
+            "message": "allocation for 'completeautomate' must be at most 100",
+        },
+    ]
 
 
 def test_validate_allocations_rejects_non_map():
@@ -373,6 +385,95 @@ def test_validate_allocations_rejects_non_map():
 def test_validate_allocations_accepts_valid_map():
     allocations = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
     assert validate_allocations(allocations) == allocations
+
+
+@pytest.mark.parametrize(
+    "proposed",
+    [DEFAULT_ALLOCATIONS_MAP, {"admin": 30, "vimalmenon": 30, "completeautomate": 40}],
+    ids=["unchanged", "ten-point-swing"],
+)
+def test_validate_allocations_accepts_valid_change_from_current(proposed):
+    assert validate_allocations(proposed, current=DEFAULT_ALLOCATIONS_MAP) == proposed
+
+
+def test_validate_allocations_rejects_below_minimum_with_current():
+    current = {"admin": 10, "vimalmenon": 40, "completeautomate": 50}
+    proposed = {"admin": 9, "vimalmenon": 41, "completeautomate": 50}
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_allocations(proposed, current=current)
+
+    assert exc_info.value.errors == [
+        {
+            "field": "admin",
+            "code": "invalid_value",
+            "message": "allocation for 'admin' must be at least 10",
+        }
+    ]
+    detail = exc_info.value.to_detail()
+    assert detail["field"] == "admin"
+    assert detail["schema_version"] == SCOPE_PROFILE_SCHEMA_VERSION
+    assert detail["errors"] == exc_info.value.errors
+    assert "at least 10" in detail["message"]
+
+
+def test_validate_allocations_rejects_swing_over_ten_points():
+    proposed = {"admin": 31, "vimalmenon": 30, "completeautomate": 39}
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_allocations(proposed, current=DEFAULT_ALLOCATIONS_MAP)
+
+    detail = exc_info.value.to_detail()
+    assert "may not change by more than 10 points" in detail["message"]
+    assert detail["errors"] == exc_info.value.errors
+    assert detail["errors"] == [
+        {
+            "field": name,
+            "code": "cross_field",
+            "message": (
+                f"allocation for '{name}' may not change by more than 10 points "
+                "(change is 11)"
+            ),
+        }
+        for name in ("admin", "completeautomate")
+    ]
+
+
+def test_validate_allocations_rejects_bad_sum_with_current():
+    proposed = {"admin": 20, "vimalmenon": 30, "completeautomate": 49}
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_allocations(proposed, current=DEFAULT_ALLOCATIONS_MAP)
+
+    assert exc_info.value.errors == [
+        {
+            "field": "allocations",
+            "code": "cross_field",
+            "message": "allocations must sum to exactly 100 (got 99)",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "stored_admin,code,message",
+    [
+        ({}, "required", "stored allocation for 'admin' is required"),
+        (
+            {"admin": "20"},
+            "invalid_type",
+            "stored allocation for 'admin' must be an integer",
+        ),
+    ],
+)
+def test_validate_allocations_rejects_invalid_stored_value(stored_admin, code, message):
+    current = {"vimalmenon": 30, "completeautomate": 50, **stored_admin}
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_allocations(DEFAULT_ALLOCATIONS_MAP, current=current)
+
+    assert exc_info.value.to_detail()["errors"] == [
+        {"field": "admin", "code": code, "message": message}
+    ]
 
 
 def test_create_profile_raises_structured_error_without_persisting():

@@ -420,7 +420,26 @@ def validate_allocations(
             )
         if current is not None:
             for name in names:
-                diff = abs(normalized[name] - current[name])
+                if name not in current:
+                    errors.append(
+                        _error(
+                            name,
+                            "required",
+                            f"stored allocation for '{name}' is required",
+                        )
+                    )
+                    continue
+                stored = current[name]
+                if isinstance(stored, bool) or not isinstance(stored, int):
+                    errors.append(
+                        _error(
+                            name,
+                            "invalid_type",
+                            f"stored allocation for '{name}' must be an integer",
+                        )
+                    )
+                    continue
+                diff = abs(normalized[name] - stored)
                 if diff > ALLOCATION_MAX_SWING:
                     errors.append(
                         _error(
