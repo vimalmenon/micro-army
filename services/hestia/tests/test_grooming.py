@@ -844,3 +844,96 @@ def test_clarification_comment_renders_real_blocked_question_models():
     assert "1. Which scope should this cover?" in body
     assert "   1. Minimal fix (Recommended)" in body
     assert "   2. Full refactor\n" in body
+
+
+def test_clarification_questions_return_structured_objects_preserving_content_and_order():
+    questions = grooming.clarification_questions(
+        story(
+            "A",
+            clarification_questions=[
+                "First question?",
+                {
+                    "text": "Second question?",
+                    "options": [
+                        {"label": "One"},
+                        {"label": "Two"},
+                        {"label": "Three"},
+                        {"label": "Four"},
+                        {"label": "Pick me", "recommended": True},
+                        {"label": "Also", "recommended": True},
+                    ],
+                },
+                SimpleNamespace(
+                    text="Third question?",
+                    options=(("Yes", True), ("No", False)),
+                ),
+            ],
+        ),
+        analysis(open_questions=["Fourth question?"], code_inspected=False),
+    )
+
+    assert isinstance(questions, list)
+    assert all(isinstance(question, dict) for question in questions)
+    assert not any(isinstance(question, str) for question in questions)
+
+    assert [question["text"] for question in questions] == [
+        "First question?",
+        "Second question?",
+        "Third question?",
+        "Fourth question?",
+        "Apollo has not inspected the code; confirm affected files and scope before grooming or splitting.",
+    ]
+    assert all(question["allow_other"] is True for question in questions)
+    for question in questions:
+        assert isinstance(question["options"], list)
+        assert len(question["options"]) <= 4
+        if any(option["recommended"] for option in question["options"]):
+            assert question["options"][0]["recommended"] is True
+
+    assert questions[1]["options"] == [
+        {"label": "Pick me", "recommended": True},
+        {"label": "Also", "recommended": True},
+        {"label": "One", "recommended": False},
+        {"label": "Two", "recommended": False},
+    ]
+    assert questions[2]["options"] == [
+        {"label": "Yes", "recommended": True},
+        {"label": "No", "recommended": False},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case_story", "case_analysis"),
+    [
+        ({"needs_clarification": True}, None),
+        ({"clarification_questions": ["Which?"]}, None),
+        ({}, {"code_inspected": False}),
+        ({}, analysis(effort="XL", files=2)),
+        (
+            {
+                "clarification_questions": [
+                    {
+                        "text": "Pick?",
+                        "options": ["A", "B", "C", "D", "E", ("R", True)],
+                    }
+                ]
+            },
+            None,
+        ),
+    ],
+)
+def test_clarification_questions_allow_other_and_bounded_options_for_every_item(
+    case_story, case_analysis
+):
+    questions = grooming.clarification_questions(case_story, case_analysis)
+
+    assert questions
+    assert not any(isinstance(question, str) for question in questions)
+    for question in questions:
+        assert isinstance(question, dict)
+        assert question["allow_other"] is True
+        options = question["options"]
+        assert isinstance(options, list)
+        assert len(options) <= 4
+        if any(option["recommended"] for option in options):
+            assert options[0]["recommended"] is True
