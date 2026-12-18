@@ -4,6 +4,9 @@ import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+from pydantic import ValidationError
+
 from models import StageCount, StageCountsResponse
 from src import leads
 
@@ -74,3 +77,18 @@ def test_build_stage_counts_logs_error_and_returns_empty_aggregation_on_clio_fai
         and "Failed to build stage counts" in rec.getMessage()
         for rec in caplog.records
     )
+
+
+def test_stage_counts_response_rejects_invalid_sample_payload():
+    with pytest.raises(ValidationError):
+        StageCountsResponse(stages=[{"stage": "discovery", "count": "not-a-number"}])
+
+    with pytest.raises(ValidationError):
+        StageCountsResponse(stages="discovery")
+
+    assert StageCountsResponse(
+        stages=[{"stage": "discovery", "count": 2}], total=2
+    ).model_dump() == {
+        "stages": [{"stage": "discovery", "count": 2}],
+        "total": 2,
+    }
