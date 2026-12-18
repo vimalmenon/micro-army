@@ -1,9 +1,11 @@
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import sophia_routes
 from athena_client import UpstreamError
+from sophia_models import Agent, AgentRegistryEntry
 from po import (
     _agent_attribution_map,
     _record_agent,
@@ -262,3 +264,79 @@ def test_backfill_agent_attribution_tags_known_agents():
         for call in record_agent.await_args_list
     )
     assert not any(call.args[0] == "COM-3" for call in record_agent.await_args_list)
+
+
+def test_agent_registry_entry_instantiation_and_serialization():
+    created = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    updated = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    entry = AgentRegistryEntry(
+        id="sophia",
+        name="Ask Sophia",
+        role="Knowledge Assistant",
+        reports_to="oracle",
+        created_at=created,
+        updated_at=updated,
+    )
+
+    encoded = entry.model_dump_json()
+    assert '"role":"Knowledge Assistant"' in encoded
+    assert '"reports_to":"oracle"' in encoded
+    assert AgentRegistryEntry.model_validate_json(encoded) == entry
+
+
+def test_build_agent_registry_uses_clio_kv_with_asyncmock():
+    records = {
+        "po": {
+            "id": "po",
+            "name": "Product Owner",
+            "role": "Backlog ownership",
+            "reports_to": None,
+            "created_at": "2026-12-01T00:00:00Z",
+            "updated_at": "2026-12-02T00:00:00Z",
+        },
+        "sophia": {
+            "id": "sophia",
+            "name": "Ask Sophia",
+            "role": "Knowledge Assistant",
+            "reports_to": "oracle",
+        },
+    }
+    get_item = AsyncMock(side_effect=lambda app, id_: records.get(id_))
+
+    with patch.object(sophia_routes, "get_item", new=get_item):
+        entries = asyncio.run(
+            sophia_routes.build_agent_registry(agent_ids=["po", "sophia"])
+        )
+
+    assert get_item.await_count == 2
+    assert [entry.id for entry in entries] == ["po", "sophia"]
+    assert all(isinstance(entry, AgentRegistryEntry) for entry in entries)
+    assert entries[0].created_at == datetime(2026, 12, 1, tzinfo=timezone.utc)
+    assert entries[1].reports_to == "oracle"
+
+
+def test_build_agent_registry_empty_clio_results_return_empty_list():
+    query_items = AsyncMock(return_value=[])
+
+    with patch.object(sophia_routes, "query_items", new=query_items):
+        entries = asyncio.run(sophia_routes.build_agent_registry())
+
+    query_items.assert_awaited_once_with("agents")
+    assert entries == []
+
+
+def test_list_agents_handler_invoked_with_bare_asyncio_run_exposes_items():
+    agent = Agent(
+        id="po", name="Product Owner", role="Backlog ownership", reports_to="oracle"
+    )
+    build_agents = AsyncMock(return_value=[agent])
+
+    with patch.object(sophia_routes, "build_agents", new=build_agents):
+        response = asyncio.run(sophia_routes.list_agents())
+
+    build_agents.assert_awaited_once_with()
+    payload = response.model_dump()
+    assert "items" in payload
+    assert [item["id"] for item in payload["items"]] == ["po"]
+    assert payload["items"][0]["role"] == "Backlog ownership"
+    assert payload["items"][0]["reports_to"] == "oracle"
