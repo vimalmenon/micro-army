@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import main as athena_main
@@ -10,6 +11,8 @@ import pytest
 from models import (
     CreateArticleRequest,
     HealthResponse,
+    KnowledgeEntry,
+    KnowledgeListResponse,
     PublishRequest,
     PublishResponse,
     UpdateArticleRequest,
@@ -171,3 +174,70 @@ class TestPublishResponse:
     def test_serialization(self) -> None:
         data = json.loads(PublishResponse(id="entry").model_dump_json())
         assert data == {"id": "entry", "created_at": "", "updated_at": ""}
+
+
+class TestKnowledgeEntry:
+    def test_accepts_snake_case_fields_and_iso_timestamps(self) -> None:
+        entry = KnowledgeEntry(
+            id="restart-n8n",
+            title="Restart n8n",
+            body="# Restart n8n",
+            tags=["homelab", "k8s"],
+            metadata={"source": "athena"},
+            author="athena",
+            created_at="2026-12-18T10:00:00+00:00",
+            updated_at="2026-12-18T11:30:00Z",
+        )
+
+        data = json.loads(entry.model_dump_json())
+        assert set(data) == {
+            "app",
+            "id",
+            "title",
+            "body",
+            "tags",
+            "metadata",
+            "author",
+            "created_at",
+            "updated_at",
+        }
+        assert all(key == key.lower() for key in data)
+        assert data["created_at"] == "2026-12-18T10:00:00+00:00"
+        assert data["updated_at"] == "2026-12-18T11:30:00Z"
+        assert datetime.fromisoformat(data["created_at"])
+        assert entry.app == "wiki"
+
+    def test_rejects_non_iso_timestamps(self) -> None:
+        for field in ("created_at", "updated_at"):
+            with pytest.raises(pydantic.ValidationError, match=field):
+                KnowledgeEntry(id="entry", **{field: "not-a-timestamp"})
+
+    def test_defaults(self) -> None:
+        entry = KnowledgeEntry(id="entry")
+        assert entry.title == ""
+        assert entry.body == ""
+        assert entry.tags == []
+        assert entry.metadata == {}
+        assert entry.created_at == ""
+        assert entry.updated_at == ""
+
+    def test_requires_id(self) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            KnowledgeEntry()
+
+
+class TestKnowledgeListResponse:
+    def test_serialized_shape_is_items_list(self) -> None:
+        entry = KnowledgeEntry(
+            id="entry-1",
+            title="Entry 1",
+            created_at="2026-12-18T10:00:00+00:00",
+            updated_at="2026-12-18T10:00:00+00:00",
+        )
+        response = KnowledgeListResponse(items=[entry])
+
+        assert json.loads(response.model_dump_json()) == {"items": [entry.model_dump()]}
+        assert list(response.model_dump()) == ["items"]
+
+    def test_empty_list_serializes_as_empty_items(self) -> None:
+        assert KnowledgeListResponse().model_dump() == {"items": []}
