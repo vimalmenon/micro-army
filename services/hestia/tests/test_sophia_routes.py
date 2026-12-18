@@ -4,6 +4,7 @@ from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
 import sophia_routes
 
 
@@ -103,9 +104,10 @@ import asyncio
 import logging
 from unittest.mock import AsyncMock, patch
 
+from fastapi import HTTPException
+
 import admin_routes
 from auth.cognito import CognitoClaims
-from fastapi import HTTPException
 
 
 def test_admin_role_endpoints_forbid_non_admin_with_asyncmock(
@@ -219,3 +221,90 @@ def test_delete_admin_user_is_typed_and_documented():
     signature = inspect.signature(sophia_routes.delete_admin_user)
     assert signature.parameters["username"].annotation is str
     assert signature.return_annotation != inspect.Signature.empty
+
+
+def test_require_admin_raises_403_for_non_admin(non_admin_headers):
+    from fastapi.security import HTTPAuthorizationCredentials
+
+    from auth.dependencies import require_admin
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            require_admin(
+                HTTPAuthorizationCredentials(
+                    scheme="Bearer", credentials="test-user-token"
+                )
+            )
+        )
+
+    assert exc.value.status_code == 403
+
+
+def test_admin_roles_get_success_returns_items_wrapper():
+    from sophia_models import GroupListResponse
+
+    groups = {
+        "Groups": [
+            {
+                "GroupName": "operators",
+                "Description": "Service operators",
+                "Precedence": 10,
+            }
+        ]
+    }
+    with patch.object(
+        admin_routes, "list_groups", AsyncMock(return_value=groups)
+    ) as list_groups:
+        result = asyncio.run(admin_routes.get_roles())
+
+    assert isinstance(result, GroupListResponse)
+    assert result.model_dump() == {
+        "items": [
+            {
+                "group_name": "operators",
+                "description": "Service operators",
+                "precedence": 10,
+                "created_at": None,
+                "last_modified_at": None,
+            }
+        ],
+        "total": 1,
+    }
+    list_groups.assert_awaited_once_with()
+
+
+def test_assign_admin_role_post_success_with_asyncmock_and_info_log(caplog):
+    with (
+        patch.object(sophia_routes, "assign_user_role", AsyncMock()) as assign,
+        caplog.at_level(logging.INFO, logger="sophia_routes"),
+    ):
+        result = asyncio.run(sophia_routes.assign_admin_role("alice", "Admin"))
+
+    assert result == {"username": "alice", "role": "Admin", "action": "add"}
+    assign.assert_awaited_once_with("alice", "Admin")
+    assert "Assigned role Admin to user alice" in caplog.text
+
+
+def test_remove_role_delete_success_with_asyncmock():
+    with patch.object(admin_routes, "remove_user_from_group", AsyncMock()) as remove:
+        result = asyncio.run(admin_routes.remove_role("alice", "Admin", claims=None))
+
+    assert result == {"username": "alice", "role": "Admin", "action": "remove"}
+    remove.assert_awaited_once_with("alice", "Admin")
+
+
+def test_assign_admin_role_cognito_failure_is_fail_soft_502(caplog):
+    with (
+        patch.object(
+            sophia_routes,
+            "assign_user_role",
+            AsyncMock(side_effect=RuntimeError("cognito down")),
+        ),
+        caplog.at_level(logging.ERROR, logger="sophia_routes"),
+        pytest.raises(HTTPException) as exc,
+    ):
+        asyncio.run(sophia_routes.assign_admin_role("alice", "Admin"))
+
+    assert exc.value.status_code == 502
+    assert "Cognito admin operation failed: cognito down" in exc.value.detail
+    assert "Cognito admin add role failed: cognito down" in caplog.text
