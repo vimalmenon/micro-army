@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections import Counter
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, call, patch
@@ -396,3 +397,77 @@ def test_require_internal_branches(monkeypatch):
         with pytest.raises(HTTPException) as exc:
             asyncio.run(require_internal(x_api_key=key))
         assert exc.value.status_code == 401
+
+
+def test_build_roles_response_maps_cognito_groups():
+    raw = {
+        "GroupName": "operators",
+        "Description": "Service operators",
+        "Precedence": 10,
+        "CreationDate": datetime(2026, 1, 1, tzinfo=timezone.utc),
+        "LastModifiedDate": datetime(2026, 1, 2, tzinfo=timezone.utc),
+    }
+    upstream = AsyncMock(return_value={"Groups": [raw]})
+
+    with patch.object(admin_routes, "list_groups", upstream):
+        result = asyncio.run(admin_routes.build_roles_response())
+
+    assert isinstance(result, admin_routes.GroupListResponse)
+    assert result.model_dump() == {
+        "items": [
+            {
+                "group_name": "operators",
+                "description": "Service operators",
+                "precedence": 10,
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "last_modified_at": "2026-01-02T00:00:00+00:00",
+            }
+        ],
+        "total": 1,
+    }
+    upstream.assert_awaited_once_with()
+
+
+def test_get_roles_delegates_to_build_roles_response(client, admin_headers):
+    expected = admin_routes.GroupListResponse(
+        items=[
+            admin_routes.GroupListItem(
+                group_name="Admin", description="Admins", precedence=1
+            )
+        ],
+        total=1,
+    )
+    helper = AsyncMock(return_value=expected)
+
+    with patch.object(admin_routes, "build_roles_response", helper):
+        response = client.get("/admin/roles", headers=admin_headers)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [
+            {
+                "group_name": "Admin",
+                "description": "Admins",
+                "precedence": 1,
+                "created_at": None,
+                "last_modified_at": None,
+            }
+        ],
+        "total": 1,
+    }
+    helper.assert_awaited_once_with()
+
+
+def test_get_roles_logs_upstream_error_and_returns_graceful_502(
+    client, admin_headers, caplog
+):
+    upstream = AsyncMock(side_effect=RuntimeError("cognito down"))
+
+    with caplog.at_level(logging.ERROR, logger="admin_routes"):
+        with patch.object(admin_routes, "list_groups", upstream):
+            response = client.get("/admin/roles", headers=admin_headers)
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Cognito admin operation failed: cognito down"
+    assert "Cognito admin list roles failed: cognito down" in caplog.text
+    upstream.assert_awaited_once_with()

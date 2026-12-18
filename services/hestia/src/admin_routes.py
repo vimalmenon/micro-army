@@ -114,10 +114,8 @@ async def remove_user(username: str) -> DeleteUserResponse:
         raise _upstream_error(exc, "delete user") from exc
 
 
-@router.get(
-    "/roles", response_model=GroupListResponse, dependencies=[Depends(require_admin)]
-)
-async def get_roles() -> GroupListResponse:
+async def build_roles_response() -> GroupListResponse:
+    """Call the Cognito ListGroups wrapper and map groups to the admin role list."""
     try:
         raw = await list_groups()
         groups = raw.get("Groups", []) if isinstance(raw, dict) else list(raw)
@@ -125,6 +123,14 @@ async def get_roles() -> GroupListResponse:
         return GroupListResponse(items=items, total=len(items))
     except Exception as exc:
         raise _upstream_error(exc, "list roles") from exc
+
+
+@router.get(
+    "/roles", response_model=GroupListResponse, dependencies=[Depends(require_admin)]
+)
+async def get_roles() -> GroupListResponse:
+    """Return Cognito groups mapped to the admin role list response."""
+    return await build_roles_response()
 
 
 @router.post(
