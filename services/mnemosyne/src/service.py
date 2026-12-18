@@ -7,9 +7,9 @@ from uuid import uuid4
 from auth import VALID_STATES
 from db import get_connection
 from fastapi import HTTPException
-from shared.qa_evidence import is_http_url
 
 from shared.issue_activity import activity_sort_key, read_issue_activity
+from shared.qa_evidence import is_http_url
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,8 @@ def build_issue_dict(conn, row) -> dict:
         "created_by": row["created_by"],
         "started_at": row["started_at"],
         "completed_at": row["completed_at"],
+        "grooming_started_at": row["grooming_started_at"],
+        "grooming_completed_at": row["grooming_completed_at"],
         "state": row["state"],
         "priority": row["priority"],
         "assignee": row["assignee"] or None,
@@ -76,6 +78,7 @@ def list_issues(state: str | None = None, limit: int = 50, offset: int = 0) -> d
             f"""
             SELECT id, title, description, state, priority, parent_id, url,
                    created_at, created_by, started_at, completed_at, assignee,
+                   grooming_started_at, grooming_completed_at,
                    qa_verdict, qa_findings, qa_evidence, qa_reviewed_at, qa_reviewer,
                    qa_submission_token, qa_specs_revision
             FROM issues{where}
@@ -292,6 +295,7 @@ def get_issue(identifier: str) -> dict | None:
             """
             SELECT id, title, description, state, priority, parent_id, url,
                    created_at, created_by, started_at, completed_at, assignee,
+                   grooming_started_at, grooming_completed_at,
                    qa_verdict, qa_findings, qa_evidence, qa_reviewed_at, qa_reviewer,
                    qa_submission_token, qa_specs_revision
             FROM issues
