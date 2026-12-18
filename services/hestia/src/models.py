@@ -119,6 +119,19 @@ class QuestionOption(BaseModel):
     recommended: bool = False
 
 
+class ClarificationQuestion(BaseModel):
+    """A grooming question with optional answers and a recommendation."""
+
+    question: str
+    options: list[QuestionOption] = Field(default_factory=list)
+    allow_other: bool = True
+    recommended: str | bool | None = None
+
+    @property
+    def text(self) -> str:
+        return self.question
+
+
 class BlockedQuestion(BaseModel):
     """A structured question asked of the owner for a blocked story."""
 
