@@ -3,7 +3,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
+import pytest
 import sophia_routes
+from athena_client import UpstreamError
 
 
 def test_refresh_suggest_snapshot_uses_limit_20_and_persists_focus_first_order():
@@ -108,11 +110,12 @@ def test_refresh_suggest_snapshot_is_fail_soft_on_get_item_error():
     assert datetime.fromisoformat(kwargs["updated_at"]).tzinfo is not None
 
 
-def test_refresh_suggest_snapshot_logs_info_with_item_count(caplog):
+@pytest.mark.parametrize("item_count", [3, 20])
+def test_refresh_suggest_snapshot_logs_info_with_item_count(caplog, item_count):
     result = {
         "backlog": [
             {"identifier": f"COM-{i}", "title": f"T{i}", "priority": 2, "epic": None}
-            for i in range(1, 4)
+            for i in range(1, item_count + 1)
         ],
         "recommendation": "Pick COM-1",
     }
@@ -128,17 +131,44 @@ def test_refresh_suggest_snapshot_logs_info_with_item_count(caplog):
     assert (
         "sophia_routes",
         logging.INFO,
-        "refreshed suggest-next snapshot with 3 items",
+        f"refreshed suggest-next snapshot with {item_count} items",
     ) in caplog.record_tuples
 
 
 def test_refresh_suggest_snapshot_logs_error_and_degrades_on_upstream_failure(caplog):
+    _assert_degraded_refresh(
+        caplog,
+        AsyncMock(side_effect=RuntimeError("suggest upstream down")),
+        "suggest upstream down",
+    )
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        (["bad"], "suggest_next result must be a dict"),
+        ({"backlog": "nope"}, "suggest_next backlog must be a list"),
+        ("bad", "suggest_next result must be a dict"),
+    ],
+)
+def test_refresh_suggest_snapshot_logs_error_and_degrades_on_malformed_suggest_next(
+    caplog, result, expected
+):
+    _assert_degraded_refresh(caplog, AsyncMock(return_value=result), expected)
+
+
+def test_refresh_suggest_snapshot_logs_error_and_degrades_on_upstream_error(caplog):
+    _assert_degraded_refresh(
+        caplog,
+        AsyncMock(side_effect=UpstreamError("suggest upstream down")),
+        "suggest upstream down",
+    )
+
+
+def _assert_degraded_refresh(caplog, suggest_next, expected):
     with (
         patch("sophia_routes.get_item", new=AsyncMock(return_value=None)),
-        patch(
-            "sophia_routes.suggest_next",
-            new=AsyncMock(side_effect=RuntimeError("suggest upstream down")),
-        ),
+        patch("sophia_routes.suggest_next", new=suggest_next),
         patch(
             "sophia_routes.put_item",
             new=AsyncMock(return_value={"ok": True}),
@@ -151,7 +181,7 @@ def test_refresh_suggest_snapshot_logs_error_and_degrades_on_upstream_failure(ca
     assert (
         "sophia_routes",
         logging.ERROR,
-        "failed to refresh suggest-next snapshot: suggest upstream down",
+        f"failed to refresh suggest-next snapshot: {expected}",
     ) in caplog.record_tuples
     assert (
         "sophia_routes",
