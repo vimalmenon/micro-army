@@ -50,6 +50,7 @@ def test_admin_paths_do_not_conflict_with_sophia_routes():
     }
     assert {key for key in sophia_paths if key[1].startswith("/admin")} == {
         ("GET", "/admin/users"),
+        ("POST", "/admin/users"),
         ("POST", "/admin/users/{username}/roles/{role}"),
         ("DELETE", "/admin/users/{username}"),
     }
@@ -59,7 +60,7 @@ def test_admin_paths_do_not_conflict_with_sophia_routes():
         for method in getattr(route, "methods", ())
     }
     assert sophia_paths.isdisjoint(admin_paths)
-    assert len(admin_routes.router.routes) >= 3
+    assert len(admin_routes.router.routes) >= 2
 
 
 @pytest.mark.parametrize("method,path,body,wrapper", ADMIN_REQUESTS)

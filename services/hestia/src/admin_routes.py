@@ -91,12 +91,6 @@ async def get_users() -> UserListResponse:
         raise _upstream_error(exc, "list users") from exc
 
 
-@router.post(
-    "/users",
-    response_model=UserListItem,
-    status_code=201,
-    dependencies=[Depends(require_admin)],
-)
 async def post_user(body: CreateUserRequest) -> UserListItem:
     try:
         raw = await create_user(

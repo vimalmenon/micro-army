@@ -165,6 +165,7 @@ from sophia_models import (
     CreateStoryFromInputResponse,
     CreateStoryRequest,
     CreateStoryResponse,
+    CreateUserRequest,
     CustomNotificationRequest,
     CustomNotificationResponse,
     UserListResponse,
@@ -250,6 +251,7 @@ from sophia_models import (
     TraceabilityResponse,
     TransitionRequest,
     TransitionResponse,
+    UserListItem,
     UxSuggestion,
     UxSuggestionCreateResponse,
     UxSuggestionListResponse,
@@ -371,6 +373,74 @@ async def delete_admin_user_route(
         ) from exc
     logger.info("Deleted admin user %s", username)
     return AdminDeleteUserResponse(username=username, deleted=True)
+
+
+def _is_username_exists(exc: Exception) -> bool:
+    """Return True when Cognito reports that the username already exists."""
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        code = str(response.get("Error", {}).get("Code", ""))
+        if code in {"UsernameExistsException", "AliasExistsException"}:
+            return True
+    if type(exc).__name__ in {"UsernameExistsException", "AliasExistsException"}:
+        return True
+    message = str(exc).lower()
+    return any(
+        token in message
+        for token in (
+            "usernameexistsexception",
+            "username already exists",
+            "alias existsexception",
+            "user already exists",
+        )
+    )
+
+
+async def admin_create_user(
+    email: str,
+    temporary_password: str | None = None,
+    message_action: str = "SUPPRESS",
+    groups: list[str] | None = None,
+) -> UserListItem:
+    """Create a Cognito user via the admin_create_user Cognito wrapper and assign groups."""
+    raw = await admin_routes.create_user(email, temporary_password, message_action)
+    user = raw.get("User", raw) if isinstance(raw, dict) else raw
+    username = user.get("Username") or user.get("username") or email
+    group_list = list(groups or [])
+    for group in group_list:
+        await admin_routes.add_user_to_group(username, group)
+    return admin_routes._user_item(user, groups=group_list)
+
+
+@router.post(
+    "/admin/users",
+    response_model=UserListItem,
+    status_code=201,
+    dependencies=[Depends(require_admin)],
+)
+async def create_admin_user_route(body: CreateUserRequest) -> UserListItem:
+    """Create a Cognito user (admin-gated), assign requested groups and return the user."""
+    try:
+        user = await admin_create_user(
+            body.email,
+            body.temporary_password,
+            body.message_action,
+            body.groups,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Cognito admin create user failed: %s", exc)
+        if _is_username_exists(exc):
+            raise HTTPException(
+                status_code=409,
+                detail=f"User with email '{body.email}' already exists",
+            ) from exc
+        raise HTTPException(
+            status_code=502, detail=f"Cognito admin operation failed: {exc}"
+        ) from exc
+    logger.info("Created admin user %s", user.username)
+    return user
 
 
 # ─── Agent registry ─────────────────────────────
