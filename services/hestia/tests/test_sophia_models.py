@@ -1,6 +1,8 @@
 import pytest
 from pydantic import ValidationError
 from sophia_models import (
+    Agent,
+    AgentListResponse,
     BurndownResponse,
     CreateUserRequest,
     DeleteUserResponse,
@@ -203,3 +205,48 @@ def test_burndown_response_existing_field_defaults_are_unchanged():
         "empty": False,
     }
     assert {name: fields[name].default for name in defaults} == defaults
+
+
+def test_agent_defaults():
+    agent = Agent(id="po", name="Product Owner", role="Backlog ownership")
+
+    assert agent.model_dump() == {
+        "id": "po",
+        "name": "Product Owner",
+        "role": "Backlog ownership",
+        "reports_to": None,
+        "created_at": None,
+        "updated_at": None,
+    }
+
+
+def test_agent_full():
+    fields = {
+        "id": "po",
+        "name": "Product Owner",
+        "role": "Backlog ownership",
+        "reports_to": "oracle",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-02T00:00:00Z",
+    }
+
+    assert Agent(**fields).model_dump() == fields
+
+
+def test_agent_rejects_missing_required():
+    with pytest.raises(ValidationError) as exc_info:
+        Agent(name="X")
+
+    assert {error["loc"] for error in exc_info.value.errors()} == {
+        ("id",),
+        ("role",),
+    }
+
+
+def test_agent_list_response():
+    agent = Agent(id="po", name="Product Owner", role="Backlog ownership")
+
+    assert AgentListResponse().model_dump() == {"items": []}
+    assert AgentListResponse(items=[agent]).model_dump() == {
+        "items": [agent.model_dump()],
+    }
