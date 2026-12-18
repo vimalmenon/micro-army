@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 from auth.cognito import (
+    CognitoClaims,
     add_user_to_group,
     create_user,
     delete_user,
@@ -12,6 +13,7 @@ from auth.cognito import (
     remove_user_from_group,
 )
 from auth.dependencies import require_admin, require_admin_strict
+from config import settings
 from fastapi import APIRouter, Depends, HTTPException
 from sophia_models import (
     CreateUserRequest,
@@ -24,6 +26,17 @@ from sophia_models import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+KNOWN_ADMIN_ROLES = frozenset({"Admin", "operators"})
+
+
+def _validate_role(role: str) -> None:
+    known = set(KNOWN_ADMIN_ROLES)
+    admin_group = str(getattr(settings, "cognito_admin_group_name", "") or "").strip()
+    if admin_group:
+        known.add(admin_group)
+    if role not in known:
+        raise HTTPException(status_code=400, detail=f"Unknown role '{role}'")
 
 
 def _to_iso(value: Any) -> str | None:
@@ -137,6 +150,7 @@ async def get_roles() -> GroupListResponse:
     "/users/{username}/roles/{role}", dependencies=[Depends(require_admin_strict)]
 )
 async def add_role(username: str, role: str) -> dict[str, str]:
+    _validate_role(role)
     try:
         await add_user_to_group(username, role)
         return {"username": username, "role": role, "action": "add"}
@@ -147,7 +161,21 @@ async def add_role(username: str, role: str) -> dict[str, str]:
 @router.delete(
     "/users/{username}/roles/{role}", dependencies=[Depends(require_admin_strict)]
 )
-async def remove_role(username: str, role: str) -> dict[str, str]:
+async def remove_role(
+    username: str,
+    role: str,
+    claims: CognitoClaims | None = Depends(require_admin_strict),
+) -> dict[str, str]:
+    _validate_role(role)
+    if role.lower() in {"admin", "administrator"} and isinstance(claims, CognitoClaims):
+        self_identifiers = {
+            value for value in (claims.email, claims.username, claims.sub) if value
+        }
+        if username in self_identifiers:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot remove the Admin role from your own account",
+            )
     try:
         await remove_user_from_group(username, role)
         return {"username": username, "role": role, "action": "remove"}
