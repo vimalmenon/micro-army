@@ -15,16 +15,16 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import httpx
+from config import settings
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
+from models import CreateMessageRequest, HealthResponse, MessageResponse
+from notifications import get_hestia_subscriber_count, send_contact_notification
+
 from shared.correlation import CorrelationIdMiddleware, correlation_headers
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-
-from config import settings
-from models import CreateMessageRequest, HealthResponse, MessageResponse
-from notifications import send_contact_notification
 
 setup_logging("angelos")
 logger = logging.getLogger(__name__)

@@ -26,6 +26,88 @@ def _reset_notification_dedupe() -> None:
     _NOTIFIED_MESSAGE_IDS.clear()
 
 
+async def _get_clio_subscriber_count() -> int:
+    """Count Hestia push subscribers via Clio's query endpoint."""
+    payload = {
+        "key_condition_expression": "app = :app AND begins_with(id, :prefix)",
+        "expression_attr_values": {":app": "push", ":prefix": "sub:"},
+    }
+    url = f"{settings.dynamo_svc_url.rstrip('/')}/vimal/query"
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.post(url, json=payload, headers=correlation_headers())
+    except (httpx.RequestError, httpx.InvalidURL) as exc:
+        logger.warning("clio subscriber count lookup failed: %s", exc)
+        return 0
+
+    if resp.status_code >= 400:
+        logger.warning(
+            "clio push query returned %s; assuming 0 subscribers", resp.status_code
+        )
+        return 0
+
+    try:
+        data = resp.json()
+    except ValueError:
+        logger.warning(
+            "clio subscriber count returned invalid JSON; assuming 0 subscribers"
+        )
+        return 0
+
+    items = data.get("items") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        logger.warning(
+            "clio subscriber count returned unexpected payload; assuming 0 subscribers"
+        )
+        return 0
+    return len(items)
+
+
+async def get_hestia_subscriber_count() -> int:
+    """Return the current Hestia push subscriber count, or 0 when unavailable."""
+    if not settings.notifications_enabled:
+        return 0
+
+    endpoint = f"{settings.hestia_svc_url.rstrip('/')}/api/v1/push/subscriptions"
+    headers = {**correlation_headers(), "X-API-Key": settings.hestia_api_key}
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(endpoint, headers=headers)
+    except (httpx.RequestError, httpx.InvalidURL) as exc:
+        logger.warning("hestia subscriber count lookup failed: %s", exc)
+        return 0
+
+    if resp.status_code in (401, 403):
+        logger.warning(
+            "hestia push/subscriptions returned %s; falling back to Clio lookup",
+            resp.status_code,
+        )
+        return await _get_clio_subscriber_count()
+
+    if resp.status_code >= 400:
+        logger.warning(
+            "hestia push/subscriptions returned %s; assuming 0 subscribers",
+            resp.status_code,
+        )
+        return 0
+
+    try:
+        data = resp.json()
+    except ValueError:
+        logger.warning(
+            "hestia subscriber count returned invalid JSON; assuming 0 subscribers"
+        )
+        return 0
+
+    items = data.get("items") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        logger.warning(
+            "hestia subscriber count returned unexpected payload; assuming 0 subscribers"
+        )
+        return 0
+    return len(items)
+
+
 async def send_contact_notification(
     title: str, body: str, url: str | None = None, message_id: str | None = None
 ) -> bool:
