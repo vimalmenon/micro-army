@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from urllib.parse import quote as url_quote
 
+import clio_client
 import httpx
 import retro
 from actions import execute_action, list_action_log, log_action
@@ -1176,6 +1177,19 @@ async def require_retro_daily_auth(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid or missing HESTIA_API_KEY",
         )
+
+
+async def persist_retro_story(
+    app: str, id_: str, payload: dict[str, object]
+) -> str:
+    """Persist a daily retro story payload via Clio KV put_item keyed by app+id.
+
+    Returns the created/updated story identifier and logs creation with logger.info.
+    """
+    item = await clio_client.put_item(app, id_, **payload)
+    identifier = str(item.get("id") or id_) if isinstance(item, dict) else id_
+    logger.info("created daily retro story %s in app %s", identifier, app)
+    return identifier
 
 
 @app.post(
