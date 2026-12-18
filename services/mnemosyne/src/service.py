@@ -24,6 +24,48 @@ def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _normalize_specs_value(value):
+    if isinstance(value, dict):
+        return {
+            str(key).strip(): _normalize_specs_value(item)
+            for key, item in sorted(
+                value.items(), key=lambda pair: str(pair[0]).strip()
+            )
+        }
+    if isinstance(value, (list, tuple)):
+        return [_normalize_specs_value(item) for item in value]
+    if isinstance(value, str):
+        return " ".join(value.split())
+    return value
+
+
+def canonicalize_specs(specs):
+    """Return a canonical JSON representation with sorted keys and normalized whitespace."""
+    if isinstance(specs, str):
+        try:
+            specs = json.loads(specs)
+        except (TypeError, ValueError):
+            return " ".join(specs.split())
+    return json.dumps(
+        _normalize_specs_value(specs),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+
+def specs_are_identical(incoming, stored) -> bool:
+    """Return True when incoming and stored specs match after canonicalization."""
+    if incoming is None or stored is None:
+        return incoming is None and stored is None
+    return canonicalize_specs(incoming) == canonicalize_specs(stored)
+
+
+specs_identical = specs_are_identical
+_specs_are_identical = specs_are_identical
+normalize_specs = canonicalize_specs
+
+
 def _next_identifier(conn) -> str:
     row = conn.execute("SELECT value FROM seq WHERE id='issue-seq'").fetchone()
     nxt = (row[0] if row else 0) + 1
@@ -363,9 +405,10 @@ def update_issue(
         ):
             return {"identifier": identifier, "title": row["title"]}
 
-        begin_edit = False
         previous_revision = row["qa_specs_revision"]
-        if qa_specs_revision is not None and qa_specs_revision != previous_revision:
+        specs_match_stored = specs_are_identical(qa_specs_revision, previous_revision)
+        begin_edit = False
+        if qa_specs_revision is not None and not specs_match_stored:
             begin_edit = qa_specs_revision.startswith("pending:")
             valid_transition = (
                 not (previous_revision or "").startswith("pending:")
