@@ -100,6 +100,7 @@ from models import (
     SchedulePreviewResponse,
     ScheduleUpdateRequest,
 )
+from openapi_aggregation import AGGREGATED_MARKER, build_aggregated_openapi
 from oracle import (
     answer_question,
     apply_proposal,
@@ -3445,10 +3446,8 @@ async def update_lead_state(lead_id: str, body: dict):
 COGNITO_OAUTH2_SCHEME = "CognitoOAuth2"
 
 
-def custom_openapi() -> dict[str, Any]:
-    """Generate the OpenAPI schema with the Cognito OAuth2 security scheme."""
-    if app.openapi_schema:
-        return app.openapi_schema
+def _build_local_openapi() -> dict[str, Any]:
+    """Generate Hestia's own OpenAPI schema with the Cognito OAuth2 scheme."""
     schema = get_openapi(
         title=app.title,
         version=app.version,
@@ -3477,8 +3476,34 @@ def custom_openapi() -> dict[str, Any]:
             }
         },
     }
+    return schema
+
+
+def custom_openapi() -> dict[str, Any]:
+    """Return the cached OpenAPI schema, generating Hestia's local schema once."""
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = _build_local_openapi()
     app.openapi_schema = schema
     return schema
 
 
 app.openapi = custom_openapi
+
+
+async def aggregated_openapi(request: Request) -> JSONResponse:
+    """Serve the aggregated OpenAPI schema, caching it on app.openapi_schema."""
+    schema = app.openapi_schema
+    if not schema or not schema.get(AGGREGATED_MARKER):
+        schema = await build_aggregated_openapi(_build_local_openapi())
+        app.openapi_schema = schema
+    return JSONResponse(content=schema)
+
+
+# Replace FastAPI's built-in /openapi.json route with the aggregated schema route.
+app.router.routes[:] = [
+    route
+    for route in app.router.routes
+    if getattr(route, "path", None) != "/openapi.json"
+]
+app.add_route("/openapi.json", aggregated_openapi, include_in_schema=False)
