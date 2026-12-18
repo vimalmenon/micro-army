@@ -257,6 +257,27 @@ async def create_user(
     return await _call_admin("admin_create_user", **params)
 
 
+async def list_cognito_users(
+    limit: int = 60,
+    next_token: str | None = None,
+    pagination_token: str | None = None,
+) -> dict[str, Any]:
+    """Module-level async helper wrapping Cognito ListUsers with pagination token pass-through."""
+    token = next_token or pagination_token
+    return await list_users(limit=limit, next_token=token)
+
+
+async def admin_create_user(
+    email: str, temporary_password: str | None = None, message_action: str = "SUPPRESS"
+) -> dict[str, Any]:
+    """Module-level async helper wrapping Cognito AdminCreateUser."""
+    return await create_user(
+        email=email,
+        temporary_password=temporary_password,
+        message_action=message_action,
+    )
+
+
 async def delete_user(username: str) -> dict:
     """Delete a Cognito user via admin_delete_user."""
     return await _call_admin(
