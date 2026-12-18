@@ -1,3 +1,4 @@
+import contextvars
 import json
 import logging
 import re
@@ -13,6 +14,10 @@ from shared.issue_activity import activity_sort_key, read_issue_activity
 from shared.qa_evidence import is_http_url
 
 logger = logging.getLogger(__name__)
+
+_in_flight_state_updates: contextvars.ContextVar[frozenset[str]] = (
+    contextvars.ContextVar("mnemosyne_in_flight_state_updates", default=frozenset())
+)
 
 
 def _iso_now() -> str:
@@ -575,7 +580,7 @@ def _derive_started_at_from_children(
         )
 
 
-def update_state(
+def _update_state_impl(
     identifier: str,
     state: str,
     actor: str = "elara",
@@ -672,6 +677,33 @@ def update_state(
         return {"identifier": identifier, "state": state}
     finally:
         conn.close()
+
+
+def update_state(
+    identifier: str,
+    state: str,
+    actor: str = "elara",
+    expected_state: str | None = None,
+    expected_revision: str | None = None,
+) -> dict:
+    """Update issue state, ignoring nested/re-entrant calls for the same issue."""
+    if state not in VALID_STATES:
+        raise HTTPException(status_code=400, detail=f"invalid state '{state}'")
+    in_flight = _in_flight_state_updates.get()
+    if identifier in in_flight:
+        logger.info("update_state re-entrant call ignored for %s", identifier)
+        return {"identifier": identifier, "state": state}
+    token = _in_flight_state_updates.set(in_flight | {identifier})
+    try:
+        return _update_state_impl(
+            identifier,
+            state,
+            actor=actor,
+            expected_state=expected_state,
+            expected_revision=expected_revision,
+        )
+    finally:
+        _in_flight_state_updates.reset(token)
 
 
 def record_qa_review(
