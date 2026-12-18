@@ -224,6 +224,8 @@ def _state_store(initial_state="Backlog", parent_id="COM-1"):
                 grooming_completed_at=grooming_completed_at,
             )
             started_writes.append(("self", issue_id, started_at))
+        elif normalized.startswith("SELECT 1 FROM issue_history"):
+            cursor.fetchone.return_value = None
         elif normalized.startswith("INSERT INTO issue_history"):
             history.append(params)
         return cursor

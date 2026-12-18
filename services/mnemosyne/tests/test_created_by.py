@@ -2,6 +2,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+import service
 from config import settings
 from db import get_connection, init_db
 from fastapi.testclient import TestClient
@@ -63,6 +64,40 @@ def test_mutation_responses_preserve_creator(client: TestClient, headers):
         )
         assert response.status_code == 200
         assert response.json()["created_by"] == "Bob"
+
+
+def test_reentrant_update_state_returns_without_recursion(
+    client: TestClient, headers, monkeypatch
+):
+    response = client.post("/api/v1/issues", json={"title": "Reentrant"}, headers=headers)
+    assert response.status_code == 201
+
+    calls = []
+
+    def fake_propagate(target, started_at):
+        calls.append((target, started_at))
+        if len(calls) > 1:
+            raise AssertionError("re-entrant propagation recursed")
+        nested = service.update_state("COM-1", "In Progress")
+        assert nested == {"identifier": "COM-1", "state": "In Progress"}
+
+    monkeypatch.setattr(service, "_propagate_parent_started_at", fake_propagate)
+
+    result = service.update_state("COM-1", "In Progress")
+    assert result == {"identifier": "COM-1", "state": "In Progress"}
+    assert len(calls) == 1
+
+    with closing(get_connection(settings.db_path)) as conn:
+        issue = conn.execute(
+            "SELECT state, created_by FROM issues WHERE id='COM-1'"
+        ).fetchone()
+        history = conn.execute(
+            "SELECT old_value, new_value FROM issue_history "
+            "WHERE issue_id='COM-1' AND field='state'"
+        ).fetchall()
+
+    assert dict(issue) == {"state": "In Progress", "created_by": "elara"}
+    assert [tuple(row) for row in history] == [("Backlog", "In Progress")]
 
 
 def test_migration_adds_column_and_backfills_legacy_db(db_path):
