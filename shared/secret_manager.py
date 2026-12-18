@@ -1,3 +1,19 @@
+"""Shared helpers for reading platform secrets.
+
+ElevenLabs Starter trial key (comparison only)
+-----------------------------------------------
+The $1 ElevenLabs Starter month was purchased before 1 December 2026 solely
+to enable the side-by-side text-to-speech comparison against Azure Speech.
+It is a trial purchase for comparison only, not the final provider decision,
+and it must not switch or become the production default TTS provider.
+
+The ElevenLabs API key is stored in Infisical at
+https://secrets.completeautomate.com in namespace ``secrets/infisical-operator``
+under the secret name ``ELEVENLABS_API_KEY``. The $1 Starter month expires
+1 December 2026; after that date the key stops working unless a paid plan is
+explicitly chosen as part of the final provider decision.
+"""
+
 from __future__ import annotations
 
 import json

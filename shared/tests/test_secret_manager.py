@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import botocore
 import pytest
-
+import secret_manager
 from secret_manager import SecretsManager
 
 
@@ -121,3 +121,16 @@ class TestCache:
         SecretsManager.reset()
         SecretsManager.get_secret("test/secret")
         assert mock_boto3["boto3"].client.call_count == 2
+
+
+def test_module_docstring_documents_elevenlabs_trial_key_storage():
+    docstring = secret_manager.__doc__ or ""
+
+    assert "ElevenLabs" in docstring
+    assert "secrets.completeautomate.com" in docstring
+    assert "secrets/infisical-operator" in docstring
+    assert "ELEVENLABS_API_KEY" in docstring
+    assert "1 December 2026" in docstring
+    assert "comparison only" in docstring
+    assert "not the final provider decision" in docstring
+    assert "production default" in docstring
