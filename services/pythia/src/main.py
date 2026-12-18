@@ -1,7 +1,5 @@
 """Pythia — lead oracle FastAPI app."""
 
-from __future__ import annotations
-
 import logging
 from contextlib import asynccontextmanager
 
@@ -9,6 +7,7 @@ from config import settings
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from leads import build_stage_counts
 from llm import generate
 from models import (
     GenerateRequest,
@@ -16,6 +15,7 @@ from models import (
     HealthResponse,
     LeadScoreResponse,
     LeadStateUpdate,
+    StageCountResponse,
 )
 from runner import run_pipeline
 from store import LeadStoreError, get_lead, list_leads, update_lead_state
@@ -97,6 +97,12 @@ async def list_all_leads(limit: int = 100):
     """List all leads, newest first."""
     leads = await list_leads(limit=limit)
     return {"leads": leads, "count": len(leads)}
+
+
+@app.get("/leads/stages", response_model=StageCountResponse)
+async def get_lead_stages(limit: int = 1000) -> StageCountResponse:
+    """Return lead stage aggregation as StageCountResponse (thin wrapper over build_stage_counts)."""
+    return await build_stage_counts(limit=limit)
 
 
 @app.get("/leads/stage-count")
