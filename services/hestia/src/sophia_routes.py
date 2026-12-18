@@ -286,6 +286,10 @@ async def delete_admin_user(username: str) -> dict[str, Any]:
         result = await admin_routes.delete_user(username)
     except Exception as exc:
         logger.error("Cognito AdminDeleteUser failed for %s: %s", username, exc)
+        if admin_routes._is_user_not_found(exc):
+            raise HTTPException(
+                status_code=404, detail=f"User '{username}' not found"
+            ) from exc
         raise
     logger.info("Cognito AdminDeleteUser succeeded for %s", username)
     return result if isinstance(result, dict) else {}
