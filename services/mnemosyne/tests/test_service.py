@@ -1,6 +1,8 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 import service
 
 
@@ -356,3 +358,40 @@ def test_in_flight_guard_is_cleared_after_update_state_exception():
     assert after_recovery is False
     assert len(history) == 1
     assert row["state"] == "In Progress"
+
+
+def test_update_state_spy_call_count_is_one_after_propagation_path():
+    conn, row, _, _, started_writes = _state_store()
+
+    async def scenario():
+        with patch.object(service, "get_connection", return_value=conn):
+            with patch.object(
+                service, "update_state", wraps=service.update_state
+            ) as spy:
+                result = service.update_state("COM-2", "In Progress")
+                return result, spy.call_count
+
+    result, call_count = asyncio.run(scenario())
+    assert result == {"identifier": "COM-2", "state": "In Progress"}
+    assert call_count == 1
+    assert started_writes == [
+        ("self", "COM-2", row["started_at"]),
+        ("propagate", "COM-1", row["started_at"]),
+    ]
+
+
+def test_update_state_spy_call_count_is_one_when_store_error_is_raised():
+    async def scenario():
+        with patch.object(
+            service, "get_connection", side_effect=RuntimeError("store down")
+        ):
+            with patch.object(
+                service, "update_state", wraps=service.update_state
+            ) as spy:
+                with pytest.raises(RuntimeError, match="store down"):
+                    service.update_state("COM-2", "In Progress")
+                return spy.call_count
+
+    call_count = asyncio.run(scenario())
+    assert call_count == 1
+    assert "COM-2" not in service._in_flight_state_updates.get()
