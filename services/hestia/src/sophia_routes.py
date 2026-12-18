@@ -106,6 +106,8 @@ from push import (
     send_test_notification,
 )
 from qa_store import answer_question, create_question, list_questions
+from scope_profile_schema import ProfileValidationError, validate_allocations
+from scope_profiles import ALLOCATION_NAMES, get_stored_allocations, set_allocations
 from script_writer import suggest_topics
 from service_advisor import (
     accept_decomposition_candidate,
@@ -210,6 +212,8 @@ from sophia_models import (
     ReorderStoryResponse,
     ReviseRequest,
     RoadmapResponse,
+    ScopeAllocations,
+    ScopeProfileValidationDetail,
     ServiceProposal,
     ServiceProposalAcceptResponse,
     ServiceProposalListResponse,
@@ -2157,3 +2161,31 @@ async def code_emit_marker_stories(limit: int = 10):
         logger.error("marker story emit failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return MarkerEmitResponse(**result)
+
+
+# ─── Oracle scope profile allocations (COM-1661) ───
+
+
+@router.put(
+    "/api/v1/oracle/scope/profiles/allocations",
+    response_model=ScopeAllocations,
+    dependencies=[Depends(require_admin)],
+    responses={422: {"model": ScopeProfileValidationDetail}},
+    tags=["oracle"],
+)
+async def update_oracle_scope_allocations(body: dict) -> ScopeAllocations:
+    """Replace the per-profile work allocations (validated, sum must be 100)."""
+    try:
+        current = await get_stored_allocations()
+        validated = validate_allocations(
+            body, current=current, names=ALLOCATION_NAMES
+        )
+        result = await set_allocations(validated, actor="admin")
+    except ProfileValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    logger.info("Updated scope allocations: %s", result)
+    return ScopeAllocations(**result)
