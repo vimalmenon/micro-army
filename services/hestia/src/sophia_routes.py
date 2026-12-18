@@ -129,6 +129,7 @@ from service_advisor import (
     suggest_decomposition,
 )
 from sophia_models import (
+    AdminDeleteUserResponse,
     Agent,
     AgentListResponse,
     AgentRegistryEntry,
@@ -317,6 +318,38 @@ async def assign_admin_role(username: str, role: str) -> dict[str, str]:
 
     logger.info("Assigned role %s to user %s", role, username)
     return {"username": username, "role": role, "action": "add"}
+
+
+@router.delete(
+    "/admin/users/{username}",
+    response_model=AdminDeleteUserResponse,
+    response_model_exclude_none=True,
+    dependencies=[Depends(require_admin)],
+)
+async def delete_admin_user_route(
+    username: str, claims: CognitoClaims | None = Depends(require_admin)
+) -> AdminDeleteUserResponse:
+    """Delete a Cognito user (admin-gated) and return the Pydantic confirmation."""
+    if isinstance(claims, CognitoClaims):
+        self_identifiers = {
+            str(value).strip().lower()
+            for value in (claims.email, claims.username, claims.sub)
+            if value
+        }
+        if username.strip().lower() in self_identifiers:
+            raise HTTPException(
+                status_code=400, detail="Cannot delete your own admin account"
+            )
+    try:
+        await delete_admin_user(username)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Cognito admin operation failed: {exc}"
+        ) from exc
+    logger.info("Deleted admin user %s", username)
+    return AdminDeleteUserResponse(username=username, deleted=True)
 
 
 # ─── Agent registry ─────────────────────────────
