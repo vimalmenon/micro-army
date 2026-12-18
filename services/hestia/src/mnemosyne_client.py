@@ -57,6 +57,33 @@ async def get_backlog(*, strict: bool = False) -> list[dict]:
             offset = next_cursor
 
 
+async def get_issues() -> list[dict]:
+    """Read all Mnemosyne issues (alias of the paginated backlog read)."""
+    return await get_backlog()
+
+
+async def get_issue_history() -> list[dict]:
+    """Read issue_history entries from each issue's activity feed."""
+    issues = await get_backlog()
+    history: list[dict] = []
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        for issue in issues:
+            identifier = issue.get("identifier") if isinstance(issue, dict) else None
+            if not identifier:
+                continue
+            resp = await client.get(
+                _url(f"/api/v1/issues/{identifier}/activity"),
+                headers=_headers(),
+            )
+            if not 200 <= resp.status_code < 300:
+                raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+            data = resp.json()
+            entries = data.get("history") if isinstance(data, dict) else None
+            if isinstance(entries, list):
+                history.extend(entries)
+    return history
+
+
 async def create_issue(
     title: str,
     description: str = "",
