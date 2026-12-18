@@ -140,11 +140,47 @@ def test_duplicate_message_id_skips_second_send_via_asyncio_run(notification, ca
         first = asyncio.run(sophia_routes.push_send_custom(body, claims=None))
         second = asyncio.run(sophia_routes.push_send_custom(body, claims=None))
 
-    assert first.notification.id == second.notification.id == "ntf:svc"
-    assert second == first
+    assert first.deduped is False
+    assert first.skipped is False
+    assert second.deduped is True
+    assert second.skipped is True
+    assert second.notification.id == first.notification.id == "ntf:svc"
     send.assert_awaited_once()
     record.assert_awaited_once()
     assert "duplicate push message_id skipped: msg-dup" in caplog.messages
+
+
+def test_retried_post_same_message_id_returns_200_deduped_response(
+    client, monkeypatch, _cognito_configured, notification
+):
+    monkeypatch.setattr(settings, "api_key", "svc-key")
+    sophia_routes._PUSH_MESSAGE_CACHE.clear()
+    headers = {"X-API-Key": "svc-key"}
+    payload = {"title": "T", "body": "B", "message_id": "msg-retry"}
+    with (
+        patch.object(
+            sophia_routes,
+            "send_notification",
+            AsyncMock(return_value={"sent": 1, "failed": 0, "results": []}),
+        ) as send,
+        patch.object(
+            sophia_routes, "record_notification", AsyncMock(return_value=notification)
+        ) as record,
+    ):
+        first = client.post("/push/send", headers=headers, json=payload)
+        second = client.post("/push/send", headers=headers, json=payload)
+
+    assert first.status_code == second.status_code == 200
+    first_json = first.json()
+    second_json = second.json()
+    assert first_json["deduped"] is False
+    assert first_json["skipped"] is False
+    assert second_json["deduped"] is True
+    assert second_json["skipped"] is True
+    assert first_json["notification"]["id"] == "ntf:svc"
+    assert second_json["notification"]["id"] == "ntf:svc"
+    send.assert_awaited_once()
+    record.assert_awaited_once()
 
 
 def test_sent_notification_appears_in_history(client, admin_headers, notification):

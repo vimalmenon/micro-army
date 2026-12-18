@@ -889,7 +889,9 @@ async def push_send_custom(
     sender = "angelos" if claims is None else claims.email or claims.username or "admin"
     if body.message_id and body.message_id in _PUSH_MESSAGE_CACHE:
         logger.info("duplicate push message_id skipped: %s", body.message_id)
-        return CustomNotificationResponse(**_PUSH_MESSAGE_CACHE[body.message_id])
+        return CustomNotificationResponse(
+            **{**_PUSH_MESSAGE_CACHE[body.message_id], "deduped": True, "skipped": True}
+        )
 
     result = await send_push_notification(body.title, body.body, body.url)
     try:
