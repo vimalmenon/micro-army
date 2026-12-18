@@ -345,6 +345,29 @@ def _knowledge_entry(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def fetch_knowledge_body(entry: dict[str, Any]) -> str:
+    """Fetch an entry body from Atlas S3, failing soft to local content."""
+    fallback = str(entry.get("body") or entry.get("content") or "")
+    metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    key = entry.get("s3_key") or entry.get("body_s3_key") or metadata.get("s3_key")
+    if not key:
+        return fallback
+    try:
+        resp = await _call_s3(
+            "GET", "/bytes", name=str(entry.get("id") or "entry"), key=str(key)
+        )
+        if resp is None or not resp.content:
+            return fallback
+        return resp.content.decode("utf-8", errors="replace") or fallback
+    except Exception as exc:
+        logger.error(
+            "Failed to fetch knowledge body for %s from S3: %s",
+            entry.get("id"),
+            exc,
+        )
+        return fallback
+
+
 @app.get("/wiki/knowledge", tags=["knowledge"])
 async def browse_knowledge() -> dict[str, Any]:
     """Read-only browse of tag-based wiki knowledge entries."""
@@ -362,8 +385,10 @@ async def get_knowledge_entry(entry_id: str) -> dict[str, Any]:
         raise HTTPException(
             status_code=404, detail=f"Knowledge entry '{entry_id}' not found"
         )
+    entry = _knowledge_entry(item)
+    entry["body"] = await fetch_knowledge_body(item)
     logger.info("Knowledge entry read: id=%s", entry_id)
-    return _knowledge_entry(item)
+    return entry
 
 
 # ─── Get single article ──────────────────────────
