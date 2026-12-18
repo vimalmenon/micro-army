@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
@@ -636,6 +637,109 @@ def test_set_allocations_leaves_oracle_scope_byte_identical():
     assert store[profiles_key]["profiles"] == collection["profiles"]
     assert store[profiles_key]["active_profile"] == collection["active_profile"]
     assert store[profiles_key]["allocations"] == allocations
+
+
+def test_allocation_write_leaves_oracle_scope_get_scope_byte_identical():
+    scope_item = {
+        "scope_text": (
+            "You are the Oracle.\n\n  Keep exact spacing & unicode: "
+            "\u00b110pt \u2014 \u2705\n"
+        ),
+        "in_scope": ["platform", "oracle"],
+        "out_of_scope": ["finance"],
+        "version": 3,
+    }
+    get_item, put_item = _store(
+        {
+            "profiles": {
+                "admin": {
+                    "name": "admin",
+                    "scope_text": scope_item["scope_text"],
+                    "in_scope": list(scope_item["in_scope"]),
+                    "out_of_scope": list(scope_item["out_of_scope"]),
+                }
+            },
+            "active_profile": "admin",
+            "version": 3,
+        }
+    )
+    with (
+        patch("oracle_scope.get_item", new=AsyncMock(return_value=scope_item)),
+        patch("oracle_scope.put_item", new=AsyncMock()) as scope_put,
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()),
+        patch("scope_profiles.set_scope", new=AsyncMock()) as profile_set_scope,
+        patch("oracle_scope.set_scope", new=AsyncMock()) as oracle_set_scope,
+    ):
+        before = asyncio.run(oracle_scope.get_scope())
+        assert asyncio.run(scope_profiles.get_scope()) == before
+        asyncio.run(
+            scope_profiles.set_allocations(
+                {"admin": 25, "vimalmenon": 30, "completeautomate": 45}, actor="admin"
+            )
+        )
+        after = asyncio.run(oracle_scope.get_scope())
+        assert asyncio.run(scope_profiles.get_scope()) == after
+
+    assert after["scope_text"].encode("utf-8") == before["scope_text"].encode("utf-8")
+    assert after == before
+    profile_set_scope.assert_not_awaited()
+    oracle_set_scope.assert_not_awaited()
+    scope_put.assert_not_awaited()
+
+
+def test_allocation_write_persists_only_allocations_key_on_profile_item():
+    collection = {
+        "profiles": {
+            "admin": {
+                "name": "admin",
+                "label": "",
+                "scope_text": "Scope text",
+                "in_scope": ["a"],
+                "out_of_scope": ["b"],
+                "created_at": "",
+                "updated_at": "",
+                "source_profile_id": None,
+                "last_applied_at": None,
+                "last_applied_by": None,
+                "oracle_query_count": 0,
+                "po_pick_count": 0,
+            }
+        },
+        "active_profile": "admin",
+        "version": 3,
+    }
+    allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+    get_item, put_item = _store(deepcopy(collection))
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit,
+        patch("scope_profiles.set_scope", new=AsyncMock()) as profile_set_scope,
+        patch("oracle_scope.set_scope", new=AsyncMock()) as oracle_set_scope,
+    ):
+        asyncio.run(scope_profiles.set_allocations(dict(allocations), actor="admin"))
+
+    put_item.assert_awaited_once()
+    kwargs = put_item.await_args.kwargs
+    assert set(kwargs) == {
+        "profiles", "allocations", "active_profile", "version", "updated_at"
+    }
+    assert kwargs["allocations"] == allocations
+    assert kwargs["profiles"] == collection["profiles"]
+    assert kwargs["active_profile"] == "admin"
+    assert kwargs["version"] == 4
+    profile_set_scope.assert_not_awaited()
+    oracle_set_scope.assert_not_awaited()
+    audit.assert_awaited_once()
+
+
+def test_allocation_write_path_helpers_do_not_reference_oracle_set_scope():
+    assert "set_scope(" not in inspect.getsource(scope_profiles.set_allocations)
+    for name in ("_load_collection", "_save_collection"):
+        if hasattr(scope_profiles, name):
+            assert "set_scope(" not in inspect.getsource(getattr(scope_profiles, name))
 
 
 def test_set_allocations_audits_on_success_only():
