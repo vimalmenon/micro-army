@@ -53,6 +53,7 @@ def test_grooming_success(client, internal_headers):
         "total": 2,
         "flagged": 0,
         "groomed": 0,
+        "promoted": 0,
         "unchanged": 0,
         "blocked": 1,
         "errors": 0,

@@ -28,6 +28,7 @@ class GroomingPassResponse(BaseModel):
     total: int = 0
     flagged: int = 0
     groomed: int = 0
+    promoted: int = 0
     unchanged: int = 0
     blocked: int = 0
     errors: int = 0

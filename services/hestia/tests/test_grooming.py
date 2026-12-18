@@ -267,7 +267,14 @@ def test_mixed_backlog(upstream, split_pass):
     split_pass.assert_awaited_once_with(upstream.get_backlog.return_value, limit=2)
     assert result["split"] == {**summary, "error": None}
     assert counts(result) == dict(
-        total=7, flagged=2, groomed=1, unchanged=2, blocked=0, errors=0, skipped=2
+        total=7,
+        flagged=2,
+        groomed=1,
+        promoted=0,
+        unchanged=2,
+        blocked=0,
+        errors=0,
+        skipped=2,
     )
     upstream.add_comment.assert_not_awaited()
     assert [(r["identifier"], r["decision"]) for r in result["results"]] == [
@@ -279,6 +286,52 @@ def test_mixed_backlog(upstream, split_pass):
     ]
     assert "effort=M" in result["results"][1]["reason"]
     assert "affected_files=4" in result["results"][2]["reason"]
+
+
+def test_child_description_adds_default_test_plan():
+    child = {"description": "Do x.", "acceptance_criteria": ["Y"]}
+    assert "\n\n## Test Plan\n- " in grooming.child_description(child)
+
+    child["description"] += "\n\n## Test Plan\nRun the x test."
+    description = grooming.child_description(child)
+    assert description.count("## Test Plan") == 1
+    assert "## Test Plan\nRun the x test." in description
+
+
+@pytest.mark.usefixtures("split_pass")
+def test_grooming_pass_promotes_small_ready_todo_story(upstream):
+    child = story(
+        "ID",
+        description="## Acceptance criteria\n- Y\n\n## Test Plan\n- Verify Y",
+        priority=2,
+        parent="P",
+    )
+    upstream.get_backlog.return_value = [child]
+    upstream.list_analyses.return_value = [analysis(identifier="ID", files=1)]
+
+    result = asyncio.run(grooming.run_grooming_pass())
+
+    [outcome] = result["results"]
+    assert outcome["decision"] == "promoted"
+    assert outcome["new_state"] == child["state"] == "Ready"
+    assert result["promoted"] == 1
+    upstream.update_state.assert_awaited_once_with("ID", "Ready")
+
+
+@pytest.mark.usefixtures("split_pass")
+def test_grooming_pass_leaves_small_todo_without_test_plan_in_todo(upstream):
+    upstream.get_backlog.return_value = [
+        story("ID", description="## Acceptance criteria\n- Y", priority=2, parent="P")
+    ]
+    upstream.list_analyses.return_value = [analysis(identifier="ID", files=1)]
+
+    result = asyncio.run(grooming.run_grooming_pass())
+
+    [outcome] = result["results"]
+    assert outcome["decision"] == "unchanged"
+    assert outcome["new_state"] == "Todo"
+    assert result["promoted"] == 0
+    upstream.update_state.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("split_pass")
@@ -355,7 +408,14 @@ def test_clarification_transitions_and_comments(upstream):
     result = asyncio.run(grooming.run_grooming_pass())
 
     assert counts(result) == dict(
-        total=5, flagged=0, groomed=0, unchanged=0, blocked=3, errors=0, skipped=2
+        total=5,
+        flagged=0,
+        groomed=0,
+        promoted=0,
+        unchanged=0,
+        blocked=3,
+        errors=0,
+        skipped=2,
     )
     upstream.list_analyses.assert_awaited_once()
     assert upstream.update_state.await_args_list == [call(i, "Blocked") for i in "ABC"]
@@ -389,7 +449,14 @@ def test_story_failures_do_not_stop_the_pass(upstream, caplog):
         result = asyncio.run(grooming.run_grooming_pass())
 
     assert counts(result) == dict(
-        total=4, flagged=1, groomed=0, unchanged=1, blocked=0, errors=2, skipped=0
+        total=4,
+        flagged=1,
+        groomed=0,
+        promoted=0,
+        unchanged=1,
+        blocked=0,
+        errors=2,
+        skipped=0,
     )
     assert upstream.update_state.await_args_list == [
         call("B", "Grooming"),
@@ -493,7 +560,8 @@ def test_split_children_have_analysis_in_next_cycle(
     assert result["results"][0]["new_state"] == "Grooming"
     real_split.create_issue.assert_awaited_once_with(
         "Small change",
-        "First scope\n\n## Acceptance criteria\n- The focused test passes.",
+        "First scope\n\n## Acceptance criteria\n- The focused test passes.\n\n"
+        f"{grooming.DEFAULT_TEST_PLAN}",
         2,
         "P",
     )
@@ -519,7 +587,8 @@ def test_split_children_have_analysis_in_next_cycle(
     }
     second = asyncio.run(grooming.run_grooming_pass())
     generated = next(r for r in second["results"] if r["identifier"] == "P-1")
-    assert generated["decision"] == "unchanged"
+    assert generated["decision"] == "promoted"
+    assert generated["new_state"] == "Ready"
     assert second["split"]["split"] == 0
     real_split.create_issue.assert_awaited_once()
 
