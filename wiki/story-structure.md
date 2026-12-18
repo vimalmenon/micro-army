@@ -31,6 +31,15 @@ python3 services/hestia/scripts/backfill_story_structure.py --apply
 
 Dry run is the default and makes no writes. Apply mode is idempotent: running it twice produces the same result. It writes via Clio KV `put_item` with `app` + `id` keys and ISO-formatted `created_at` and `updated_at` timestamps. It fails soft on Clio errors, logging them with `logger.error` without corrupting records.
 
+## Sign-off
+
+Backfill apply mode requires a recorded PO and Oracle sign-off entry in this
+section before `--apply` will run. Replace each `_pending_` placeholder with
+the approver and approval date after reviewing the dry-run output.
+
+- PO: _pending_ — owner approval required before `--apply`
+- Oracle: _pending_ — Oracle approval required before `--apply`
+
 ## Related
 
 - [Product decisions](./product-decisions.md)

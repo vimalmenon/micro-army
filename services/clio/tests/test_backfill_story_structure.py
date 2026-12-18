@@ -48,7 +48,17 @@ def test_dry_run_makes_zero_put_item_calls_and_prints_before_counts(capsys):
     assert result["wrappers"] == 0
 
 
-def test_apply_mode_adds_acceptance_criteria_placeholders():
+def _approved_signoff(tmp_path):
+    path = tmp_path / "story-structure.md"
+    path.write_text(
+        "## Sign-off\n\n- PO: Elara — Approved 2026-12-18\n"
+        "- Oracle: Approved 2026-12-18\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_apply_mode_adds_acceptance_criteria_placeholders(tmp_path):
     created_at = "2026-01-01T00:00:00+00:00"
     stories = [
         {
@@ -67,7 +77,9 @@ def test_apply_mode_adds_acceptance_criteria_placeholders():
         patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
         patch.object(backfill, "put_item", new=put_item),
     ):
-        result = asyncio.run(backfill.run_backfill(apply=True))
+        result = asyncio.run(
+            backfill.run_backfill(apply=True, signoff_path=_approved_signoff(tmp_path))
+        )
 
     assert result["placeholders"] == 1
     assert result["writes"] == 1
@@ -80,7 +92,7 @@ def test_apply_mode_adds_acceptance_criteria_placeholders():
     assert written["updated_at"].endswith("+00:00")
 
 
-def test_apply_mode_creates_main_story_wrappers_for_orphans():
+def test_apply_mode_creates_main_story_wrappers_for_orphans(tmp_path):
     stories = [
         {
             "app": "story",
@@ -98,7 +110,9 @@ def test_apply_mode_creates_main_story_wrappers_for_orphans():
         patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
         patch.object(backfill, "put_item", new=put_item),
     ):
-        result = asyncio.run(backfill.run_backfill(apply=True))
+        result = asyncio.run(
+            backfill.run_backfill(apply=True, signoff_path=_approved_signoff(tmp_path))
+        )
 
     assert result["wrappers"] == 1
     assert result["linked_orphans"] == 1
