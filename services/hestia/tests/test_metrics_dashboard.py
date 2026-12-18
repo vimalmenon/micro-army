@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -187,3 +188,88 @@ def test_build_analytics_happy_path_aggregates_leads_response_time_and_portfolio
     clio_query_items.assert_awaited_once_with(md.ANALYTICS_LEADS_APP)
     prometheus_query.assert_awaited_once_with(md.PYTHIA_LATENCY_PROMQL)
     portfolio_fetch.assert_awaited_once_with()
+
+
+def test_build_analytics_clio_kv_failure_is_fail_soft_logs_error(caplog):
+    with (
+        patch.object(
+            md, "query_items", AsyncMock(side_effect=RuntimeError("clio kv down"))
+        ),
+        patch.object(
+            md,
+            "query",
+            AsyncMock(return_value=[{"metric": {}, "value": [1700000000, "0.25"]}]),
+        ),
+        patch.object(
+            md,
+            "get_portfolio",
+            AsyncMock(return_value=SimpleNamespace(total_value=1234.5, currency="EUR")),
+        ),
+        caplog.at_level(logging.ERROR, logger="metrics_dashboard"),
+    ):
+        result = asyncio.run(md.build_analytics())
+
+    assert result["leads_per_month"] == []
+    assert result["lead_response_time_hours"] is None
+    assert result["response_time_ms"] == 250.0
+    assert result["portfolio_value"] == 1234.5
+    assert result["degraded"] == ["leads"]
+    assert any(
+        rec.name == "metrics_dashboard"
+        and rec.levelno == logging.ERROR
+        and "analytics leads query failed: clio kv down" in rec.getMessage()
+        for rec in caplog.records
+    )
+
+
+def test_build_analytics_prometheus_failure_is_fail_soft_logs_error(caplog):
+    with (
+        patch.object(md, "query_items", AsyncMock(return_value=[])),
+        patch.object(
+            md, "query", AsyncMock(side_effect=RuntimeError("prometheus down"))
+        ),
+        patch.object(
+            md,
+            "get_portfolio",
+            AsyncMock(return_value=SimpleNamespace(total_value=50.0, currency="EUR")),
+        ),
+        caplog.at_level(logging.ERROR, logger="metrics_dashboard"),
+    ):
+        result = asyncio.run(md.build_analytics())
+
+    assert result["leads_per_month"] == []
+    assert result["response_time_ms"] is None
+    assert result["lead_response_time_hours"] is None
+    assert result["portfolio_value"] == 50.0
+    assert result["degraded"] == ["response_time"]
+    assert any(
+        rec.name == "metrics_dashboard"
+        and rec.levelno == logging.ERROR
+        and "analytics response-time query failed: prometheus down" in rec.getMessage()
+        for rec in caplog.records
+    )
+
+
+def test_build_analytics_portfolio_failure_is_fail_soft_logs_error_with_traceback(caplog):
+    with (
+        patch.object(md, "query_items", AsyncMock(return_value=[])),
+        patch.object(md, "query", AsyncMock(return_value=[])),
+        patch.object(
+            md, "get_portfolio", AsyncMock(side_effect=RuntimeError("yfinance down"))
+        ),
+        caplog.at_level(logging.ERROR, logger="metrics_dashboard"),
+    ):
+        result = asyncio.run(md.build_analytics())
+
+    assert result["leads_per_month"] == []
+    assert result["response_time_ms"] is None
+    assert result["portfolio_value"] is None
+    assert result["portfolio_currency"] == "EUR"
+    assert result["degraded"] == ["portfolio"]
+    assert any(
+        rec.name == "metrics_dashboard"
+        and rec.levelno == logging.ERROR
+        and "analytics portfolio fetch failed: yfinance down" in rec.getMessage()
+        and rec.exc_info is not None
+        for rec in caplog.records
+    )
