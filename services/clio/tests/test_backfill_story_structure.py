@@ -236,6 +236,7 @@ def test_put_item_failure_logs_error_continues_remaining_and_preserves_input_rec
 
     assert put_item.await_count == 2
     assert result["placeholders"] == result["writes"] == 1
+    assert result["failures"] == 1
     assert caplog.record_tuples == [
         (
             backfill.__name__,
@@ -307,6 +308,7 @@ def test_wrapper_creation_failure_logs_and_does_not_link_orphans(caplog, tmp_pat
     put_item.assert_awaited_once()
     assert put_item.await_args.args[0]["id"] == backfill.WRAPPER_ID
     assert result["wrappers"] == result["linked_orphans"] == result["writes"] == 0
+    assert result["failures"] == 1
     assert caplog.record_tuples == [
         (
             backfill.__name__,
@@ -345,6 +347,7 @@ def test_orphan_link_failure_logs_and_continues(caplog, tmp_path):
 
     assert put_item.await_count == 2
     assert result["linked_orphans"] == result["writes"] == 1
+    assert result["failures"] == 1
     written = put_item.await_args.args[0]
     assert written["id"] == "S-2"
     assert written["parent"] == "MAIN-1"
@@ -418,3 +421,45 @@ def test_main_parses_apply_flag(monkeypatch, flags, apply):
 
     assert backfill.main() == 0
     run_backfill.assert_awaited_once_with(apply=apply)
+
+
+def test_per_record_failures_increment_counter_and_continue_loop(caplog, tmp_path):
+    stories = [
+        {"id": f"S-{index}", "acceptance_criteria": "", "parent": "MAIN-1"}
+        for index in (1, 2, 3)
+    ]
+
+    async def put(item):
+        if item["id"] in {"S-1", "S-2"}:
+            raise RuntimeError(f"clio down for {item['id']}")
+        return item
+
+    put_item = AsyncMock(side_effect=put)
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+        caplog.at_level(logging.ERROR, logger=backfill.__name__),
+    ):
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    assert put_item.await_count == 3
+    assert result["failures"] == 2
+    assert result["placeholders"] == result["writes"] == 1
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        "S-1" in message and "clio down for S-1" in message for message in messages
+    )
+    assert any(
+        "S-2" in message and "clio down for S-2" in message for message in messages
+    )
