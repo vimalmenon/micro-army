@@ -15,6 +15,7 @@ from models import (
     ActivityResponse,
     AssigneeUpdateRequest,
     BackupStatus,
+    ComplianceReport,
     CommentCreateRequest,
     CommentListResponse,
     CommentResponse,
@@ -99,6 +100,74 @@ async def refresh_backlog_snapshot(
     rows = list(backlog or [])
     await persist_backlog_snapshot(rows, created_at=created_at)
     return rows
+
+
+STORY_APP = "story"
+
+
+async def query_items(app: str, id_prefix: str | None = None) -> list[dict]:
+    """Query Clio KV items by app partition and optional id prefix."""
+    values: dict[str, str] = {":app": app}
+    expression = "app = :app"
+    if id_prefix:
+        expression += " AND begins_with(id, :prefix)"
+        values[":prefix"] = id_prefix
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/query"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(
+            url,
+            json={
+                "key_condition_expression": expression,
+                "expression_attr_values": values,
+            },
+            headers=correlation_headers(),
+        )
+    if resp.status_code != 200:
+        raise RuntimeError(f"clio query items returned {resp.status_code}")
+    data = resp.json()
+    items = data.get("items") if isinstance(data, dict) else None
+    return (
+        [item for item in items if isinstance(item, dict)]
+        if isinstance(items, list)
+        else []
+    )
+
+
+def _story_id(story: dict) -> str:
+    return str(story.get("identifier") or story.get("id") or "")
+
+
+def _has_criteria(story: dict) -> bool:
+    value = story.get("acceptance_criteria")
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple)):
+        return any(str(item).strip() for item in value)
+    return False
+
+
+async def build_compliance_report() -> ComplianceReport:
+    """Count stories missing acceptance criteria and unparented stories."""
+    items = await query_items(STORY_APP)
+    parent_ids = {
+        str(item.get("parent"))
+        for item in items
+        if isinstance(item, dict) and str(item.get("parent") or "").strip()
+    }
+    missing = 0
+    unparented = 0
+    for story in items:
+        if not isinstance(story, dict):
+            continue
+        if not _has_criteria(story):
+            missing += 1
+        story_id = _story_id(story)
+        has_parent = bool(str(story.get("parent") or "").strip())
+        if not has_parent and story_id not in parent_ids:
+            unparented += 1
+    return ComplianceReport(
+        missing_acceptance_criteria=missing, unparented_stories=unparented
+    )
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
