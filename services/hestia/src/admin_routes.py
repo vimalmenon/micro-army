@@ -81,9 +81,6 @@ def _upstream_error(exc: Exception, action: str) -> HTTPException:
     )
 
 
-@router.get(
-    "/users", response_model=UserListResponse, dependencies=[Depends(require_admin)]
-)
 async def get_users() -> UserListResponse:
     try:
         raw = await list_users()
