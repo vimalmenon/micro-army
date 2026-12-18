@@ -1,0 +1,33 @@
+# Hestia upstream registry matching Agora's validated upstream schema.
+# name identifies the upstream; base_url is its HTTP(S) endpoint.
+# auth_mode: none | cognito | bearer | basic | infisical.
+# secret_ref is a reference, not a credential. timeout and cache_ttl are in seconds.
+# rate_limit sets requests per minute and burst allowance.
+upstreams:
+  - name: clio
+    base_url: http://clio.microservices.svc.cluster.local:8000
+    auth_mode: none
+    secret_ref: secrets/hestia/clio-token
+    timeout: 10
+    cache_ttl: 60
+    rate_limit:
+      requests_per_minute: 120
+      burst: 20
+  - name: grafana
+    base_url: http://prometheus-grafana.monitoring.svc.cluster.local
+    auth_mode: bearer
+    secret_ref: secrets/hestia/grafana-token
+    timeout: 15
+    cache_ttl: 30
+    rate_limit:
+      requests_per_minute: 120
+      burst: 20
+  - name: github
+    base_url: https://api.github.com
+    auth_mode: bearer
+    secret_ref: secrets/hestia/github-token
+    timeout: 15
+    cache_ttl: 300
+    rate_limit:
+      requests_per_minute: 60
+      burst: 10
