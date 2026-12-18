@@ -1,6 +1,14 @@
+from datetime import datetime
 from typing import Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 
 class HealthResponse(BaseModel):
@@ -126,6 +134,29 @@ class BlockedQuestionsPayload(BaseModel):
     """The blocked_questions specs KV document for a story."""
 
     blocked_questions: list[BlockedQuestion] = Field(default_factory=list)
+
+
+class BlockedQuestionsRequest(BaseModel):
+    """Request body for POST /internal/stories/{id}/questions."""
+
+    questions: list[BlockedQuestion] = Field(default_factory=list)
+    created_at: str | None = None
+    updated_at: str | None = None
+
+    @field_validator("created_at", "updated_at")
+    @classmethod
+    def _validate_timestamp(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("must be an ISO 8601 timestamp") from exc
+        return value
+
+
+QuestionsRequest = BlockedQuestionsRequest
+StoryQuestionsRequest = BlockedQuestionsRequest
 
 
 class AnswerPayload(BaseModel):
