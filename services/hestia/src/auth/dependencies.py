@@ -130,6 +130,7 @@ async def require_admin_strict(
             return claims
 
     raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Admin user management requires Cognito configuration",
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Not authenticated: Admin user management requires Cognito configuration",
+        headers={"WWW-Authenticate": "Bearer"},
     )
