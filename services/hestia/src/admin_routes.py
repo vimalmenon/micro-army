@@ -146,9 +146,6 @@ async def get_roles() -> GroupListResponse:
     return await build_roles_response()
 
 
-@router.post(
-    "/users/{username}/roles/{role}", dependencies=[Depends(require_admin_strict)]
-)
 async def add_role(username: str, role: str) -> dict[str, str]:
     _validate_role(role)
     try:
