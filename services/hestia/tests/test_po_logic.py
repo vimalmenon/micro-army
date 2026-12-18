@@ -280,6 +280,105 @@ class TestSuggestNext:
             for story in backlog[:5]
         }
 
+    @staticmethod
+    def _suggest_ranked_stories(
+        priorities, *, allocations=None, tagged_id=None, rng=None
+    ):
+        backlog = [
+            {
+                "identifier": f"COM-{i}",
+                "title": "[admin] Story" if f"COM-{i}" == tagged_id else "Story",
+                "parent": "COM-146",
+                "state": "Ready",
+                "priority": priority,
+            }
+            for i, priority in enumerate(priorities, 100)
+        ]
+        analysis = AsyncMock(return_value={"affected_files": ["a.py"]})
+        generate = AsyncMock(return_value="Pick COM-100 next because...")
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch("po.list_story_features", new=AsyncMock(return_value={})),
+            patch("po.generate_text", new=generate),
+            patch("po.analysis_for_story", new=analysis),
+            patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
+            patch("po.get_focus", new=AsyncMock(return_value=None)),
+            patch("po.oracle_focus", new=AsyncMock(return_value={})),
+            patch("po.get_allocations", new=AsyncMock(return_value=allocations)),
+            patch("po.record_profile_usage", new=AsyncMock()),
+        ):
+            result = asyncio.run(suggest_next(limit=20, rng=rng))
+
+        return result, analysis, generate
+
+    def test_suggest_next_gates_analysis_to_top_5_of_20_ranked_stories(self, caplog):
+        with caplog.at_level(logging.INFO, logger="po"):
+            result, analysis, generate = self._suggest_ranked_stories([2] * 20)
+
+        ranked_ids = [f"COM-{i}" for i in range(100, 120)]
+        assert analysis.await_count == 5
+        assert [call.args[0]["identifier"] for call in analysis.await_args_list] == (
+            ranked_ids[:5]
+        )
+        prompt = generate.await_args.args[0]
+        analysis_block = prompt.split("Code-analysis signal per story", 1)[1]
+        analysis_block = analysis_block.split("\n\n", 2)[1]
+        assert [line.split(":", 1)[0] for line in analysis_block.splitlines()] == [
+            f"- {identifier}" for identifier in ranked_ids[:5]
+        ]
+
+        backlog = result["backlog"]
+        assert [story["identifier"] for story in backlog] == ranked_ids
+        assert result["allocation_weighted"] is False
+        for story in backlog[:5]:
+            assert story["analysis_truncated"] is False
+            assert story["analysis"] is not None
+        for story in backlog[5:]:
+            assert story["analysis_truncated"] is True
+            assert story["analysis"] is None
+            assert story["analysis_summary"] == ""
+        assert any(
+            record.name == "po"
+            and record.levelno == logging.INFO
+            and "code analysis truncated to top 5 of 20 ranked stories"
+            in record.getMessage()
+            for record in caplog.records
+        )
+
+    def test_suggest_next_no_truncation_log_within_top_5(self, caplog):
+        with caplog.at_level(logging.INFO, logger="po"):
+            result, analysis, _ = self._suggest_ranked_stories([2] * 3)
+
+        assert analysis.await_count == 3
+        assert [story["analysis_truncated"] for story in result["backlog"]] == [False] * 3
+        assert not any(
+            record.name == "po" and "truncated" in record.getMessage()
+            for record in caplog.records
+        )
+
+    def test_suggest_next_tail_ordering_preserved_with_weighted_pick(self):
+        priorities = [3, 2, 4, 1] * 5
+        tagged_id = "COM-118"
+        result, _, _ = self._suggest_ranked_stories(
+            priorities,
+            allocations={"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+            tagged_id=tagged_id,
+            rng=random.Random(1),
+        )
+
+        ranked = sorted(enumerate(priorities, 100), key=lambda item: (item[1], item[0]))
+        ranked_ids = [f"COM-{i}" for i, _ in ranked]
+        tail_ids = ranked_ids[5:]
+        assert tagged_id in tail_ids
+        ranked_ids.remove(tagged_id)
+        assert result["allocation_weighted"] is True
+        backlog = result["backlog"]
+        assert [story["identifier"] for story in backlog] == [tagged_id, *ranked_ids]
+        assert all(
+            story["analysis_truncated"] is (story["identifier"] in tail_ids)
+            for story in backlog
+        )
+
     def test_returns_recommendation_and_backlog(self):
         backlog = [
             {
