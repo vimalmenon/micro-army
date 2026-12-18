@@ -3,15 +3,16 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Request
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
-
 from auth.dependencies import require_user
 from config import settings
+from fastapi import Depends, FastAPI, HTTPException, Request
 from proxy import proxy
 from registry import load_upstreams
+
+from shared.correlation import CorrelationIdMiddleware
+from shared.health import HealthResponse, build_health
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("agora")
 logger = logging.getLogger(__name__)
@@ -40,14 +41,15 @@ app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 
 
-@app.get("/health", tags=["system"])
+def build_health_response() -> HealthResponse:
+    """Build Agora's shared health payload."""
+    return build_health("agora")
+
+
+@app.get("/health", response_model=HealthResponse, tags=["system"])
+@app.get("/v1/health", response_model=HealthResponse, tags=["system"])
 async def health():
-    return {"status": "ok", "service": "agora"}
-
-
-@app.get("/v1/health", tags=["system"])
-async def v1_health():
-    return {"status": "ok", "service": "agora", "upstreams": len(app.state.registry)}
+    return build_health_response()
 
 
 @app.api_route(
