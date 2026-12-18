@@ -66,6 +66,12 @@ app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 
 
+@app.get("/compliance", response_model=ComplianceReport, tags=["system"])
+async def compliance() -> ComplianceReport:
+    """Return story-structure compliance counts."""
+    return await build_compliance_report()
+
+
 async def put_item(app: str, id_: str, **fields) -> dict:
     """Upsert a Clio KV item by app+id."""
     item = {"app": app, "id": id_, **fields}
