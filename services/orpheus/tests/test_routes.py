@@ -1,6 +1,7 @@
 """Tests for orpheus FastAPI routes."""
 
 import asyncio
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import main
@@ -197,6 +198,41 @@ class TestUpdateVideo:
         assert data["tags"] == ["new-tag"]
         # Original title preserved from fixture
         assert data["title"] == "Test Video"
+
+    def test_update_video_put_item_payload_preserves_created_at_verbatim(
+        self, client, mock_dynamo_transport
+    ):
+        original_created = "2025-01-02T03:04:05+00:00"
+        item = {**DEFAULT_VIDEO_ITEM, "id": "test-video", "created_at": original_created}
+        mock_dynamo_transport.item_response = {"item": item}
+        put = AsyncMock(return_value={"ok": True})
+
+        with patch.object(main, "_put_item", new=put):
+            resp = client.put("/videos/test-video", json={"title": "Updated Title"})
+
+        assert resp.status_code == status.HTTP_200_OK
+        put.assert_awaited_once()
+        payload = put.await_args.args[0]
+        assert payload["created_at"] == original_created
+        assert payload["title"] == "Updated Title"
+
+    def test_update_video_put_item_payload_updated_at_is_parseable_iso(
+        self, client, mock_dynamo_transport
+    ):
+        item = {**DEFAULT_VIDEO_ITEM, "id": "test-video"}
+        mock_dynamo_transport.item_response = {"item": item}
+        put = AsyncMock(return_value={"ok": True})
+
+        with patch.object(main, "_put_item", new=put):
+            resp = client.put("/videos/test-video", json={"description": "New desc"})
+
+        assert resp.status_code == status.HTTP_200_OK
+        put.assert_awaited_once()
+        payload = put.await_args.args[0]
+        parsed = datetime.fromisoformat(payload["updated_at"])
+        assert isinstance(parsed, datetime)
+        assert parsed.utcoffset() is not None
+        assert payload["created_at"] == DEFAULT_VIDEO_ITEM["created_at"]
 
 
 class TestDeleteVideo:
