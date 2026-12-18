@@ -409,6 +409,9 @@ def update_issue(
 
         previous_revision = row["qa_specs_revision"]
         specs_match_stored = specs_are_identical(qa_specs_revision, previous_revision)
+        if not invalidate_qa and qa_specs_revision is not None and specs_match_stored:
+            return {"identifier": identifier, "title": row["title"]}
+
         begin_edit = False
         if qa_specs_revision is not None and not specs_match_stored:
             begin_edit = qa_specs_revision.startswith("pending:")
