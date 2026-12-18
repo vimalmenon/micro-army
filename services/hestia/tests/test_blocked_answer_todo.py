@@ -155,3 +155,30 @@ def test_optional_state_and_specs_failures_log_error_and_do_not_raise(caplog):
         and "read down" in record.getMessage()
         for record in caplog.records
     )
+
+
+def test_answer_appends_comment_body_removes_question_persists_iso_timestamp_and_logs_info(caplog):
+    with caplog.at_level(logging.INFO, logger="main"):
+        result, put_item, add_comment, _ = _run(
+            "COM-10",
+            "q1",
+            AnswerPayload(option_id="Yes"),
+            specs=_specs([_question("q1"), _question("q2")]),
+        )
+
+    assert result["remaining"] == 1
+    put_item.assert_awaited_once()
+    args, kwargs = put_item.await_args
+    assert args == ("po", "specs:COM-10")
+    assert kwargs["blocked_questions"] == [_question("q2")]
+    assert kwargs["acceptance_criteria"] == "Keep me"
+    assert datetime.fromisoformat(kwargs["updated_at"]).tzinfo is not None
+    add_comment.assert_awaited_once_with(
+        "COM-10", "Answer to blocked question q1 (Question q1?): Yes"
+    )
+    assert "Yes" in add_comment.await_args.args[1]
+    assert any(
+        record.levelno == logging.INFO
+        and record.getMessage() == "answered blocked question q1 on COM-10; 1 remaining"
+        for record in caplog.records
+    )
