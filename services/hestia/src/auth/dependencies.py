@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+
 from auth.cognito import CognitoClaims, verifier
 from config import settings
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+logger = logging.getLogger(__name__)
 
 bearer_scheme = HTTPBearer(
     description="AWS Cognito ID token (JWT)",
@@ -123,14 +127,29 @@ async def require_internal(
 async def require_admin_strict(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> CognitoClaims:
-    """Require an admin for destructive user/role operations with no dev bypass."""
-    if settings.cognito_user_pool_id and settings.cognito_app_client_id:
-        claims = await require_admin(credentials)
-        if claims is not None:
-            return claims
+    """Return CognitoClaims for an authenticated admin.
 
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Not authenticated: Admin user management requires Cognito configuration",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+    Unlike ``require_admin``, which returns ``None`` when Cognito is
+    unconfigured (the dev-mode auth bypass), this dependency fails closed with
+    HTTP 401 when the dev-mode auth bypass is active. When Cognito is
+    configured, it delegates to ``require_admin``: missing or invalid
+    credentials raise HTTP 401, and non-admin claims raise HTTP 403.
+    """
+    if not settings.cognito_user_pool_id or not settings.cognito_app_client_id:
+        logger.warning("require_admin_strict denied access: dev auth bypass is active")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=(
+                "Not authenticated: Admin user management requires Cognito "
+                "configuration; dev auth bypass is not permitted"
+            ),
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    claims = await require_admin(credentials)
+    if claims is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required",
+        )
+    return claims
