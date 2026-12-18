@@ -55,7 +55,7 @@ def test_validation_failure_aborts_startup(monkeypatch):
     start_probe.assert_not_awaited()
 
 
-def test_unknown_secret_failure_aborts_startup(monkeypatch, tmp_path):
+def test_unknown_secret_failure_warns_and_continues(monkeypatch, tmp_path, caplog):
     path = tmp_path / "upstreams.yaml"
     path.write_text(
         "upstreams:\n"
@@ -66,18 +66,17 @@ def test_unknown_secret_failure_aborts_startup(monkeypatch, tmp_path):
     )
     resolver = MagicMock(side_effect=RuntimeError("not found"))
     monkeypatch.setattr(upstreams, "resolve_secret", resolver)
-    match = "upstream 'github'.*missing/secret"
 
-    with pytest.raises(UpstreamConfigError, match=match):
-        upstreams.load_upstreams(str(path))
+    with caplog.at_level("WARNING", logger=upstreams.__name__):
+        entries = upstreams.load_upstreams(str(path))
+
+    assert [entry.name for entry in entries] == ["github"]
     resolver.assert_called_once_with("missing/secret")
-
-    monkeypatch.setattr(
-        main, "load_upstreams", lambda: upstreams.load_upstreams(str(path))
-    )
-    with pytest.raises(UpstreamConfigError, match=match):
-        with TestClient(main.app):
-            pass
+    assert (
+        upstreams.__name__,
+        30,
+        "upstream 'github' secret_ref 'missing/secret' could not be resolved",
+    ) in caplog.record_tuples
 
 
 def test_duplicate_upstream_name_rejected(tmp_path):

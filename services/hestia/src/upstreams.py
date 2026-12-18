@@ -1,7 +1,7 @@
 """Load and validate Hestia's declarative upstreams.yaml registry.
 
-Invalid configuration and unknown or otherwise unresolvable secret references
-are logged and raise UpstreamConfigError, aborting startup.
+Invalid configuration is logged and raises UpstreamConfigError, aborting startup.
+Unresolvable secret references are logged as warnings and do not abort startup.
 """
 
 from __future__ import annotations
@@ -159,13 +159,12 @@ def load_upstreams(path: str | None = None) -> list[UpstreamEntry]:
             continue
         try:
             _resolve_secret_ref(entry)
-        except Exception as exc:
+        except Exception:
             message = (
                 f"upstream '{entry.name}' secret_ref '{entry.secret_ref}' "
                 "could not be resolved"
             )
-            logger.error(message)
-            raise UpstreamConfigError(message) from exc
+            logger.warning(message)
 
     logger.info("loaded %d upstream(s) from %s", len(entries), resolved_path)
     return entries
