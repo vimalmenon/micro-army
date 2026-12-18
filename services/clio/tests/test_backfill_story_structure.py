@@ -7,7 +7,7 @@ import sys
 from copy import deepcopy
 from datetime import datetime
 from functools import partial
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import backfill_story_structure as backfill
 import httpx
@@ -721,3 +721,29 @@ def test_apply_constructs_and_validates_all_records_before_put_item(tmp_path):
     wrapper = written[backfill.WRAPPER_ID]
     assert wrapper["created_at"] == wrapper["updated_at"]
     assert stories == snapshot
+
+
+def test_cli_dry_run_exits_zero_prints_main_and_orphan_counts_and_no_writes(
+    capsys, tmp_path
+):
+    stories = [
+        {"id": "S-1", "acceptance_criteria": "", "parent": "MAIN-1"},
+        {"id": "S-2", "acceptance_criteria": "Done", "parent": "MAIN-1"},
+        {"id": "S-3", "acceptance_criteria": "Done", "parent": None},
+    ]
+    put_item = AsyncMock()
+
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(backfill, "update_audit_report", new=MagicMock()),
+        patch.object(backfill, "SIGNOFF_PATH", new=tmp_path / "wiki.md"),
+    ):
+        exit_code = backfill.main([])
+
+    assert exit_code == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "Missing acceptance criteria: 1" in out
+    assert "Unparented stories: 1" in out
+    put_item.assert_not_called()
+    put_item.assert_not_awaited()
