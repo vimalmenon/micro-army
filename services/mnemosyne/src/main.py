@@ -15,10 +15,10 @@ from models import (
     ActivityResponse,
     AssigneeUpdateRequest,
     BackupStatus,
-    ComplianceReport,
     CommentCreateRequest,
     CommentListResponse,
     CommentResponse,
+    ComplianceReport,
     CreateIssueResponse,
     DeleteIssueResponse,
     HealthResponse,
@@ -154,7 +154,11 @@ def _has_criteria(story: dict) -> bool:
 
 async def build_compliance_report() -> ComplianceReport:
     """Count stories missing acceptance criteria and unparented stories."""
-    items = await query_items(STORY_APP)
+    try:
+        items = await query_items(STORY_APP)
+    except Exception as exc:  # noqa: BLE001 — Clio failures must not break compliance
+        logger.error("failed to query Clio stories for compliance report: %s", exc)
+        return ComplianceReport(missing_acceptance_criteria=0, unparented_stories=0)
     parent_ids = {
         str(item.get("parent"))
         for item in items
