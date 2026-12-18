@@ -210,22 +210,37 @@ def _state_store(initial_state="Backlog", parent_id="COM-1"):
             cursor.rowcount = 1
             started_writes.append(("propagate", target_id, value))
         elif normalized.startswith("UPDATE issues SET state=?"):
-            (
-                state,
-                started_at,
-                completed_at,
-                grooming_started_at,
-                grooming_completed_at,
-                issue_id,
-            ) = params
-            row.update(
-                state=state,
-                started_at=started_at,
-                completed_at=completed_at,
-                grooming_started_at=grooming_started_at,
-                grooming_completed_at=grooming_completed_at,
-            )
-            started_writes.append(("self", issue_id, started_at))
+            if "SET state=?, started_at=?" in normalized:
+                (
+                    state,
+                    started_at,
+                    completed_at,
+                    grooming_started_at,
+                    grooming_completed_at,
+                    issue_id,
+                ) = params
+                row.update(
+                    state=state,
+                    started_at=started_at,
+                    completed_at=completed_at,
+                    grooming_started_at=grooming_started_at,
+                    grooming_completed_at=grooming_completed_at,
+                )
+                started_writes.append(("self", issue_id, started_at))
+            else:
+                (
+                    state,
+                    completed_at,
+                    grooming_started_at,
+                    grooming_completed_at,
+                    issue_id,
+                ) = params
+                row.update(
+                    state=state,
+                    completed_at=completed_at,
+                    grooming_started_at=grooming_started_at,
+                    grooming_completed_at=grooming_completed_at,
+                )
         elif normalized.startswith("INSERT INTO issue_history"):
             history.append(params)
         return cursor
