@@ -170,6 +170,35 @@ get_comments = get_issue_comments
 get_timestamps = get_issue_timestamps
 
 
+async def get_labels() -> list[str]:
+    """Read the distinct labels across all Mnemosyne issues."""
+    issues = await get_backlog()
+    labels: set[str] = set()
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        issue_labels = issue.get("labels")
+        if not isinstance(issue_labels, list):
+            continue
+        for label in issue_labels:
+            if isinstance(label, str) and label.strip():
+                labels.add(label.strip())
+    return sorted(labels)
+
+
+async def get_priority() -> int | None:
+    """Read the highest priority (lowest number) across Mnemosyne issues."""
+    issues = await get_backlog()
+    priorities = [
+        issue.get("priority")
+        for issue in issues
+        if isinstance(issue, dict) and isinstance(issue.get("priority"), int)
+    ]
+    if not priorities:
+        return None
+    return min(priorities)
+
+
 async def create_issue(
     title: str,
     description: str = "",
