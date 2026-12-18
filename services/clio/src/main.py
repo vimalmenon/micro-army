@@ -84,6 +84,44 @@ def build_unparented_stories_backfill(
     return unparented
 
 
+def build_backfill_updates(
+    stories: list[dict] | None = None,
+) -> list[dict]:
+    """Return story records whose acceptance_criteria is missing or blank.
+
+    Queries the story partition through the DynamoDB gateway when ``stories``
+    is omitted. Records whose ``acceptance_criteria`` field is missing, ``None``,
+    an empty or whitespace-only string, or a list/tuple containing no non-blank
+    string are included; records with populated acceptance criteria are
+    excluded. Input records are never mutated and original order is preserved.
+    """
+    items = (
+        stories
+        if stories is not None
+        else dynamo.query(
+            settings.dynamo_table_name,
+            key_condition_expression="app = :app",
+            expression_attr_values={":app": STORY_PARTITION},
+        )
+    )
+    updates: list[dict] = []
+    for story in items or []:
+        if not isinstance(story, dict):
+            continue
+        value = story.get("acceptance_criteria")
+        if isinstance(value, str):
+            has_criteria = bool(value.strip())
+        elif isinstance(value, (list, tuple)):
+            has_criteria = any(
+                isinstance(entry, str) and entry.strip() for entry in value
+            )
+        else:
+            has_criteria = False
+        if not has_criteria:
+            updates.append(story)
+    return updates
+
+
 # ─── Health ────────────────────────────────────────
 
 
