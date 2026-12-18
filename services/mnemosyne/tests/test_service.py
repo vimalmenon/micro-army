@@ -2,7 +2,6 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 import service
 
 
@@ -395,3 +394,23 @@ def test_update_state_spy_call_count_is_one_when_store_error_is_raised():
     call_count = asyncio.run(scenario())
     assert call_count == 1
     assert "COM-2" not in service._in_flight_state_updates.get()
+
+
+def test_update_state_computes_propagation_targets_once():
+    conn, _, _, history, _ = _state_store()
+    assert isinstance(conn, AsyncMock)
+
+    async def scenario():
+        with patch.object(service, "get_connection", return_value=conn):
+            with patch.object(
+                service, "_propagation_targets", wraps=service._propagation_targets
+            ) as targets_spy:
+                result = service.update_state("COM-2", "In Progress")
+                return result, targets_spy.call_count, targets_spy.call_args_list
+
+    result, call_count, call_args_list = asyncio.run(scenario())
+    assert result == {"identifier": "COM-2", "state": "In Progress"}
+    assert call_count == 1, "expected _propagation_targets once per update_state call"
+    assert len(call_args_list) == 1
+    assert call_args_list[0].args == (conn, "COM-2")
+    assert len(history) == 1
