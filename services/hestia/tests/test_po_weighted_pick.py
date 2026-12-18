@@ -1,6 +1,10 @@
+import asyncio
+import logging
 import random
+from unittest.mock import AsyncMock, Mock, patch
 
-from po import _normalize_allocations, weighted_pick
+import pytest
+from po import DEFAULT_ALLOCATIONS, _normalize_allocations, suggest_next, weighted_pick
 from title_prefix import parse_profile_tag
 
 
@@ -108,3 +112,72 @@ def test_weighted_pick_empty_or_all_untagged_returns_none():
         )
         is None
     )
+
+
+def _suggest(allocation_reader):
+    backlog = [
+        {
+            "identifier": "COM-1",
+            "title": "Story A",
+            "state": "Ready",
+            "parent": "MAIN",
+            "priority": 2,
+        },
+        {
+            "identifier": "COM-2",
+            "title": "Story B",
+            "state": "Ready",
+            "parent": "MAIN",
+            "priority": 3,
+        },
+    ]
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("po.list_story_features", new=AsyncMock(return_value={})),
+        patch(
+            "po.generate_text",
+            new=AsyncMock(return_value="Recommend COM-2 for the next pickup."),
+        ),
+        patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+        patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch("po.get_focus", new=AsyncMock(return_value=None)),
+        patch("po.oracle_focus", new=AsyncMock(return_value={})),
+        patch("po.get_allocations", new=allocation_reader),
+    ):
+        return asyncio.run(suggest_next(rng=random.Random(0)))
+
+
+@pytest.mark.parametrize("absent", [None, {}])
+def test_suggest_next_absent_allocations_falls_back_to_unweighted_llm_order(absent):
+    allocation_reader = AsyncMock(return_value=absent)
+    with patch("po.weighted_pick", wraps=weighted_pick) as pick:
+        result = _suggest(allocation_reader)
+
+    allocation_reader.assert_awaited_once_with()
+    pick.assert_called_once()
+    assert pick.call_args.args[1] == DEFAULT_ALLOCATIONS
+    assert [story["identifier"] for story in pick.call_args.args[0]] == ["COM-1", "COM-2"]
+    assert result["allocation_weighted"] is False
+    assert [story["identifier"] for story in result["backlog"]] == ["COM-2", "COM-1"]
+    assert all(
+        story["factors"]["allocation_weight"] is None for story in result["backlog"]
+    )
+
+
+def test_suggest_next_allocations_read_raises_falls_back_to_unweighted(caplog):
+    allocation_reader = AsyncMock(side_effect=RuntimeError("scope profiles unavailable"))
+    with (
+        caplog.at_level(logging.ERROR, logger="po"),
+        patch("po.weighted_pick", new_callable=Mock) as pick,
+    ):
+        result = _suggest(allocation_reader)
+
+    allocation_reader.assert_awaited_once_with()
+    pick.assert_not_called()
+    assert result["allocation_weighted"] is False
+    assert [story["identifier"] for story in result["backlog"]] == ["COM-2", "COM-1"]
+    assert all(
+        story["factors"]["allocation_weight"] is None for story in result["backlog"]
+    )
+    assert "get_allocations failed, falling back to unweighted selection" in caplog.text
+    assert "scope profiles unavailable" in caplog.text
