@@ -1,5 +1,10 @@
+import argparse
+import asyncio
+import inspect
 import logging
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 from botocore.exceptions import ClientError
 from config import settings
@@ -122,6 +127,61 @@ def build_backfill_updates(
     return updates
 
 
+async def apply_backfill_updates(
+    apply: bool = False, stories: list[dict] | None = None
+) -> int:
+    """Write acceptance-criteria placeholders only when enabled and count successes."""
+    records = build_backfill_updates(stories)
+    if not apply:
+        logger.info("dry-run: skipping backfill writes for %d records", len(records))
+        return 0
+
+    updates = 0
+    for story in records:
+        story_id = str(story.get("id") or story.get("identifier") or "")
+        if not story_id:
+            continue
+        now = datetime.now(timezone.utc).isoformat()
+        key = {"app": str(story.get("app") or STORY_PARTITION), "id": story_id}
+        try:
+            result = dynamo.update_item(
+                settings.dynamo_table_name,
+                key=key,
+                update_expression=(
+                    "SET acceptance_criteria = :criteria, updated_at = :updated_at"
+                ),
+                expression_attr_values={
+                    ":criteria": "Acceptance criteria to be defined.",
+                    ":updated_at": now,
+                },
+            )
+            if inspect.isawaitable(result):
+                await result
+            updates += 1
+            logger.info("Applied backfill update to %s", story_id)
+        except Exception as exc:
+            logger.error("Failed backfill update for %s: %s", story_id, exc)
+            continue
+    return updates
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Backfill story acceptance criteria")
+    parser.add_argument("--apply", action="store_true", default=False)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the acceptance-criteria backfill CLI."""
+    args = build_parser().parse_args(argv)
+    updates = asyncio.run(apply_backfill_updates(apply=args.apply))
+    if args.apply:
+        print(f"Applied {updates} changes")
+    else:
+        print("DRY RUN — no changes written")
+    return 0
+
+
 # ─── Health ────────────────────────────────────────
 
 
@@ -226,3 +286,7 @@ def scan_items(
         limit=body.limit,
     )
     return ItemListResponse(items=items, count=len(items))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
