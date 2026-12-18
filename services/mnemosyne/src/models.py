@@ -1,3 +1,6 @@
+from datetime import datetime, timezone
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -194,3 +197,35 @@ class UserResponse(BaseModel):
     id: str
     name: str
     email: str
+
+
+BACKLOG_SNAPSHOT_APP = "po"
+BACKLOG_SNAPSHOT_ID = "focus-first-backlog"
+
+
+def build_backlog_snapshot_item(
+    backlog: list[dict[str, Any]] | None = None,
+    *,
+    app: str = BACKLOG_SNAPSHOT_APP,
+    id: str = BACKLOG_SNAPSHOT_ID,
+    created_at: str | None = None,
+    updated_at: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the Clio KV snapshot item for the focus-first backlog."""
+    now = datetime.now(timezone.utc).isoformat()
+    updated = updated_at or now
+    created = created_at or updated
+    extra = {
+        key: value
+        for key, value in (metadata or {}).items()
+        if key not in {"app", "id", "backlog", "created_at", "updated_at"}
+    }
+    return {
+        "app": app,
+        "id": id,
+        **extra,
+        "backlog": list(backlog or []),
+        "created_at": created,
+        "updated_at": updated,
+    }
