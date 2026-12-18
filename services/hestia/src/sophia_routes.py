@@ -129,6 +129,7 @@ from service_advisor import (
 )
 from sophia_models import (
     Agent,
+    AgentListResponse,
     AnomalyFeedResponse,
     AskLogsRequest,
     AskRequest,
@@ -2456,3 +2457,11 @@ async def refresh_suggest_snapshot(limit: int = SUGGEST_SNAPSHOT_LIMIT) -> dict:
     summary = await put_item(SUGGEST_SNAPSHOT_APP, SUGGEST_SNAPSHOT_ID, **snapshot)
     logger.info("refreshed suggest-next snapshot with %d items", len(backlog))
     return summary
+
+
+@router.get("/agents", response_model=AgentListResponse)
+async def list_agents() -> AgentListResponse:
+    """List agents in the team org chart."""
+    items = await build_agents()
+    logger.info("agents listed: count=%d", len(items))
+    return AgentListResponse(items=items)
