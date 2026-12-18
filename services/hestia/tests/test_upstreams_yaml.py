@@ -28,7 +28,6 @@ def test_upstreams_yaml_contains_required_fields_and_unique_names():
         "name",
         "base_url",
         "auth_mode",
-        "secret_ref",
         "timeout",
         "cache_ttl",
         "rate_limit",
@@ -36,7 +35,8 @@ def test_upstreams_yaml_contains_required_fields_and_unique_names():
     for entry in upstreams:
         assert isinstance(entry, dict)
         assert required <= set(entry)
-        assert isinstance(entry["secret_ref"], str) and entry["secret_ref"]
+        if entry["auth_mode"] != "none":
+            assert isinstance(entry.get("secret_ref"), str) and entry["secret_ref"]
         rate_limit = entry["rate_limit"]
         assert isinstance(rate_limit, dict)
         requests_per_minute = rate_limit["requests_per_minute"]
@@ -57,7 +57,7 @@ def test_upstreams_yaml_parses_successfully_with_validated_loader(upstreams_modu
         and entry.timeout > 0
         and entry.cache_ttl >= 0
         and entry.rate_limit is not None
-        and entry.secret_ref
+        and (entry.auth_mode.value == "none" or entry.secret_ref)
         for entry in entries
     )
     assert entries[0].auth_mode.value == "none"

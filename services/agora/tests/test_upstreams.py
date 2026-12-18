@@ -1,9 +1,7 @@
 import asyncio
 import logging
 import os
-import sys
 import tempfile
-import types
 from unittest.mock import AsyncMock
 
 import pytest
@@ -320,33 +318,22 @@ def test_resolve_upstream_secrets_skips_entries_without_secret_ref():
     assert resolved == {}
 
 
-def test_resolve_upstream_secrets_default_resolver_uses_shared_secret_manager(
-    monkeypatch,
+def test_resolve_upstream_secrets_without_resolver_raises_upstream_config_error(
+    tmp_path,
 ):
-    path = _write(
+    path = tmp_path / "upstreams.yaml"
+    path.write_text(
         "upstreams:\n"
         "  - name: clio\n"
         "    base_url: http://clio:8000\n"
         "    auth_mode: bearer\n"
-        "    secret_ref: prod/clio-token\n"
+        "    secret_ref: prod/clio-token\n",
+        encoding="utf-8",
     )
-    try:
-        entries = load_upstreams(path)
-    finally:
-        os.unlink(path)
-    calls = []
+    entries = load_upstreams(str(path))
 
-    class _FakeSecretsManager:
-        @staticmethod
-        def get_secret(secret_id):
-            calls.append(secret_id)
-            return {"token": "from-shared"}
-
-    fake_module = types.ModuleType("shared.secret_manager")
-    fake_module.SecretsManager = _FakeSecretsManager
-    monkeypatch.setitem(sys.modules, "shared.secret_manager", fake_module)
-
-    resolved = asyncio.run(resolve_upstream_secrets(entries))
-
-    assert calls == ["prod/clio-token"]
-    assert resolved == {"clio": {"token": "from-shared"}}
+    with pytest.raises(
+        UpstreamConfigError,
+        match="clio.*prod/clio-token.*no secret resolver is configured",
+    ):
+        asyncio.run(resolve_upstream_secrets(entries))
