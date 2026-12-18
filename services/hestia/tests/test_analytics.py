@@ -128,7 +128,11 @@ def test_build_analytics_success(upstreams, analytics_payload):
     result = asyncio.run(md.build_analytics())
 
     assert datetime.fromisoformat(result["generated_at"]).utcoffset() == timedelta(0)
-    assert result == {**analytics_payload, "generated_at": result["generated_at"]}
+    assert result == {
+        **analytics_payload,
+        "response_time": analytics_payload["response_time_ms"],
+        "generated_at": result["generated_at"],
+    }
     upstreams["leads"].assert_awaited_once_with("CA#Lead")
     upstreams["response_time"].assert_awaited_once_with(md.PYTHIA_LATENCY_PROMQL)
 
@@ -168,6 +172,7 @@ def test_build_analytics_fail_soft(
     assert result["generated_at"]
     expected = {
         **analytics_payload,
+        "response_time": analytics_payload["response_time_ms"],
         "generated_at": result["generated_at"],
         "degraded": list(failed_sources),
     }
@@ -175,6 +180,7 @@ def test_build_analytics_fail_soft(
         expected.update(leads_per_month=[], lead_response_time_hours=None)
     if "response_time" in failed_sources:
         expected["response_time_ms"] = None
+        expected["response_time"] = None
     if "portfolio" in failed_sources:
         expected["portfolio_value"] = None
     assert result == expected
