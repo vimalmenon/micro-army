@@ -1428,6 +1428,54 @@ async def ask_question(question: str) -> dict:
     return _without_app(saved)
 
 
+async def build_knowledge_item(body: dict) -> dict:
+    """Persist a knowledge entry in Clio KV keyed by KNOWLEDGE_APP + id.
+
+    Sets ISO-8601 ``created_at``/``updated_at`` timestamps, logs an info line
+    on publish, and fails soft (``logger.error`` + empty dict) on any Clio
+    failure.
+    """
+    try:
+        knowledge_id = str(body.get("id") or f"kn-{uuid.uuid4().hex[:12]}")
+        existing = await get_item(KNOWLEDGE_APP, knowledge_id)
+        now = _now()
+        item = {
+            "app": KNOWLEDGE_APP,
+            "id": knowledge_id,
+            "title": body.get("title", ""),
+            "content": body.get("content", ""),
+            "tags": list(body.get("tags") or []),
+            "author": body.get("author", ""),
+            "metadata": dict(body.get("metadata") or {}),
+            "created_at": existing.get("created_at", now) if existing else now,
+            "updated_at": now,
+        }
+        await put_item(
+            KNOWLEDGE_APP,
+            knowledge_id,
+            **{key: value for key, value in item.items() if key not in ("app", "id")},
+        )
+        logger.info("oracle: published knowledge item %s", knowledge_id)
+        return item
+    except Exception as exc:
+        logger.error("oracle: failed to build knowledge item: %s", exc)
+        return {}
+
+
+async def list_knowledge_items() -> list[dict]:
+    """List stored Oracle knowledge items, failing soft on Clio errors."""
+    try:
+        items = await query_items(KNOWLEDGE_APP)
+        return [
+            _without_app(item)
+            for item in items
+            if isinstance(item, dict) and item.get("app") == KNOWLEDGE_APP
+        ]
+    except Exception as exc:
+        logger.error("oracle: failed to list knowledge items: %s", exc)
+        return []
+
+
 async def _append_knowledge(block: str) -> None:
     existing = await get_item(KNOWLEDGE_APP, KNOWLEDGE_ID)
     content = (existing.get("content") or "") if existing else ""
