@@ -3,7 +3,7 @@ import logging
 from io import StringIO
 
 from correlation import CorrelationIdMiddleware, get_correlation_id
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.testclient import TestClient
 from log_config import CorrelationIdFilter, JSONFormatter
 
@@ -46,6 +46,58 @@ def test_missing_id_is_generated_and_echoed() -> None:
     generated_id = response.headers["X-Correlation-ID"]
     assert len(generated_id) == 32
     assert response.json()["correlation_id"] == generated_id
+
+
+def test_request_id_is_echoed_on_response() -> None:
+    response = TestClient(make_app()).get("/", headers={"X-Request-ID": "legacy-456"})
+
+    assert response.status_code == 200
+    assert response.headers["X-Request-ID"] == response.json()["correlation_id"]
+    assert response.headers["X-Request-ID"] == "legacy-456"
+
+
+def test_correlation_id_is_echoed_on_both_headers() -> None:
+    app = make_app()
+
+    @app.get("/with-headers")
+    async def with_headers() -> Response:
+        return Response(
+            headers={
+                "X-Correlation-ID": "stale-correlation",
+                "X-Request-ID": "stale-id",
+            }
+        )
+
+    response = TestClient(app).get(
+        "/with-headers",
+        headers={"X-Correlation-ID": "incoming-123", "X-Request-ID": "legacy-456"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers.get_list("X-Correlation-ID") == ["incoming-123"]
+    assert response.headers.get_list("X-Request-ID") == ["incoming-123"]
+
+
+def test_request_id_echoed_on_401_from_auth_dependency() -> None:
+    app = make_app()
+
+    @app.get("/protected")
+    async def protected() -> None:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    response = TestClient(app).get("/protected", headers={"X-Request-ID": "auth-123"})
+
+    assert response.status_code == 401
+    assert response.headers["X-Request-ID"] == "auth-123"
+
+
+def test_generated_id_echoed_on_request_id_header() -> None:
+    response = TestClient(make_app()).get("/")
+
+    assert response.status_code == 200
+    generated_id = response.headers["X-Correlation-ID"]
+    assert len(generated_id) == 32
+    assert response.headers["X-Request-ID"] == generated_id
 
 
 def test_logging_filter_adds_correlation_id() -> None:

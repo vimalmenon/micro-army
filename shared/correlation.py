@@ -67,9 +67,17 @@ class CorrelationIdMiddleware:
 
         async def send_with_correlation(message: dict[str, Any]) -> None:
             if message["type"] == "http.response.start":
-                header_key = CORRELATION_ID_HEADER.lower().encode("latin-1")
-                headers = [(k, v) for k, v in message.get("headers", []) if k != header_key]
-                headers.append((header_key, correlation_id.encode("latin-1")))
+                header_keys = (
+                    CORRELATION_ID_HEADER.lower().encode("latin-1"),
+                    REQUEST_ID_HEADER.lower().encode("latin-1"),
+                )
+                headers = [
+                    (k, v)
+                    for k, v in message.get("headers", [])
+                    if k.lower() not in header_keys
+                ]
+                header_value = correlation_id.encode("latin-1")
+                headers.extend((key, header_value) for key in header_keys)
                 message["headers"] = headers
             await send(message)
 
