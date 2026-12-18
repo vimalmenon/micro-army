@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -35,6 +36,8 @@ from models import (
     FileAttachRequest,
     FileAttachResponse,
     HealthResponse,
+    PublishRequest,
+    PublishResponse,
     UpdateArticleRequest,
     _now,
 )
@@ -162,6 +165,39 @@ async def _fetch_item(app: str, item_id: str) -> dict[str, Any] | None:
 async def _put_item(item: dict[str, Any]) -> dict:
     """Create or update an item in DynamoDB via dynamo-svc."""
     return await _call_dynamo("POST", "/vimal/item", json_body=item)
+
+
+async def persist_knowledge_entry(payload: PublishRequest) -> PublishResponse:
+    """Persist a published knowledge entry in the wiki partition."""
+    now = _now()
+    metadata = payload.metadata or {}
+    entry_id = str(
+        metadata.get("id")
+        or metadata.get("slug")
+        or hashlib.sha256(payload.body.encode("utf-8")).hexdigest()[:16]
+    )
+    stripped_body = payload.body.strip()
+    title = str(metadata.get("title") or (stripped_body.splitlines()[0][:80] if stripped_body else entry_id))
+    item = {
+        "app": APP_PARTITION,
+        "id": entry_id,
+        "title": title,
+        "content": payload.body,
+        "body": payload.body,
+        "tags": payload.tags,
+        "metadata": metadata,
+        "files": [],
+        "author": str(metadata.get("author") or "athena"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await _put_item(item)
+    logger.info("Knowledge entry published: id=%s", entry_id)
+    return PublishResponse(id=entry_id, created_at=now, updated_at=now)
+
+
+persist_publish = persist_knowledge_entry
+persist_entry = persist_knowledge_entry
 
 
 async def put_item(item: dict[str, Any], *, apply: bool = False) -> dict[str, Any] | None:
@@ -327,6 +363,13 @@ async def create_article(body: CreateArticleRequest, author: str = Query("elara"
 
     logger.info("Article created: id=%s title=%s tags=%s", item["id"], item["title"], item["tags"])
     return ArticleResponse.from_dynamo(item)
+
+
+@app.post("/wiki/publish", response_model=PublishResponse, status_code=201, tags=["wiki"], dependencies=[Depends(require_user)])
+@app.post("/publish", response_model=PublishResponse, status_code=201, tags=["wiki"], dependencies=[Depends(require_user)])
+async def publish_knowledge(body: PublishRequest) -> PublishResponse:
+    """Publish a knowledge entry to the Athena wiki."""
+    return await persist_knowledge_entry(body)
 
 
 # ─── Update article ──────────────────────────────
