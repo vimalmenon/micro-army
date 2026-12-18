@@ -2475,3 +2475,20 @@ class GroupListResponse(BaseModel):
 
     items: list[GroupListItem] = []
     total: int = 0
+
+
+class Agent(BaseModel):
+    """An agent in the team org chart."""
+
+    id: str
+    name: str
+    role: str
+    reports_to: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class AgentListResponse(BaseModel):
+    """List of agents with an items wrapper."""
+
+    items: list[Agent] = []
