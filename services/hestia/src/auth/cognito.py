@@ -214,24 +214,28 @@ verifier = CognitoJWTVerifier()
 
 
 def _admin_client():
+    """Build a sync boto3 cognito-idp client from settings.cognito_region on each call."""
     if boto3 is None:
         raise RuntimeError("boto3 is required for Cognito admin operations")
     return boto3.client("cognito-idp", region_name=settings.cognito_region)
 
 
 def _pool_id() -> str:
+    """Read settings.cognito_user_pool_id synchronously, raising if unset."""
     if not settings.cognito_user_pool_id:
         raise RuntimeError("cognito_user_pool_id is not configured")
     return settings.cognito_user_pool_id
 
 
 async def _call_admin(method_name: str, **kwargs):
+    """Run the blocking boto3 admin call in a worker thread via asyncio.to_thread."""
     client = _admin_client()
     method = getattr(client, method_name)
     return await asyncio.to_thread(method, **kwargs)
 
 
 async def list_users(limit: int = 60, next_token: str | None = None) -> dict:
+    """List Cognito users via list_users."""
     params: dict[str, str | int] = {"UserPoolId": _pool_id(), "Limit": limit}
     if next_token:
         params["PaginationToken"] = next_token
@@ -241,6 +245,7 @@ async def list_users(limit: int = 60, next_token: str | None = None) -> dict:
 async def create_user(
     email: str, temporary_password: str | None = None, message_action: str = "SUPPRESS"
 ) -> dict:
+    """Create a Cognito user via admin_create_user."""
     params: dict[str, Any] = {
         "UserPoolId": _pool_id(),
         "Username": email,
@@ -253,12 +258,14 @@ async def create_user(
 
 
 async def delete_user(username: str) -> dict:
+    """Delete a Cognito user via admin_delete_user."""
     return await _call_admin(
         "admin_delete_user", UserPoolId=_pool_id(), Username=username
     )
 
 
 async def list_groups(limit: int = 60, next_token: str | None = None) -> dict:
+    """List Cognito groups via list_groups."""
     params: dict[str, str | int] = {"UserPoolId": _pool_id(), "Limit": limit}
     if next_token:
         params["PaginationToken"] = next_token
@@ -266,6 +273,7 @@ async def list_groups(limit: int = 60, next_token: str | None = None) -> dict:
 
 
 async def add_user_to_group(username: str, group_name: str) -> dict:
+    """Add a user to a Cognito group via admin_add_user_to_group."""
     return await _call_admin(
         "admin_add_user_to_group",
         UserPoolId=_pool_id(),
@@ -275,6 +283,7 @@ async def add_user_to_group(username: str, group_name: str) -> dict:
 
 
 async def remove_user_from_group(username: str, group_name: str) -> dict:
+    """Remove a user from a Cognito group via admin_remove_user_from_group."""
     return await _call_admin(
         "admin_remove_user_from_group",
         UserPoolId=_pool_id(),
