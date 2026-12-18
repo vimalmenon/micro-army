@@ -1,8 +1,11 @@
 import asyncio
+import inspect
 import json
 import logging
+import re
 import sys
 from copy import deepcopy
+from datetime import datetime
 from functools import partial
 from unittest.mock import AsyncMock, patch
 
@@ -145,6 +148,51 @@ def test_apply_mode_creates_main_story_wrappers_for_orphans(tmp_path):
     assert orphan_update["acceptance_criteria"] == "Done"
 
 
+def test_apply_links_orphan_that_already_has_criteria_and_null_parent(caplog, tmp_path):
+    stories = [
+        {
+            "app": "story",
+            "id": "S-2",
+            "identifier": "S-2",
+            "acceptance_criteria": "Done",
+            "parent": None,
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "updated_at": "2026-01-01T00:00:00+00:00",
+        }
+    ]
+    snapshot = deepcopy(stories)
+    put_item = AsyncMock(return_value={"ok": True})
+
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+    ):
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    assert result["writes"] == 2
+    assert result["linked_orphans"] == result["wrappers"] == 1
+    assert result["failures"] == result["placeholders"] == 0
+    wrapper, orphan = [call.args[0] for call in put_item.await_args_list]
+    assert wrapper["id"] == backfill.WRAPPER_ID
+    assert wrapper["main_story"] is True
+    assert orphan["id"] == "S-2"
+    assert orphan["parent"] == backfill.WRAPPER_ID
+    assert orphan["acceptance_criteria"] == "Done"
+    assert stories == snapshot
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
 def test_second_apply_run_performs_zero_put_item_calls_and_prints_zero_writes(
     capsys, tmp_path
 ):
@@ -179,6 +227,10 @@ def test_second_apply_run_performs_zero_put_item_calls_and_prints_zero_writes(
         )
         calls_after_first = put_item.await_count
         assert calls_after_first == first["writes"] == 4
+        orphan_placeholder = put_item.await_args_list[1].args[0]
+        assert orphan_placeholder["id"] == "S-2"
+        assert orphan_placeholder["acceptance_criteria"] == backfill.PLACEHOLDER
+        assert orphan_placeholder["parent"] is None
         snapshot = deepcopy(store)
         capsys.readouterr()
 
@@ -463,3 +515,209 @@ def test_per_record_failures_increment_counter_and_continue_loop(caplog, tmp_pat
     assert any(
         "S-2" in message and "clio down for S-2" in message for message in messages
     )
+
+
+def test_build_story_record_has_annotated_return_docstring_and_validates_fields():
+    builder = backfill.build_story_record
+    assert inspect.signature(builder).return_annotation is not inspect.Signature.empty
+    assert builder.__doc__
+    story = {
+        "id": "S-1",
+        "identifier": "S-1",
+        "app": "story",
+        "acceptance_criteria": "Done",
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "updated_at": "2026-01-01T00:00:00+00:00",
+    }
+    snapshot = deepcopy(story)
+    now = "2026-12-18T12:00:00+00:00"
+
+    item = builder(
+        story, now=now, acceptance_criteria=backfill.PLACEHOLDER, parent="MAIN-1"
+    )
+
+    assert all(re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in item)
+    assert item["acceptance_criteria"] == backfill.PLACEHOLDER
+    assert item["parent"] == "MAIN-1"
+    assert item["updated_at"] == now
+    assert item["created_at"] == snapshot["created_at"]
+    assert story == snapshot
+
+
+def test_build_story_record_preserves_null_parent_for_unparented_source():
+    story = {
+        "app": "story",
+        "id": "S-2",
+        "identifier": "S-2",
+        "acceptance_criteria": "Done",
+        "parent": None,
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "updated_at": "2026-01-01T00:00:00+00:00",
+    }
+    snapshot = deepcopy(story)
+    now = "2026-12-18T12:00:00+00:00"
+
+    record = backfill.build_story_record(story, now=now)
+
+    assert record["parent"] is None
+    assert backfill.build_story_record({**story, "parent": ""}, now=now)["parent"] == ""
+    with pytest.raises(ValueError, match="parent must be a string or null"):
+        backfill.build_story_record({**story, "parent": 123}, now=now)
+    with pytest.raises(ValueError, match="parent must be a non-empty string"):
+        backfill.build_story_record(story, now=now, parent="  ")
+    assert story == snapshot
+
+
+def test_build_wrapper_record_has_annotated_return_docstring_and_iso_timestamps():
+    builder = backfill.build_wrapper_record
+    assert inspect.signature(builder).return_annotation is not inspect.Signature.empty
+    assert builder.__doc__
+    now = "2026-12-18T12:00:00+00:00"
+
+    item = builder(now=now)
+
+    assert item["app"] == "story"
+    assert item["id"] == item["identifier"] == backfill.WRAPPER_ID
+    assert item["main_story"] is True
+    assert item["acceptance_criteria"] == backfill.PLACEHOLDER
+    assert item["created_at"] == item["updated_at"] == now
+    assert datetime.fromisoformat(item["created_at"]) == datetime.fromisoformat(
+        item["updated_at"]
+    )
+    assert all(re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in item)
+
+
+@pytest.mark.parametrize(
+    ("story", "now", "error"),
+    [
+        (
+            {
+                "app": "story",
+                "id": "S-1",
+                "acceptance_criteria": "Done",
+                "created_at": "not-a-date",
+            },
+            None,
+            "created_at",
+        ),
+        (
+            {"app": "story", "id": "S-1", "acceptanceCriteria": "Done"},
+            None,
+            "field acceptanceCriteria must be snake_case",
+        ),
+        ({"app": "story", "acceptance_criteria": "Done"}, None, "id"),
+        ({"app": "story", "id": "S-1"}, "not-iso", "updated_at"),
+        ({"id": "S-1", "acceptance_criteria": ""}, None, "acceptance_criteria"),
+        (
+            {"id": "S-1", "acceptance_criteria": [None, " "]},
+            None,
+            "acceptance_criteria",
+        ),
+        ({"id": "S-1", "main_story": 1}, None, "main_story"),
+    ],
+)
+def test_build_story_record_rejects_invalid_records(story, now, error):
+    snapshot = deepcopy(story)
+
+    with pytest.raises(ValueError, match=error):
+        backfill.build_story_record(story, now=now)
+
+    assert story == snapshot
+
+
+def test_apply_skips_put_item_when_record_construction_fails(caplog, tmp_path):
+    stories = [
+        {
+            "id": "S-1",
+            "identifier": "S-1",
+            "app": "story",
+            "acceptance_criteria": "",
+            "parent": "MAIN-1",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "updated_at": "2026-01-01T00:00:00+00:00",
+        }
+    ]
+    snapshot = deepcopy(stories)
+    put_item = AsyncMock(return_value={"ok": True})
+
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill, "build_story_record", side_effect=ValueError("bad record fields")
+        ),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+        caplog.at_level(logging.ERROR, logger=backfill.__name__),
+    ):
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    put_item.assert_not_awaited()
+    assert result["writes"] == result["placeholders"] == 0
+    assert result["failures"] == 1
+    assert caplog.record_tuples == [
+        (
+            backfill.__name__,
+            logging.ERROR,
+            "failed to build backfill record for S-1: bad record fields",
+        )
+    ]
+    assert stories == snapshot
+
+
+def test_apply_constructs_and_validates_all_records_before_put_item(tmp_path):
+    timestamp = "2026-01-01T00:00:00+00:00"
+    stories = [
+        {
+            "id": story_id,
+            "acceptance_criteria": criteria,
+            "parent": parent,
+            "created_at": timestamp,
+            "updated_at": timestamp,
+        }
+        for story_id, criteria, parent in (
+            ("S-1", "", "MAIN-1"),
+            ("S-2", "Done", None),
+        )
+    ]
+    snapshot = deepcopy(stories)
+    put_item = AsyncMock(return_value={"ok": True})
+
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+    ):
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    assert put_item.await_count == result["writes"] == 3
+    assert result["failures"] == 0
+    written = {call.args[0]["id"]: call.args[0] for call in put_item.await_args_list}
+    for item in written.values():
+        assert all(re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in item)
+        datetime.fromisoformat(item["created_at"])
+        datetime.fromisoformat(item["updated_at"])
+    assert written["S-1"]["acceptance_criteria"] == backfill.PLACEHOLDER
+    assert written["S-2"]["parent"] == backfill.WRAPPER_ID
+    wrapper = written[backfill.WRAPPER_ID]
+    assert wrapper["created_at"] == wrapper["updated_at"]
+    assert stories == snapshot
