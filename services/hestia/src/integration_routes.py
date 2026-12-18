@@ -1,5 +1,9 @@
 """Admin endpoints for integration settings."""
 
+import logging
+from datetime import datetime, timezone
+from typing import Any
+
 from athena_client import UpstreamError
 from auth.cognito import CognitoClaims
 from auth.dependencies import require_admin
@@ -15,6 +19,9 @@ from integration_store import (
     set_integration_enabled,
     test_integration,
 )
+from rag_proxy import test_integration_upstream
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["integrations"])
 
@@ -65,3 +72,24 @@ async def test_integration_endpoint(integration_id: str):
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return IntegrationTestResponse(**result)
+
+
+@router.post(
+    "/integrations/{integration_id}/test-upstream",
+    tags=["integrations"],
+    dependencies=[Depends(require_admin)],
+)
+async def test_integration_upstream_endpoint(integration_id: str) -> dict[str, Any]:
+    """Test an integration against the rag-orchestrator upstream, failing soft."""
+    tested_at = datetime.now(timezone.utc).isoformat()
+    try:
+        return await test_integration_upstream(integration_id)
+    except Exception as exc:  # noqa: BLE001 - fail soft for admin test endpoint
+        logger.error("integration upstream test failed for %s: %s", integration_id, exc)
+        return {
+            "integration_id": integration_id,
+            "success": False,
+            "message": f"Upstream integration test failed: {exc}",
+            "details": {"error": str(exc)},
+            "tested_at": tested_at,
+        }
