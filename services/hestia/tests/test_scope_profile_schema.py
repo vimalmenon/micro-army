@@ -6,8 +6,11 @@ import pytest
 import scope_profile_schema
 import scope_profiles
 from scope_profile_schema import (
+    DEFAULT_ALLOCATIONS_MAP,
     SCOPE_PROFILE_SCHEMA_VERSION,
     ProfileValidationError,
+    default_allocations_map,
+    resolve_allocations_map,
     validate_allocations,
     validate_profile_payload,
 )
@@ -224,6 +227,77 @@ def test_schema_metadata_matches_enforced_limits():
     assert schema["fields"]["name"]["pattern"] == scope_profile_schema.NAME_PATTERN
     assert "allocations" in schema["fields"]["name"]["reserved"]
     assert schema["fields"]["in_scope"]["max_items"] == 50
+
+
+def test_schema_exposes_allocations_map():
+    fields = scope_profile_schema.SCOPE_PROFILE_SCHEMA["fields"]
+    allocations_map = fields["allocations_map"]
+
+    assert allocations_map["required"] is False
+    assert allocations_map["keys"] == ["admin", "vimalmenon", "completeautomate"]
+    assert allocations_map["default"] == {
+        "admin": 20,
+        "vimalmenon": 30,
+        "completeautomate": 50,
+    }
+    assert "allocations" not in fields
+
+
+def test_default_allocations_map_returns_independent_copies():
+    expected = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+    allocations = default_allocations_map()
+    assert allocations == expected
+
+    allocations["admin"] = 99
+
+    assert DEFAULT_ALLOCATIONS_MAP == expected
+    assert default_allocations_map() == expected
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        None,
+        [],
+        {},
+        {"profiles": {"admin": {"name": "admin"}}},
+        {"name": "admin", "scope_text": "Original scope"},
+        {"allocations_map": None},
+    ],
+)
+def test_resolve_allocations_map_defaults_for_legacy_items(item):
+    assert resolve_allocations_map(item) == DEFAULT_ALLOCATIONS_MAP
+
+
+def test_resolve_allocations_map_returns_validated_copy():
+    allocations = {"completeautomate": 45, "vimalmenon": 30, "admin": 25}
+    resolved = resolve_allocations_map({"allocations_map": allocations})
+
+    assert resolved == allocations
+    assert resolved is not allocations
+
+
+@pytest.mark.parametrize(
+    "allocations",
+    [
+        {},
+        {"admin": 20, "vimalmenon": 30, "completeautomate": 49},
+        {"admin": 20, "vimalmenon": 30, "completeautomate": 50, "extra": 0},
+        {"admin": True, "vimalmenon": 30, "completeautomate": 69},
+    ],
+)
+def test_resolve_allocations_map_rejects_invalid_map(allocations):
+    with pytest.raises(ProfileValidationError):
+        resolve_allocations_map({"allocations_map": allocations})
+
+
+def test_allocations_map_docstring_explains_endpoint_collision():
+    doc = scope_profile_schema.__doc__
+
+    assert "allocations_map" in doc
+    assert "PUT /api/v1/oracle/scope/profiles/allocations" in doc
+    assert "collide" in doc
+    assert "No field named" in doc
 
 
 @pytest.mark.parametrize(

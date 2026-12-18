@@ -4,6 +4,12 @@ One source of truth for required fields, allowed values and cross-field
 constraints so the Hestia routes, the admin UI and the tests agree. Every
 violation carries the offending field, a stable machine code and a message
 the admin UI can render inline next to that field.
+
+The oracle-scope-profiles schema names the per-profile allocations map
+``allocations_map``: a schema field named ``allocations`` would collide with
+PUT /api/v1/oracle/scope/profiles/allocations, whose request body is the bare
+map. No field named ``allocations`` is exposed here. Existing profile items
+without ``allocations_map`` resolve to the backward-compatible default.
 """
 
 import re
@@ -23,6 +29,7 @@ ALLOCATION_MIN = 10
 ALLOCATION_MAX = 100
 ALLOCATION_TOTAL = 100
 ALLOCATION_MAX_SWING = 10
+DEFAULT_ALLOCATIONS_MAP = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
 
 _NAME_RE = re.compile(NAME_PATTERN)
 
@@ -60,10 +67,21 @@ SCOPE_PROFILE_SCHEMA = {
             "max_items": LIST_MAX_ITEMS,
             "item_max_length": LIST_ITEM_MAX_LENGTH,
         },
+        "allocations_map": {
+            "required": False,
+            "type": "map",
+            "keys": list(DEFAULT_ALLOCATION_NAMES),
+            "value_type": "integer",
+            "min": ALLOCATION_MIN,
+            "max": ALLOCATION_MAX,
+            "total": ALLOCATION_TOTAL,
+            "default": dict(DEFAULT_ALLOCATIONS_MAP),
+        },
     },
     "cross_field": [
         "in_scope and out_of_scope must not share the same entry",
         "update requires at least one mutable field or expected_version",
+        "allocations_map values must sum to 100",
     ],
 }
 
@@ -416,3 +434,20 @@ def validate_allocations(
     if errors:
         raise ProfileValidationError(errors)
     return normalized
+
+
+def default_allocations_map() -> dict[str, int]:
+    """Return a fresh copy of the backward-compatible default allocations map."""
+    return dict(DEFAULT_ALLOCATIONS_MAP)
+
+
+def resolve_allocations_map(item: dict | None) -> dict[str, int]:
+    """Read an item's allocations map, defaulting for backward compatibility.
+
+    Existing ``profiles`` items that predate ``allocations_map`` (or omit it)
+    read as the default map instead of raising; a present map is validated.
+    """
+    allocations_map = item.get("allocations_map") if isinstance(item, dict) else None
+    if allocations_map is None:
+        return default_allocations_map()
+    return validate_allocations(allocations_map)
