@@ -3,6 +3,7 @@
 import asyncio
 from unittest.mock import ANY, AsyncMock, patch
 
+import po
 from po import _parse_blocked_by, get_story_specs, list_story_specs, set_story_specs
 
 QA_DEFAULTS = {
@@ -406,3 +407,68 @@ def test_set_story_specs_route(client):
         "Notify the on-call engineer.",
         ["https://example.com/run/1"],
     )
+
+
+def test_identical_specs_publish_is_noop_no_history_no_issue_mutation(monkeypatch):
+    monkeypatch.setattr(po.settings, "issue_store", "mnemosyne")
+    stored = {
+        "specs_revision": "rev-1",
+        "acceptance_criteria": "No-op criteria",
+        "test_notes": "No-op notes",
+        "copilot_prompt": "No-op prompt",
+        "blocked_by": ["COM-1"],
+        "rollback_steps": ["rollback"],
+        "failure_handling": "Notify on-call",
+        "test_evidence": ["https://example.com/run/1"],
+    }
+    story = {
+        "identifier": "COM-2711",
+        "title": "Add focused no-op specs publish test",
+        "description": "Story",
+        "state": "In Review",
+        "qa_verdict": "pass",
+        "qa_findings": "none",
+        "qa_evidence": ["https://example.com/evidence/1"],
+        "qa_reviewed_at": "2026-12-18T00:00:00Z",
+        "qa_reviewer": "qa",
+        "qa_submission_token": "token-abc",
+        "qa_specs_revision": "rev-1",
+        "updated_at": "2026-12-18T01:00:00Z",
+        "completed_at": None,
+    }
+    before = dict(story)
+
+    with (
+        patch("po.get_item_strict", new=AsyncMock(return_value=stored)) as get_item,
+        patch("po.get_issue", new=AsyncMock(return_value=story)) as get_issue,
+        patch("po.update_item_fields", new=AsyncMock()) as update_item,
+        patch.object(
+            po.mnemosyne_client, "update_issue", new=AsyncMock()
+        ) as update_issue,
+    ):
+        result = asyncio.run(
+            po.set_story_specs(
+                "COM-2711",
+                acceptance_criteria="No-op criteria",
+                test_notes="No-op notes",
+                copilot_prompt="No-op prompt",
+                blocked_by=["COM-1"],
+                rollback_steps=["rollback"],
+                failure_handling="Notify on-call",
+                test_evidence=["https://example.com/run/1"],
+            )
+        )
+
+    assert story == before
+    assert story["state"] == "In Review"
+    assert story["qa_verdict"] == "pass"
+    assert story["qa_submission_token"] == "token-abc"
+    assert story["updated_at"] == "2026-12-18T01:00:00Z"
+    update_issue.assert_not_awaited()
+    update_item.assert_not_awaited()
+    get_item.assert_awaited_once_with("po", "specs:COM-2711")
+    get_issue.assert_awaited_once_with("COM-2711")
+    assert result["qa_verdict"] == "pass"
+    assert result["qa_submission_token"] == "token-abc:rev-1"
+    assert result["acceptance_criteria"] == "No-op criteria"
+    assert result["test_notes"] == "No-op notes"
