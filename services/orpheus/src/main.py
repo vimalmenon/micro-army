@@ -119,6 +119,11 @@ def build_batch_exit_status(summary: dict[str, int]) -> int:
     return 0 if processed > 0 else 1
 
 
+def build_run_summary_message(success_count: int, failure_count: int) -> str:
+    """Build the final run summary line reporting success and failure counts."""
+    return f"run summary: success={success_count} failed={failure_count}"
+
+
 async def run_batch_with_exit(
     records: list[dict[str, Any]],
     processor: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
@@ -134,6 +139,7 @@ async def run_batch_with_exit(
         summary["failed"],
         exit_code,
     )
+    logger.info(build_run_summary_message(summary["processed"], summary["failed"]))
     return exit_code
 
 
@@ -804,6 +810,7 @@ def main(
     except ClioUnreachableError as exc:
         logger.error("startup Clio check failed: %s", exc)
         return 1
+    logger.info(build_run_summary_message(0, 0))
     return 0
 
 
