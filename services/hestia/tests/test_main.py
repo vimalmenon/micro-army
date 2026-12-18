@@ -195,11 +195,13 @@ def test_build_retro_report_degrades_when_mnemosyne_upstream_fails(caplog):
     ):
         result = asyncio.run(main.build_retro_report("2026-12-18"))
 
-    assert result == {
-        "day": "2026-12-18",
-        "metrics": {"groomed": 0, "completed": 0},
-        "bullets": [],
-    }
+    assert result["day"] == "2026-12-18"
+    assert result["metrics"] == {"groomed": 0, "completed": 0}
+    assert result["bullets"] == []
+    assert result.get("qa_verdict", []) == []
+    assert result.get("qa_reviewer", []) == []
+    assert result.get("qa_evidence", []) == []
+    assert "error" not in result
     get_issues.assert_awaited_once_with()
     get_history.assert_awaited_once_with()
     errors = [
