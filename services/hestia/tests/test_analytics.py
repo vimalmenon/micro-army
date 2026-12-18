@@ -4,8 +4,12 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import metrics_dashboard as md
 import pytest
+from fastapi import HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
+
+import metrics_dashboard as md
+from src import main
 
 ANALYTICS_PATH = "/api/v1/analytics"
 
@@ -203,3 +207,78 @@ def test_analytics_endpoint_payload_shape(client, admin_headers, analytics_paylo
 
     assert response.status_code == 200
     assert response.json() == payload
+
+
+def test_analytics_endpoint_coroutine_awaits_async_build_analytics(analytics_payload):
+    build = AsyncMock(return_value=analytics_payload)
+    with patch.object(main, "build_analytics", new=build):
+        response = asyncio.run(main.analytics())
+
+    build.assert_awaited_once_with()
+    assert response.model_dump() == analytics_payload
+
+
+def test_require_admin_raises_401_and_403_for_non_admin(
+    _cognito_configured, monkeypatch
+):
+    from auth.cognito import verifier
+    from auth.dependencies import require_admin
+
+    with pytest.raises(HTTPException) as missing:
+        asyncio.run(require_admin(None))
+    assert missing.value.status_code == 401
+
+    verify = AsyncMock(
+        return_value=SimpleNamespace(
+            sub="google_user",
+            email="someone@gmail.com",
+            cognito_groups=[],
+            token_use="access",
+        )
+    )
+    monkeypatch.setattr(verifier, "verify", verify)
+    credentials = HTTPAuthorizationCredentials(
+        scheme="Bearer", credentials="non-admin-token"
+    )
+
+    with pytest.raises(HTTPException) as forbidden:
+        asyncio.run(require_admin(credentials))
+    assert forbidden.value.status_code == 403
+    assert "Admin access required" in forbidden.value.detail
+    verify.assert_awaited_once_with("non-admin-token")
+
+    monkeypatch.setattr(
+        verifier, "verify", AsyncMock(side_effect=ValueError("bad token"))
+    )
+    with pytest.raises(HTTPException) as invalid:
+        asyncio.run(require_admin(credentials))
+    assert invalid.value.status_code == 401
+
+
+def test_analytics_endpoint_degrades_gracefully_when_leads_upstream_raises(
+    client, admin_headers
+):
+    query_items = AsyncMock(side_effect=RuntimeError("clio down"))
+    query = AsyncMock(return_value=[{"metric": {}, "value": [100, "0.25"]}])
+    portfolio = AsyncMock(
+        return_value=SimpleNamespace(total_value=12.5, currency="EUR")
+    )
+
+    with (
+        patch.object(md, "query_items", query_items),
+        patch.object(md, "query", query),
+        patch.object(md, "get_portfolio", portfolio),
+    ):
+        response = client.get(ANALYTICS_PATH, headers=admin_headers)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["leads_per_month"] == []
+    assert body["lead_response_time_hours"] is None
+    assert body["response_time_ms"] == 250.0
+    assert body["portfolio_value"] == 12.5
+    assert body["degraded"] == ["leads"]
+    assert body["generated_at"]
+    query_items.assert_awaited_once_with("CA#Lead")
+    query.assert_awaited_once_with(md.PYTHIA_LATENCY_PROMQL)
+    portfolio.assert_awaited_once_with()
