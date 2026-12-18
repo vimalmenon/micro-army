@@ -95,9 +95,22 @@ def _format_validation_error(entry_label: str, exc: ValidationError) -> str:
 
 
 def resolve_secret(ref: str) -> dict[str, Any]:
-    from shared.secret_manager import SecretsManager
+    from infisical_client import get_access_token, list_secrets_at_path
 
-    return SecretsManager.get_secret(ref)
+    parts = [p for p in ref.strip("/").split("/") if p]
+    if parts and parts[0] == "secrets":
+        parts = parts[1:]
+    if len(parts) < 2:
+        raise ValueError(f"secret_ref '{ref}' must be secrets/<folder>/<key>")
+    path = "/" + "/".join(parts[:-1])
+    key = parts[-1]
+    token = get_access_token()
+    if not token:
+        raise RuntimeError("no Infisical access token available")
+    for secret in list_secrets_at_path(token, path):
+        if secret.get("secretKey") == key:
+            return {"key": key, "value": secret.get("secretValue", "")}
+    raise KeyError(f"secret '{key}' not found at Infisical path {path}")
 
 
 def _resolve_secret_ref(entry: UpstreamEntry) -> None:

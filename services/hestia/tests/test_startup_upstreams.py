@@ -1,11 +1,12 @@
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import infisical_client
 import main
 import pytest
 import upstreams
 from fastapi.testclient import TestClient
-from upstreams import UpstreamConfigError
+from upstreams import UpstreamConfigError, resolve_secret
 
 from shared.correlation import CorrelationIdMiddleware
 from shared.metrics import MetricsMiddleware
@@ -115,3 +116,37 @@ def test_middleware_and_metrics_route_intact():
         for route in main.app.routes
     )
     assert TestClient(main.app).get("/metrics").status_code == 200
+
+
+@pytest.fixture
+def real_secret_resolver(monkeypatch, _stub_upstream_secret_resolution):
+    monkeypatch.setattr(upstreams, "resolve_secret", resolve_secret)
+
+
+def test_resolve_secret_returns_value_from_infisical(monkeypatch, real_secret_resolver):
+    monkeypatch.setattr(infisical_client, "get_access_token", lambda: "tok")
+    monkeypatch.setattr(
+        infisical_client,
+        "list_secrets_at_path",
+        lambda token, path: [{"secretKey": "github-token", "secretValue": "abc123"}]
+        if path == "/hestia"
+        else [],
+    )
+
+    assert upstreams.resolve_secret("secrets/hestia/github-token") == {
+        "key": "github-token",
+        "value": "abc123",
+    }
+
+
+def test_resolve_secret_missing_key_raises_keyerror(monkeypatch, real_secret_resolver):
+    monkeypatch.setattr(infisical_client, "get_access_token", lambda: "tok")
+    monkeypatch.setattr(infisical_client, "list_secrets_at_path", lambda token, path: [])
+
+    with pytest.raises(KeyError):
+        upstreams.resolve_secret("secrets/hestia/github-token")
+
+
+def test_resolve_secret_rejects_short_ref(real_secret_resolver):
+    with pytest.raises(ValueError):
+        upstreams.resolve_secret("just-a-ref")
