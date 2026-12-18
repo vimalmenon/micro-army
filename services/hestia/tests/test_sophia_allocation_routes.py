@@ -1,10 +1,14 @@
+import asyncio
 import logging
 from copy import deepcopy
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
 import scope_profiles
+import sophia_routes
+from fastapi import HTTPException
 from pydantic import ValidationError
+from scope_profile_schema import validate_allocations
 
 PATH = "/api/v1/oracle/scope/profiles/allocations"
 STORED = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
@@ -219,3 +223,93 @@ def test_allocation_schema_exceptions_return_4xx(
     assert message in response.json()["detail"]
     assert message in response.text
     assert allocation_store["put_calls"] == []
+
+
+def test_put_handler_reads_stored_allocations_via_get_item_and_passes_to_validate():
+    stored_collection = {
+        "profiles": {"admin": {"name": "admin"}},
+        "active_profile": "admin",
+        "allocations": STORED,
+        "version": 1,
+    }
+    body = {"admin": 30, "vimalmenon": 30, "completeautomate": 40}
+
+    with (
+        patch.object(
+            scope_profiles, "get_item", new=AsyncMock(return_value=stored_collection)
+        ) as get_item,
+        patch.object(
+            scope_profiles, "put_item", new=AsyncMock(return_value={})
+        ) as put_item,
+        patch.object(scope_profiles, "record_allocation_change", new=AsyncMock()),
+        patch.object(
+            sophia_routes, "validate_allocations", new=Mock(wraps=validate_allocations)
+        ) as validator,
+    ):
+        result = asyncio.run(sophia_routes.update_oracle_scope_allocations(body))
+
+    # The handler reads before validation, and the setter reloads before writing.
+    assert get_item.await_args_list == [call("oracle-scope-profiles", "profiles")] * 2
+    validator.assert_called_once()
+    assert validator.call_args.args[0] == body
+    assert validator.call_args.kwargs["current"] == STORED
+    assert validator.call_args.kwargs["names"] == scope_profiles.ALLOCATION_NAMES
+    put_item.assert_awaited_once()
+    assert put_item.await_args.args[:2] == ("oracle-scope-profiles", "profiles")
+    assert put_item.await_args.kwargs["allocations"] == body
+    assert result.model_dump() == body
+
+
+def test_put_handler_rejection_raises_422_with_guardrail_detail_and_no_write():
+    stored_collection = {
+        "profiles": {"admin": {"name": "admin"}},
+        "active_profile": "admin",
+        "allocations": STORED,
+        "version": 1,
+    }
+    body = {"admin": 31, "vimalmenon": 30, "completeautomate": 39}
+
+    with (
+        patch.object(
+            scope_profiles, "get_item", new=AsyncMock(return_value=stored_collection)
+        ) as get_item,
+        patch.object(
+            scope_profiles, "put_item", new=AsyncMock(return_value={})
+        ) as put_item,
+        patch.object(scope_profiles, "record_allocation_change", new=AsyncMock()),
+        pytest.raises(HTTPException) as excinfo,
+    ):
+        asyncio.run(sophia_routes.update_oracle_scope_allocations(body))
+
+    assert excinfo.value.status_code == 422
+    errors = excinfo.value.detail["errors"]
+    assert any("change by more than 10 points" in error["message"] for error in errors)
+    assert errors[0]["field"] in {"admin", "completeautomate"}
+    get_item.assert_awaited_once_with("oracle-scope-profiles", "profiles")
+    put_item.assert_not_awaited()
+
+
+def test_put_handler_with_unset_stored_allocations_passes_none_current():
+    body = {"admin": 50, "vimalmenon": 20, "completeautomate": 30}
+    # Give the setter an existing profile on reload to avoid a bootstrap write.
+    existing_collection = {"profiles": {"admin": {"name": "admin"}}}
+
+    with (
+        patch.object(
+            scope_profiles,
+            "get_item",
+            new=AsyncMock(side_effect=[None, existing_collection]),
+        ),
+        patch.object(
+            scope_profiles, "put_item", new=AsyncMock(return_value={})
+        ) as put_item,
+        patch.object(scope_profiles, "record_allocation_change", new=AsyncMock()),
+        patch.object(
+            sophia_routes, "validate_allocations", new=Mock(wraps=validate_allocations)
+        ) as validator,
+    ):
+        asyncio.run(sophia_routes.update_oracle_scope_allocations(body))
+
+    assert validator.call_args.kwargs["current"] is None
+    put_item.assert_awaited_once()
+    assert put_item.await_args.kwargs["allocations"] == body
