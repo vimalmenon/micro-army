@@ -60,3 +60,13 @@ def test_require_admin_strict_fail_closed_403_under_dev_bypass_with_admin_claims
     verify.assert_not_awaited()
     assert "dev-mode bypass" in require_admin_strict.__doc__.lower()
     assert DEV_MODE_BYPASS_ACTIVE
+
+
+def test_require_admin_docstring_documents_dev_bypass_and_strict_direction():
+    doc = require_admin.__doc__ or ""
+    lowered = doc.lower()
+    assert "dev-mode" in lowered
+    assert "bypass" in lowered
+    assert "grants admin privileges" in lowered
+    assert "require_admin_strict" in doc
+    assert "destructive" in lowered

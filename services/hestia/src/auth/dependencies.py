@@ -58,10 +58,15 @@ async def require_admin(
 ) -> CognitoClaims | None:
     """Require a valid Cognito token whose user is in the admin group.
 
-    Same dev-mode escape hatch as ``require_user`` (returns ``None`` when
-    Cognito is unconfigured). When configured, requires a valid token AND
-    admin-group membership: 401 for missing/invalid tokens, 403 for an
-    authenticated user who is not in the admin group.
+    Dev-mode bypass: when Cognito is unconfigured (``cognito_user_pool_id`` or
+    ``cognito_app_client_id`` is empty), this dev-mode escape hatch returns
+    ``None`` and **grants admin privileges** to unauthenticated callers so
+    local development works without a Cognito pool. Destructive operations
+    must use ``require_admin_strict`` instead — it fails closed under the
+    dev-mode bypass and never grants admin privileges without Cognito.
+    When configured (non-dev mode), behavior is unchanged: requires a valid
+    token AND admin-group membership — 401 for missing/invalid tokens, 403
+    for an authenticated user who is not in the admin group.
     """
     if not settings.cognito_user_pool_id or not settings.cognito_app_client_id:
         return None  # Auth not configured — open access
