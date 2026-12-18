@@ -964,6 +964,7 @@ async def suggest_next(
         active, feature_map=feature_map
     )
     active = _prioritize_started_main_children(active, backlog, started_ids=started_ids)
+    active = _prioritize_nearly_done_epics(active, backlog)
     total_available = len(active)
     active = active[:limit]
     backlog_truncated = total_available > limit
@@ -1439,6 +1440,7 @@ async def pick_story(
     set only when the story is next moved to In Progress (actively worked).
     """
     story = await _ensure_editable(identifier)
+    story = _prioritize_nearly_done_epics([story], [story])[0]
     if normalize_state(story.get("state")) == REVIEW_STATE:
         raise UpstreamError("story is In Review awaiting QA sign-off; cannot pick")
     await _require_ready(identifier, story)
@@ -1718,7 +1720,7 @@ async def pick_main_story(
         priority = story.get("priority")
         return (priority if isinstance(priority, int) else 99, story["identifier"])
 
-    children = sorted(
+    ordered_children = sorted(
         (
             item
             for item in items
@@ -1726,7 +1728,9 @@ async def pick_main_story(
         ),
         key=story_order,
     )
-    child_ids = [child["identifier"] for child in children]
+    children = _prioritize_nearly_done_epics(ordered_children, items)
+    # Keep terminal children in their original positions in the branch record.
+    child_ids = [child["identifier"] for child in ordered_children]
     eligible = [
         main_story,
         *(
@@ -2239,7 +2243,8 @@ def _started_main_story_ids(items: list[dict]) -> set[str]:
     return {
         item["parent"]
         for item in items
-        if item.get("parent")
+        if isinstance(item, dict)
+        and item.get("parent")
         and item["parent"] != item.get("identifier")
         and item.get("state") in {"In Progress", REVIEW_STATE, "Ready"}
     }
@@ -2323,6 +2328,41 @@ def _prioritize_started_main_children(
             else 1
         ),
     )
+
+
+def _prioritize_nearly_done_epics(active: list[dict], backlog: list[dict]) -> list[dict]:
+    """Keep started children first, then favor epics with less work left."""
+    children_by_parent: dict[str, list[dict]] = {}
+    for child in backlog:
+        if not isinstance(child, dict):
+            continue
+        parent = str(child.get("parent") or "").strip()
+        if parent and parent != child.get("identifier"):
+            children_by_parent.setdefault(parent, []).append(child)
+
+    epic_keys: dict[str, tuple[int, int, float]] = {}
+    for parent, children in children_by_parent.items():
+        states = [normalize_state(child.get("state")) for child in children]
+        total = len(children)
+        done_count = states.count("Done")
+        open_count = sum(state not in _DONE_STATES for state in states)
+        completion_ratio = done_count / total if total else 0.0
+        epic_keys[parent] = (open_count, -done_count, -completion_ratio)
+
+    started_ids = _started_main_story_ids(backlog)
+
+    def sort_key(story: dict) -> tuple[int, float, int, float]:
+        parent = str(story.get("parent") or "").strip()
+        started_rank = (
+            0
+            if parent
+            and parent in started_ids
+            and normalize_state(story.get("state")) not in _DONE_STATES
+            else 1
+        )
+        return (started_rank, *epic_keys.get(parent, (float("inf"), 0, 0.0)))
+
+    return sorted(active, key=sort_key)
 
 
 async def build_roadmap() -> dict:
