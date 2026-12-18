@@ -1,7 +1,14 @@
 import asyncio
+import json
+import logging
+import sys
+from copy import deepcopy
+from functools import partial
 from unittest.mock import AsyncMock, patch
 
 import backfill_story_structure as backfill
+import httpx
+import pytest
 
 
 def test_dry_run_makes_zero_put_item_calls_and_prints_before_counts(capsys, tmp_path):
@@ -136,3 +143,278 @@ def test_apply_mode_creates_main_story_wrappers_for_orphans(tmp_path):
     orphan_update = next(item for item in written_items if not item.get("main_story"))
     assert orphan_update["parent"] == backfill.WRAPPER_ID
     assert orphan_update["acceptance_criteria"] == "Done"
+
+
+def test_second_apply_run_performs_zero_put_item_calls_and_prints_zero_writes(
+    capsys, tmp_path
+):
+    store = {
+        "S-1": {"id": "S-1", "acceptance_criteria": "", "parent": "MAIN-1"},
+        "S-2": {"id": "S-2", "acceptance_criteria": "", "parent": None},
+    }
+
+    async def fetch():
+        return deepcopy(list(store.values()))
+
+    async def put(item):
+        store[item["id"]] = deepcopy(item)
+        return item
+
+    put_item = AsyncMock(side_effect=put)
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(side_effect=fetch)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+    ):
+        first = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+        calls_after_first = put_item.await_count
+        assert calls_after_first == first["writes"] == 4
+        snapshot = deepcopy(store)
+        capsys.readouterr()
+
+        second = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    assert put_item.await_count == calls_after_first
+    assert second["writes"] == 0
+    assert second["placeholders"] == 0
+    assert second["wrappers"] == 0
+    assert second["linked_orphans"] == 0
+    assert "Wrote 0 items" in capsys.readouterr().out
+    assert store == snapshot
+
+
+def test_put_item_failure_logs_error_continues_remaining_and_preserves_input_records(
+    caplog, tmp_path
+):
+    stories = [
+        {"identifier": story_id, "acceptance_criteria": "", "parent": "MAIN-1"}
+        for story_id in ("S-1", "S-2")
+    ]
+    snapshot = deepcopy(stories)
+    store = {story["identifier"]: deepcopy(story) for story in stories}
+
+    async def put(item):
+        if item["id"] == "S-1":
+            raise RuntimeError("clio unavailable")
+        store[item["id"]] = deepcopy(item)
+        return item
+
+    put_item = AsyncMock(side_effect=put)
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+        caplog.at_level(logging.ERROR, logger=backfill.__name__),
+    ):
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    assert put_item.await_count == 2
+    assert result["placeholders"] == result["writes"] == 1
+    assert caplog.record_tuples == [
+        (
+            backfill.__name__,
+            logging.ERROR,
+            "failed to add acceptance criteria placeholder to S-1: clio unavailable",
+        )
+    ]
+    assert stories == snapshot
+    assert store["S-1"] == snapshot[0]
+    assert store["S-2"]["acceptance_criteria"] == backfill.PLACEHOLDER
+    assert store["S-2"]["app"] == "story"
+    assert store["S-2"]["id"] == "S-2"
+
+
+def test_fetch_failure_logs_error_and_raises(caplog, tmp_path):
+    fetch = AsyncMock(side_effect=RuntimeError("clio scan returned 503"))
+    put_item = AsyncMock()
+    with (
+        patch.object(backfill, "fetch_stories", new=fetch),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+        caplog.at_level(logging.ERROR, logger=backfill.__name__),
+        pytest.raises(RuntimeError, match="clio scan returned 503"),
+    ):
+        asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    put_item.assert_not_awaited()
+    assert caplog.record_tuples == [
+        (
+            backfill.__name__,
+            logging.ERROR,
+            "failed to fetch stories from Clio: clio scan returned 503",
+        )
+    ]
+
+
+def test_wrapper_creation_failure_logs_and_does_not_link_orphans(caplog, tmp_path):
+    orphan = {"id": "S-1", "acceptance_criteria": "Done", "parent": None}
+    snapshot = deepcopy(orphan)
+    put_item = AsyncMock(side_effect=RuntimeError("clio down"))
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=[orphan])),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+        caplog.at_level(logging.ERROR, logger=backfill.__name__),
+    ):
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    put_item.assert_awaited_once()
+    assert put_item.await_args.args[0]["id"] == backfill.WRAPPER_ID
+    assert result["wrappers"] == result["linked_orphans"] == result["writes"] == 0
+    assert caplog.record_tuples == [
+        (
+            backfill.__name__,
+            logging.ERROR,
+            f"failed to create main-story wrapper {backfill.WRAPPER_ID}: clio down",
+        )
+    ]
+    assert orphan == snapshot
+
+
+def test_orphan_link_failure_logs_and_continues(caplog, tmp_path):
+    stories = [
+        {"id": "MAIN-1", "main_story": True},
+        {"id": "S-1", "acceptance_criteria": "Done", "parent": None},
+        {"id": "S-2", "acceptance_criteria": "Done", "parent": None},
+    ]
+    snapshot = deepcopy(stories)
+    put_item = AsyncMock(side_effect=[RuntimeError("link down"), {"ok": True}])
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+        patch.object(
+            backfill,
+            "fetch_compliance_counts",
+            new=AsyncMock(return_value={"missing_criteria": 0, "unparented": 0}),
+        ),
+        caplog.at_level(logging.ERROR, logger=backfill.__name__),
+    ):
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    assert put_item.await_count == 2
+    assert result["linked_orphans"] == result["writes"] == 1
+    written = put_item.await_args.args[0]
+    assert written["id"] == "S-2"
+    assert written["parent"] == "MAIN-1"
+    assert caplog.record_tuples == [
+        (
+            backfill.__name__,
+            logging.ERROR,
+            "failed to link orphan S-1 to wrapper MAIN-1: link down",
+        )
+    ]
+    assert stories == snapshot
+
+
+@pytest.fixture
+def clio_http(monkeypatch):
+    requests = []
+    responses = []
+
+    def respond(request):
+        requests.append(request)
+        return responses.pop(0)
+
+    client = partial(httpx.AsyncClient, transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(backfill.httpx, "AsyncClient", client)
+    return requests, responses
+
+
+def test_fetch_stories_posts_scan_and_returns_items(clio_http):
+    requests, responses = clio_http
+    responses.extend(
+        [
+            httpx.Response(200, json={"items": [{"id": "S-1"}, "bad", {"id": "S-2"}]}),
+            httpx.Response(503),
+        ]
+    )
+
+    assert asyncio.run(backfill.fetch_stories()) == [{"id": "S-1"}, {"id": "S-2"}]
+    request = requests[0]
+    assert request.method == "POST"
+    assert request.url.path == "/vimal/scan"
+    payload = json.loads(request.content)
+    assert payload["filter_expression"] == "#app = :app_val"
+    assert payload["expression_attr_names"] == {"#app": "app"}
+    assert payload["expression_attr_values"] == {":app_val": "story"}
+
+    with pytest.raises(RuntimeError, match="clio scan returned 503"):
+        asyncio.run(backfill.fetch_stories())
+
+
+def test_put_item_posts_item_and_handles_error(clio_http):
+    requests, responses = clio_http
+    item = {"app": "story", "id": "S-1"}
+    saved = {**item, "saved": True}
+    responses.extend([httpx.Response(200, json={"item": saved}), httpx.Response(503)])
+
+    assert asyncio.run(backfill.put_item(item)) == saved
+    request = requests[0]
+    assert request.method == "POST"
+    assert request.url.path == "/vimal/item"
+    assert json.loads(request.content) == item
+
+    with pytest.raises(RuntimeError, match="clio put item returned 503"):
+        asyncio.run(backfill.put_item(item))
+
+
+@pytest.mark.parametrize(("flags", "apply"), [([], False), (["--apply"], True)])
+def test_main_parses_apply_flag(monkeypatch, flags, apply):
+    monkeypatch.setattr(sys, "argv", ["prog", *flags])
+    run_backfill = AsyncMock()
+    monkeypatch.setattr(backfill, "run_backfill", run_backfill)
+
+    assert backfill.main() == 0
+    run_backfill.assert_awaited_once_with(apply=apply)
