@@ -1,20 +1,30 @@
 """Tests for orpheus FastAPI routes."""
 
-from unittest.mock import MagicMock, patch
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
+import main
 import pytest
+import youtube
 from fastapi import status
 from googleapiclient.errors import HttpError
 
-import youtube
-
 # Default video item used in mock responses
 DEFAULT_VIDEO_ITEM = {
-    "app": "youtube", "id": "test-video", "title": "Test Video",
-    "description": "Test description", "tags": ["test"], "category_id": "22",
-    "privacy_status": "private", "status": "draft", "youtube_id": "",
-    "s3_key": "", "thumbnail_s3_key": "", "scheduled_at": "",
-    "error_message": "", "created_at": "2026-01-01T00:00:00Z",
+    "app": "youtube",
+    "id": "test-video",
+    "title": "Test Video",
+    "description": "Test description",
+    "tags": ["test"],
+    "category_id": "22",
+    "privacy_status": "private",
+    "status": "draft",
+    "youtube_id": "",
+    "s3_key": "",
+    "thumbnail_s3_key": "",
+    "scheduled_at": "",
+    "error_message": "",
+    "created_at": "2026-01-01T00:00:00Z",
     "updated_at": "2026-01-01T00:00:00Z",
 }
 
@@ -69,15 +79,40 @@ class TestCreateVideo:
 class TestListVideos:
     def test_lists_videos(self, client, mock_dynamo_transport):
         mock_dynamo_transport.scan_items = [
-            {"app": "youtube", "id": "v1", "title": "Video 1", "description": "Desc 1",
-             "tags": ["test"], "category_id": "22", "privacy_status": "private",
-             "status": "draft", "youtube_id": "", "s3_key": "", "thumbnail_s3_key": "",
-             "scheduled_at": "", "error_message": "", "created_at": "", "updated_at": ""},
-            {"app": "youtube", "id": "v2", "title": "Video 2", "description": "Desc 2",
-             "tags": ["demo"], "category_id": "22", "privacy_status": "unlisted",
-             "status": "uploaded", "youtube_id": "abc123", "s3_key": "",
-             "thumbnail_s3_key": "", "scheduled_at": "", "error_message": "",
-             "created_at": "", "updated_at": ""},
+            {
+                "app": "youtube",
+                "id": "v1",
+                "title": "Video 1",
+                "description": "Desc 1",
+                "tags": ["test"],
+                "category_id": "22",
+                "privacy_status": "private",
+                "status": "draft",
+                "youtube_id": "",
+                "s3_key": "",
+                "thumbnail_s3_key": "",
+                "scheduled_at": "",
+                "error_message": "",
+                "created_at": "",
+                "updated_at": "",
+            },
+            {
+                "app": "youtube",
+                "id": "v2",
+                "title": "Video 2",
+                "description": "Desc 2",
+                "tags": ["demo"],
+                "category_id": "22",
+                "privacy_status": "unlisted",
+                "status": "uploaded",
+                "youtube_id": "abc123",
+                "s3_key": "",
+                "thumbnail_s3_key": "",
+                "scheduled_at": "",
+                "error_message": "",
+                "created_at": "",
+                "updated_at": "",
+            },
         ]
         resp = client.get("/videos")
         assert resp.status_code == 200
@@ -87,15 +122,40 @@ class TestListVideos:
 
     def test_filter_by_status(self, client, mock_dynamo_transport):
         mock_dynamo_transport.scan_items = [
-            {"app": "youtube", "id": "v1", "title": "V1", "description": "",
-             "tags": [], "category_id": "22", "privacy_status": "private",
-             "status": "draft", "youtube_id": "", "s3_key": "", "thumbnail_s3_key": "",
-             "scheduled_at": "", "error_message": "", "created_at": "", "updated_at": ""},
-            {"app": "youtube", "id": "v2", "title": "V2", "description": "",
-             "tags": [], "category_id": "22", "privacy_status": "unlisted",
-             "status": "uploaded", "youtube_id": "abc123", "s3_key": "",
-             "thumbnail_s3_key": "", "scheduled_at": "", "error_message": "",
-             "created_at": "", "updated_at": ""},
+            {
+                "app": "youtube",
+                "id": "v1",
+                "title": "V1",
+                "description": "",
+                "tags": [],
+                "category_id": "22",
+                "privacy_status": "private",
+                "status": "draft",
+                "youtube_id": "",
+                "s3_key": "",
+                "thumbnail_s3_key": "",
+                "scheduled_at": "",
+                "error_message": "",
+                "created_at": "",
+                "updated_at": "",
+            },
+            {
+                "app": "youtube",
+                "id": "v2",
+                "title": "V2",
+                "description": "",
+                "tags": [],
+                "category_id": "22",
+                "privacy_status": "unlisted",
+                "status": "uploaded",
+                "youtube_id": "abc123",
+                "s3_key": "",
+                "thumbnail_s3_key": "",
+                "scheduled_at": "",
+                "error_message": "",
+                "created_at": "",
+                "updated_at": "",
+            },
         ]
         resp = client.get("/videos?status=uploaded")
         assert resp.status_code == 200
@@ -162,11 +222,16 @@ class TestScheduleVideo:
 
     def test_returns_404(self, client, mock_dynamo_transport):
         mock_dynamo_transport.item_missing = True
-        resp = client.put("/videos/nonexistent/schedule", json={"scheduled_at": "2026-07-01T00:00:00Z"})
+        resp = client.put(
+            "/videos/nonexistent/schedule",
+            json={"scheduled_at": "2026-07-01T00:00:00Z"},
+        )
         assert resp.status_code == 404
 
     def test_invalid_datetime(self, client, mock_dynamo_transport):
-        resp = client.put("/videos/test-video/schedule", json={"scheduled_at": "not-a-date"})
+        resp = client.put(
+            "/videos/test-video/schedule", json={"scheduled_at": "not-a-date"}
+        )
         assert resp.status_code == 400
 
 
@@ -232,9 +297,14 @@ class TestYouTubeChannelInfo:
 class TestYouTubeChannelVideos:
     def test_returns_video_list(self, client):
         mock_videos = [
-            {"video_id": "v1", "title": "Video 1", "description": "Desc 1",
-             "published_at": "2024-01-01T00:00:00Z", "channel_id": "UC_test123",
-             "thumbnails": {}},
+            {
+                "video_id": "v1",
+                "title": "Video 1",
+                "description": "Desc 1",
+                "published_at": "2024-01-01T00:00:00Z",
+                "channel_id": "UC_test123",
+                "thumbnails": {},
+            },
         ]
         with patch("main.list_channel_videos", return_value=mock_videos):
             resp = client.get("/youtube/channel/UC_test123/videos")
@@ -343,15 +413,40 @@ class TestContentStatus:
 
     def test_counts_by_status(self, client, mock_dynamo_transport):
         mock_dynamo_transport.scan_items = [
-            {"app": "youtube", "id": "v1", "title": "V1", "description": "",
-             "tags": [], "category_id": "22", "privacy_status": "private",
-             "status": "draft", "youtube_id": "", "s3_key": "", "thumbnail_s3_key": "",
-             "scheduled_at": "", "error_message": "", "created_at": "", "updated_at": ""},
-            {"app": "youtube", "id": "v2", "title": "V2", "description": "",
-             "tags": [], "category_id": "22", "privacy_status": "unlisted",
-             "status": "uploaded", "youtube_id": "abc123", "s3_key": "",
-             "thumbnail_s3_key": "", "scheduled_at": "", "error_message": "",
-             "created_at": "", "updated_at": ""},
+            {
+                "app": "youtube",
+                "id": "v1",
+                "title": "V1",
+                "description": "",
+                "tags": [],
+                "category_id": "22",
+                "privacy_status": "private",
+                "status": "draft",
+                "youtube_id": "",
+                "s3_key": "",
+                "thumbnail_s3_key": "",
+                "scheduled_at": "",
+                "error_message": "",
+                "created_at": "",
+                "updated_at": "",
+            },
+            {
+                "app": "youtube",
+                "id": "v2",
+                "title": "V2",
+                "description": "",
+                "tags": [],
+                "category_id": "22",
+                "privacy_status": "unlisted",
+                "status": "uploaded",
+                "youtube_id": "abc123",
+                "s3_key": "",
+                "thumbnail_s3_key": "",
+                "scheduled_at": "",
+                "error_message": "",
+                "created_at": "",
+                "updated_at": "",
+            },
         ]
         resp = client.get("/content/status")
         assert resp.status_code == 200
@@ -407,3 +502,59 @@ class TestPublishVideoHelper:
         with patch("youtube.get_youtube_service", return_value=service):
             with pytest.raises(HttpError):
                 youtube.publish_video("abc123", "public")
+
+
+def test_orpheus_batch_dry_run_skips_put_item_and_prints_counts(capsys):
+    startup = AsyncMock(return_value={"status": "ok"})
+    put_item = AsyncMock(return_value={"ok": True})
+    records = [{"app": "story", "id": "r1"}, {"app": "story", "id": "r2"}]
+
+    with patch.object(main, "_put_item", new=put_item):
+        result = asyncio.run(
+            main.run_batch(records, startup_check=startup, apply=False)
+        )
+
+    assert result == {"processed": 2, "failed": 0}
+    put_item.assert_not_awaited()
+    out = capsys.readouterr().out
+    assert "DRY RUN" in out
+    assert "processed=2" in out
+    assert "failed=0" in out
+
+
+def test_orpheus_batch_apply_true_awaits_put_item_for_each_record():
+    startup = AsyncMock(return_value={"status": "ok"})
+    put_item = AsyncMock(return_value={"ok": True})
+    records = [{"app": "story", "id": "r1"}, {"app": "story", "id": "r2"}]
+
+    with patch.object(main, "_put_item", new=put_item):
+        result = asyncio.run(main.run_batch(records, startup_check=startup, apply=True))
+
+    assert result == {"processed": 2, "failed": 0}
+    put_item.assert_awaited()
+    assert put_item.await_count == 2
+    assert [c.args[0] for c in put_item.await_args_list] == records
+
+
+def test_orpheus_main_dry_run_exits_zero_after_printing_counts_and_apply_writes(
+    capsys, monkeypatch
+):
+    startup = AsyncMock(return_value={"status": "ok"})
+    monkeypatch.setattr(main, "build_clio_startup_check", startup)
+    put_item = AsyncMock(return_value={"ok": True})
+    records = [{"app": "story", "id": "r1"}, {"app": "story", "id": "r2"}]
+
+    with patch.object(main, "_put_item", new=put_item):
+        dry_rc = main.main([], records=records, processor=None)
+        assert dry_rc == 0
+        put_item.assert_not_awaited()
+        dry_out = capsys.readouterr().out
+        assert "DRY RUN" in dry_out
+        assert "processed=2" in dry_out
+        assert "failed=0" in dry_out
+
+        apply_rc = main.main(["--apply"], records=records)
+        assert apply_rc == 0
+        assert put_item.await_count == 2
+        assert put_item.await_args_list == [call(record) for record in records]
+        assert "DRY RUN" not in capsys.readouterr().out
