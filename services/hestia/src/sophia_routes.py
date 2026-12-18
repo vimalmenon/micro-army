@@ -1,6 +1,7 @@
 """RAG, product-owner, content, and anomaly routes."""
 
 import logging
+from datetime import datetime
 
 import blog_pipeline
 import httpx
@@ -253,6 +254,8 @@ from step_store import create_step, delete_step, get_step, list_steps, update_st
 from suggest_snapshot import is_stale, load_in_progress_snapshot, load_suggest_snapshot
 
 logger = logging.getLogger(__name__)
+
+SUGGEST_SNAPSHOT_BACKLOG_LIMIT = 20
 
 router = APIRouter()
 
@@ -919,6 +922,68 @@ async def wiki_get_article(article_id: str):
     )
 
 
+def _is_valid_iso_timestamp(value: object) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except Exception:
+        return False
+    return True
+
+
+def _has_invalid_timestamp(mapping: object) -> bool:
+    if not isinstance(mapping, dict):
+        return True
+    return any(
+        isinstance(key, str)
+        and (key == "timestamp" or key.endswith("_at"))
+        and not _is_valid_iso_timestamp(value)
+        for key, value in mapping.items()
+    )
+
+
+def _read_suggest_snapshot_backlog(snapshot: object) -> list[NextSuggestion]:
+    if not isinstance(snapshot, dict):
+        return []
+    try:
+        if _has_invalid_timestamp(snapshot):
+            logger.warning("invalid suggest-next snapshot timestamp")
+            return []
+        raw = snapshot.get("backlog")
+        if raw is None:
+            return []
+        if not isinstance(raw, list):
+            logger.warning("suggest-next snapshot backlog is not a list")
+            return []
+        items = []
+        for item in raw[:SUGGEST_SNAPSHOT_BACKLOG_LIMIT]:
+            if _has_invalid_timestamp(item):
+                logger.warning(
+                    "invalid suggest-next snapshot backlog item or timestamp"
+                )
+                return []
+            items.append(NextSuggestion(**item))
+        return items
+    except Exception as exc:
+        logger.warning("failed to read suggest-next snapshot backlog: %s", exc)
+        return []
+
+
+def _empty_suggest_next_response() -> SuggestNextResponse:
+    return SuggestNextResponse(
+        recommendation="",
+        backlog=[],
+        focus_mapped=True,
+        computed_at=None,
+        stale=True,
+        backlog_truncated=False,
+        total_available=0,
+    )
+
+
 @router.post(
     "/po/suggest-next",
     response_model=SuggestNextResponse,
@@ -926,30 +991,35 @@ async def wiki_get_article(article_id: str):
 )
 async def po_suggest_next(claims: CognitoClaims | None = Depends(require_admin)):
     """Return the persisted suggest-next snapshot (recomputed hourly by CronJob)."""
-    snapshot = await load_suggest_snapshot()
+    try:
+        snapshot = await load_suggest_snapshot()
+    except Exception as exc:
+        logger.warning("failed to load suggest-next snapshot: %s", exc)
+        snapshot = None
+
     if snapshot is None:
+        return _empty_suggest_next_response()
+    if not isinstance(snapshot, dict):
+        logger.warning("suggest-next snapshot is not a dict")
+        return _empty_suggest_next_response()
+
+    try:
         return SuggestNextResponse(
-            recommendation="",
-            backlog=[],
-            focus_mapped=True,
-            computed_at=None,
-            stale=True,
-            backlog_truncated=False,
-            total_available=0,
+            recommendation=snapshot.get("recommendation") or "",
+            backlog=_read_suggest_snapshot_backlog(snapshot),
+            focus_mapped=snapshot.get("focus_mapped", True),
+            computed_at=snapshot.get("computed_at"),
+            stale=is_stale(snapshot.get("computed_at")),
+            backlog_truncated=snapshot.get("backlog_truncated", False),
+            total_available=snapshot.get("total_available", 0),
+            pick_reason=snapshot.get("pick_reason") or "",
+            allocation_weighted=bool(snapshot.get("allocation_weighted", False)),
+            ready_only=bool(snapshot.get("ready_only", False)),
+            sequencing_conflict=bool(snapshot.get("sequencing_conflict", False)),
         )
-    return SuggestNextResponse(
-        recommendation=snapshot.get("recommendation") or "",
-        backlog=[NextSuggestion(**item) for item in (snapshot.get("backlog") or [])],
-        focus_mapped=snapshot.get("focus_mapped", True),
-        computed_at=snapshot.get("computed_at"),
-        stale=is_stale(snapshot.get("computed_at")),
-        backlog_truncated=snapshot.get("backlog_truncated", False),
-        total_available=snapshot.get("total_available", 0),
-        pick_reason=snapshot.get("pick_reason") or "",
-        allocation_weighted=bool(snapshot.get("allocation_weighted", False)),
-        ready_only=bool(snapshot.get("ready_only", False)),
-        sequencing_conflict=bool(snapshot.get("sequencing_conflict", False)),
-    )
+    except Exception as exc:
+        logger.warning("failed to build suggest-next snapshot response: %s", exc)
+        return _empty_suggest_next_response()
 
 
 @router.get(
