@@ -48,6 +48,67 @@ def test_compute_signals_uses_strict_untouched_boundary():
     assert signals["admin"] == {"open_volume": 2, "untouched_count": 1}
 
 
+@pytest.mark.parametrize("days_old, expected_volume", [(1, 1), (30, 1), (31, 0)])
+def test_compute_signals_filters_created_window(days_old, expected_volume):
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    created_at = (now - timedelta(days=days_old)).isoformat()
+    backlog = [_story("[admin] work", created_at), _story("neutral", created_at)]
+
+    signals = asyncio.run(saj.compute_signals(backlog, now=now))
+
+    assert signals["admin"]["open_volume"] == expected_volume
+    assert signals["unattributed"] == expected_volume
+
+
+def test_compute_signals_accepts_custom_created_window():
+    now = datetime(2026, 12, 15)
+    backlog = [_story("[admin] work", "2026-12-14T23:59:59Z")]
+
+    signals = asyncio.run(saj.compute_signals(backlog, now=now, created_window_days=0))
+
+    assert signals["admin"]["open_volume"] == 0
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"state": "Done"},
+        {"labels": ["EPIC"]},
+        {"labels": ["Split-Epic"]},
+        {"identifier": "P-1"},
+        {"type": "Epic"},
+        {"kind": "EPIC"},
+    ],
+)
+def test_compute_signals_excludes_terminal_stories_and_epics(overrides):
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    backlog = [
+        _story("[admin] work", now.isoformat(), **overrides),
+        _story("[admin] child", now.isoformat(), parent="P-1", state="Done"),
+    ]
+
+    signals = asyncio.run(saj.compute_signals(backlog, now=now))
+
+    assert signals["admin"]["open_volume"] == 0
+
+
+def test_compute_signals_skips_invalid_or_missing_created_at():
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    missing = _story("[admin] missing", None)
+    del missing["created_at"]
+    backlog = [
+        _story("[admin] malformed", "not-a-date"),
+        _story("neutral", ""),
+        _story("[admin] invalid UTC date", "0001-01-01T00:00:00+01:00"),
+        missing,
+    ]
+
+    signals = asyncio.run(saj.compute_signals(backlog, now=now))
+
+    assert signals["admin"]["open_volume"] == 0
+    assert signals["unattributed"] == 0
+
+
 def test_propose_allocations_is_deterministic_and_moves_toward_pressure():
     current = dict(DEFAULT_ALLOCATIONS)
     signals = {
@@ -108,7 +169,8 @@ def test_run_proposal_job_skip_writes_audit_and_never_applies():
 def test_run_proposal_job_proposes_without_applying():
     put_item = AsyncMock(return_value={})
     set_allocations = AsyncMock()
-    backlog = [_story("[admin] old", "2026-01-01T00:00:00+00:00")]
+    created_at = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
+    backlog = [_story("[admin] old", created_at)]
     with patch(
         "scope_allocation_job.get_allocations",
         new=AsyncMock(return_value=dict(DEFAULT_ALLOCATIONS)),

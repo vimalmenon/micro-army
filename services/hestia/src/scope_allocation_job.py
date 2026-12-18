@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 PROPOSALS_APP = "scope-allocation-proposals"
 UNTOUCHED_DAYS_DEFAULT = 14
+CREATED_WINDOW_DAYS_DEFAULT = 30
 WEBSITE_LABELS = {
     "admin": "admin.completeautomate.com",
     "completeautomate": "completeautomate.com",
@@ -33,11 +34,11 @@ def _parse_timestamp(value: object) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
 
 
 def attribute_profile(story: dict) -> str | None:
@@ -60,21 +61,43 @@ def attribute_profile(story: dict) -> str | None:
     return next(iter(matched)) if len(matched) == 1 else None
 
 
+def _is_epic(story: dict, parent_ids: set[str]) -> bool:
+    return (
+        story.get("identifier") in parent_ids
+        or any(
+            isinstance(label, str) and label.casefold() in {"epic", "split-epic"}
+            for label in (story.get("labels") or [])
+        )
+        or any(
+            isinstance(value, str) and value.casefold() == "epic"
+            for value in (story.get("type"), story.get("kind"))
+        )
+    )
+
+
 async def compute_signals(
     backlog: list[dict],
     now: datetime | None = None,
     untouched_days: int = UNTOUCHED_DAYS_DEFAULT,
+    *,
+    created_window_days: int = CREATED_WINDOW_DAYS_DEFAULT,
 ) -> dict:
-    """Compute open top-level story volume and untouched counts per profile.
+    """Count open, top-level, non-epic stories per profile and unattributed.
 
-    Child stories are excluded from the work pool. Stories created exactly at
-    the untouched cutoff are not counted; only stories older than the cutoff
-    are untouched.
+    The created window defaults to 30 days and includes its cutoff instant.
+    Stories with missing or invalid creation timestamps are silently skipped.
+    Within the window, unstarted stories strictly older than the untouched
+    cutoff count as untouched.
     """
     current_time = now or datetime.now(timezone.utc)
     if current_time.tzinfo is None:
         current_time = current_time.replace(tzinfo=timezone.utc)
-    cutoff = current_time.astimezone(timezone.utc) - timedelta(days=untouched_days)
+    current_time = current_time.astimezone(timezone.utc)
+    untouched_cutoff = current_time - timedelta(days=untouched_days)
+    created_cutoff = current_time - timedelta(days=created_window_days)
+    parent_ids = {
+        parent for story in backlog if isinstance(parent := story.get("parent"), str)
+    }
     signals = {
         profile: {"open_volume": 0, "untouched_count": 0}
         for profile in ALLOCATION_NAMES
@@ -82,19 +105,21 @@ async def compute_signals(
     signals["unattributed"] = 0
 
     for story in backlog:
-        if story.get("state") not in OPEN_STATES or story.get("parent") is not None:
+        if (
+            story.get("state") not in OPEN_STATES
+            or story.get("parent") is not None
+            or _is_epic(story, parent_ids)
+        ):
+            continue
+        created_at = _parse_timestamp(story.get("created_at"))
+        if created_at is None or created_at < created_cutoff:
             continue
         profile = attribute_profile(story)
         if profile is None:
             signals["unattributed"] += 1
         else:
             signals[profile]["open_volume"] += 1
-            created_at = _parse_timestamp(story.get("created_at"))
-            if (
-                not story.get("started_at")
-                and created_at is not None
-                and created_at < cutoff
-            ):
+            if not story.get("started_at") and created_at < untouched_cutoff:
                 signals[profile]["untouched_count"] += 1
     return signals
 
