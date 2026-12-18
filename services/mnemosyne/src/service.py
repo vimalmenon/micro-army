@@ -430,6 +430,40 @@ class StateConflictError(ValueError):
     pass
 
 
+def _propagation_targets(conn, identifier: str) -> tuple[str | None, list[dict]]:
+    """Collect the started_at propagation targets for an issue, once per call.
+
+    Returns the issue's parent id (or None) and its direct children rows
+    (``{"id": ..., "started_at": ...}``), deduplicated by id and excluding the
+    issue itself. Raises ValueError when an issue is its own parent (the same
+    guard ``create_issue`` enforces).
+    """
+    row = conn.execute(
+        "SELECT parent_id FROM issues WHERE id=?", (identifier,)
+    ).fetchone()
+    parent_id = (row["parent_id"] or None) if row is not None else None
+    if parent_id == identifier:
+        raise ValueError("issue cannot be its own parent")
+
+    children: dict[str, dict] = {}
+    for child in conn.execute(
+        "SELECT id, started_at FROM issues WHERE parent_id=?", (identifier,)
+    ):
+        child_id = child["id"]
+        if child_id != identifier and child_id not in children:
+            children[child_id] = dict(child)
+
+    return parent_id, list(children.values())
+
+
+def _set_started_at_if_null(conn, target_id: str, value: str) -> None:
+    """Set a target issue's started_at to value only when it is currently NULL."""
+    conn.execute(
+        "UPDATE issues SET started_at=? WHERE id=? AND started_at IS NULL",
+        (value, target_id),
+    )
+
+
 def update_state(
     identifier: str,
     state: str,
@@ -464,6 +498,7 @@ def update_state(
 
         _require_done_sign_off(row, state)
         _require_specs_published(row, state)
+        parent_id, children = _propagation_targets(conn, identifier)
         if row["state"] == state == "Done":
             return {"identifier": identifier, "state": state}
 
@@ -478,6 +513,18 @@ def update_state(
         if state in _TERMINAL_STATES:
             if completed_at is None:
                 completed_at = _iso_now()
+
+        if row["state"] != state:
+            if state in {"In Progress", "In Review"} and parent_id is not None:
+                _set_started_at_if_null(conn, parent_id, started_at)
+            elif state in _TERMINAL_STATES and started_at is None:
+                child_start_times = sorted(
+                    child["started_at"]
+                    for child in children
+                    if child["started_at"] is not None
+                )
+                if child_start_times:
+                    started_at = child_start_times[0]
 
         conn.execute(
             """
