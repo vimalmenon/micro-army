@@ -47,6 +47,16 @@ def test_load_upstreams_loads_exactly_three_seeded_upstreams():
     assert set(reg) == {"clio", "grafana", "github"}
 
 
+def test_load_seeded_upstreams_yaml():
+    reg = load_upstreams(os.path.abspath(_SEEDED_PATH))
+    assert len(reg) == 3
+    assert set(reg) == {"clio", "grafana", "github"}
+    for upstream in reg.values():
+        assert isinstance(upstream.base_url, str) and upstream.base_url
+        assert upstream.auth == "none"
+        assert upstream.timeout > 0
+
+
 def test_load_upstreams_accepts_a_fourth_upstream():
     with open(_SEEDED_PATH, encoding="utf-8") as fh:
         seeded = fh.read()
