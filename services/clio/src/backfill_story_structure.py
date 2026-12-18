@@ -290,6 +290,7 @@ async def run_backfill(
         "wrappers": 0,
         "linked_orphans": 0,
         "writes": 0,
+        "failures": 0,
     }
     if not apply:
         update_audit_report(wiki_path, phase="before", counts=before_counts)
@@ -312,6 +313,7 @@ async def run_backfill(
                 _story_id(story),
                 exc,
             )
+            summary["failures"] += 1
             continue
         updated_stories[id(story)] = item
         summary["placeholders"] += 1
@@ -335,6 +337,7 @@ async def run_backfill(
             await put_item(wrapper_item)
         except Exception as exc:
             logger.error("failed to create main-story wrapper %s: %s", WRAPPER_ID, exc)
+            summary["failures"] += 1
         else:
             wrapper_id = WRAPPER_ID
             summary["wrappers"] += 1
@@ -357,6 +360,7 @@ async def run_backfill(
                     wrapper_id,
                     exc,
                 )
+                summary["failures"] += 1
                 continue
             summary["linked_orphans"] += 1
             summary["writes"] += 1
