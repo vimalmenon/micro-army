@@ -12,6 +12,7 @@ import logging
 import re
 from contextlib import asynccontextmanager
 from time import time
+from typing import Any
 from uuid import uuid4
 
 from athena_client import UpstreamError
@@ -108,6 +109,36 @@ def clarification_questions(story: dict, analysis: dict | None) -> list[str]:
                 "confirm the exact affected files before grooming or splitting."
             )
     return list(dict.fromkeys(questions))
+
+
+def build_clarification_question(
+    text: str,
+    options: list[dict[str, Any] | tuple[str, bool] | str] | None = None,
+) -> dict[str, Any]:
+    """Build a structured clarification question capped at four options.
+
+    Options are normalised to ``{label, recommended}``, the recommended option
+    (when present) is placed first deterministically, and ``allow_other`` is
+    always ``True``.
+    """
+    normalised: list[dict[str, Any]] = []
+    for option in options or []:
+        if isinstance(option, dict):
+            label = option.get("label")
+            recommended = bool(option.get("recommended"))
+        elif isinstance(option, (tuple, list)) and len(option) == 2:
+            label, recommended = option[0], bool(option[1])
+        elif isinstance(option, str):
+            label, recommended = option, False
+        else:
+            label = getattr(option, "label", None)
+            recommended = bool(getattr(option, "recommended", False))
+        if isinstance(label, str) and label.strip():
+            normalised.append({"label": label.strip(), "recommended": recommended})
+    ordered = [opt for opt in normalised if opt["recommended"]] + [
+        opt for opt in normalised if not opt["recommended"]
+    ]
+    return {"text": text.strip(), "options": ordered[:4], "allow_other": True}
 
 
 def _clarification_question_parts(
