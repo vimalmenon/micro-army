@@ -2486,6 +2486,28 @@ class UserListResponse(BaseModel):
     total: int = 0
 
 
+class AdminUserListItem(BaseModel):
+    """Admin user list item with snake_case fields and ISO timestamps."""
+
+    username: str = Field(..., min_length=1, max_length=128)
+    email: str | None = None
+    status: str = "CONFIRMED"
+    enabled: bool = True
+    groups: list[str] = []
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class AdminUserListResponse(BaseModel):
+    """Admin user list response emitting {items: [...]}."""
+
+    items: list[AdminUserListItem] = []
+    total: int = 0
+
+
+AdminUserItem = AdminUserListItem
+
+
 class DeleteUserResponse(BaseModel):
     """Result of deleting a user."""
 
