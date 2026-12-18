@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from copy import deepcopy
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
@@ -183,3 +184,27 @@ class TestUnparentedBackfillWriteHarness:
         )
         assert "updated_at" not in by_id["S-2"]
         assert store.query.call_count == 2
+
+    def test_unparented_write_failure_logs_error_and_continues_remaining(
+        self, async_mock_store, monkeypatch, caplog
+    ):
+        stories = [
+            {"app": "story", "id": "S-1", "parent": None},
+            {"app": "story", "id": "S-2", "parent": None},
+        ]
+        async_mock_store.update_item = AsyncMock(
+            side_effect=[RuntimeError("boom"), {"Attributes": {}}]
+        )
+        monkeypatch.setattr(main.dynamo, "update_item", async_mock_store.update_item)
+
+        with caplog.at_level(logging.ERROR, logger="main"):
+            count = _run_async_entrypoint(
+                main.apply_unparented_stories_backfill, apply=True, stories=stories
+            )
+
+        assert count == 1
+        assert async_mock_store.update_item.await_count == 2
+        calls = async_mock_store.update_item.await_args_list
+        ids = [call.kwargs["key"]["id"] for call in calls]
+        assert ids == ["S-1", "S-2"]
+        assert "Failed unparented backfill update for S-1: boom" in caplog.text
