@@ -6,11 +6,14 @@ for homelab configs, video scripts, blog posts, AI memory, and more.
 """
 from __future__ import annotations
 
+import argparse
+import asyncio
 import base64
 import json
 import logging
 import os
 import re
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
@@ -159,6 +162,33 @@ async def _fetch_item(app: str, item_id: str) -> dict[str, Any] | None:
 async def _put_item(item: dict[str, Any]) -> dict:
     """Create or update an item in DynamoDB via dynamo-svc."""
     return await _call_dynamo("POST", "/vimal/item", json_body=item)
+
+
+async def put_item(item: dict[str, Any], *, apply: bool = False) -> dict[str, Any] | None:
+    """Write a backfill item only when explicitly applying changes."""
+    if not apply:
+        logger.info("dry-run: skipping put_item for id=%s", item.get("id"))
+        return None
+    return await _put_item(item)
+
+
+async def run_backfill(
+    items: list[dict[str, Any]] | None = None, *, apply: bool = False
+) -> dict[str, int]:
+    """Count eligible backfill records and write them only in apply mode."""
+    records = list(items) if items is not None else await _fetch_all_items(APP_PARTITION)
+    eligible = [record for record in records if isinstance(record, dict)]
+    written = 0
+    if apply:
+        for record in eligible:
+            await put_item(record, apply=True)
+            written += 1
+    counts = {"total": len(records), "eligible": len(eligible), "written": written}
+    logger.info(
+        "backfill apply=%s counts: total=%d eligible=%d written=%d",
+        apply, counts["total"], counts["eligible"], counts["written"],
+    )
+    return counts
 
 
 async def _delete_item(app: str, item_id: str) -> bool:
@@ -431,3 +461,25 @@ async def list_files(article_id: str):
         raise HTTPException(status_code=404, detail=f"Article '{article_id}' not found")
 
     return {"files": existing.get("files", []), "count": len(existing.get("files", []))}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Run the Athena backfill.")
+    parser.add_argument("--apply", action="store_true", default=False, help="Write eligible records.")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the backfill CLI and print its counts."""
+    args = build_parser().parse_args(argv)
+    counts = asyncio.run(run_backfill(apply=args.apply))
+    print(f'Total stories: {counts["total"]}')
+    print(f'Eligible stories: {counts["eligible"]}')
+    print(f'Writes: {counts["written"]}')
+    if not args.apply:
+        print("DRY RUN — no changes written")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
