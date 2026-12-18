@@ -15,7 +15,7 @@ from models import (
     HealthResponse,
     LeadScoreResponse,
     LeadStateUpdate,
-    StageCountResponse,
+    StageCountsResponse,
 )
 from runner import run_pipeline
 from store import LeadStoreError, get_lead, list_leads, update_lead_state
@@ -99,9 +99,9 @@ async def list_all_leads(limit: int = 100):
     return {"leads": leads, "count": len(leads)}
 
 
-@app.get("/leads/stages", response_model=StageCountResponse)
-async def get_lead_stages(limit: int = 1000) -> StageCountResponse:
-    """Return lead stage aggregation as StageCountResponse (thin wrapper over build_stage_counts)."""
+@app.get("/leads/stages", response_model=StageCountsResponse)
+async def get_lead_stages(limit: int = 1000) -> StageCountsResponse:
+    """Return StageCountsResponse from build_stage_counts."""
     return await build_stage_counts(limit=limit)
 
 

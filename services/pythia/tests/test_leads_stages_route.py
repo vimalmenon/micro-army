@@ -2,7 +2,7 @@ import inspect
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
-from models import StageCount, StageCountResponse
+from models import StageCount, StageCountsResponse
 from src import main
 
 
@@ -16,12 +16,12 @@ def test_leads_stages_route_registered_before_dynamic_lead_route():
     ).endpoint
     assert inspect.iscoroutinefunction(endpoint)
     assert endpoint.__doc__ and "build_stage_counts" in endpoint.__doc__
-    assert inspect.signature(endpoint).return_annotation is StageCountResponse
+    assert inspect.signature(endpoint).return_annotation is StageCountsResponse
 
 
 def test_get_leads_stages_delegates_and_returns_response_model():
-    payload = StageCountResponse(
-        counts=[StageCount(stage="discovery", count=2), StageCount(stage="contacted", count=1)],
+    payload = StageCountsResponse(
+        stages=[StageCount(stage="discovery", count=2), StageCount(stage="contacted", count=1)],
         total=3,
     )
     mock = AsyncMock(return_value=payload)
@@ -30,7 +30,7 @@ def test_get_leads_stages_delegates_and_returns_response_model():
 
     assert response.status_code == 200
     assert response.json() == {
-        "counts": [{"stage": "discovery", "count": 2}, {"stage": "contacted", "count": 1}],
+        "stages": [{"stage": "discovery", "count": 2}, {"stage": "contacted", "count": 1}],
         "total": 3,
     }
     mock.assert_awaited_once_with(limit=25)
