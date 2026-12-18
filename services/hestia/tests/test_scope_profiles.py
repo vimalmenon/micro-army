@@ -501,6 +501,17 @@ def test_set_allocations_valid_persists_and_round_trips():
         assert asyncio.run(scope_profiles.get_allocations()) == allocations
 
 
+def test_get_stored_allocations_distinguishes_unset_from_persisted():
+    item = {"profiles": {"admin": {"name": "admin"}}, "version": 1}
+    allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
+    with patch(
+        "scope_profiles.get_item",
+        new=AsyncMock(side_effect=[item, {**item, "allocations": allocations}]),
+    ):
+        assert asyncio.run(scope_profiles.get_stored_allocations()) is None
+        assert asyncio.run(scope_profiles.get_stored_allocations()) == allocations
+
+
 @pytest.mark.parametrize(
     "bad",
     [
