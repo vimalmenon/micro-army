@@ -483,12 +483,14 @@ def test_unreadable_saved_evidence_defaults_to_empty(
 
 def test_init_schema_migrates_done_story_without_qa_columns(db_path):
     with closing(get_connection(db_path)) as conn, conn:
-        conn.execute("""
+        conn.execute(
+            """
             CREATE TABLE issues (
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL,
                 parent_id TEXT, created_by TEXT, completed_at TEXT
             )
-            """)
+            """
+        )
         conn.execute(
             "INSERT INTO issues VALUES ('COM-1', 'Historical issue', 'Done', "
             "NULL, 'elara', '2025-01-03T10:00:00Z')"
@@ -508,3 +510,31 @@ def test_init_schema_migrates_done_story_without_qa_columns(db_path):
             None,
             None,
         )
+
+
+def test_update_issue_explicit_invalidate_qa_resets_in_review_to_in_progress(
+    client, headers, issue, db_path
+):
+    review = _move(client, headers, "In Review")
+    assert review.status_code == 200
+    token = review.json()["qa_submission_token"]
+    assert token
+
+    response = client.patch(ISSUE, headers=headers, json={"invalidate_qa": True})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["state"] == "In Progress"
+    assert body["completed_at"] is None
+    assert body["qa_submission_token"] is None
+    assert body.items() >= EMPTY_REVIEW.items()
+    assert (
+        _review(
+            client, headers, evidence=[EVIDENCE], submission_token=token
+        ).status_code
+        == 422
+    )
+    current = client.get(ISSUE, headers=headers).json()
+    assert current["state"] == "In Progress"
+    assert current["qa_verdict"] is None
+    assert ("state", "In Review", "In Progress", "elara") in _history(db_path)
