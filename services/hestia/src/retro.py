@@ -34,6 +34,8 @@ def build_retro_report(
     history: Iterable[Any] = (),
     comments: Iterable[Any] = (),
     day: str | None = None,
+    *,
+    timestamps: Iterable[Any] = (),
 ) -> dict[str, Any]:
     """Build a daily retro report (minimal scaffold: emits the explicit 'no data' line)."""
     return {
