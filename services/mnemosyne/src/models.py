@@ -193,6 +193,24 @@ class DeleteIssueResponse(BaseModel):
     deleted: bool
 
 
+def find_orphan_stories(
+    stories: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return story records whose parent main-story reference is missing/empty.
+
+    Accepts records using either the ``parent`` or ``parent_id`` key and never
+    mutates the input list or its records.
+    """
+    orphans: list[dict[str, Any]] = []
+    for story in stories:
+        if not isinstance(story, dict) or story.get("main_story"):
+            continue
+        parent = story.get("parent") if "parent" in story else story.get("parent_id")
+        if not str(parent or "").strip():
+            orphans.append(story)
+    return orphans
+
+
 class ComplianceReport(BaseModel):
     """Story-structure compliance counts."""
 
