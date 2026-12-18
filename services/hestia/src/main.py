@@ -3440,9 +3440,32 @@ async def get_lead_score(lead_id: str):
 async def update_lead_state(lead_id: str, body: dict):
     """Update a lead's state — proxies to Pythia."""
     pythia_url = settings.pythia_svc_url.rstrip("/")
+    new_stage = body.get("stage") or body.get("state")
+    current = {}
+    if new_stage:
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                current_resp = await client.get(f"{pythia_url}/leads/{lead_id}")
+            if current_resp.status_code == 200:
+                snapshot = current_resp.json()
+                if isinstance(snapshot, dict):
+                    current = snapshot
+        except Exception as exc:
+            logger.warning("Failed to fetch current stage for lead %s: %s", lead_id, exc)
+
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.patch(f"{pythia_url}/leads/{lead_id}", json=body)
-    return JSONResponse(content=resp.json(), status_code=resp.status_code)
+
+    content = resp.json()
+    current_stage = current.get("stage") or current.get("state")
+    if 200 <= resp.status_code < 300 and new_stage and new_stage != current_stage:
+        updated = content if isinstance(content, dict) else {}
+        lead_payload = {**current, **updated}
+        lead_payload.setdefault("id", lead_id)
+        lead_payload.update(stage=current_stage, state=current_stage)
+        persisted = await po.persist_lead_stage_transition(lead_payload, new_stage)
+        content = {**updated, **persisted}
+    return JSONResponse(content=content, status_code=resp.status_code)
 
 
 COGNITO_OAUTH2_SCHEME = "CognitoOAuth2"

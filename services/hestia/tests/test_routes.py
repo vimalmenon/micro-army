@@ -233,7 +233,19 @@ class TestLeads:
             assert resp.json()["factors"][0]["factor"] == "Fit"
 
     def test_update_lead_state(self, client, headers):
-        with patch("src.main.httpx.AsyncClient") as mock_http:
+        with (
+            patch("src.main.httpx.AsyncClient") as mock_http,
+            patch(
+                "src.main.po.persist_lead_stage_transition",
+                new_callable=AsyncMock,
+                return_value={"stage": "contacted", "state": "contacted"},
+            ) as persist,
+        ):
+            mock_http.return_value.__aenter__.return_value.get = AsyncMock(
+                return_value=MagicMock(
+                    status_code=200, json=lambda: {"id": "lead-1", "state": "discovery"}
+                )
+            )
             mock_resp = MagicMock()
             mock_resp.status_code = 200
             mock_resp.json.return_value = {
@@ -252,6 +264,8 @@ class TestLeads:
             data = resp.json()
             assert data["success"] is True
             assert data["state"] == "contacted"
+            assert data["stage"] == "contacted"
+            persist.assert_awaited_once()
 
 
 def _blocked_question(qid):
