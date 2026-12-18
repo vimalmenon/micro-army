@@ -1440,6 +1440,27 @@ def _format_retro_qualitative_bullets(report: dict[str, Any]) -> str:
     return "\n\n".join(sections)
 
 
+async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
+    """Build the daily retro report skeleton with a metrics block and qualitative bullets."""
+    report_day = (
+        day.isoformat() if isinstance(day, date) else (day or date.today().isoformat())
+    )
+    base = retro.build_retro_report(day=report_day) or {}
+    metrics = {
+        key: value
+        for key, value in base.items()
+        if key not in _RETRO_NON_METRIC_KEYS
+        and isinstance(value, (int, float, str, bool))
+        and value is not None
+    }
+    if not metrics:
+        metrics = {"groomed": 0, "completed": 0}
+    bullets = _retro_bullet_items(
+        base.get("bullets") or base.get("qualitative_bullets")
+    )
+    return {"day": report_day, "metrics": metrics, "bullets": bullets}
+
+
 def build_retro_story_payload(
     report: dict[str, Any] | date | str | None = None,
     day: date | str | dict[str, Any] | None = None,
