@@ -134,3 +134,86 @@ def test_module_docstring_documents_elevenlabs_trial_key_storage():
     assert "comparison only" in docstring
     assert "not the final provider decision" in docstring
     assert "production default" in docstring
+
+
+class TestAzureSpeechSecrets:
+    def _set_secret(self, mock_boto3, payload):
+        mock_boto3["client"].get_secret_value.return_value = {
+            "SecretString": json.dumps(payload),
+        }
+
+    def test_reads_key_and_region_reusing_cached_client(self, mock_boto3):
+        self._set_secret(
+            mock_boto3,
+            {"AZURE_SPEECH_KEY": "az-key-value", "AZURE_SPEECH_REGION": "eastus"},
+        )
+
+        first = SecretsManager.get_azure_speech_secrets()
+        second = SecretsManager.get_azure_speech_config()
+
+        assert first == {"key": "az-key-value", "region": "eastus"}
+        assert second == first
+        mock_boto3["boto3"].client.assert_called_once()
+        mock_boto3["client"].get_secret_value.assert_called_once_with(
+            SecretId="prod/azure-speech"
+        )
+
+    def test_accepts_lowercase_fields_and_strips_whitespace(self, mock_boto3):
+        self._set_secret(
+            mock_boto3,
+            {"azure_speech_key": "  key  ", "azure_speech_region": " westeurope "},
+        )
+
+        assert SecretsManager.get_azure_speech_secrets() == {
+            "key": "key",
+            "region": "westeurope",
+        }
+
+    def test_clear_cache_keeps_same_cached_client(self, mock_boto3):
+        self._set_secret(
+            mock_boto3,
+            {"AZURE_SPEECH_KEY": "az-key-value", "AZURE_SPEECH_REGION": "eastus"},
+        )
+        SecretsManager.get_azure_speech_secrets()
+        SecretsManager.clear_cache()
+        SecretsManager.get_azure_speech_secrets()
+
+        mock_boto3["boto3"].client.assert_called_once()
+        assert mock_boto3["client"].get_secret_value.call_count == 2
+
+    def test_missing_secret_returns_none_without_logging_values(
+        self, mock_boto3, caplog
+    ):
+        mock_boto3["client"].get_secret_value.side_effect = (
+            botocore.exceptions.ClientError(
+                {"Error": {"Code": "ResourceNotFoundException"}},
+                "GetSecretValue",
+            )
+        )
+
+        with caplog.at_level("ERROR", logger="secret_manager"):
+            result = SecretsManager.get_azure_speech_secrets()
+
+        assert result is None
+        assert "prod/azure-speech" in caplog.text
+        assert "ClientError" in caplog.text
+        assert "az-key-value" not in caplog.text
+
+    def test_missing_field_returns_none(self, mock_boto3, caplog):
+        self._set_secret(mock_boto3, {"AZURE_SPEECH_REGION": "eastus"})
+
+        with caplog.at_level("ERROR", logger="secret_manager"):
+            result = SecretsManager.get_azure_speech_secrets()
+
+        assert result is None
+        assert "AZURE_SPEECH_KEY" in caplog.text
+        assert "eastus" not in caplog.text
+
+    def test_non_object_payload_returns_none(self, mock_boto3, caplog):
+        self._set_secret(mock_boto3, ["not", "a", "dict"])
+
+        with caplog.at_level("ERROR", logger="secret_manager"):
+            result = SecretsManager.get_azure_speech_secrets()
+
+        assert result is None
+        assert "prod/azure-speech" in caplog.text
