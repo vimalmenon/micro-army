@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 
 class HealthResponse(BaseModel):
@@ -99,3 +99,52 @@ class PortfolioResponse(BaseModel):
     total_pnl: float
     updated_at: str
     market_open: bool | None = None
+
+
+# ─── Blocked story questions ─────────────────
+
+
+class QuestionOption(BaseModel):
+    """A selectable answer option for a blocked story question."""
+
+    label: str
+    recommended: bool = False
+
+
+class BlockedQuestion(BaseModel):
+    """A structured question asked of the owner for a blocked story."""
+
+    id: str
+    text: str
+    options: list[QuestionOption] = Field(default_factory=list)
+    allow_other: bool = True
+    asked_at: str
+    asked_by: str
+
+
+class BlockedQuestionsPayload(BaseModel):
+    """The blocked_questions specs KV document for a story."""
+
+    blocked_questions: list[BlockedQuestion] = Field(default_factory=list)
+
+
+class AnswerPayload(BaseModel):
+    """Owner answer to a blocked question: an option_id or free text."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    option_id: str | None = None
+    free_text: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("free_text", "text", "answer"),
+    )
+
+    @model_validator(mode="after")
+    def _require_option_or_free_text(self) -> "AnswerPayload":
+        if not self.option_id and not (self.free_text and self.free_text.strip()):
+            raise ValueError("Either option_id or free text must be provided")
+        return self
+
+
+Question = BlockedQuestion
+QuestionAnswerPayload = AnswerPayload
