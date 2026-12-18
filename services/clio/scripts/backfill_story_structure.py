@@ -5,6 +5,7 @@ helpers and write paths into this module.
 """
 
 import argparse
+import asyncio
 import logging
 import os
 from collections.abc import Sequence
@@ -36,6 +37,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if not args.apply:
         print(DRY_RUN_BANNER)
+        counts = asyncio.run(_read_before_counts())
+        print(f'Main stories: {counts["main"]}')
+        print(f'Orphan stories: {counts["orphans"]}')
     return 0
 
 
@@ -109,6 +113,31 @@ def build_story_reader(
             return []
 
     return reader
+
+
+def build_before_counts(stories: list[dict[str, Any]]) -> dict[str, int]:
+    """Count main and orphan stories before backfill, skipping non-dict entries."""
+    main_count = orphan_count = 0
+    for story in stories:
+        if not isinstance(story, dict):
+            continue
+        parent = story.get("parent")
+        if (
+            story.get("wrapper") is True
+            or story.get("main_story") is True
+            or story.get("id") == "main-story:backfill"
+            or story.get("identifier") == "main-story:backfill"
+            or (isinstance(parent, str) and parent)
+        ):
+            main_count += 1
+        else:
+            orphan_count += 1
+    return {"main": main_count, "orphans": orphan_count}
+
+
+async def _read_before_counts() -> dict[str, int]:
+    stories = await build_story_reader()(None)
+    return build_before_counts(stories)
 
 
 if __name__ == "__main__":

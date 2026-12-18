@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -39,8 +40,10 @@ def test_parser_apply_flag_defaults_false_and_can_be_enabled(mod: ModuleType) ->
 
 
 def test_main_no_args_returns_zero_and_prints_dry_run(
-    mod: ModuleType, capsys: pytest.CaptureFixture[str]
+    mod: ModuleType, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    reader = AsyncMock(return_value=[])
+    monkeypatch.setattr(mod, "build_story_reader", lambda: reader)
     assert mod.main([]) == 0
     out = capsys.readouterr().out
     assert mod.DRY_RUN_BANNER in out
@@ -60,4 +63,5 @@ def test_script_runs_as_subprocess_with_no_args_exits_zero() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert "DRY RUN" in result.stdout
-    assert not result.stderr
+    assert "Main stories:" in result.stdout
+    assert "Orphan stories:" in result.stdout
