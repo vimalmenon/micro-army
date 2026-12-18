@@ -1,10 +1,14 @@
 """Tests for DynamoClient — all AWS calls are mocked."""
 
+import asyncio
+import logging
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from threading import Barrier
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import botocore
+import main
 import pytest
 from dynamo_client import DynamoClient
 
@@ -299,3 +303,110 @@ class TestDynamoClientMethods:
         )
         assert result == [{"app": "p1"}]
         assert mock_boto3["table"].query.call_count == 1  # Second page not fetched
+
+
+def test_backfill_apply_updates_empty_and_missing_acceptance_criteria(monkeypatch):
+    stories = [
+        {"app": "story", "id": "S-1"},
+        {"app": "story", "id": "S-2", "acceptance_criteria": None},
+        {"app": "story", "id": "S-3", "acceptance_criteria": ""},
+        {"app": "story", "id": "S-4", "acceptance_criteria": "   "},
+    ]
+    update = AsyncMock(return_value={"Attributes": {}})
+    monkeypatch.setattr(main.dynamo, "update_item", update)
+
+    applied = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
+
+    assert applied == 4
+    assert update.await_count == 4
+    assert [call.kwargs["key"] for call in update.await_args_list] == [
+        {"app": "story", "id": sid} for sid in ("S-1", "S-2", "S-3", "S-4")
+    ]
+    for call in update.await_args_list:
+        assert call.args[0] == main.settings.dynamo_table_name
+        assert call.kwargs["expression_attr_values"][":criteria"] == (
+            "Acceptance criteria to be defined."
+        )
+
+
+def test_backfill_apply_skips_populated_records_without_writing(monkeypatch):
+    stories = [
+        {"app": "story", "id": "S-1", "acceptance_criteria": "Existing criteria"},
+        {"app": "story", "id": "S-2", "acceptance_criteria": ["Do the thing"]},
+        {"app": "story", "id": "S-3", "acceptance_criteria": ("Checked",)},
+    ]
+    update = AsyncMock(return_value={"Attributes": {}})
+    monkeypatch.setattr(main.dynamo, "update_item", update)
+
+    applied = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
+
+    assert applied == 0
+    assert update.await_count == 0
+    update.assert_not_called()
+
+
+def test_backfill_updated_at_parses_as_valid_iso_timestamp(monkeypatch):
+    stories = [{"app": "story", "id": "S-1", "acceptance_criteria": ""}]
+    update = AsyncMock(return_value={"Attributes": {}})
+    monkeypatch.setattr(main.dynamo, "update_item", update)
+    before = datetime.now(timezone.utc)
+
+    applied = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
+
+    assert applied == 1
+    updated_at = update.await_args.kwargs["expression_attr_values"][":updated_at"]
+    parsed = datetime.fromisoformat(updated_at)
+    assert parsed.tzinfo is not None
+    assert parsed.utcoffset() == timedelta(0)
+    assert before <= parsed <= datetime.now(timezone.utc)
+
+
+def test_backfill_dry_run_performs_no_writes(monkeypatch, caplog):
+    stories = [
+        {"app": "story", "id": "S-1", "acceptance_criteria": ""},
+        {"app": "story", "id": "S-2"},
+    ]
+    update = AsyncMock(return_value={"Attributes": {}})
+    monkeypatch.setattr(main.dynamo, "update_item", update)
+
+    with caplog.at_level(logging.INFO, logger=main.__name__):
+        applied = asyncio.run(main.apply_backfill_updates(apply=False, stories=stories))
+
+    assert applied == 0
+    assert update.await_count == 0
+    update.assert_not_called()
+    assert any("dry-run" in record.getMessage() for record in caplog.records)
+
+
+def test_backfill_second_pass_applies_zero_updates(monkeypatch):
+    stories = [
+        {"app": "story", "id": "S-1", "acceptance_criteria": ""},
+        {"app": "story", "id": "S-2"},
+        {"app": "story", "id": "S-3", "acceptance_criteria": "Already populated"},
+    ]
+    by_id = {story["id"]: story for story in stories}
+
+    async def apply_update(
+        table_name, *, key, update_expression, expression_attr_values
+    ):
+        story = by_id[key["id"]]
+        story["acceptance_criteria"] = expression_attr_values[":criteria"]
+        story["updated_at"] = expression_attr_values[":updated_at"]
+        return {"Attributes": story}
+
+    update = AsyncMock(side_effect=apply_update)
+    monkeypatch.setattr(main.dynamo, "update_item", update)
+
+    first_pass = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
+    assert first_pass == 2
+    assert update.await_count == 2
+
+    second_pass = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
+    assert second_pass == 0
+    assert update.await_count == 2
+    assert by_id["S-1"]["acceptance_criteria"] == "Acceptance criteria to be defined."
+    assert by_id["S-2"]["acceptance_criteria"] == "Acceptance criteria to be defined."
+    assert by_id["S-3"]["acceptance_criteria"] == "Already populated"
+    for story_id in ("S-1", "S-2"):
+        parsed = datetime.fromisoformat(by_id[story_id]["updated_at"])
+        assert parsed.utcoffset() == timedelta(0)
