@@ -12,6 +12,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
+from typing import Any
 from urllib.parse import quote as url_quote
 
 import clio_client
@@ -1202,6 +1203,126 @@ async def create_daily_retro_story(
     return {**result, "description": description}
 
 
+_RETRO_QUALITATIVE_SECTIONS = {
+    "What went well": ("went_well", "what_went_well", "well", "keep_doing"),
+    "What did not go well": (
+        "went_wrong",
+        "what_went_wrong",
+        "wrong",
+        "did_not_go_well",
+    ),
+    "Action items": ("action_items", "actions", "try_next"),
+    "Shout-outs": ("shout_outs", "shouts", "thanks"),
+}
+_RETRO_NON_METRIC_KEYS = {
+    "metrics",
+    "metrics_block",
+    "day",
+    "line",
+    "no_data",
+    "qualitative",
+    "bullets",
+    "qualitative_bullets",
+} | {key for aliases in _RETRO_QUALITATIVE_SECTIONS.values() for key in aliases}
+
+
+def _retro_bullet_items(value: Any) -> list[str]:
+    """Normalize a mapping, sequence, or string into non-empty bullet text."""
+    if isinstance(value, dict):
+        return [
+            f"{key}: {item}"
+            for key, item in sorted(value.items())
+            if item not in (None, "", [], (), {})
+        ]
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value if item not in (None, "", [], (), {})]
+    if isinstance(value, str) and value.strip():
+        return [value]
+    return []
+
+
+def _format_retro_metrics_block(report: dict[str, Any]) -> str:
+    """Format explicit metrics or use the report's top-level metrics."""
+    items = _retro_bullet_items(report.get("metrics")) or _retro_bullet_items(
+        report.get("metrics_block")
+    )
+    if not items:
+        items = _retro_bullet_items(
+            {
+                key: value
+                for key, value in report.items()
+                if key not in _RETRO_NON_METRIC_KEYS
+            }
+        )
+    if not items or report.get("no_data"):
+        items.append(report.get("line") or "no data")
+    return "\n".join(["## Metrics", *(f"- {item}" for item in items)])
+
+
+def _format_retro_qualitative_bullets(report: dict[str, Any]) -> str:
+    """Format the four retro sections from top-level and nested observations."""
+    qualitative = report.get("qualitative")
+    sources = (report, qualitative) if isinstance(qualitative, dict) else (report,)
+    sections = []
+    for heading, aliases in _RETRO_QUALITATIVE_SECTIONS.items():
+        items = [
+            item
+            for source in sources
+            for alias in aliases
+            for item in _retro_bullet_items(source.get(alias))
+        ]
+        if not items and heading == "What went well":
+            items = _retro_bullet_items(report.get("bullets"))
+            if "bullets" not in report and not any(
+                alias in source for source in sources for alias in aliases
+            ):
+                items = _retro_bullet_items(report.get("qualitative_bullets"))
+        sections.append(
+            "\n".join(
+                [f"## {heading}", *(f"- {item}" for item in items or ["no data"])]
+            )
+        )
+    return "\n\n".join(sections)
+
+
+def build_retro_story_payload(
+    report: dict[str, Any] | date | str | None = None,
+    day: date | str | dict[str, Any] | None = None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Compose a daily Clio retro story with metrics and qualitative bullets.
+
+    Accepts either the report or the day as the first positional argument.
+    Defaults to today's title and a shared ISO creation/update timestamp.
+    Pass day and now to make the title and timestamp deterministic.
+    """
+    if isinstance(report, (date, str)) and (day is None or isinstance(day, dict)):
+        report, day = day, report
+    if isinstance(day, dict):
+        raise TypeError("A report dict in the second argument requires a day first")
+    title = (
+        f"Retro — {day}"
+        if isinstance(day, str)
+        else retro.retro_title(day or date.today())
+    )
+    timestamp = now or datetime.now(timezone.utc)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    iso_timestamp = timestamp.isoformat()
+    report = report if isinstance(report, dict) else {}
+    description = "\n\n".join(
+        (_format_retro_metrics_block(report), _format_retro_qualitative_bullets(report))
+    )
+    return {
+        "title": title,
+        "labels": [retro.RETRO_LABEL],
+        "created_at": iso_timestamp,
+        "updated_at": iso_timestamp,
+        "description": description,
+    }
+
+
 async def require_retro_daily_auth(
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     hestia_api_key: str | None = Header(default=None, alias="HESTIA_API_KEY"),
@@ -1225,9 +1346,7 @@ async def require_retro_daily_auth(
         )
 
 
-async def persist_retro_story(
-    app: str, id_: str, payload: dict[str, object]
-) -> str:
+async def persist_retro_story(app: str, id_: str, payload: dict[str, object]) -> str:
     """Persist a daily retro story payload via Clio KV put_item keyed by app+id.
 
     Returns the created/updated story identifier and logs creation with logger.info.
