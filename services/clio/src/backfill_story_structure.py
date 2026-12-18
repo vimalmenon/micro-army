@@ -11,7 +11,10 @@ import asyncio
 import copy
 import logging
 import os
+import re
+import sys
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -22,6 +25,56 @@ STORY_APP = "story"
 WRAPPER_ID = "main-story:backfill"
 PLACEHOLDER = "Acceptance criteria to be defined."
 CLIO_URL = os.getenv("CLIO_SVC_URL", "http://clio:8000")
+SIGNOFF_PATH = Path(
+    os.getenv(
+        "STORY_STRUCTURE_WIKI",
+        str(Path(__file__).resolve().parents[3] / "wiki" / "story-structure.md"),
+    )
+)
+SIGNOFF_FORBIDDEN = ("pending", "todo", "tbd", "required", "template", "awaiting")
+
+
+class SignoffRequiredError(RuntimeError):
+    """Raised when --apply is attempted without recorded PO/Oracle sign-off."""
+
+
+def check_signoff(path: Path | str | None = None) -> list[str]:
+    """Return missing roles (PO/Oracle) from the wiki sign-off section."""
+    signoff_path = Path(path) if path is not None else SIGNOFF_PATH
+    if not signoff_path.is_file():
+        return ["PO", "Oracle"]
+    text = signoff_path.read_text(encoding="utf-8", errors="ignore")
+    section = text
+    match = re.search(r"(?im)^##\s+sign-off\s*$(.*?)(?=^##\s|\Z)", text, re.DOTALL)
+    if match:
+        section = match.group(1)
+    missing: list[str] = []
+    for role in ("PO", "Oracle"):
+        pattern = re.compile(
+            rf"(?im)^\s*[-*]?\s*{role}\s*(?:sign[- ]?off)?\s*:\s*(.+?)\s*$"
+        )
+        found = False
+        for line in pattern.finditer(section):
+            value = line.group(1).strip()
+            lowered = value.lower()
+            if value and not any(word in lowered for word in SIGNOFF_FORBIDDEN):
+                found = True
+                break
+        if not found:
+            missing.append(role)
+    return missing
+
+
+def ensure_signoff(path: Path | str | None = None) -> None:
+    """Raise SignoffRequiredError unless PO and Oracle sign-off are recorded."""
+    missing = check_signoff(path)
+    if missing:
+        raise SignoffRequiredError(
+            "Apply mode requires recorded PO and Oracle sign-off in "
+            "wiki/story-structure.md; missing sign-off: "
+            + ", ".join(missing)
+            + ". Add approved PO and Oracle sign-off entries before running --apply."
+        )
 
 
 def _now() -> str:
@@ -101,8 +154,12 @@ def _existing_wrapper(stories: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
-async def run_backfill(*, apply: bool = False) -> dict[str, int]:
+async def run_backfill(
+    *, apply: bool = False, signoff_path: Path | str | None = None
+) -> dict[str, int]:
     """Run the story-structure backfill; dry-run unless apply=True."""
+    if apply:
+        ensure_signoff(signoff_path)
     stories = await fetch_stories()
     missing = _find_missing_criteria(stories)
     orphans = _find_orphans(stories)
@@ -170,13 +227,17 @@ async def run_backfill(*, apply: bool = False) -> dict[str, int]:
     return summary
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Backfill story structure in Clio KV")
     parser.add_argument(
         "--apply", action="store_true", help="write changes (default: dry-run)"
     )
-    args = parser.parse_args()
-    asyncio.run(run_backfill(apply=args.apply))
+    args = parser.parse_args(argv)
+    try:
+        asyncio.run(run_backfill(apply=args.apply))
+    except SignoffRequiredError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
