@@ -1,10 +1,11 @@
 import asyncio
+import inspect
 import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 import sophia_routes
+from athena_client import UpstreamError
 from config import settings
 from fastapi import HTTPException
 from sophia_models import CustomNotificationRequest
@@ -24,6 +25,72 @@ def notification():
         "sender": "angelos",
         "created_at": "2026-01-01T00:00:00+00:00",
     }
+
+
+def test_send_push_notification_helper_is_annotated_documented_and_logs_success(caplog):
+    helper = sophia_routes.send_push_notification
+    assert inspect.iscoroutinefunction(helper)
+    assert helper.__doc__
+    assert inspect.signature(helper).return_annotation is not inspect.Signature.empty
+    upstream_result = {"sent": 2, "failed": 1, "results": [{"status": "sent"}]}
+    with (
+        patch.object(
+            sophia_routes, "send_notification", AsyncMock(return_value=upstream_result)
+        ) as send,
+        caplog.at_level(logging.INFO, logger=sophia_routes.__name__),
+    ):
+        result = asyncio.run(helper("T", "B", "https://example.test"))
+
+    assert result == upstream_result
+    send.assert_awaited_once_with("T", "B", "https://example.test")
+    assert "custom push notification sent: title=T sent=2 failed=1" in caplog.messages
+
+
+def test_send_push_notification_helper_logs_error_and_raises_502_upstream_failure(
+    caplog,
+):
+    helper = sophia_routes.send_push_notification
+    with (
+        patch.object(
+            sophia_routes,
+            "send_notification",
+            AsyncMock(side_effect=UpstreamError("push exploded")),
+        ),
+        caplog.at_level(logging.ERROR, logger=sophia_routes.__name__),
+        pytest.raises(HTTPException) as exc,
+    ):
+        asyncio.run(helper("T", "B", None))
+
+    assert exc.value.status_code == 502
+    assert "push exploded" in exc.value.detail
+    assert (
+        "upstream error sending custom notification: push exploded" in caplog.messages
+    )
+
+
+def test_push_send_custom_delegates_to_module_helper_with_payload_fields(notification):
+    assert inspect.iscoroutinefunction(sophia_routes.push_send_custom)
+    body = CustomNotificationRequest(
+        title="Delegated",
+        body="Body",
+        url="https://example.test/u",
+        message_id="msg-helper",
+    )
+    with (
+        patch.object(
+            sophia_routes,
+            "send_push_notification",
+            AsyncMock(return_value={"sent": 1, "failed": 0, "results": []}),
+        ) as helper,
+        patch.object(
+            sophia_routes, "record_notification", AsyncMock(return_value=notification)
+        ) as record,
+    ):
+        response = asyncio.run(sophia_routes.push_send_custom(body, claims=None))
+
+    helper.assert_awaited_once_with("Delegated", "Body", "https://example.test/u")
+    record.assert_awaited_once_with("Delegated", "Body", "angelos")
+    assert response.notification.id == "ntf:svc"
 
 
 def test_push_send_rejects_without_service_key(client, _cognito_configured):
