@@ -2361,10 +2361,10 @@ async def refresh_suggest_snapshot(limit: int = SUGGEST_SNAPSHOT_LIMIT) -> dict:
     except Exception as exc:  # noqa: BLE001 — refresh must survive upstream failures
         logger.error("failed to refresh suggest-next snapshot: %s", exc)
         result = {}
-    backlog = list(result.get("backlog") or [])
+    focus_payload = build_focus_backlog(result)
+    backlog = focus_payload.get("backlog", [])
     snapshot = {
-        **result,
-        "backlog": backlog,
+        **focus_payload,
         "created_at": created_at,
         "updated_at": now,
         "computed_at": now,
