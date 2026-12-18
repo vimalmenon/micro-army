@@ -251,12 +251,39 @@ def non_admin_headers(_cognito_configured, monkeypatch):
 
 
 @pytest.fixture
-def dev_bypass_active(monkeypatch):
+def dev_mode_bypass(monkeypatch):
+    """Toggle the dev-mode auth bypass (Cognito unconfigured) and reset it after the test.
+
+    Call with ``True`` to enable the bypass (empty Cognito pool/client ids) or
+    ``False`` to disable it (test Cognito settings configured).
+    """
+    from config import settings
+
+    original_pool = settings.cognito_user_pool_id
+    original_client = settings.cognito_app_client_id
+
+    def _toggle(enabled: bool = True) -> None:
+        if enabled:
+            monkeypatch.setattr(settings, "cognito_user_pool_id", "")
+            monkeypatch.setattr(settings, "cognito_app_client_id", "")
+        else:
+            monkeypatch.setattr(settings, "cognito_user_pool_id", "us-east-1_TESTPOOL")
+            monkeypatch.setattr(settings, "cognito_app_client_id", "test-client-id")
+            monkeypatch.setattr(settings, "cognito_admin_group_name", "Admin")
+
+    try:
+        yield _toggle
+    finally:
+        monkeypatch.setattr(settings, "cognito_user_pool_id", original_pool)
+        monkeypatch.setattr(settings, "cognito_app_client_id", original_client)
+
+
+@pytest.fixture
+def dev_bypass_active(dev_mode_bypass):
     """Auth dev bypass: Cognito is unconfigured so require_admin allows access."""
     from config import settings
 
-    monkeypatch.setattr(settings, "cognito_user_pool_id", "")
-    monkeypatch.setattr(settings, "cognito_app_client_id", "")
+    dev_mode_bypass(True)
     return settings
 
 
