@@ -308,3 +308,26 @@ def test_assign_admin_role_cognito_failure_is_fail_soft_502(caplog):
     assert exc.value.status_code == 502
     assert "Cognito admin operation failed: cognito down" in exc.value.detail
     assert "Cognito admin add role failed: cognito down" in caplog.text
+
+
+def test_delete_admin_user_missing_user_raises_clear_404(caplog):
+    upstream = AsyncMock(side_effect=RuntimeError("UserNotFoundException"))
+    with (
+        patch.object(admin_routes, "delete_user", upstream),
+        caplog.at_level(logging.ERROR, logger="sophia_routes"),
+        pytest.raises(HTTPException) as exc,
+    ):
+        asyncio.run(sophia_routes.delete_admin_user("ghost"))
+    assert exc.value.status_code == 404
+    assert "ghost" in exc.value.detail
+    assert "not found" in exc.value.detail.lower()
+    assert "Cognito AdminDeleteUser failed for ghost" in caplog.messages[-1]
+
+
+def test_delete_admin_user_other_upstream_failure_reraises_original():
+    upstream = AsyncMock(side_effect=RuntimeError("cognito down"))
+    with (
+        patch.object(admin_routes, "delete_user", upstream),
+        pytest.raises(RuntimeError, match="cognito down"),
+    ):
+        asyncio.run(sophia_routes.delete_admin_user("alice"))
