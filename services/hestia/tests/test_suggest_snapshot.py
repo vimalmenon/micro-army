@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import suggest_snapshot
+from sophia_routes import _read_suggest_snapshot_backlog
 from suggest_snapshot import (
     is_stale,
     load_in_progress_snapshot,
@@ -234,6 +235,131 @@ def test_suggest_next_missing_snapshot(client):
     assert body["backlog"] == []
     assert body["computed_at"] is None
     assert body["stale"] is True
+
+
+@pytest.fixture(params=[20, 25])
+def ordered_suggest_snapshot(request):
+    computed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return {
+        "computed_at": computed_at,
+        "backlog": [
+            {
+                "identifier": f"COM-{index}",
+                "title": f"Story {index}",
+                "created_at": computed_at,
+                "updated_at": None,
+            }
+            for index in range(request.param, 0, -1)
+        ],
+    }
+
+
+def test_suggest_next_preserves_first_20_persisted_stories(
+    client, ordered_suggest_snapshot
+):
+    with patch(
+        "sophia_routes.load_suggest_snapshot",
+        new=AsyncMock(return_value=ordered_suggest_snapshot),
+    ):
+        response = client.post("/po/suggest-next")
+
+    assert response.status_code == 200
+    assert [item["identifier"] for item in response.json()["backlog"]] == [
+        item["identifier"] for item in ordered_suggest_snapshot["backlog"][:20]
+    ]
+
+
+def test_read_suggest_snapshot_backlog_preserves_order(ordered_suggest_snapshot):
+    items = _read_suggest_snapshot_backlog(ordered_suggest_snapshot)
+    assert [item.identifier for item in items] == [
+        item["identifier"] for item in ordered_suggest_snapshot["backlog"][:20]
+    ]
+
+
+_VALID_STORY = {"identifier": "COM-1", "title": "T"}
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(None, id="missing"),
+        pytest.param([], id="non-dict"),
+        pytest.param({"backlog": "not-a-list"}, id="string-backlog"),
+        pytest.param({"backlog": _VALID_STORY}, id="dict-backlog"),
+        pytest.param({"backlog": [None]}, id="null-item"),
+        pytest.param({"backlog": [_VALID_STORY, None]}, id="null-item-after-valid"),
+        pytest.param({"backlog": ["COM-1"]}, id="string-item"),
+        pytest.param({"backlog": [123]}, id="integer-item"),
+        pytest.param({"backlog": [{"identifier": "COM-1"}]}, id="missing-title"),
+        pytest.param({"backlog": [{"title": "T"}]}, id="missing-identifier"),
+        pytest.param({"backlog": [{}]}, id="empty-item"),
+        pytest.param(
+            {"backlog": [{**_VALID_STORY, "created_at": "not-a-date"}]},
+            id="invalid-item-timestamp",
+        ),
+        pytest.param(
+            {"backlog": [{**_VALID_STORY, "created_at": 123}]},
+            id="non-string-item-timestamp",
+        ),
+        pytest.param(
+            {"backlog": [{**_VALID_STORY, "timestamp": " "}]},
+            id="blank-item-timestamp",
+        ),
+        pytest.param(
+            {"computed_at": "not-a-date", "backlog": [_VALID_STORY]},
+            id="invalid-computed-at",
+        ),
+        pytest.param(
+            {"timestamp": "not-a-date", "backlog": [_VALID_STORY]},
+            id="invalid-top-level-timestamp",
+        ),
+        pytest.param(
+            {"backlog": [{**_VALID_STORY, "agent": "bogus"}]}, id="invalid-agent"
+        ),
+        pytest.param(
+            {"backlog": [{**_VALID_STORY, "priority": "high"}]}, id="invalid-priority"
+        ),
+    ],
+)
+def invalid_suggest_snapshot(request):
+    return request.param
+
+
+def test_read_suggest_snapshot_backlog_fails_soft(invalid_suggest_snapshot):
+    assert _read_suggest_snapshot_backlog(invalid_suggest_snapshot) == []
+
+
+def test_suggest_next_invalid_snapshot_fails_soft(client, invalid_suggest_snapshot):
+    with patch(
+        "sophia_routes.load_suggest_snapshot",
+        new=AsyncMock(return_value=invalid_suggest_snapshot),
+    ):
+        response = client.post("/po/suggest-next")
+
+    assert response.status_code == 200
+    assert response.json()["backlog"] == []
+
+
+def test_suggest_next_invalid_response_metadata_fails_soft(client):
+    snapshot = {"total_available": "invalid", "backlog": [_VALID_STORY]}
+    with patch(
+        "sophia_routes.load_suggest_snapshot",
+        new=AsyncMock(return_value=snapshot),
+    ):
+        response = client.post("/po/suggest-next")
+
+    assert response.status_code == 200
+    assert response.json()["backlog"] == []
+
+
+def test_suggest_next_load_failure_fails_soft(client):
+    with patch(
+        "sophia_routes.load_suggest_snapshot",
+        new=AsyncMock(side_effect=RuntimeError("clio down")),
+    ):
+        response = client.post("/po/suggest-next")
+
+    assert response.status_code == 200
+    assert response.json()["backlog"] == []
 
 
 def test_in_progress_missing_snapshot(client):
