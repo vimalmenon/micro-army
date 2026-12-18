@@ -181,6 +181,14 @@ def test_build_analytics_fail_soft(
     for source in failed_sources:
         error, message = failures[source]
         assert f"{message}: {error}" in caplog.messages
+    if "portfolio" in failed_sources:
+        assert any(
+            record.name == "metrics_dashboard"
+            and record.levelno == logging.ERROR
+            and "analytics portfolio fetch failed: yf down" in record.getMessage()
+            and record.exc_info is not None
+            for record in caplog.records
+        )
 
 
 def test_analytics_endpoint_requires_admin(
