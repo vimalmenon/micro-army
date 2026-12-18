@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import main
@@ -44,3 +45,31 @@ class TestUnparentedBackfillWriteHarness:
         result = _run_async_entrypoint(main.apply_backfill_updates, apply=True)
         assert result == 1
         assert async_mock_store.update_item.await_count == 1
+
+    def test_apply_writes_only_unparented_ids(self, async_mock_store, monkeypatch):
+        stories = [
+            {"app": "story", "id": "S-1", "parent": None},
+            {"app": "story", "id": "S-2", "parent": "MAIN-1"},
+            {"app": "story", "id": "S-3", "parent": ""},
+            {"app": "story", "id": "S-4", "parent": "MAIN-4"},
+            {"app": "story", "id": "S-5"},
+        ]
+        monkeypatch.setattr(main.dynamo, "update_item", async_mock_store.update_item)
+
+        count = _run_async_entrypoint(
+            main.apply_unparented_stories_backfill, apply=True, stories=stories
+        )
+
+        assert count == 3
+        assert async_mock_store.update_item.await_count == 3
+        calls = async_mock_store.update_item.await_args_list
+        ids = [call.kwargs["key"]["id"] for call in calls]
+        assert ids == ["S-1", "S-3", "S-5"]
+        for parented in ("S-2", "S-4"):
+            assert parented not in str(calls)
+        for call in calls:
+            assert call.kwargs["key"]["app"] == "story"
+            assert datetime.fromisoformat(
+                call.kwargs["expression_attr_values"][":updated_at"]
+            )
+            assert "acceptance_criteria" in call.kwargs["update_expression"]

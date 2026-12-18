@@ -169,6 +169,50 @@ async def apply_backfill_updates(
     return updates
 
 
+async def apply_unparented_stories_backfill(
+    apply: bool = False, stories: list[dict] | None = None
+) -> int:
+    """Write acceptance-criteria placeholders to unparented stories when enabled."""
+    records = build_unparented_stories_backfill(stories)
+    if not apply:
+        logger.info(
+            "dry-run: skipping unparented backfill writes for %d records", len(records)
+        )
+        return 0
+
+    updates = 0
+    for story in records:
+        story_id = str(story.get("id") or story.get("identifier") or "")
+        if not story_id:
+            continue
+        now = datetime.now(timezone.utc).isoformat()
+        key = {"app": str(story.get("app") or STORY_PARTITION), "id": story_id}
+        try:
+            result = dynamo.update_item(
+                settings.dynamo_table_name,
+                key=key,
+                update_expression=(
+                    "SET acceptance_criteria = :criteria, updated_at = :updated_at"
+                ),
+                expression_attr_values={
+                    ":criteria": "Acceptance criteria to be defined.",
+                    ":updated_at": now,
+                },
+            )
+            if inspect.isawaitable(result):
+                await result
+            updates += 1
+            logger.info("Applied unparented backfill update to %s", story_id)
+        except Exception as exc:
+            logger.error("Failed unparented backfill update for %s: %s", story_id, exc)
+            continue
+    return updates
+
+
+apply_unparented_backfill = apply_unparented_stories_backfill
+run_unparented_backfill = apply_unparented_stories_backfill
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Backfill story acceptance criteria")
     parser.add_argument("--apply", action="store_true", default=False)
