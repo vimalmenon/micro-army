@@ -15,6 +15,7 @@ class MockClioTransport(httpx.MockTransport):
 
     def __init__(self) -> None:
         self.store: dict[tuple[str, str], dict] = {}
+        self.comments: list[dict] = []
         super().__init__(self._handler)
 
     def _handler(self, request: httpx.Request) -> httpx.Response:
@@ -25,6 +26,24 @@ class MockClioTransport(httpx.MockTransport):
             app_name = body["expression_attr_values"][":app"]
             items = [value for (app, _), value in self.store.items() if app == app_name]
             return httpx.Response(200, json={"items": items})
+
+        if (
+            request.method == "POST"
+            and "/vimal/item/" in url
+            and url.split("?")[0].endswith("/comments")
+        ):
+            path = urlparse(url).path
+            parts = path.split("/vimal/item/", 1)[1].split("/")
+            app_name, id_ = parts[0], parts[1]
+            body = json.loads(request.content)
+            comment = {
+                "app": app_name,
+                "id": id_,
+                "body": body.get("body", ""),
+                "url": url,
+            }
+            self.comments.append(comment)
+            return httpx.Response(200, json={"comment": comment})
 
         if request.method == "POST" and "/vimal/item" in url:
             body = json.loads(request.content)

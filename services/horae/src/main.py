@@ -96,6 +96,12 @@ async def daily_retro(description: str = "Daily retrospective") -> dict:
         }
         await clio_client.put_item(RETRO_APP, identifier, **fields)
         logger.info("updated daily retro story %s for %s", identifier, day)
+        try:
+            await clio_client.add_comment(
+                RETRO_APP, identifier, f"Retro updated for {day}"
+            )
+        except Exception as exc:
+            logger.error("retro story comment failed for %s: %s", identifier, exc)
         return {
             "action": "updated",
             "id": identifier,
