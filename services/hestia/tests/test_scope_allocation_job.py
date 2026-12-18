@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import random
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -223,6 +224,39 @@ def test_record_proposal_puts_full_doc_to_proposals_app(caplog):
         created_at=doc["created_at"],
     )
     assert f"allocation proposal written: {proposal_id}" in caplog.messages
+
+
+def test_record_proposal_persists_snake_case_fields_and_iso_timestamp():
+    with patch("scope_allocation_job.put_item", new_callable=AsyncMock) as put_item:
+        asyncio.run(
+            saj.record_proposal(
+                {**DEFAULT_ALLOCATIONS, "admin": 25, "vimalmenon": 25},
+                dict(DEFAULT_ALLOCATIONS),
+                "Backlog pressure",
+                {"admin": {"open_volume": 1, "untouched_count": 0}},
+            )
+        )
+
+    assert saj.PROPOSALS_APP == "scope-allocation-proposals"
+    put_item.assert_awaited_once()
+    assert put_item.await_args.args[0] == saj.PROPOSALS_APP
+    kwargs = put_item.await_args.kwargs
+    assert set(kwargs) == {
+        "id",
+        "status",
+        "proposed",
+        "current",
+        "rationale",
+        "signal_snapshot",
+        "actor",
+        "created_at",
+    }
+    assert all(re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in kwargs)
+
+    created_at = kwargs["created_at"]
+    parsed = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    assert parsed.tzinfo is not None
+    assert abs((datetime.now(timezone.utc) - parsed).total_seconds()) < 120
 
 
 def test_job_module_and_scheduled_path_do_not_import_set_allocations():
