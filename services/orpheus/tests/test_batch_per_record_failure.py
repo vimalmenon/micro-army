@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, call, patch
 
 import main
 
@@ -19,7 +19,10 @@ def test_run_batch_catches_multiple_record_failures_increments_counter_and_conti
     )
     records = [{"id": "1"}, {"id": "2"}, {"id": "3"}, {"id": "4"}]
 
-    with caplog.at_level(logging.ERROR, logger=main.__name__):
+    put = AsyncMock()
+    with patch.object(main, "_put_item", new=put), caplog.at_level(
+        logging.ERROR, logger=main.__name__
+    ):
         result = asyncio.run(main.run_batch(records, processor, startup_check=startup))
 
     assert result == {"processed": 2, "failed": 2}
@@ -33,6 +36,7 @@ def test_run_batch_catches_multiple_record_failures_increments_counter_and_conti
     messages = [r.getMessage() for r in error_records]
     assert any("Failed to process record: boom one" in m for m in messages)
     assert any("Failed to process record: boom three" in m for m in messages)
+    put.assert_not_awaited()
 
 
 def test_run_batch_all_failures_counts_each_failure_and_logs_error(caplog):
@@ -46,7 +50,10 @@ def test_run_batch_all_failures_counts_each_failure_and_logs_error(caplog):
     )
     records = [{"id": "1"}, {"id": "2"}, {"id": "3"}]
 
-    with caplog.at_level(logging.ERROR, logger=main.__name__):
+    put = AsyncMock()
+    with patch.object(main, "_put_item", new=put), caplog.at_level(
+        logging.ERROR, logger=main.__name__
+    ):
         result = asyncio.run(main.run_batch(records, processor, startup_check=startup))
 
     assert result == {"processed": 0, "failed": 3}
@@ -61,6 +68,7 @@ def test_run_batch_all_failures_counts_each_failure_and_logs_error(caplog):
     assert "slow one" in messages
     assert "bad two" in messages
     assert "missing three" in messages
+    put.assert_not_awaited()
 
 
 def test_run_batch_success_only_has_zero_failed_no_error_logs(caplog):
@@ -68,10 +76,14 @@ def test_run_batch_success_only_has_zero_failed_no_error_logs(caplog):
     processor = AsyncMock(return_value={"ok": True})
     records = [{"id": "1"}, {"id": "2"}]
 
-    with caplog.at_level(logging.ERROR, logger=main.__name__):
+    put = AsyncMock()
+    with patch.object(main, "_put_item", new=put), caplog.at_level(
+        logging.ERROR, logger=main.__name__
+    ):
         result = asyncio.run(main.run_batch(records, processor, startup_check=startup))
 
     assert result == {"processed": 2, "failed": 0}
     assert not any(
         r.name == main.__name__ and r.levelno == logging.ERROR for r in caplog.records
     )
+    put.assert_not_awaited()

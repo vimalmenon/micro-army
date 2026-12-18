@@ -77,8 +77,12 @@ def test_main_apply_flag_writes_records_via_put_item(capsys, monkeypatch):
 def test_main_no_records_dry_run_exits_zero_prints_counts(monkeypatch, capsys):
     startup = AsyncMock(return_value={"status": "ok"})
     monkeypatch.setattr(main, "build_clio_startup_check", startup)
+    put = AsyncMock()
+    with patch.object(main, "_put_item", new=put):
+        rc = main.main([])
 
-    assert main.main([]) == 0
+    assert rc == 0
+    put.assert_not_awaited()
     assert capsys.readouterr().out.splitlines() == ["DRY RUN — processed=0 failed=0"]
 
 
