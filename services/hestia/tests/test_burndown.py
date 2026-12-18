@@ -5,7 +5,7 @@ import asyncio
 from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
 
-from po import burn_down
+from po import burn_down, compute_burndown_rate
 
 
 def test_empty_backlog_returns_empty():
@@ -152,3 +152,80 @@ def test_epics_are_excluded_from_scope():
         result = asyncio.run(burn_down())
 
     assert result["total"] == 1
+
+
+def _point(day: str, finished: int) -> dict:
+    return {
+        "date": day,
+        "remaining": 0,
+        "ideal": 0.0,
+        "created": 0,
+        "finished": finished,
+    }
+
+
+def test_eta_rate_uses_last_seven_days_when_window_is_long_enough():
+    points = [
+        _point("2026-01-01", 100),
+        _point("2026-01-02", 100),
+        _point("2026-01-03", 100),
+        _point("2026-01-04", 0),
+        _point("2026-01-05", 0),
+        _point("2026-01-06", 1),
+        _point("2026-01-07", 1),
+        _point("2026-01-08", 2),
+        _point("2026-01-09", 2),
+        _point("2026-01-10", 1),
+    ]
+
+    rate, basis = compute_burndown_rate(points)
+
+    assert rate == 1.0
+    assert basis == "last_7_days"
+
+
+def test_eta_rate_uses_full_seven_days_at_the_boundary():
+    points = [_point(f"2026-01-{day:02d}", 1) for day in range(1, 8)]
+
+    rate, basis = compute_burndown_rate(points)
+
+    assert rate == 1.0
+    assert basis == "last_7_days"
+
+
+def test_eta_rate_falls_back_to_full_window_when_shorter_than_seven_days():
+    points = [
+        _point("2026-01-01", 2),
+        _point("2026-01-02", 0),
+        _point("2026-01-03", 1),
+    ]
+
+    rate, basis = compute_burndown_rate(points)
+
+    assert rate == 1.0
+    assert basis == "full_window"
+    assert basis != "last_7_days"
+
+
+def test_eta_rate_is_zero_when_there_are_no_finished_points():
+    assert compute_burndown_rate(
+        [_point("2026-01-01", 0), _point("2026-01-02", 0)]
+    ) == (
+        0.0,
+        "full_window",
+    )
+    assert compute_burndown_rate([{"date": "2026-01-01"}]) == (0.0, "full_window")
+    assert compute_burndown_rate([]) == (0.0, "full_window")
+    assert compute_burndown_rate(None) == (0.0, "full_window")
+
+
+def test_eta_rate_tolerates_malformed_finished_values():
+    points = [
+        {"date": "2026-01-01", "finished": "not-a-number"},
+        _point("2026-01-02", 2),
+    ]
+
+    rate, basis = compute_burndown_rate(points)
+
+    assert rate == 1.0
+    assert basis == "full_window"
