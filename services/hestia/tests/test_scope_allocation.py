@@ -47,6 +47,7 @@ def test_aggregation_and_untagged_remainder():
         "actual_count": 1,
         "delta_pct": 5.0,
         "on_target": True,
+        "within_tolerance": True,
     }
 
 
@@ -125,6 +126,19 @@ def test_tolerance_boundary(count, target, expected):
         now=NOW,
     )
     assert profile(result, "admin")["on_target"] is expected
+
+
+@pytest.mark.parametrize(
+    ("count", "target", "expected"),
+    [(1, 90, True), (1, 110, True), (1, 89, False), (1, 111, False), (1, 100, True)],
+)
+def test_within_tolerance_flag(count, target, expected):
+    result = compute_quota(
+        [story(f"COM-{index}") for index in range(count)],
+        {"admin": target},
+        now=NOW,
+    )
+    assert profile(result, "admin")["within_tolerance"] is expected
 
 
 def test_zero_qualifying_stories():
