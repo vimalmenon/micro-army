@@ -2493,6 +2493,13 @@ class DeleteUserResponse(BaseModel):
     deleted: bool = True
 
 
+class AdminDeleteUserResponse(DeleteUserResponse):
+    """Result of deleting a user via the admin endpoint."""
+
+
+AdminDeleteUser = AdminDeleteUserResponse
+
+
 class GroupListItem(BaseModel):
     """A Cognito group in the admin role list."""
 
