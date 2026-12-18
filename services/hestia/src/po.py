@@ -2895,6 +2895,7 @@ async def set_story_specs(
     rollback_steps: list[str] | None = None,
     failure_handling: str = "",
     test_evidence: list[str] | None = None,
+    blocked_questions: list[dict] | None = None,
 ) -> dict:
     """Persist a story's acceptance criteria + test notes + Copilot prompt to Clio KV."""
     fields = {
@@ -2906,6 +2907,8 @@ async def set_story_specs(
         "failure_handling": failure_handling,
         "test_evidence": _parse_blocked_by(test_evidence),
     }
+    if blocked_questions is not None:
+        fields["blocked_questions"] = blocked_questions
     async with _get_review_lock(identifier):
         if settings.issue_store == "mnemosyne":
             return await _publish_mnemosyne_specs(identifier, fields)
@@ -2924,7 +2927,7 @@ async def _publish_mnemosyne_specs(identifier: str, fields: dict) -> dict:
     revision = original.get("specs_revision")
     published = story.get("qa_specs_revision")
     specs = _story_specs(identifier, original)
-    if all(specs[key] == value for key, value in fields.items()):
+    if all(specs.get(key) == value for key, value in fields.items()):
         if revision and published == f"pending:{revision}":
             await mnemosyne_client.update_issue(
                 identifier,
