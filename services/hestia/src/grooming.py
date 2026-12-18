@@ -20,6 +20,7 @@ from clio_client import ClioConflictError, query_items, update_item_fields
 from code_analysis import analyze_story, get_analysis, list_analyses
 from grooming_models import GroomingPassResponse, GroomingStoryResult, SplitPassResponse
 from issue_client import add_comment, create_issue, get_backlog, update_state
+from models import ClarificationQuestion, QuestionOption
 from pythia_client import generate_text
 from readiness import readiness_checklist, story_acceptance_criteria
 from story_states import STORY_STATES, normalize_state
@@ -158,6 +159,35 @@ def build_clarification_question(
         opt for opt in normalised if not opt["recommended"]
     ]
     return {"text": text.strip(), "options": ordered[:4], "allow_other": True}
+
+
+def build_structured_clarification_question(
+    text: str,
+    options: list[dict[str, Any] | tuple[str, bool] | str] | None = None,
+    recommended: str | None = None,
+) -> ClarificationQuestion:
+    """Build a clarification model, prioritizing an explicit label in the capped options."""
+    result = build_clarification_question(text, options)
+    ordered = result["options"]
+    if recommended is not None:
+        for index, option in enumerate(ordered):
+            if option["label"] == recommended:
+                option["recommended"] = True
+                ordered.insert(0, ordered.pop(index))
+                break
+
+    recommended_label = next(
+        (option["label"] for option in ordered if option["recommended"]), None
+    )
+    return ClarificationQuestion(
+        question=result["text"],
+        options=[QuestionOption(**option) for option in ordered],
+        allow_other=True,
+        recommended=recommended_label,
+    )
+
+
+build_clarification_question_model = build_structured_clarification_question
 
 
 def _clarification_question_parts(
