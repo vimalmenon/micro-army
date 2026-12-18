@@ -685,6 +685,44 @@ class TestSuggestNext:
 
         assert result["backlog"][0]["identifier"] == "COM-152"
 
+    def test_analysis_for_story_failure_fails_soft(self):
+        backlog = [
+            {
+                "identifier": "COM-149",
+                "title": "S1.1",
+                "parent": "COM-146",
+                "state": "Ready",
+                "priority": 2,
+            },
+            {
+                "identifier": "COM-152",
+                "title": "S2.1",
+                "parent": "COM-147",
+                "state": "Ready",
+                "priority": 2,
+            },
+        ]
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(return_value="Pick COM-149 next because..."),
+            ),
+            patch(
+                "po.analysis_for_story",
+                new=AsyncMock(side_effect=Exception("boom")),
+            ),
+        ):
+            result = asyncio.run(suggest_next())
+
+        assert [story["identifier"] for story in result["backlog"]] == [
+            "COM-149",
+            "COM-152",
+        ]
+        for story in result["backlog"]:
+            assert story["analysis"] is None
+            assert story["analysis_summary"] == ""
+
 
 class TestUxFirstSuggestNext:
     @pytest.fixture(autouse=True)
