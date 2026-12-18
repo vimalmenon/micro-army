@@ -84,3 +84,44 @@ Result: COM-874 confirmed Done with at least one linked evidence item.
 Recorded in Mnemosyne epic COM-126 (comment "Epic 5 verification note — COM-874"; also covered in the consolidated summary comment from COM-1451).
 
 Story: COM-1460 (P3)
+
+## Consolidated child-story verification summary — COM-1462
+
+Epic verification summary — COM-1462 child stories (COM-890 through COM-873)
+
+- COM-890: state=Done — Restructure admin nav: single 'AI Team' entry with sub-navigation + breadcrumbs
+  - Issue: https://linear.app/completeautomate/issue/COM-890/restructure-admin-nav-single-ai-team-entry-with-sub-navigation
+  - Evidence: https://linear.app/completeautomate/issue/COM-890/restructure-admin-nav-single-ai-team-entry-with-sub-navigation#comment-2df08278 (comments=1, attachments=0)
+- COM-886: state=Done — Feature catalog/registry — record all features so users can read them back
+  - Issue: https://linear.app/completeautomate/issue/COM-886/feature-catalogregistry-record-all-features-so-users-can-read-them
+  - Evidence: https://linear.app/completeautomate/issue/COM-886/feature-catalogregistry-record-all-features-so-users-can-read-them#comment-f7c4f4dd (comments=1, attachments=0)
+- COM-885: state=Done — Agent org chart (3/3): per-agent roles & responsibilities detail + infra service (Greek) mapping
+  - Issue: https://linear.app/completeautomate/issue/COM-885/agent-org-chart-33-per-agent-roles-and-responsibilities-detail-infra
+  - Evidence: https://linear.app/completeautomate/issue/COM-885/agent-org-chart-33-per-agent-roles-and-responsibilities-detail-infra#comment-8a01ead8, https://linear.app/completeautomate/issue/COM-885/agent-org-chart-33-per-agent-roles-and-responsibilities-detail-infra#comment-b5d9270d (comments=2, attachments=0)
+- COM-884: state=Done — Agent org chart (2/3): /agents page — hierarchical tree of agent cards (mobile-first, dependency-light)
+  - Issue: https://linear.app/completeautomate/issue/COM-884/agent-org-chart-23-agents-page-hierarchical-tree-of-agent-cards-mobile
+  - Evidence: https://linear.app/completeautomate/issue/COM-884/agent-org-chart-23-agents-page-hierarchical-tree-of-agent-cards-mobile#comment-2e458924 (comments=1, attachments=0)
+- COM-883: state=Done — Agent org chart (1/3): typed agent registry — hierarchy, roles, responsibilities, service mapping
+  - Issue: https://linear.app/completeautomate/issue/COM-883/agent-org-chart-13-typed-agent-registry-hierarchy-roles
+  - Evidence: https://linear.app/completeautomate/issue/COM-883/agent-org-chart-13-typed-agent-registry-hierarchy-roles#comment-696d16e9 (comments=1, attachments=0)
+- COM-882: state=Done — Backlog filters on mobile: compact scrollable rows + add Ready status + sticky pagination
+  - Issue: https://linear.app/completeautomate/issue/COM-882/backlog-filters-on-mobile-compact-scrollable-rows-add-ready-status
+  - Evidence: https://linear.app/completeautomate/issue/COM-882/backlog-filters-on-mobile-compact-scrollable-rows-add-ready-status#comment-cf45d347 (comments=1, attachments=0)
+- COM-876: state=Done — Responsive: clear responsive-lint allowlist (Portfolio/LeadDetail/AppShell/DataTable/Backlog) + extend Playwright gate to those routes
+  - Issue: https://linear.app/completeautomate/issue/COM-876/responsive-clear-responsive-lint-allowlist
+  - Evidence: https://linear.app/completeautomate/issue/COM-876/responsive-clear-responsive-lint-allowlist#comment-71e9844c (comments=1, attachments=0)
+- COM-875: state=Done — Responsive fix: CreateStory + Roadmap pages — no horizontal scroll @375px
+  - Issue: https://linear.app/completeautomate/issue/COM-875/responsive-fix-createstory-roadmap-pages-no-horizontal-scroll-375px
+  - Evidence: https://linear.app/completeautomate/issue/COM-875/responsive-fix-createstory-roadmap-pages-no-horizontal-scroll-375px#comment-a7aec02e (comments=1, attachments=0)
+- COM-874: state=Done — Responsive fix: shared primitives (PONav/StoryRow/PageHeader) + Backlog page — no horizontal scroll @375px
+  - Issue: https://linear.app/completeautomate/issue/COM-874/responsive-fix-shared-primitives-ponavstoryrowpageheader-backlog-page
+  - Evidence: https://linear.app/completeautomate/issue/COM-874/responsive-fix-shared-primitives-ponavstoryrowpageheader-backlog-page#comment-292c8240 (comments=1, attachments=0)
+- COM-873: state=Done — Enforce no-horizontal-scroll @375px: extend responsive-lint + Playwright scrollWidth gate
+  - Issue: https://linear.app/completeautomate/issue/COM-873/enforce-no-horizontal-scroll-375px-extend-responsive-lint-playwright
+  - Evidence: https://linear.app/completeautomate/issue/COM-873/enforce-no-horizontal-scroll-375px-extend-responsive-lint-playwright#comment-d27a88db (comments=2, attachments=0)
+
+Summary: 10 child stories checked; Done=10/10; children missing linked evidence: none.
+
+Recorded on Linear epic COM-126: https://linear.app/completeautomate/issue/COM-126/epic-5-platform-and-admin#comment-458453eb
+
+Story: COM-1462 (P3)
