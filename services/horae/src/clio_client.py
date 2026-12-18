@@ -71,3 +71,25 @@ async def query_items(app: str) -> list[dict]:
     except Exception as exc:
         logger.warning("clio query items failed: %s", exc)
         return []
+
+
+async def add_comment(app: str, id_: str, body: str) -> dict:
+    """Post a comment to a Clio story's comment endpoint."""
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{app}/{id_}/comments"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                url,
+                json={"body": body},
+                headers=correlation_headers(),
+            )
+    except Exception as exc:
+        logger.warning("clio add comment failed: %s", exc)
+        raise RuntimeError("clio add comment failed") from exc
+    if not 200 <= response.status_code < 300:
+        logger.warning("clio add comment returned %s", response.status_code)
+        raise RuntimeError(f"clio add comment returned {response.status_code}")
+    try:
+        return response.json()
+    except ValueError:
+        return {}
