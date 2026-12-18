@@ -622,3 +622,116 @@ def test_grooming_does_not_import_po_or_snapshot():
     assert "from po" not in source
     assert "import po" not in source
     assert "suggest_snapshot" not in source
+
+
+def test_clarification_comment_renders_structured_questions_numbered_with_recommended():
+    body = grooming.format_clarification_comment(
+        [
+            {
+                "text": "Which scope should this cover?",
+                "options": [
+                    {"label": "Minimal fix", "recommended": True},
+                    {"label": "Full refactor", "recommended": False},
+                ],
+                "allow_other": True,
+            },
+            {
+                "text": "Which screen is affected?",
+                "options": [
+                    {"label": "Dashboard", "recommended": False},
+                    {"label": "Backlog", "recommended": True},
+                ],
+            },
+            {"text": "Should the legacy path stay?"},
+        ]
+    )
+
+    assert "1. Which scope should this cover?" in body
+    assert "   1. Minimal fix (Recommended)" in body
+    assert "   2. Full refactor\n" in body
+    assert "2. Which screen is affected?" in body
+    assert "   1. Dashboard\n" in body
+    assert "   2. Backlog (Recommended)" in body
+    assert "3. Should the legacy path stay?" in body
+    assert body.count("(Recommended)") == 2
+    assert (
+        "Grooming clarification needed before this story can be sized or split:" in body
+    )
+    assert (
+        "Moved to Blocked by the grooming pass. Please answer the open questions "
+        "and move the story back to Todo to resume grooming." in body
+    )
+
+
+def test_clarification_comment_renders_model_style_structured_questions():
+    class Option:
+        def __init__(self, label, recommended=False):
+            self.label = label
+            self.recommended = recommended
+
+    class Question:
+        def __init__(self, text, options=()):
+            self.text = text
+            self.options = list(options)
+
+    body = grooming.format_clarification_comment(
+        [Question("Which scope?", [Option("Minimal", True), Option("Full")])]
+    )
+
+    assert "1. Which scope?" in body
+    assert "   1. Minimal (Recommended)" in body
+    assert "   2. Full\n" in body
+
+
+def test_clarification_comment_keeps_legacy_bullets_for_plain_strings():
+    body = grooming.format_clarification_comment(["What is the scope?"])
+
+    assert "(Recommended)" not in body
+    assert body == (
+        "Grooming clarification needed before this story can be sized or split:\n\n"
+        "Open questions:\n- What is the scope?\n\n"
+        "Moved to Blocked by the grooming pass. Please answer the open questions "
+        "and move the story back to Todo to resume grooming."
+    )
+
+
+def test_clarification_comment_skips_malformed_questions():
+    body = grooming.format_clarification_comment(
+        [
+            "",
+            None,
+            {"text": "  "},
+            {
+                "text": "Valid?",
+                "options": [{"label": ""}, {"label": "Yes", "recommended": True}],
+            },
+        ]
+    )
+
+    assert "1. Valid?" in body
+    assert "   1. Yes (Recommended)" in body
+    assert body.count("\n1. ") == 1
+
+
+def test_clarification_comment_renders_real_blocked_question_models():
+    from models import BlockedQuestion, QuestionOption
+
+    body = grooming.format_clarification_comment(
+        [
+            BlockedQuestion(
+                id="q1",
+                text="Which scope should this cover?",
+                options=[
+                    QuestionOption(label="Minimal fix", recommended=True),
+                    QuestionOption(label="Full refactor"),
+                ],
+                allow_other=True,
+                asked_at="2026-12-18T00:00:00Z",
+                asked_by="grooming",
+            )
+        ]
+    )
+
+    assert "1. Which scope should this cover?" in body
+    assert "   1. Minimal fix (Recommended)" in body
+    assert "   2. Full refactor\n" in body

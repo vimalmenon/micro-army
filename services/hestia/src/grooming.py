@@ -110,8 +110,59 @@ def clarification_questions(story: dict, analysis: dict | None) -> list[str]:
     return list(dict.fromkeys(questions))
 
 
-def format_clarification_comment(questions: list[str]) -> str:
-    bullets = "\n".join(f"- {question}" for question in questions)
+def _clarification_question_parts(
+    question,
+) -> tuple[str, list[tuple[str, bool]]] | None:
+    """Return (text, options) for a structured question; None for plain strings."""
+    if isinstance(question, str):
+        return None
+    if isinstance(question, dict):
+        text = question.get("text")
+        raw_options = question.get("options")
+    else:
+        text = getattr(question, "text", None)
+        raw_options = getattr(question, "options", None)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    options: list[tuple[str, bool]] = []
+    if isinstance(raw_options, (list, tuple)):
+        for option in raw_options:
+            if isinstance(option, dict):
+                label = option.get("label")
+                recommended = bool(option.get("recommended"))
+            else:
+                label = getattr(option, "label", None)
+                recommended = bool(getattr(option, "recommended", False))
+            if isinstance(label, str) and label.strip():
+                options.append((label.strip(), recommended))
+    return text.strip(), options
+
+
+def format_clarification_comment(questions: list) -> str:
+    """Render the Blocked clarification comment as numbered questions/options.
+
+    Structured questions (dicts or model objects with ``text`` and ``options``
+    carrying ``label``/``recommended``) become a numbered list (1., 2., ...)
+    with numbered options and a ``(Recommended)`` marker on the recommended
+    option. Plain string questions keep the legacy bullet rendering so existing
+    Blocked comments and the recovery script still match.
+    """
+    lines: list[str] = []
+    structured_number = 0
+    for question in questions or []:
+        parts = _clarification_question_parts(question)
+        if parts is None:
+            if isinstance(question, str) and question.strip():
+                lines.append(f"- {question.strip()}")
+            continue
+        text, options = parts
+        structured_number += 1
+        lines.append(f"{structured_number}. {text}")
+        for option_number, (label, recommended) in enumerate(options, start=1):
+            marker = " (Recommended)" if recommended else ""
+            lines.append(f"   {option_number}. {label}{marker}")
+
+    bullets = "\n".join(lines)
     return (
         "Grooming clarification needed before this story can be sized or split:\n\n"
         f"Open questions:\n{bullets}\n\n"
