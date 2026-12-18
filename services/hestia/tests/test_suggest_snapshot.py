@@ -150,7 +150,7 @@ def test_refresh_snapshots():
         captured.extend(items)
 
     with (
-        patch("po.suggest_next", new=AsyncMock(return_value=suggest)),
+        patch("po.suggest_next", new=AsyncMock(return_value=suggest)) as suggest_mock,
         patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
         patch(
             "suggest_snapshot.save_suggest_snapshot",
@@ -163,6 +163,7 @@ def test_refresh_snapshots():
     ):
         summary = asyncio.run(refresh_snapshots())
 
+    suggest_mock.assert_awaited_once_with(limit=20)
     assert summary["count"] == 1
     assert [item["identifier"] for item in captured] == ["COM-2", "COM-1"]
     assert captured[0]["agent"] == "homelab"

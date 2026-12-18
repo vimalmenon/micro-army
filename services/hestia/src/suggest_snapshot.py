@@ -8,6 +8,7 @@ from clio_client import get_item, put_item
 SUGGEST_SNAPSHOT_ID = "suggest-next-snapshot"
 IN_PROGRESS_SNAPSHOT_ID = "in-progress-snapshot"
 STALE_AFTER_MINUTES = 120
+SUGGEST_SNAPSHOT_LIMIT = 20
 IN_PROGRESS_DEBOUNCE_SECONDS = 30
 
 _last_in_progress_refresh_at: datetime | None = None
@@ -131,7 +132,7 @@ async def refresh_snapshots() -> dict:
     """Recompute and persist the suggestion and in-progress snapshots."""
     from po import suggest_next
 
-    suggest = await suggest_next()
+    suggest = await suggest_next(limit=SUGGEST_SNAPSHOT_LIMIT)
     await save_suggest_snapshot(suggest)
     await refresh_in_progress_snapshot()
 
