@@ -2,6 +2,7 @@
 
 import logging
 from datetime import datetime, timezone
+from typing import Any
 
 import blog_pipeline
 import httpx
@@ -2293,6 +2294,44 @@ async def update_oracle_scope_allocations(body: dict) -> ScopeAllocations:
 SUGGEST_SNAPSHOT_APP = "po"
 SUGGEST_SNAPSHOT_ID = "suggest-next-snapshot"
 SUGGEST_SNAPSHOT_LIMIT = 20
+
+
+def _snake_case_key(key: str) -> str:
+    """Convert a camelCase or PascalCase field key to snake_case."""
+    out = []
+    for index, char in enumerate(key):
+        if char.isupper() and index > 0 and not key[index - 1].isupper():
+            out.append("_")
+        out.append(char.lower())
+    return "".join(out)
+
+
+def _snake_case_story(item: dict[str, Any]) -> dict[str, Any]:
+    """Return a story mapping with snake_case keys (values untouched, ordering preserved)."""
+    return {_snake_case_key(str(key)): value for key, value in item.items()}
+
+
+def build_focus_backlog(result: dict[str, Any]) -> dict[str, Any]:
+    """Build the focus-first backlog payload from a suggest_next result.
+
+    Caps the backlog at SUGGEST_SNAPSHOT_LIMIT (20) stories without re-sorting
+    (suggest_next already returns focus-first ordering), normalises story field
+    keys to snake_case, and preserves the result metadata fields.
+    """
+    source = result if isinstance(result, dict) else {}
+    raw_backlog = source.get("backlog")
+    backlog_items = raw_backlog if isinstance(raw_backlog, list) else []
+    stories: list[dict[str, Any]] = []
+    for item in backlog_items[:SUGGEST_SNAPSHOT_LIMIT]:
+        if isinstance(item, dict):
+            stories.append(_snake_case_story(item))
+    payload: dict[str, Any] = {
+        _snake_case_key(str(key)): value
+        for key, value in source.items()
+        if key != "backlog"
+    }
+    payload["backlog"] = stories
+    return payload
 
 
 async def refresh_suggest_snapshot(limit: int = SUGGEST_SNAPSHOT_LIMIT) -> dict:
