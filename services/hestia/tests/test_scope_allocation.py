@@ -152,8 +152,26 @@ def test_zero_qualifying_stories():
     assert all(item["actual_pct"] == 0.0 for item in result["profiles"])
 
 
-def test_quota_route(client, admin_headers):
-    backlog = [story("COM-1", "[admin] one")]
+@pytest.mark.parametrize(
+    ("tags", "actual_pct", "delta_pct", "within_tolerance"),
+    [
+        (
+            ["admin"] * 2 + ["vimalmenon"] * 3 + ["completeautomate"] * 5,
+            20.0,
+            0.0,
+            True,
+        ),
+        (["admin"], 100.0, 80.0, False),
+    ],
+)
+def test_quota_route(
+    client, admin_headers, tags, actual_pct, delta_pct, within_tolerance
+):
+    created_at = datetime.now(timezone.utc).isoformat()
+    backlog = [
+        story(f"COM-{index}", f"[{tag}] story", created_at=created_at)
+        for index, tag in enumerate(tags, start=1)
+    ]
     with patch("src.main.get_backlog", new=AsyncMock(return_value=backlog)), patch(
         "src.main.get_allocations", new=AsyncMock(return_value=ALLOCATIONS)
     ):
@@ -161,8 +179,22 @@ def test_quota_route(client, admin_headers):
             "/api/v1/oracle/scope/profiles/quota", headers=admin_headers
         )
     assert response.status_code == 200
-    assert response.json()["total_stories"] == 1
-    assert response.json()["profiles"][0]["actual_count"] == 1
+    result = response.json()
+    assert result["total_stories"] == len(tags)
+    for item in result["profiles"]:
+        assert {
+            "target_pct",
+            "actual_pct",
+            "delta_pct",
+            "within_tolerance",
+        } <= item.keys()
+        assert isinstance(item["within_tolerance"], bool)
+    admin = profile(result, "admin")
+    assert admin["actual_count"] == tags.count("admin")
+    assert admin["target_pct"] == 20
+    assert admin["actual_pct"] == actual_pct
+    assert admin["delta_pct"] == delta_pct
+    assert admin["within_tolerance"] is within_tolerance
 
 
 def test_quota_route_returns_bad_gateway_for_upstream_error(client, admin_headers):

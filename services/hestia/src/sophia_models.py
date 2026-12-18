@@ -1281,6 +1281,7 @@ class ScopeQuotaProfile(BaseModel):
     actual_count: int
     delta_pct: float
     on_target: bool
+    within_tolerance: bool
 
 
 class ScopeQuotaResponse(BaseModel):
