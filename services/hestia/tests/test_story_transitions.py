@@ -425,3 +425,40 @@ def test_patch_lead_new_stage_persists_to_clio_with_iso_updated_at(monkeypatch):
     assert transition["new_stage"] == "qualified"
     assert transition["at"] == updated_at
     assert second.args == ("CA#Lead", "lead-1482")
+
+
+def test_patch_lead_stage_transition_history_write_failure_is_fail_soft(
+    monkeypatch, caplog
+):
+    """Keep the stage update successful when the history write fails."""
+    monkeypatch.setattr(main.settings, "pythia_svc_url", "http://pythia.test")
+    lead = {"id": "lead-1488", "title": "Lead 1488", "source": "reddit"}
+    client = MagicMock()
+    client.get = AsyncMock(
+        return_value=MagicMock(
+            status_code=200, json=lambda: {**lead, "state": "discovery"}
+        )
+    )
+    client.patch = AsyncMock(
+        return_value=MagicMock(
+            status_code=200, json=lambda: {**lead, "state": "qualified"}
+        )
+    )
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    put = AsyncMock(side_effect=[{"ok": True}, RuntimeError("history write failed")])
+    with (
+        patch.object(main.httpx, "AsyncClient", MagicMock(return_value=client)),
+        patch.object(po, "put_item", put),
+        caplog.at_level("WARNING", logger="po"),
+    ):
+        response = asyncio.run(
+            main.update_lead_state("lead-1488", {"stage": "qualified"})
+        )
+
+    assert response.status_code == 200
+    body = json.loads(response.body)
+    assert body["stage"] == body["state"] == "qualified"
+    assert put.await_count == 2
+    assert body["history_recorded"] is False
+    assert "failed to record stage transition history" in caplog.text
