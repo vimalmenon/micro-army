@@ -56,7 +56,11 @@ from focus_areas import (
     delete_focus_area,
     list_focus_areas,
 )
-from grooming import run_grooming_pass, run_split_pass
+from grooming import (
+    format_clarification_comment,
+    run_grooming_pass,
+    run_split_pass,
+)
 from grooming_models import GroomingPassResponse, SplitPassResponse
 from health_alerts import check_self_health_and_notify
 from health_probe_runner import (
@@ -82,6 +86,7 @@ from metrics_dashboard import build_analytics, get_service_metrics
 from models import (
     AnswerPayload,
     AnswerRequest,
+    BlockedQuestionsRequest,
     HealthResponse,
     MessageDeleteResponse,
     MessageDetail,
@@ -1292,6 +1297,25 @@ async def publish_blocked_questions(identifier: str, questions: list) -> dict:
     payload = build_blocked_questions_payload(questions)
     result = await po.set_story_specs(identifier, blocked_questions=payload)
     logger.info("stored %d blocked questions for %s", len(payload), identifier)
+    return result
+
+
+@app.post(
+    "/internal/stories/{id}/questions",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_post_story_questions(id: str, body: BlockedQuestionsRequest):
+    questions = body.questions
+    result = await publish_blocked_questions(id, questions)
+    try:
+        await add_comment(id, format_clarification_comment(questions))
+    except Exception as exc:  # noqa: BLE001 — comment post is optional
+        logger.error("failed to post clarification comment for %s: %s", id, exc)
+    try:
+        await update_state(id, "Blocked")
+    except Exception as exc:  # noqa: BLE001 — state update is optional
+        logger.error("failed to set %s to Blocked after posting questions: %s", id, exc)
     return result
 
 
