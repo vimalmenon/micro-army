@@ -401,3 +401,116 @@ def test_admin_delete_success_route_returns_200_and_deleted_body_with_asyncmock(
     assert response.status_code == 200
     assert response.json() == {"username": "alice", "deleted": True}
     success.assert_awaited_once_with("alice")
+
+
+def test_admin_user_endpoints_reject_401_and_non_admin_403_via_asyncio_run(
+    client, non_admin_headers, _cognito_configured, monkeypatch
+):
+    from auth.cognito import verifier
+    from auth.dependencies import require_admin
+    from fastapi.security import HTTPAuthorizationCredentials
+
+    async def _verify(_token: str) -> CognitoClaims:
+        return CognitoClaims(
+            sub="google_user",
+            email="user@example.com",
+            cognito_groups=[],
+            token_use="access",
+        )
+
+    monkeypatch.setattr(verifier, "verify", _verify)
+    list_users = AsyncMock(return_value={"Users": []})
+    create_user = AsyncMock()
+    with (
+        patch.object(admin_routes, "list_users", list_users),
+        patch.object(admin_routes, "create_user", create_user),
+    ):
+        for method, url, body in (
+            ("GET", "/admin/users", None),
+            ("POST", "/admin/users", {"email": "new@example.com"}),
+        ):
+            assert client.request(method, url, json=body).status_code == 401
+            response = client.request(method, url, json=body, headers=non_admin_headers)
+            assert response.status_code == 403
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(require_admin(None))
+        assert exc.value.status_code == 401
+        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="tok")
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(require_admin(credentials))
+        assert exc.value.status_code == 403
+    list_users.assert_not_awaited()
+    create_user.assert_not_awaited()
+
+
+def test_admin_user_route_dependencies_require_admin():
+    from auth.dependencies import require_admin
+    from fastapi.routing import APIRoute
+    from sophia_routes import router as sophia_router
+
+    for method, path in (("GET", "/admin/users"), ("POST", "/admin/users")):
+        route = next(
+            route
+            for route in sophia_router.routes
+            if isinstance(route, APIRoute)
+            and route.path == path
+            and method in route.methods
+        )
+        assert any(dep.call is require_admin for dep in route.dependant.dependencies)
+    assert sophia_routes.list_admin_users.__doc__
+    assert sophia_routes.create_admin_user_route.__doc__
+
+
+def test_admin_users_list_empty_via_asyncio_run():
+    listed = AsyncMock(return_value={"Users": []})
+    with patch.object(admin_routes, "list_users", listed):
+        result = asyncio.run(sophia_routes.list_admin_users())
+    assert result.model_dump() == {"items": [], "total": 0}
+    listed.assert_awaited_once_with()
+
+
+def test_admin_users_list_forwards_pagination_token_via_asyncio_run():
+    listed = AsyncMock(return_value={"Users": []})
+    with patch.object(admin_routes, "list_users", listed):
+        result = asyncio.run(sophia_routes.list_admin_users(next_token="page-2"))
+    assert result.model_dump() == {"items": [], "total": 0}
+    listed.assert_awaited_once_with(next_token="page-2")
+
+
+def test_admin_users_list_cognito_failure_degrades_via_asyncio_run(caplog):
+    listed = AsyncMock(side_effect=RuntimeError("cognito down"))
+    with (
+        patch.object(admin_routes, "list_users", listed),
+        caplog.at_level(logging.ERROR, logger="sophia_routes"),
+    ):
+        result = asyncio.run(sophia_routes.list_admin_users())
+    assert result.model_dump() == {"items": [], "total": 0}
+    assert "Cognito admin list users failed: cognito down" in caplog.messages
+
+
+def test_admin_create_user_duplicate_and_failure_via_asyncio_run(caplog):
+    from sophia_models import CreateUserRequest
+
+    body = CreateUserRequest(email="dup@example.com")
+    duplicate = AsyncMock(
+        side_effect=RuntimeError("UsernameExistsException: User already exists")
+    )
+    with (
+        patch.object(admin_routes, "create_user", duplicate),
+        caplog.at_level(logging.ERROR, logger="sophia_routes"),
+        pytest.raises(HTTPException) as exc,
+    ):
+        asyncio.run(sophia_routes.create_admin_user_route(body))
+    assert exc.value.status_code == 409
+    assert "already exists" in exc.value.detail
+    duplicate.assert_awaited_once()
+
+    failure = AsyncMock(side_effect=RuntimeError("cognito down"))
+    with (
+        patch.object(admin_routes, "create_user", failure),
+        caplog.at_level(logging.ERROR, logger="sophia_routes"),
+        pytest.raises(HTTPException) as exc,
+    ):
+        asyncio.run(sophia_routes.create_admin_user_route(body))
+    assert exc.value.status_code == 502
+    assert "Cognito admin create user failed: cognito down" in caplog.messages
