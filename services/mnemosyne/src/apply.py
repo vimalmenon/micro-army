@@ -19,6 +19,7 @@ from shared.correlation import correlation_headers
 logger = logging.getLogger(__name__)
 
 STORY_APP = "story"
+WRAPPER_ID = "main-story:backfill"
 PLACEHOLDER = "Acceptance criteria to be defined."
 CLIO_URL = os.getenv("CLIO_SVC_URL", "http://clio:8000")
 
@@ -43,6 +44,19 @@ def _has_criteria(story: dict[str, Any]) -> bool:
 def _is_placeholder(story: dict[str, Any]) -> bool:
     value = story.get("acceptance_criteria")
     return isinstance(value, str) and PLACEHOLDER in value
+
+
+def _is_wrapper(story: dict[str, Any]) -> bool:
+    return bool(story.get("main_story")) or _story_id(story) == WRAPPER_ID
+
+
+def _is_orphan(story: dict[str, Any]) -> bool:
+    return (
+        isinstance(story, dict)
+        and not _is_wrapper(story)
+        and bool(_story_id(story))
+        and not str(story.get("parent") or "").strip()
+    )
 
 
 async def query_items(app: str = STORY_APP) -> list[dict[str, Any]]:
@@ -102,8 +116,11 @@ async def apply_story_structure(
     items = list(stories) if stories is not None else await query_items(STORY_APP)
     now = _now()
     writes = 0
+    updated_items: dict[int, dict[str, Any]] = {}
     for story in items:
         if not isinstance(story, dict):
+            continue
+        if _is_wrapper(story) or _has_criteria(story):
             continue
         story_id = _story_id(story)
         if not story_id:
@@ -120,8 +137,40 @@ async def apply_story_structure(
         item.setdefault("created_at", now)
         item["updated_at"] = now
         await put_item(item)
+        updated_items[id(story)] = item
         writes += 1
         logger.info("added acceptance criteria placeholder to %s", story_id)
+
+    orphans = [story for story in items if _is_orphan(story)]
+    if orphans:
+        existing_wrapper = await get_item(STORY_APP, WRAPPER_ID)
+        if isinstance(existing_wrapper, dict) and existing_wrapper:
+            logger.info("main-story wrapper %s already exists; skipping", WRAPPER_ID)
+        else:
+            wrapper_item = {
+                "app": STORY_APP,
+                "id": WRAPPER_ID,
+                "identifier": WRAPPER_ID,
+                "title": "Main story wrapper",
+                "main_story": True,
+                "acceptance_criteria": PLACEHOLDER,
+                "created_at": now,
+                "updated_at": now,
+            }
+            await put_item(wrapper_item)
+            writes += 1
+            logger.info("created main-story wrapper %s", WRAPPER_ID)
+            for orphan in orphans:
+                item = copy.deepcopy(updated_items.get(id(orphan), orphan))
+                item["app"] = STORY_APP
+                item["id"] = _story_id(orphan)
+                item["parent"] = WRAPPER_ID
+                item["updated_at"] = now
+                await put_item(item)
+                writes += 1
+                logger.info(
+                    "linked orphan %s to wrapper %s", _story_id(orphan), WRAPPER_ID
+                )
     return writes
 
 
