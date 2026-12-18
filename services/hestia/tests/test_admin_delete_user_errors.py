@@ -46,3 +46,32 @@ def test_remove_user_upstream_failure_returns_clear_502():
             asyncio.run(admin_routes.remove_user("alice"))
     assert exc.value.status_code == 502
     assert exc.value.detail == "Cognito admin operation failed: cognito down"
+
+
+def test_remove_user_rejects_self_deletion_with_clear_error():
+    from auth.cognito import CognitoClaims
+
+    claims = CognitoClaims(
+        sub="google_admin",
+        email="vimal.webs@gmail.com",
+        username="google_admin",
+        cognito_groups=["Admin"],
+        token_use="access",
+    )
+    with patch.object(admin_routes, "delete_user", AsyncMock()) as delete:
+        for target in ("google_admin", "vimal.webs@gmail.com", "google_admin"):
+            with pytest.raises(HTTPException) as exc:
+                asyncio.run(admin_routes.remove_user(target, claims=claims))
+            assert exc.value.status_code == 400
+            assert "own admin account" in exc.value.detail.lower()
+    delete.assert_not_awaited()
+
+
+def test_remove_user_self_deletion_route_returns_400(client, admin_headers):
+    with patch.object(admin_routes, "delete_user", AsyncMock()) as delete:
+        response = client.delete(
+            "/admin/users/vimal.webs@gmail.com", headers=admin_headers
+        )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Cannot delete your own admin account"
+    delete.assert_not_awaited()
