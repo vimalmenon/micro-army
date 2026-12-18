@@ -175,3 +175,47 @@ def test_admin_role_fail_soft_upstream_error_returns_502_with_asyncio_run(caplog
             assert exc.value.status_code == 502
             assert "Cognito admin operation failed" in exc.value.detail
     assert any("cognito down" in record.getMessage() for record in caplog.records)
+
+
+def test_delete_admin_user_logs_info_on_success(caplog):
+    upstream = AsyncMock(return_value={"ResponseMetadata": {"HTTPStatusCode": 200}})
+
+    with (
+        patch.object(admin_routes, "delete_user", upstream),
+        caplog.at_level(logging.INFO, logger="sophia_routes"),
+    ):
+        result = asyncio.run(sophia_routes.delete_admin_user("alice"))
+
+    assert result == {"ResponseMetadata": {"HTTPStatusCode": 200}}
+    upstream.assert_awaited_once_with("alice")
+    assert any(
+        record.levelname == "INFO"
+        and record.getMessage() == "Cognito AdminDeleteUser succeeded for alice"
+        for record in caplog.records
+    )
+
+
+def test_delete_admin_user_logs_error_and_reraises_on_upstream_failure(caplog):
+    upstream = AsyncMock(side_effect=RuntimeError("cognito down"))
+
+    with (
+        patch.object(admin_routes, "delete_user", upstream),
+        caplog.at_level(logging.ERROR, logger="sophia_routes"),
+        pytest.raises(RuntimeError, match="cognito down"),
+    ):
+        asyncio.run(sophia_routes.delete_admin_user("alice"))
+
+    upstream.assert_awaited_once_with("alice")
+    expected = "Cognito AdminDeleteUser failed for alice: cognito down"
+    assert any(
+        record.levelname == "ERROR" and record.getMessage() == expected
+        for record in caplog.records
+    )
+
+
+def test_delete_admin_user_is_typed_and_documented():
+    assert inspect.iscoroutinefunction(sophia_routes.delete_admin_user)
+    assert sophia_routes.delete_admin_user.__doc__
+    signature = inspect.signature(sophia_routes.delete_admin_user)
+    assert signature.parameters["username"].annotation is str
+    assert signature.return_annotation != inspect.Signature.empty

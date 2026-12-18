@@ -280,6 +280,17 @@ async def assign_user_role(username: str, role: str) -> dict[str, str]:
     return await admin_routes.add_user_to_group(username, role)
 
 
+async def delete_admin_user(username: str) -> dict[str, Any]:
+    """Module-level helper wrapping Cognito AdminDeleteUser via admin_routes."""
+    try:
+        result = await admin_routes.delete_user(username)
+    except Exception as exc:
+        logger.error("Cognito AdminDeleteUser failed for %s: %s", username, exc)
+        raise
+    logger.info("Cognito AdminDeleteUser succeeded for %s", username)
+    return result if isinstance(result, dict) else {}
+
+
 @router.post(
     "/admin/users/{username}/roles/{role}", dependencies=[Depends(require_admin)]
 )
