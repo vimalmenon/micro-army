@@ -81,20 +81,17 @@ def test_require_admin_strict_fails_closed_without_cognito(
     monkeypatch.setattr(settings, "cognito_app_client_id", "")
 
     for method, path, body, wrapper in ADMIN_REQUESTS:
-        if wrapper not in {
-            "remove_user_from_group",
-        }:
+        if method == "GET":
+            with patch.object(admin_routes, wrapper, return_value={}):
+                response = client.get(path)
+            assert response.status_code == 200
+            assert response.json() == {"items": [], "total": 0}
             continue
         with patch.object(admin_routes, wrapper) as upstream:
             response = client.request(method, path, headers=headers, json=body)
         assert response.status_code == 503
         assert "Cognito" in response.json()["detail"]
         upstream.assert_not_awaited()
-
-    with patch.object(admin_routes, "list_users", return_value={"Users": []}):
-        response = client.get("/admin/users")
-    assert response.status_code == 200
-    assert response.json() == {"items": [], "total": 0}
 
 
 @pytest.mark.parametrize("configured,status_code", [(False, 503), (True, 401)])

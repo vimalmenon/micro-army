@@ -3,7 +3,7 @@ import logging
 from unittest.mock import AsyncMock, patch
 
 import admin_routes
-from auth.dependencies import require_admin
+from auth.dependencies import require_admin_strict
 from fastapi.routing import APIRoute
 from sophia_models import AdminDeleteUserResponse
 from sophia_routes import router as sophia_router
@@ -11,7 +11,7 @@ from sophia_routes import router as sophia_router
 DELETE_URL = "/admin/users/alice"
 
 
-def test_delete_user_route_registered_with_require_admin():
+def test_delete_user_route_registered_with_require_admin_strict():
     route = next(
         route
         for route in sophia_router.routes
@@ -23,7 +23,8 @@ def test_delete_user_route_registered_with_require_admin():
     assert inspect.getdoc(route.endpoint)
     assert inspect.signature(route.endpoint).return_annotation is AdminDeleteUserResponse
     assert route.response_model is AdminDeleteUserResponse
-    assert any(dep.call is require_admin for dep in route.dependant.dependencies)
+    dependencies = {dep.name: dep.call for dep in route.dependant.dependencies}
+    assert dependencies == {None: require_admin_strict, "claims": require_admin_strict}
 
 
 def test_delete_user_returns_confirmation(client, admin_headers):

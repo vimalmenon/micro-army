@@ -444,19 +444,19 @@ def test_admin_user_endpoints_reject_401_and_non_admin_403_via_asyncio_run(
 
 
 def test_admin_user_route_dependencies_require_admin():
-    from auth.dependencies import require_admin
+    from auth.dependencies import require_admin, require_admin_strict
     from fastapi.routing import APIRoute
     from sophia_routes import router as sophia_router
 
-    for method, path in (("GET", "/admin/users"), ("POST", "/admin/users")):
+    for method, dependency in (("GET", require_admin), ("POST", require_admin_strict)):
         route = next(
             route
             for route in sophia_router.routes
             if isinstance(route, APIRoute)
-            and route.path == path
+            and route.path == "/admin/users"
             and method in route.methods
         )
-        assert any(dep.call is require_admin for dep in route.dependant.dependencies)
+        assert any(dep.call is dependency for dep in route.dependant.dependencies)
     assert sophia_routes.list_admin_users.__doc__
     assert sophia_routes.create_admin_user_route.__doc__
 

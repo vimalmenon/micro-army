@@ -13,7 +13,7 @@ import script_pipeline
 from anomaly_scan import run_scan
 from athena_client import UpstreamError, get_article, list_articles, search_articles
 from auth.cognito import CognitoClaims
-from auth.dependencies import require_admin, require_admin_or_internal
+from auth.dependencies import require_admin, require_admin_or_internal, require_admin_strict
 from backlog_cleanup import is_deletable
 from blog_writer import suggest_blog_topics
 from clio_client import (
@@ -320,7 +320,7 @@ async def list_admin_users(next_token: str | None = None) -> UserListResponse:
 
 
 @router.post(
-    "/admin/users/{username}/roles/{role}", dependencies=[Depends(require_admin)]
+    "/admin/users/{username}/roles/{role}", dependencies=[Depends(require_admin_strict)]
 )
 async def assign_admin_role(username: str, role: str) -> dict[str, str]:
     """Assign a known Cognito role/group to a user."""
@@ -347,10 +347,10 @@ async def assign_admin_role(username: str, role: str) -> dict[str, str]:
     "/admin/users/{username}",
     response_model=AdminDeleteUserResponse,
     response_model_exclude_none=True,
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_strict)],
 )
 async def delete_admin_user_route(
-    username: str, claims: CognitoClaims | None = Depends(require_admin)
+    username: str, claims: CognitoClaims | None = Depends(require_admin_strict)
 ) -> AdminDeleteUserResponse:
     """Delete a Cognito user (admin-gated) and return the Pydantic confirmation."""
     if isinstance(claims, CognitoClaims):
@@ -416,7 +416,7 @@ async def admin_create_user(
     "/admin/users",
     response_model=UserListItem,
     status_code=201,
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_strict)],
 )
 async def create_admin_user_route(body: CreateUserRequest) -> UserListItem:
     """Create a Cognito user (admin-gated), assign requested groups and return the user."""
