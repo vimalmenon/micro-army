@@ -574,8 +574,7 @@ def test_orpheus_batch_apply_true_awaits_put_item_for_each_record():
         result = asyncio.run(main.run_batch(records, startup_check=startup, apply=True))
 
     assert result == {"processed": 2, "failed": 0}
-    put_item.assert_awaited()
-    assert put_item.await_count == 2
+    assert put_item.await_count == len(records)
     assert [c.args[0] for c in put_item.await_args_list] == records
 
 
@@ -598,7 +597,7 @@ def test_orpheus_main_dry_run_exits_zero_after_printing_counts_and_apply_writes(
 
         apply_rc = main.main(["--apply"], records=records)
         assert apply_rc == 0
-        assert put_item.await_count == 2
+        assert put_item.await_count == len(records)
         assert put_item.await_args_list == [call(record) for record in records]
         assert "DRY RUN" not in capsys.readouterr().out
 
