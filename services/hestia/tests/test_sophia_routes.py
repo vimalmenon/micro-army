@@ -345,9 +345,10 @@ def test_admin_delete_endpoint_success_200_via_asyncio_run():
 def test_admin_delete_endpoint_non_admin_403_via_asyncio_run(
     _cognito_configured, monkeypatch
 ):
+    from fastapi.security import HTTPAuthorizationCredentials
+
     from auth.cognito import verifier
     from auth.dependencies import require_admin_strict
-    from fastapi.security import HTTPAuthorizationCredentials
 
     async def _verify(_token: str) -> CognitoClaims:
         return CognitoClaims(
@@ -388,3 +389,15 @@ def test_admin_delete_endpoint_upstream_failure_via_asyncio_run(caplog):
         asyncio.run(admin_routes.remove_user("alice", claims=None))
     assert exc.value.status_code == 502
     assert "Cognito admin operation failed: cognito down" in exc.value.detail
+
+
+def test_admin_delete_success_route_returns_200_and_deleted_body_with_asyncmock(
+    client, admin_headers
+):
+    success = AsyncMock(return_value={"ResponseMetadata": {"HTTPStatusCode": 200}})
+    with patch.object(admin_routes, "delete_user", success):
+        response = client.delete("/admin/users/alice", headers=admin_headers)
+
+    assert response.status_code == 200
+    assert response.json() == {"username": "alice", "deleted": True}
+    success.assert_awaited_once_with("alice")
