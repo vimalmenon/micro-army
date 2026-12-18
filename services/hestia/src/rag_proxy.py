@@ -6,7 +6,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-from auth.dependencies import require_admin
+from auth.dependencies import require_admin, require_admin_strict
 from config import settings
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
@@ -35,13 +35,7 @@ def _headers(request: Request) -> dict[str, str]:
     return headers
 
 
-@router.api_route(
-    "/rag/{path:path}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
-    dependencies=[Depends(require_admin)],
-    tags=["rag"],
-)
-async def proxy_rag(path: str, request: Request):
+async def _proxy_rag(path: str, request: Request) -> Response:
     url = f"{settings.rag_svc_url.rstrip('/')}/rag/{path}"
     try:
         async with httpx.AsyncClient(
@@ -69,6 +63,28 @@ async def proxy_rag(path: str, request: Request):
             if key.lower() not in _HOP_BY_HOP and key.lower() != "content-length"
         },
     )
+
+
+@router.api_route(
+    "/rag/{path:path}",
+    methods=["GET", "HEAD", "OPTIONS"],
+    dependencies=[Depends(require_admin)],
+    tags=["rag"],
+)
+async def proxy_rag(path: str, request: Request) -> Response:
+    """Proxy read-only rag-orchestrator requests for admins."""
+    return await _proxy_rag(path, request)
+
+
+@router.api_route(
+    "/rag/{path:path}",
+    methods=["POST", "PUT", "PATCH", "DELETE"],
+    dependencies=[Depends(require_admin_strict)],
+    tags=["rag"],
+)
+async def proxy_rag_mutate(path: str, request: Request) -> Response:
+    """Proxy destructive rag-orchestrator requests for strictly verified admins."""
+    return await _proxy_rag(path, request)
 
 
 async def test_integration_upstream(integration_id: str) -> dict[str, Any]:
