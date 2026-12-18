@@ -2496,6 +2496,8 @@ class DeleteUserResponse(BaseModel):
 class AdminDeleteUserResponse(DeleteUserResponse):
     """Result of deleting a user via the admin endpoint."""
 
+    message: str | None = None
+
 
 AdminDeleteUser = AdminDeleteUserResponse
 
