@@ -381,3 +381,102 @@ def test_reject_proposal_marks_rejected_without_applying():
 
     assert result["status"] == "rejected"
     set_allocations.assert_not_awaited()
+
+
+def test_run_proposal_job_persists_proposal_with_expected_keys_and_no_apply():
+    stored = {
+        "profiles": {"admin": {"name": "admin"}},
+        "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+        "active_profile": "admin",
+        "version": 1,
+    }
+    get_item = AsyncMock(return_value=stored)
+    put_item = AsyncMock(return_value={})
+    set_allocations = AsyncMock()
+    created_at = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    backlog = [
+        _story("[admin] work one", created_at),
+        _story("[admin] work two", created_at),
+    ]
+
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_allocation_job.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("scope_allocation_job.get_focus", new=AsyncMock(return_value=None)),
+        patch("scope_allocation_job.put_item", new=put_item),
+        patch("scope_profiles.set_allocations", new=set_allocations),
+    ):
+        result = asyncio.run(saj.run_proposal_job(rng=random.Random(3)))
+
+    assert result["status"] == "proposed"
+    assert get_item.await_count >= 1
+    assert put_item.await_count == 1
+    call = put_item.await_args
+    assert call.args[0] == saj.PROPOSALS_APP == "scope-allocation-proposals"
+    assert call.args[1] == result["proposal_id"]
+    assert set(call.kwargs) == {
+        "id",
+        "status",
+        "proposed",
+        "current",
+        "rationale",
+        "signal_snapshot",
+        "actor",
+        "created_at",
+    }
+    assert call.kwargs["id"] == result["proposal_id"]
+    assert call.kwargs["status"] == "pending"
+    assert call.kwargs["proposed"] == result["proposed"]
+    assert call.kwargs["current"] == stored["allocations"]
+    assert call.kwargs["actor"] == "allocation-job"
+    assert isinstance(call.kwargs["created_at"], str)
+    set_allocations.assert_not_awaited()
+    set_allocations.assert_not_called()
+    assert "set_allocations" not in vars(saj)
+    assert not hasattr(saj, "set_allocations")
+
+
+def test_run_proposal_job_same_seed_repeats_identical_proposed_map():
+    stored = {
+        "profiles": {"admin": {"name": "admin"}},
+        "allocations": {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+        "active_profile": "admin",
+        "version": 1,
+    }
+    created_at = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    backlog = [
+        _story("[admin] work one", created_at),
+        _story("[admin] work two", created_at),
+        _story("[admin] work three", created_at),
+        _story("[completeautomate] work", created_at),
+        _story("[vimalmenon] work", created_at),
+    ]
+
+    def run_once():
+        get_item = AsyncMock(return_value=stored)
+        put_item = AsyncMock(return_value={})
+        get_backlog = AsyncMock(return_value=backlog)
+        get_focus = AsyncMock(return_value=None)
+        set_allocations = AsyncMock()
+        with (
+            patch("scope_profiles.get_item", new=get_item),
+            patch("scope_allocation_job.get_backlog", new=get_backlog),
+            patch("scope_allocation_job.get_focus", new=get_focus),
+            patch("scope_allocation_job.put_item", new=put_item),
+            patch("scope_profiles.set_allocations", new=set_allocations),
+        ):
+            result = asyncio.run(saj.run_proposal_job(rng=random.Random(11)))
+
+        set_allocations.assert_not_awaited()
+        return result, put_item
+
+    first, first_put = run_once()
+    second, second_put = run_once()
+
+    assert first["status"] == second["status"] == "proposed"
+    assert first["proposed"] == second["proposed"] != stored["allocations"]
+    assert (
+        first_put.await_args.kwargs["proposed"]
+        == second_put.await_args.kwargs["proposed"]
+        == first["proposed"]
+    )
