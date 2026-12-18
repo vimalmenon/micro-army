@@ -527,6 +527,11 @@ def _propagate_parent_started_at(
 
 def _set_started_at_if_null(conn, target_id: str, value: str) -> None:
     """Set a target issue's started_at to value only when it is currently NULL."""
+    row = conn.execute(
+        "SELECT started_at FROM issues WHERE id=?", (target_id,)
+    ).fetchone()
+    if row is None or row["started_at"] is not None:
+        return
     conn.execute(
         "UPDATE issues SET started_at=? WHERE id=? AND started_at IS NULL",
         (value, target_id),
@@ -627,22 +632,39 @@ def update_state(
         if row["state"] == "Grooming" and state != "Grooming":
             grooming_completed_at = _iso_now()
 
-        conn.execute(
-            """
-            UPDATE issues
-            SET state=?, started_at=?, completed_at=?,
-                grooming_started_at=?, grooming_completed_at=?
-            WHERE id=?
-            """,
-            (
-                state,
-                started_at,
-                completed_at,
-                grooming_started_at,
-                grooming_completed_at,
-                identifier,
-            ),
-        )
+        if started_at == row["started_at"]:
+            conn.execute(
+                """
+                UPDATE issues
+                SET state=?, completed_at=?,
+                    grooming_started_at=?, grooming_completed_at=?
+                WHERE id=?
+                """,
+                (
+                    state,
+                    completed_at,
+                    grooming_started_at,
+                    grooming_completed_at,
+                    identifier,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE issues
+                SET state=?, started_at=?, completed_at=?,
+                    grooming_started_at=?, grooming_completed_at=?
+                WHERE id=?
+                """,
+                (
+                    state,
+                    started_at,
+                    completed_at,
+                    grooming_started_at,
+                    grooming_completed_at,
+                    identifier,
+                ),
+            )
 
         if row["state"] != state:
             if state in _TERMINAL_STATES:
