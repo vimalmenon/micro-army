@@ -79,7 +79,9 @@ def test_pick_story_allows_active():
     ), patch(
         "po.update_state",
         new=AsyncMock(return_value={"identifier": "COM-1", "state": "Ready"}),
-    ) as upd, patch("po._require_ready", new=AsyncMock()):
+    ) as upd, patch(
+        "po._require_ready", new=AsyncMock()
+    ):
         result = asyncio.run(pick_story("COM-1"))
     assert result["state"] == "Ready"
     upd.assert_awaited_once_with("COM-1", "Ready")
@@ -198,3 +200,25 @@ def test_persist_lead_stage_transition_error_path_raises_when_clio_rejects_write
             asyncio.run(po.persist_lead_stage_transition(lead, "qualified"))
 
     clio_put.assert_awaited_once()
+
+
+def test_non_editable_stage_update_rejected_via_ensure_editable_without_clio_write():
+    done_story = {"identifier": "COM-1", "title": "Done story", "state": "Done"}
+    clio_put = AsyncMock(return_value={"ok": True})
+    update_state = AsyncMock()
+    ensure_editable = AsyncMock(wraps=po._ensure_editable)
+
+    with (
+        patch("po.get_issue", new=AsyncMock(return_value=done_story)),
+        patch.object(po, "_ensure_editable", new=ensure_editable),
+        patch.object(po, "put_item", clio_put),
+        patch.object(po, "update_state", new=update_state),
+        pytest.raises(UpstreamError, match="story COM-1 is Done; not editable"),
+    ):
+        asyncio.run(po.transition_story("COM-1", "Ready"))
+
+    ensure_editable.assert_awaited_once_with("COM-1")
+    clio_put.assert_not_awaited()
+    clio_put.assert_not_called()
+    update_state.assert_not_awaited()
+    update_state.assert_not_called()
