@@ -81,6 +81,7 @@ from loki_client import list_app_labels
 from metrics_dashboard import build_analytics, get_service_metrics
 from models import (
     AnswerPayload,
+    AnswerRequest,
     HealthResponse,
     MessageDeleteResponse,
     MessageDetail,
@@ -1166,6 +1167,11 @@ async def internal_grooming_split() -> SplitPassResponse:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+async def get_item(app: str, id_: str) -> dict | None:
+    """Read a Clio KV item via the existing Clio client."""
+    return await clio_client.get_item(app, id_)
+
+
 async def _append_answer_comment(identifier: str, body_text: str) -> None:
     """Append the owner's answer comment fail-soft."""
     try:
@@ -1198,7 +1204,7 @@ async def answer_blocked_question(
 ) -> dict:
     """Record an answer, clear the question, and move to Todo when none remain."""
     try:
-        item = await clio_client.get_item_strict("po", f"specs:{identifier}") or {}
+        item = await get_item("po", f"specs:{identifier}")
     except Exception as exc:  # noqa: BLE001 — handled fail-soft
         logger.error("failed to load specs for %s: %s", identifier, exc)
         return {
@@ -1208,6 +1214,8 @@ async def answer_blocked_question(
             "state_changed": False,
             "error": "specs_unavailable",
         }
+    if item is None:
+        raise HTTPException(status_code=404, detail="story not found")
 
     blocked = list(item.get("blocked_questions") or [])
     answered = next(
@@ -1257,14 +1265,13 @@ async def answer_blocked_question(
 
 
 @app.post(
-    "/internal/stories/{identifier}/questions/{qid}/answer",
+    "/internal/stories/{id}/questions/{qid}/answer",
     tags=["internal"],
     dependencies=[Depends(require_internal)],
 )
-async def internal_answer_blocked_question(
-    identifier: str, qid: str, body: AnswerPayload
-):
-    return await answer_blocked_question(identifier, qid, body)
+async def internal_answer_blocked_question(id: str, qid: str, body: AnswerRequest):
+    payload = AnswerPayload(option_id=body.option_id, free_text=body.text)
+    return await answer_blocked_question(id, qid, payload)
 
 
 def build_blocked_questions_payload(questions: list) -> list[dict]:
