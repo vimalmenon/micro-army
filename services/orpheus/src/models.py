@@ -391,3 +391,29 @@ class TtsSettings(BaseModel):
 
 
 TTSSettings = TtsSettings
+
+
+class MeasuredCost(BaseModel):
+    """Measured billing details for a text-to-speech response."""
+
+    character_count: int = Field(..., ge=0, description="Measured character count billed")
+    billed_cost: float = Field(..., ge=0, description="Billed cost in USD")
+    audio_format: str = Field(
+        ..., min_length=1, description="Returned audio format (e.g. mp3, wav)"
+    )
+    created_at: str = Field(..., description="ISO 8601 creation timestamp")
+    updated_at: str = Field(..., description="ISO 8601 update timestamp")
+
+    @field_validator("created_at", "updated_at")
+    @classmethod
+    def validate_iso_timestamps(cls, value: str) -> str:
+        try:
+            datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except (ValueError, TypeError) as exc:
+            raise ValueError("must be an ISO 8601 timestamp") from exc
+        return value
+
+
+TtsMeasurement = MeasuredCost
+CostMeasurement = MeasuredCost
+MeasuredCostResponse = MeasuredCost
