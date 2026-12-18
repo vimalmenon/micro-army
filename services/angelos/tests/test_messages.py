@@ -25,6 +25,17 @@ def _message_warnings(caplog):
     ]
 
 
+@pytest.fixture
+def configured_hestia(monkeypatch):
+    from config import settings
+
+    monkeypatch.setattr(
+        settings, "hestia_svc_url", "http://hestia.microservices.svc.cluster.local:8000"
+    )
+    monkeypatch.setattr(settings, "hestia_api_key", "service-key-123")
+    monkeypatch.setattr(main, "_HESTIA_SUBSCRIBER_COUNT", None)
+
+
 def test_post_messages_awaits_notify_hestia_after_clio_write_succeeds(
     client, mock_dynamo_svc, monkeypatch
 ):
@@ -97,7 +108,9 @@ def test_notify_hestia_exception_does_not_fail_message_creation(
     ) in caplog.record_tuples
 
 
-def test_notify_hestia_helper_builds_payload_and_delegates(monkeypatch):
+def test_notify_hestia_helper_builds_payload_and_delegates(
+    configured_hestia, monkeypatch
+):
     sender = AsyncMock(return_value=True)
     monkeypatch.setattr(main, "send_contact_notification", sender)
 
@@ -113,7 +126,9 @@ def test_notify_hestia_helper_builds_payload_and_delegates(monkeypatch):
     )
 
 
-def test_notify_hestia_helper_falls_back_to_truncated_message_body(monkeypatch):
+def test_notify_hestia_helper_falls_back_to_truncated_message_body(
+    configured_hestia, monkeypatch
+):
     sender = AsyncMock(return_value=True)
     monkeypatch.setattr(main, "send_contact_notification", sender)
 
@@ -122,11 +137,16 @@ def test_notify_hestia_helper_falls_back_to_truncated_message_body(monkeypatch):
     )
 
     sender.assert_awaited_once_with(
-        "New contact message", "m " * 500, "/messages/msg-2", message_id="msg-2"
+        "New contact message",
+        (" m" * 600).strip()[:1000],
+        "/messages/msg-2",
+        message_id="msg-2",
     )
 
 
-def test_notify_hestia_helper_swallows_exceptions_and_logs(monkeypatch, caplog):
+def test_notify_hestia_helper_swallows_exceptions_and_logs(
+    configured_hestia, monkeypatch, caplog
+):
     sender = AsyncMock(side_effect=RuntimeError("push exploded"))
     monkeypatch.setattr(main, "send_contact_notification", sender)
 

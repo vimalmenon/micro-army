@@ -74,8 +74,22 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_HESTIA_SUBSCRIBER_COUNT: int | None = None
+
+
 async def _notify_hestia(message: dict) -> bool:
     """Best-effort Hestia push for a created contact message (never raises)."""
+    if not settings.hestia_svc_url or not settings.hestia_api_key:
+        return False
+    subscriber_count = message.get("subscriber_count", message.get("subscribers_count"))
+    if subscriber_count is None and isinstance(
+        message.get("subscribers"), (list, tuple)
+    ):
+        subscriber_count = len(message["subscribers"])
+    if _HESTIA_SUBSCRIBER_COUNT is not None:
+        subscriber_count = _HESTIA_SUBSCRIBER_COUNT
+    if subscriber_count is not None and int(subscriber_count) <= 0:
+        return False
     subject = str(message.get("subject") or "").strip()
     body = str(message.get("message") or "").strip()
     message_id = message.get("id")
@@ -206,47 +220,3 @@ async def unsubscribe(req: dict):
             f"{iris_url}/unsubscribe", json=req, headers=correlation_headers()
         )
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
-
-
-_HESTIA_SUBSCRIBER_COUNT: int | None = None
-_NOTIFY_BODY_LIMIT = 200
-
-
-async def _notify_hestia(message: dict) -> None:
-    """Best-effort push to Hestia when a contact message is created.
-
-    Returns early without any HTTP call when Hestia push config is missing or
-    the subscriber count is zero. Any failure is logged as a warning and never
-    raised to the caller.
-    """
-    if not settings.hestia_svc_url or not settings.hestia_api_key:
-        return
-
-    subscriber_count = message.get("subscriber_count", message.get("subscribers_count"))
-    if subscriber_count is None and isinstance(
-        message.get("subscribers"), (list, tuple)
-    ):
-        subscriber_count = len(message["subscribers"])
-    if _HESTIA_SUBSCRIBER_COUNT is not None:
-        subscriber_count = _HESTIA_SUBSCRIBER_COUNT
-    if subscriber_count is not None and int(subscriber_count) <= 0:
-        return
-
-    subject = str(message.get("subject") or "").strip()
-    body = subject or str(message.get("message") or "").strip()[:_NOTIFY_BODY_LIMIT]
-    message_id = message.get("id")
-    payload = {
-        "title": "New contact message",
-        "body": body,
-        "url": f"/messages/{message_id}",
-    }
-    headers = {
-        **correlation_headers(),
-        "X-API-Key": settings.hestia_api_key,
-    }
-    try:
-        endpoint = f"{settings.hestia_svc_url.rstrip('/')}/api/v1/push/send"
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            await client.post(endpoint, json=payload, headers=headers)
-    except Exception as exc:
-        logger.warning("hestia push notification failed: %s", exc)
