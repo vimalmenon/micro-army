@@ -146,5 +146,18 @@ class AnswerPayload(BaseModel):
         return self
 
 
+class AnswerRequest(BaseModel):
+    """Request body for answering a blocked story question: option_id xor text."""
+
+    option_id: str | None = None
+    text: str | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> "AnswerRequest":
+        if bool(self.option_id) == bool(self.text):
+            raise ValueError("Exactly one of option_id or text must be provided")
+        return self
+
+
 Question = BlockedQuestion
 QuestionAnswerPayload = AnswerPayload

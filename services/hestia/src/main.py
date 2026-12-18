@@ -25,7 +25,7 @@ from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
 from athena_client import UpstreamError
-from auth.dependencies import require_admin, require_internal
+from auth.dependencies import require_admin, require_admin_or_internal, require_internal
 from backlog_cleanup import run_cleanup
 from backup_status import get_backup_status
 from cluster_nodes import get_cluster_nodes
@@ -79,6 +79,7 @@ from log_explorer import search_logs
 from loki_client import list_app_labels
 from metrics_dashboard import build_analytics, get_service_metrics
 from models import (
+    AnswerRequest,
     HealthResponse,
     MessageDeleteResponse,
     MessageDetail,
@@ -1372,6 +1373,82 @@ async def internal_retro_daily(
         return await retro.run_retro_daily(api_key=provided)
     except Exception as exc:
         logger.error("internal retro daily failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+STORY_SPECS_APP = "po"
+
+
+async def answer_story_question(
+    identifier: str, question_id: str, body: AnswerRequest
+) -> dict:
+    """Record an owner answer to a blocked story question in story specs KV."""
+    item = await clio_client.get_item(STORY_SPECS_APP, f"specs:{identifier}")
+    if not isinstance(item, dict):
+        raise HTTPException(status_code=404, detail="story not found")
+    questions = item.get("blocked_questions")
+    questions = questions if isinstance(questions, list) else []
+    target = next(
+        (q for q in questions if isinstance(q, dict) and q.get("id") == question_id),
+        None,
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail="question not found")
+    now = datetime.now(timezone.utc).isoformat()
+    answer_text = body.option_id or body.text or ""
+    comment = {
+        "question_id": question_id,
+        "body": f"Answer to {question_id}: {answer_text}",
+        "option_id": body.option_id,
+        "text": body.text,
+        "author": "admin",
+        "created_at": now,
+    }
+    comments = item.get("comments")
+    comments = list(comments) if isinstance(comments, list) else []
+    comments.append(comment)
+    remaining = [
+        q for q in questions if not (isinstance(q, dict) and q.get("id") == question_id)
+    ]
+    fields = {k: v for k, v in item.items() if k not in {"app", "id"}}
+    fields.update(
+        {
+            "blocked_questions": remaining,
+            "comments": comments,
+            "updated_at": now,
+        }
+    )
+    await clio_client.put_item(STORY_SPECS_APP, f"specs:{identifier}", **fields)
+    logger.info("recorded answer for story %s question %s", identifier, question_id)
+    return {
+        "identifier": identifier,
+        "question_id": question_id,
+        "blocked_questions": remaining,
+        "comments": comments,
+        "updated_at": now,
+    }
+
+
+@app.post(
+    "/internal/stories/{identifier}/questions/{question_id}/answer",
+    tags=["internal"],
+    dependencies=[Depends(require_admin_or_internal)],
+)
+async def internal_answer_story_question(
+    identifier: str, question_id: str, body: AnswerRequest
+) -> dict:
+    """Answer a blocked story question, appending a comment and clearing the question."""
+    try:
+        return await answer_story_question(identifier, question_id, body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(
+            "failed to answer story question %s/%s: %s",
+            identifier,
+            question_id,
+            exc,
+        )
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
