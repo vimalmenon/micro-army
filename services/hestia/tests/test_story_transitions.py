@@ -1,13 +1,15 @@
 """Tests for story state transitions."""
 
 import asyncio
+import json
 from datetime import datetime
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import po
 import pytest
 from athena_client import UpstreamError
 from po import NotReadyError, create_story, decide_next, pick_story, transition_story
+from src import main
 
 
 def _ready_backlog() -> list[dict]:
@@ -381,3 +383,45 @@ def test_lead_stage_transition_history_write_failure_is_fail_soft(caplog):
     assert "failed to record stage transition history" in caplog.text
     assert "history write failed" in caplog.text
     assert "stage transition discovery -> contacted" in caplog.text
+
+
+def test_patch_lead_new_stage_persists_to_clio_with_iso_updated_at(monkeypatch):
+    monkeypatch.setattr(main.settings, "pythia_svc_url", "http://pythia.test")
+    lead = {"id": "lead-1482", "title": "Lead 1482", "source": "reddit"}
+    client = MagicMock()
+    client.get = AsyncMock(
+        return_value=MagicMock(
+            status_code=200, json=lambda: {**lead, "state": "discovery"}
+        )
+    )
+    client.patch = AsyncMock(
+        return_value=MagicMock(
+            status_code=200, json=lambda: {**lead, "state": "qualified"}
+        )
+    )
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    put = AsyncMock(return_value={"ok": True})
+    with (
+        patch.object(main.httpx, "AsyncClient", MagicMock(return_value=client)),
+        patch.object(po, "put_item", put),
+    ):
+        response = asyncio.run(
+            main.update_lead_state("lead-1482", {"stage": "qualified"})
+        )
+
+    assert response.status_code == 200
+    body = json.loads(response.body)
+    assert body["stage"] == body["state"] == "qualified"
+    assert put.await_count == 2
+    first, second = put.await_args_list
+    assert first.args == ("CA#Lead", "lead-1482")
+    fields = first.kwargs
+    assert fields["stage"] == fields["state"] == "qualified"
+    updated_at = fields["updated_at"]
+    assert datetime.fromisoformat(updated_at).tzinfo is not None
+    transition = fields["history"][-1]
+    assert transition["old_stage"] == "discovery"
+    assert transition["new_stage"] == "qualified"
+    assert transition["at"] == updated_at
+    assert second.args == ("CA#Lead", "lead-1482")
