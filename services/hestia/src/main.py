@@ -173,7 +173,6 @@ from scope_profiles import (
     list_profiles,
     preview_profile_activation,
     seed_scope_profiles,
-    set_allocations,
     update_profile,
 )
 from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
@@ -2350,26 +2349,6 @@ async def list_oracle_parameter_versions(
 async def get_oracle_scope_profile_schema() -> ScopeProfileSchemaResponse:
     """Return the versioned scope profile validation schema."""
     return ScopeProfileSchemaResponse(**SCOPE_PROFILE_SCHEMA)
-
-
-@app.put(
-    "/api/v1/oracle/scope/profiles/allocations",
-    response_model=ScopeAllocations,
-    dependencies=[Depends(require_admin)],
-    responses={422: {"model": ScopeProfileValidationDetail}},
-    tags=["oracle"],
-)
-async def update_oracle_scope_allocations(body: dict) -> ScopeAllocations:
-    """Replace the per-profile work allocations (validated, sum must be 100)."""
-    try:
-        result = await set_allocations(body, actor="admin")
-    except ProfileValidationError as exc:
-        raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except UpstreamError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return ScopeAllocations(**result)
 
 
 @app.get(

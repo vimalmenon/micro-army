@@ -646,6 +646,14 @@ async def get_allocations() -> dict:
     return dict((await _load_collection())["allocations"])
 
 
+async def get_stored_allocations() -> dict | None:
+    """Return persisted allocations without bootstrapping the collection."""
+    collection = _coerce(await get_item(PROFILES_APP, PROFILES_ID))
+    if not collection["allocations_stored"]:
+        return None
+    return dict(collection["allocations"])
+
+
 async def set_allocations(allocations: dict, actor: str = "admin") -> dict:
     """Validate + persist per-profile allocations, auditing successful changes.
 

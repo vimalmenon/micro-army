@@ -673,7 +673,17 @@ def test_list_route_includes_allocations(client, admin_headers):
 
 def test_put_allocations_route_200(client, admin_headers):
     allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
-    with patch("src.main.set_allocations", new=AsyncMock(return_value=allocations)):
+    persisted = {"admin": 26, "vimalmenon": 30, "completeautomate": 44}
+    with (
+        patch(
+            "sophia_routes.get_stored_allocations",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "sophia_routes.set_allocations",
+            new=AsyncMock(return_value=persisted),
+        ) as setter,
+    ):
         resp = client.put(
             "/api/v1/oracle/scope/profiles/allocations",
             json=allocations,
@@ -681,19 +691,24 @@ def test_put_allocations_route_200(client, admin_headers):
         )
 
     assert resp.status_code == 200
-    assert resp.json() == allocations
+    assert resp.json() == persisted
+    setter.assert_awaited_once_with(allocations, actor="admin")
 
 
 def test_put_allocations_route_400(client, admin_headers):
-    with patch(
-        "src.main.set_allocations",
-        new=AsyncMock(
-            side_effect=ValueError("allocations must sum to exactly 100 (got 99)")
+    with (
+        patch(
+            "sophia_routes.get_stored_allocations",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "sophia_routes.set_allocations",
+            new=AsyncMock(side_effect=ValueError("allocation write rejected")),
         ),
     ):
         resp = client.put(
             "/api/v1/oracle/scope/profiles/allocations",
-            json={"admin": 20, "vimalmenon": 30, "completeautomate": 49},
+            json={"admin": 20, "vimalmenon": 30, "completeautomate": 50},
             headers=admin_headers,
         )
 
