@@ -304,3 +304,89 @@ def test_publish_requires_youtube_id_returns_400(client, mock_dynamo_transport):
 
     assert resp.status_code == 400
     assert "Video not uploaded yet" in resp.json()["detail"]
+
+
+def test_per_record_failure_does_not_cause_nonzero_exit(caplog):
+    startup = AsyncMock(return_value={"status": "ok"})
+    processor = AsyncMock(side_effect=[{"ok": 1}, RuntimeError("bad record"), {"ok": 3}])
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        code = asyncio.run(
+            main.run_batch_with_exit(
+                [{"id": "r1"}, {"id": "r2"}, {"id": "r3"}],
+                processor,
+                startup_check=startup,
+            )
+        )
+
+    assert code == 0
+    startup.assert_awaited_once()
+    assert processor.await_count == 3
+    assert "Failed to process record: bad record" in caplog.text
+    assert (
+        "main",
+        logging.ERROR,
+        "Failed to process record: bad record",
+    ) in caplog.record_tuples
+    assert (
+        "main",
+        logging.INFO,
+        "run summary: success=2 failed=1",
+    ) in caplog.record_tuples
+
+
+def test_clio_unreachable_startup_raises_and_exits_before_processing(monkeypatch):
+    startup = AsyncMock(side_effect=main.ClioUnreachableError("clio down"))
+    processor = AsyncMock()
+    records = [{"id": "r1"}, {"id": "r2"}]
+
+    with pytest.raises(main.ClioUnreachableError, match="clio down"):
+        asyncio.run(main.run_batch_with_exit(records, processor, startup_check=startup))
+
+    processor.assert_not_awaited()
+    startup.assert_awaited_once()
+
+    monkeypatch.setattr(
+        main,
+        "build_clio_startup_check",
+        AsyncMock(side_effect=main.ClioUnreachableError("clio down")),
+    )
+    assert main.main([]) == 1
+
+
+def test_zero_successful_records_returns_nonzero_exit(caplog):
+    startup = AsyncMock(return_value={"status": "ok"})
+    processor = AsyncMock(side_effect=[RuntimeError("a"), RuntimeError("b")])
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        code = asyncio.run(
+            main.run_batch_with_exit(
+                [{"id": "1"}, {"id": "2"}], processor, startup_check=startup
+            )
+        )
+
+    assert code == 1
+    assert "run summary: success=0 failed=2" in caplog.text
+    assert (
+        asyncio.run(main.run_batch_with_exit([], AsyncMock(), startup_check=startup))
+        == 1
+    )
+
+
+def test_final_summary_logs_success_and_failure_counts(caplog):
+    startup = AsyncMock(return_value={"status": "ok"})
+    processor = AsyncMock(side_effect=[{"ok": 1}, {"ok": 2}, RuntimeError("boom")])
+
+    with caplog.at_level(logging.INFO, logger="main"):
+        code = asyncio.run(
+            main.run_batch_with_exit(
+                [{"id": "1"}, {"id": "2"}, {"id": "3"}],
+                processor,
+                startup_check=startup,
+            )
+        )
+
+    assert code == 0
+    messages = [r.getMessage() for r in caplog.records if r.name == "main"]
+    assert "run summary: success=2 failed=1" in messages
+    assert "batch finished: processed=2 failed=1 exit=0" in messages
