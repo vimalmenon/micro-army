@@ -1,13 +1,19 @@
 """Tests for Pydantic models used in athena."""
+
 import asyncio
 import json
 from unittest.mock import AsyncMock, patch
 
+import main as athena_main
 import pydantic
 import pytest
-
-import main as athena_main
-from models import CreateArticleRequest, HealthResponse, UpdateArticleRequest
+from models import (
+    CreateArticleRequest,
+    HealthResponse,
+    PublishRequest,
+    PublishResponse,
+    UpdateArticleRequest,
+)
 
 
 class TestHealthResponse:
@@ -125,3 +131,43 @@ def test_run_backfill_apply_flag_controls_put_item_awaits(monkeypatch):
     wet = asyncio.run(athena_main.run_backfill([{"id": "a"}], apply=True))
     assert wet["written"] == 1
     put_item_mock.assert_awaited_once_with({"id": "a"}, apply=True)
+
+
+class TestPublishRequest:
+    def test_valid(self) -> None:
+        req = PublishRequest(body="# Entry", tags=["wiki"], metadata={"draft": False})
+        assert req.body == "# Entry"
+        assert req.tags == ["wiki"]
+        assert req.metadata == {"draft": False}
+
+    def test_tags_normalised(self) -> None:
+        req = PublishRequest(body="Entry", tags=["  Home Lab ", "K8S "])
+        assert req.tags == ["home-lab", "k8s"]
+
+    def test_defaults(self) -> None:
+        req = PublishRequest(body="Entry")
+        assert req.tags == []
+        assert req.metadata == {}
+
+    def test_empty_body(self) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            PublishRequest(body="")
+
+    def test_missing_body(self) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            PublishRequest()
+
+
+class TestPublishResponse:
+    def test_missing_id(self) -> None:
+        with pytest.raises(pydantic.ValidationError):
+            PublishResponse()
+
+    def test_defaults(self) -> None:
+        resp = PublishResponse(id="entry")
+        assert resp.created_at == ""
+        assert resp.updated_at == ""
+
+    def test_serialization(self) -> None:
+        data = json.loads(PublishResponse(id="entry").model_dump_json())
+        assert data == {"id": "entry", "created_at": "", "updated_at": ""}
