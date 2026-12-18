@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -2510,3 +2510,74 @@ class AgentListResponse(BaseModel):
     """List of agents with an items wrapper."""
 
     items: list[Agent] = []
+
+
+class Integration(BaseModel):
+    """An integration record with ISO timestamp strings."""
+
+    id: str
+    app: str = "integration"
+    name: str
+    config: dict[str, Any] = {}
+    status: str = "disconnected"
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class IntegrationCreateRequest(BaseModel):
+    """Request to create an integration record."""
+
+    id: str | None = None
+    app: str = "integration"
+    name: str
+    config: dict[str, Any] = {}
+    status: str = "disconnected"
+
+
+class IntegrationCreateResponse(Integration):
+    """Response returned after creating an integration."""
+
+
+class IntegrationUpdateRequest(BaseModel):
+    """Request to update an integration record."""
+
+    name: str | None = None
+    config: dict[str, Any] | None = None
+    status: str | None = None
+
+
+class IntegrationUpdateResponse(Integration):
+    """Response returned after updating an integration."""
+
+
+class IntegrationTestRequest(BaseModel):
+    """Request to test an integration connection."""
+
+    id: str | None = None
+    config: dict[str, Any] = {}
+
+
+class IntegrationTestResponse(BaseModel):
+    """Response returned after testing an integration."""
+
+    id: str
+    success: bool = False
+    message: str = ""
+    details: dict[str, Any] = {}
+    tested_at: str = ""
+
+
+class IntegrationDisconnectRequest(BaseModel):
+    """Request to disconnect an integration."""
+
+    id: str | None = None
+    reason: str = ""
+
+
+class IntegrationDisconnectResponse(BaseModel):
+    """Response returned after disconnecting an integration."""
+
+    id: str
+    disconnected: bool = True
+    status: str = "disconnected"
+    disconnected_at: str = ""
