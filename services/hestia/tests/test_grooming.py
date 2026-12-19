@@ -307,6 +307,9 @@ def upstream(monkeypatch):
         monkeypatch.setattr(grooming, name, mock)
     mocks["query_items"] = AsyncMock(return_value=[])
     monkeypatch.setattr(grooming, "query_items", mocks["query_items"])
+    persist = AsyncMock(return_value=None)
+    monkeypatch.setattr(grooming, "persist_grooming_status", persist)
+    mocks["persist_grooming_status"] = persist
     return SimpleNamespace(**mocks)
 
 
@@ -366,6 +369,9 @@ def test_mixed_backlog(upstream, split_pass):
 
     split_pass.assert_awaited_once_with(
         upstream.get_backlog.return_value, limit=grooming.MAX_SPLITS_PER_PASS
+    )
+    upstream.persist_grooming_status.assert_awaited_once_with(
+        promoted=0, flagged=2, split=1
     )
     assert result["split"] == {**summary, "error": None}
     assert counts(result) == dict(

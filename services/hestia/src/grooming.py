@@ -19,6 +19,7 @@ from athena_client import UpstreamError
 from clio_client import ClioConflictError, query_items, update_item_fields
 from code_analysis import analyze_story, get_analysis, list_analyses
 from grooming_models import GroomingPassResponse, GroomingStoryResult, SplitPassResponse
+from grooming_status_store import persist_grooming_status
 from issue_client import add_comment, create_issue, get_backlog, update_state
 from models import ClarificationQuestion, QuestionOption
 from pythia_client import generate_text
@@ -442,6 +443,14 @@ async def run_grooming_pass() -> dict:
         logger.error("grooming: split pass failed: %s", exc)
         split_result = {"error": str(exc)}
     response.split = SplitPassResponse(**split_result)
+    try:
+        await persist_grooming_status(
+            promoted=response.promoted,
+            flagged=response.flagged,
+            split=int(getattr(response.split, "split", 0) or 0),
+        )
+    except Exception as exc:
+        logger.error("grooming: status persist failed: %s", exc)
     return response.model_dump()
 
 
