@@ -16,7 +16,6 @@ credentials.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import logging
 import os
@@ -182,19 +181,12 @@ def load_upstreams_by_name(path: str | None = None) -> dict[str, UpstreamEntry]:
 SecretResolver = Callable[[str], Awaitable[Any]]
 
 
-async def _default_secret_resolver(secret_ref: str) -> Any:
-    """Resolve a secret_ref through the shared AWS Secrets Manager helper."""
-    from shared.secret_manager import SecretsManager
-
-    return await asyncio.to_thread(SecretsManager.get_secret, secret_ref)
-
-
 async def resolve_upstream_secrets(
     entries: list[UpstreamEntry],
     *,
     resolver: SecretResolver | None = None,
 ) -> dict[str, Any]:
-    """Resolve every upstream secret_ref via shared/secret_manager.py.
+    """Resolve upstream secret references using the supplied resolver.
 
     Deliberate fail-loud exception to the fail-soft pattern: an unknown or
     unreadable secret reference raises UpstreamConfigError (after
@@ -203,13 +195,19 @@ async def resolve_upstream_secrets(
 
     Returns a mapping of upstream name -> resolved secret payload.
     """
-    resolve = resolver or _default_secret_resolver
     resolved: dict[str, Any] = {}
     for entry in entries:
         if not entry.secret_ref:
             continue
+        if resolver is None:
+            message = (
+                f"upstream '{entry.name}' secret_ref '{entry.secret_ref}': "
+                "no secret resolver is configured; pass resolver=..."
+            )
+            logger.error(message)
+            raise UpstreamConfigError(message)
         try:
-            result = resolve(entry.secret_ref)
+            result = resolver(entry.secret_ref)
             if inspect.isawaitable(result):
                 result = await result
         except Exception as exc:
