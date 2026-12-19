@@ -468,6 +468,8 @@ def test_read_in_progress_snapshot_items_preserves_valid_items():
         "url": "http://x",
         "agent": "homelab",
         "started_at": None,
+        "grooming_started_at": None,
+        "grooming_completed_at": None,
     }
     items = sophia_routes._read_in_progress_snapshot_items(
         {"items": [item], "computed_at": "2026-01-01T00:00:00Z"}
