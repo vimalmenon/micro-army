@@ -157,7 +157,11 @@ async def apply_story_structure(
         existing_wrapper = await get_item(STORY_APP, WRAPPER_ID)
         if isinstance(existing_wrapper, dict) and existing_wrapper:
             wrapper_created = False
-            logger.info("main-story wrapper %s already exists; skipping", WRAPPER_ID)
+            logger.debug(
+                "main-story wrapper app=%s id=%s already exists; skipping",
+                STORY_APP,
+                WRAPPER_ID,
+            )
         else:
             wrapper_item = {
                 "app": STORY_APP,
@@ -179,7 +183,11 @@ async def apply_story_structure(
             else:
                 wrapper_created = True
                 writes += 1
-                logger.info("created main-story wrapper %s", WRAPPER_ID)
+                logger.info(
+                    "created main-story wrapper app=%s id=%s",
+                    STORY_APP,
+                    WRAPPER_ID,
+                )
         if wrapper_created:
             for orphan in orphans:
                 item = copy.deepcopy(updated_items.get(id(orphan), orphan))
@@ -214,7 +222,9 @@ async def apply_placeholders(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Backfill story structure in Clio.")
     parser.add_argument(
-        "--apply", action="store_true", help="Write changes to Clio instead of a dry run."
+        "--apply",
+        action="store_true",
+        help="Write changes to Clio instead of a dry run.",
     )
     return parser
 
