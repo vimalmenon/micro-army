@@ -160,6 +160,7 @@ def build_retro_report(
     target_day = _iso_day(day)
     groomed: set[object] = set()
     completed: set[object] = set()
+    reworked: set[object] = set()
     if target_day is not None:
         for record in chain(issues, timestamps):
             if not isinstance(record, Mapping):
@@ -205,15 +206,24 @@ def build_retro_report(
                 groomed.add(key)
             if is_completed:
                 completed.add(key)
+            if (
+                field == "state"
+                and event.get("old_value") in {"In Review", "Done"}
+                and new_value == "In Progress"
+            ):
+                reworked.add(key)
 
     no_data = not groomed and not completed
-    return {
+    report = {
         "day": target_day,
         "groomed": len(groomed),
         "completed": len(completed),
         "no_data": no_data,
         "line": "no data" if no_data else "",
     }
+    if reworked:
+        report["rework"] = len(reworked)
+    return report
 
 
 async def run_retro_daily(
