@@ -2881,7 +2881,7 @@ async def oracle_parameter_review() -> OracleParameterReviewResponse:
 @app.put(
     "/api/v1/oracle/parameters/{key}",
     response_model=OracleParameter,
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_strict)],
     tags=["oracle"],
 )
 async def update_oracle_parameter(
@@ -2930,7 +2930,7 @@ async def update_oracle_parameter(
 @app.post(
     "/api/v1/oracle/parameters/{key}/rollback",
     response_model=OracleParameter,
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_strict)],
     tags=["oracle"],
 )
 async def rollback_oracle_parameter(
@@ -3451,7 +3451,9 @@ async def update_lead_state(lead_id: str, body: dict):
                 if isinstance(snapshot, dict):
                     current = snapshot
         except Exception as exc:
-            logger.warning("Failed to fetch current stage for lead %s: %s", lead_id, exc)
+            logger.warning(
+                "Failed to fetch current stage for lead %s: %s", lead_id, exc
+            )
 
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.patch(f"{pythia_url}/leads/{lead_id}", json=body)
