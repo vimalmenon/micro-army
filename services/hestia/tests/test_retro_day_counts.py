@@ -47,6 +47,8 @@ def test_counts_only_issues_from_requested_day():
             "completed": 1,
             "no_data": False,
             "line": "",
+            "went_well": [],
+            "went_wrong": [],
         }
 
     assert retro.build_retro_report(issues=issues, day="2026-12-16") == {
@@ -55,6 +57,8 @@ def test_counts_only_issues_from_requested_day():
         "completed": 0,
         "no_data": True,
         "line": "no data",
+        "went_well": [],
+        "went_wrong": [],
     }
 
 
@@ -164,4 +168,6 @@ def test_empty_day_keeps_no_data_line():
         "completed": 0,
         "no_data": True,
         "line": "no data",
+        "went_well": [],
+        "went_wrong": [],
     }
