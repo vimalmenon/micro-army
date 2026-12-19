@@ -319,13 +319,36 @@ async def list_groups(limit: int = 60, next_token: str | None = None) -> dict:
 
 
 async def add_user_to_group(username: str, group_name: str) -> dict:
-    """Add a user to a Cognito group via admin_add_user_to_group."""
-    return await _call_admin(
-        "admin_add_user_to_group",
-        UserPoolId=_pool_id(),
-        Username=username,
-        GroupName=group_name,
+    """Add a Cognito user to a group, logging and failing soft on errors.
+
+    Reuses the module-level ``_admin_client`` client and the
+    ``cognito_user_pool_id`` setting. Logs an info line for the mutating call;
+    catches botocore ``ClientError``, logs an error, and returns an empty dict
+    instead of raising to the caller.
+    """
+    client = _admin_client()
+    pool_id = _pool_id()
+    logger.info(
+        "Cognito admin_add_user_to_group called: username=%s group=%s pool_id=%s",
+        username,
+        group_name,
+        pool_id,
     )
+    try:
+        return await asyncio.to_thread(
+            client.admin_add_user_to_group,
+            UserPoolId=pool_id,
+            Username=username,
+            GroupName=group_name,
+        )
+    except ClientError as exc:
+        logger.error(
+            "Cognito admin_add_user_to_group failed for %s group %s: %s",
+            username,
+            group_name,
+            exc,
+        )
+        return {}
 
 
 async def remove_user_from_group(username: str, group_name: str) -> dict:
