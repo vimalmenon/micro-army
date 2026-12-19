@@ -68,7 +68,12 @@ from grooming import (
     run_grooming_pass,
     run_split_pass,
 )
-from grooming_models import GroomingPassResponse, SplitPassResponse
+from grooming_models import (
+    GroomingPassResponse,
+    GroomingStatusResponse,
+    SplitPassResponse,
+)
+from grooming_status_store import build_grooming_status
 from health_alerts import check_self_health_and_notify
 from health_probe_runner import (
     snapshot_probe_results,
@@ -1269,6 +1274,17 @@ async def internal_story_attribution(body: StoryAttributionRequest):
     except Exception as exc:
         logger.error("internal story attribution failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/po/grooming/status",
+    response_model=GroomingStatusResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_grooming_status() -> GroomingStatusResponse:
+    """Return persisted grooming promoted/flagged/split counts and last-run timestamps."""
+    return await build_grooming_status()
 
 
 @app.post(

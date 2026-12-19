@@ -37,3 +37,17 @@ class GroomingPassResponse(BaseModel):
     skipped: int = 0
     results: list[GroomingStoryResult] = Field(default_factory=list)
     split: SplitPassResponse | None = None
+
+
+class GroomingStatusResponse(BaseModel):
+    promoted: int = 0
+    flagged: int = 0
+    split: int = 0
+    last_grooming_run_at: str | None = None
+    last_split_run_at: str | None = None
+    last_run_at: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+GroomingStatus = GroomingStatusResponse
