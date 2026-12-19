@@ -20,14 +20,20 @@ def _duration_fields(stats: Any) -> dict[str, Any]:
     }
 
 
-async def generate_report(records: Iterable[Any] = ()) -> Report:
-    """Generate the daily report, delegating duration metrics to compute_duration_stats fail-soft."""
+async def build_report(records: Iterable[Any] = ()) -> Report:
+    """Build a report with duration fields while preserving non-duration defaults.
+
+    Await the duration statistics helper when it returns an awaitable. If
+    computation fails, log the error and return a report without duration stats.
+    """
     try:
         stats: Any = compute_duration_stats(records)
         if inspect.isawaitable(stats):
             stats = await stats
     except Exception as exc:
-        logger.error("Failed to compute report duration statistics: %s", exc, exc_info=True)
+        logger.error(
+            "Failed to compute report duration statistics: %s", exc, exc_info=True
+        )
         stats = {}
 
     response = Report(**_duration_fields(stats))
@@ -35,7 +41,10 @@ async def generate_report(records: Iterable[Any] = ()) -> Report:
     return response
 
 
+generate_report = build_report
+
+
 @app.get("/report", response_model=Report)
 async def get_report() -> Report:
     """HTTP handler returning the current report."""
-    return await generate_report()
+    return await build_report()
