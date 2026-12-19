@@ -66,3 +66,32 @@ def test_tally_qa_results_empty():
 
     assert tally_qa_results([]) == (0, 0)
     assert tally_qa_results(None) == (0, 0)
+
+
+def test_evidence_present_true_for_valid_http_url():
+    from qa_evidence import QAResult, evidence_present
+
+    url = "https://github.com/vimalmenon/micro-army/pull/1"
+    assert evidence_present(url) is True
+    result = QAResult(status="pass", evidence_url=url)
+    assert result.evidence_present is True
+    assert result.model_dump()["evidence_present"] is True
+
+
+def test_evidence_present_false_for_invalid_url():
+    from qa_evidence import QAResult, evidence_present
+
+    for invalid in ("not-a-url", "ftp://example.com/x", "https://example.com/a b", " "):
+        assert evidence_present(invalid) is False
+        assert QAResult(status="pass", evidence_url=invalid).evidence_present is False
+
+
+def test_evidence_present_false_for_missing_or_none():
+    from qa_evidence import QAResult, evidence_present
+
+    assert evidence_present(None) is False
+    assert evidence_present("") is False
+    assert evidence_present(123) is False
+    assert QAResult(status="pass").evidence_present is False
+    assert QAResult(status="pass", evidence_url=None).evidence_present is False
+    assert QAResult(status="pass", evidence="").evidence_present is False
