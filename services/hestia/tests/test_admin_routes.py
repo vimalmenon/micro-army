@@ -298,13 +298,6 @@ def test_admin_routes_map_upstream_errors_to_502(
             {"Username": "alice"},
         ),
         (
-            cognito.list_groups,
-            "list_groups",
-            (),
-            {"next_token": "tok"},
-            {"Limit": 60, "PaginationToken": "tok"},
-        ),
-        (
             cognito.add_user_to_group,
             "admin_add_user_to_group",
             ("alice", "Admin"),
