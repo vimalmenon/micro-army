@@ -87,3 +87,93 @@ def test_list_groups_client_error_propagates(_cognito_configured):
     with patch.object(cognito, "_admin_client", return_value=client):
         with pytest.raises(ClientError):
             asyncio.run(cognito.list_groups())
+
+
+def test_create_user_success_logs_info_with_mocked_boto3_client(
+    _cognito_configured, caplog
+):
+    client = MagicMock()
+    response = {"User": {"Username": "new@example.com"}}
+    client.admin_create_user.return_value = response
+    with (
+        patch.object(cognito, "_admin_client", return_value=client),
+        caplog.at_level(logging.INFO, logger="auth.cognito"),
+    ):
+        result = asyncio.run(
+            cognito.create_user("new@example.com", "Temp-123!", "SUPPRESS")
+        )
+    assert result == response
+    client.admin_create_user.assert_called_once_with(
+        UserPoolId="us-east-1_TESTPOOL",
+        Username="new@example.com",
+        UserAttributes=[{"Name": "email", "Value": "new@example.com"}],
+        MessageAction="SUPPRESS",
+        TemporaryPassword="Temp-123!",
+    )
+    assert any(
+        "admin_create_user" in m and "new@example.com" in m for m in caplog.messages
+    )
+    assert any(
+        record.levelname == "INFO" and "succeeded" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_create_user_client_error_logs_error_and_raises(_cognito_configured, caplog):
+    client = MagicMock()
+    client.admin_create_user.side_effect = ClientError(
+        {"Error": {"Code": "UsernameExistsException", "Message": "exists"}},
+        "AdminCreateUser",
+    )
+    with (
+        patch.object(cognito, "_admin_client", return_value=client),
+        caplog.at_level(logging.ERROR, logger="auth.cognito"),
+    ):
+        with pytest.raises(ClientError):
+            asyncio.run(cognito.create_user("dup@example.com"))
+    assert any(
+        record.levelname == "ERROR"
+        and "admin_create_user failed for dup@example.com" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_delete_user_success_logs_info_with_mocked_boto3_client(
+    _cognito_configured, caplog
+):
+    client = MagicMock()
+    client.admin_delete_user.return_value = {
+        "ResponseMetadata": {"HTTPStatusCode": 200}
+    }
+    with (
+        patch.object(cognito, "_admin_client", return_value=client),
+        caplog.at_level(logging.INFO, logger="auth.cognito"),
+    ):
+        asyncio.run(cognito.delete_user("alice"))
+    assert any(
+        record.levelname == "INFO"
+        and "admin_delete_user" in record.getMessage()
+        and "alice" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_delete_user_client_error_logs_error_and_fails_soft(
+    _cognito_configured, caplog
+):
+    client = MagicMock()
+    client.admin_delete_user.side_effect = ClientError(
+        {"Error": {"Code": "UserNotFoundException", "Message": "missing"}},
+        "AdminDeleteUser",
+    )
+    with (
+        patch.object(cognito, "_admin_client", return_value=client),
+        caplog.at_level(logging.ERROR, logger="auth.cognito"),
+    ):
+        result = asyncio.run(cognito.delete_user("ghost"))
+    assert result == {}
+    assert any(
+        record.levelname == "ERROR"
+        and "admin_delete_user failed for ghost" in record.getMessage()
+        for record in caplog.records
+    )

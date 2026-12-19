@@ -265,7 +265,7 @@ async def list_users(limit: int = 60, next_token: str | None = None) -> list[dic
 async def create_user(
     email: str, temporary_password: str | None = None, message_action: str = "SUPPRESS"
 ) -> dict:
-    """Create a Cognito user via admin_create_user."""
+    """Create a Cognito user via admin_create_user, logging success and errors."""
     params: dict[str, Any] = {
         "UserPoolId": _pool_id(),
         "Username": email,
@@ -274,7 +274,18 @@ async def create_user(
     }
     if temporary_password:
         params["TemporaryPassword"] = temporary_password
-    return await _call_admin("admin_create_user", **params)
+    logger.info(
+        "Cognito admin_create_user called: username=%s pool_id=%s",
+        email,
+        params["UserPoolId"],
+    )
+    try:
+        result = await _call_admin("admin_create_user", **params)
+    except ClientError as exc:
+        logger.error("Cognito admin_create_user failed for %s: %s", email, exc)
+        raise
+    logger.info("Cognito admin_create_user succeeded for %s", email)
+    return result
 
 
 async def list_cognito_users(
