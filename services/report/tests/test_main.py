@@ -54,3 +54,40 @@ def test_generate_report_logs_logger_error_and_returns_fail_soft_response(caplog
     ]
     assert len(errors) == 1
     assert "malformed timestamp" in errors[0].getMessage()
+
+
+STATS = {
+    "median_grooming_duration": 3600.0,
+    "mean_grooming_duration": 5400.0,
+    "median_cycle_duration": 7200.0,
+    "mean_cycle_duration": 9000.0,
+}
+
+
+def test_generate_report_awaits_duration_statistics_helper_and_populates_fields():
+    records = [
+        {
+            "grooming_started_at": "2026-12-18T00:00:00Z",
+            "grooming_completed_at": "2026-12-18T01:00:00Z",
+        }
+    ]
+    helper = AsyncMock(return_value=STATS)
+    with patch.object(main, "compute_duration_stats", helper):
+        result = asyncio.run(main.generate_report(records))
+
+    helper.assert_awaited_once_with(records)
+    assert isinstance(result, Report)
+    assert result.median_grooming_duration == 3600.0
+    assert result.mean_grooming_duration == 5400.0
+    assert result.median_cycle_duration == 7200.0
+    assert result.mean_cycle_duration == 9000.0
+
+
+def test_generate_report_awaits_helper_when_mocked_with_direct_awaitable():
+    helper = AsyncMock(return_value=STATS)
+    with patch.object(main, "compute_duration_stats", helper):
+        coro = main.generate_report([])
+        result = asyncio.run(coro)
+
+    assert helper.await_count == 1
+    assert result.model_dump(include=set(STATS)) == STATS
