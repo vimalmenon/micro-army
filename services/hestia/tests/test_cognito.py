@@ -177,3 +177,21 @@ def test_delete_user_client_error_logs_error_and_fails_soft(
         and "admin_delete_user failed for ghost" in record.getMessage()
         for record in caplog.records
     )
+
+
+def test_list_users_clamps_limit_and_follows_next_token_key(_cognito_configured):
+    client = MagicMock()
+    client.list_users.side_effect = [
+        {"Users": [{"Username": "alice"}], "NextToken": "next-2"},
+        {"Users": [{"Username": "bob"}]},
+    ]
+    with patch.object(cognito, "_admin_client", return_value=client):
+        result = asyncio.run(cognito.list_users(limit=500))
+    assert [u["Username"] for u in result] == ["alice", "bob"]
+    calls = client.list_users.call_args_list
+    assert calls[0].kwargs == {"UserPoolId": "us-east-1_TESTPOOL", "Limit": 60}
+    assert calls[1].kwargs == {
+        "UserPoolId": "us-east-1_TESTPOOL",
+        "Limit": 60,
+        "PaginationToken": "next-2",
+    }

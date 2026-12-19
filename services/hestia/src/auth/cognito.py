@@ -253,21 +253,34 @@ async def _call_admin(method_name: str, **kwargs):
 
 
 async def list_users(limit: int = 60, next_token: str | None = None) -> list[dict]:
-    """List all Cognito users starting at next_token, if provided."""
+    """List all Cognito users, paginating with NextToken/PaginationToken.
+
+    Reuses the module-level ``_admin_client`` factory (via ``_call_admin``) and
+    the ``cognito_user_pool_id`` setting. Page size is bounded to 1..60;
+    follows PaginationToken/NextToken until exhausted and returns the collected
+    user objects. Upstream errors are logged and fail soft with collected users.
+    """
+    page_size = max(1, min(int(limit), 60))
     pool_id = _pool_id()
     users: list[dict] = []
+    token = next_token
     while True:
-        params: dict[str, str | int] = {"UserPoolId": pool_id, "Limit": limit}
-        if next_token:
-            params["PaginationToken"] = next_token
+        params: dict[str, str | int] = {"UserPoolId": pool_id, "Limit": page_size}
+        if token:
+            params["PaginationToken"] = token
         try:
             resp = await _call_admin("list_users", **params)
         except Exception as exc:
             logger.error("Cognito list_users failed: %s", exc)
             break
-        users.extend(resp.get("Users", []))
-        next_token = resp.get("PaginationToken")
-        if not next_token:
+        if isinstance(resp, dict):
+            page_users = resp.get("Users") or []
+            if isinstance(page_users, list):
+                users.extend(user for user in page_users if isinstance(user, dict))
+            token = resp.get("PaginationToken") or resp.get("NextToken") or None
+        else:
+            token = None
+        if not token:
             break
     return users
 
