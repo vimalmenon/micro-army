@@ -3,8 +3,9 @@
 import hmac
 import logging
 import os
+import statistics
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from itertools import chain
 from typing import Any, Awaitable, Callable, Iterable
 
@@ -48,6 +49,99 @@ def _iso_day(value: Any) -> str | None:
 
 def _issue_key(identifier: Any) -> object:
     return identifier if isinstance(identifier, (str, int)) and identifier else object()
+
+
+def _parse_iso_timestamp(value: Any) -> datetime | None:
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            return datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    if isinstance(value, datetime):
+        return value
+    return None
+
+
+def _pair_duration_seconds(start: Any, end: Any) -> float | None:
+    started = _parse_iso_timestamp(start)
+    completed = _parse_iso_timestamp(end)
+    if started is None or completed is None:
+        return None
+    try:
+        return (completed - started).total_seconds()
+    except TypeError:
+        return None
+
+
+def _duration_summary(values: list[float]) -> dict[str, float | None]:
+    if len(values) < 2:
+        return {"median": None, "mean": None}
+    return {"median": statistics.median(values), "mean": statistics.mean(values)}
+
+
+def compute_duration_stats(
+    records: Iterable[Any] = (),
+    *,
+    grooming_pairs: Iterable[tuple[Any, Any]] | None = None,
+    cycle_pairs: Iterable[tuple[Any, Any]] | None = None,
+) -> dict[str, Any]:
+    """Return median and mean grooming/cycle durations from ISO timestamp pairs.
+
+    Accepts issue records with grooming_started_at/grooming_completed_at and
+    started_at/completed_at fields, or explicit grooming_pairs/cycle_pairs.
+    Pairs with missing or unparseable endpoints are skipped. Empty or
+    single-sample sets yield None without raising.
+    """
+    grooming_durations: list[float] = []
+    cycle_durations: list[float] = []
+
+    if grooming_pairs is not None:
+        for pair in grooming_pairs:
+            if isinstance(pair, (tuple, list)) and len(pair) == 2:
+                duration = _pair_duration_seconds(pair[0], pair[1])
+                if duration is not None:
+                    grooming_durations.append(duration)
+    if cycle_pairs is not None:
+        for pair in cycle_pairs:
+            if isinstance(pair, (tuple, list)) and len(pair) == 2:
+                duration = _pair_duration_seconds(pair[0], pair[1])
+                if duration is not None:
+                    cycle_durations.append(duration)
+
+    if grooming_pairs is None and cycle_pairs is None:
+        for record in records or ():
+            if not isinstance(record, Mapping):
+                continue
+            duration = _pair_duration_seconds(
+                record.get("grooming_started_at"), record.get("grooming_completed_at")
+            )
+            if duration is not None:
+                grooming_durations.append(duration)
+            duration = _pair_duration_seconds(
+                record.get("started_at"), record.get("completed_at")
+            )
+            if duration is not None:
+                cycle_durations.append(duration)
+
+    grooming = _duration_summary(grooming_durations)
+    cycle = _duration_summary(cycle_durations)
+    return {
+        "grooming": grooming,
+        "cycle": cycle,
+        "grooming_median": grooming["median"],
+        "grooming_mean": grooming["mean"],
+        "cycle_median": cycle["median"],
+        "cycle_mean": cycle["mean"],
+    }
+
+
+duration_statistics = compute_duration_stats
+duration_stats = compute_duration_stats
 
 
 def build_retro_report(
