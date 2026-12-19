@@ -16,6 +16,24 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+GROOMING_STATE = "Grooming"
+
+
+def compute_grooming_timestamps(
+    previous_state: str | None,
+    new_state: str,
+    grooming_started_at: str | None,
+    grooming_completed_at: str | None,
+) -> dict[str, str]:
+    """Return timestamp updates for transitions into or out of Grooming."""
+    if previous_state == GROOMING_STATE:
+        if new_state != GROOMING_STATE:
+            return {"grooming_completed_at": _now()}
+    elif new_state == GROOMING_STATE and grooming_started_at is None:
+        return {"grooming_started_at": _now()}
+    return {}
+
+
 # ─── Request models ─────────────────────────────
 
 
