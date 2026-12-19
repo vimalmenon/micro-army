@@ -144,6 +144,126 @@ duration_statistics = compute_duration_stats
 duration_stats = compute_duration_stats
 
 
+def _lane_from_label_values(value: Any) -> str | None:
+    """Extract a lane name from an ``agent:<lane>`` label or label list."""
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, (list, tuple, set)):
+        values = [item for item in value if isinstance(item, str)]
+    else:
+        return None
+    for item in values:
+        normalized = item.strip()
+        if normalized.startswith("agent:"):
+            lane = normalized.split(":", 1)[1].strip()
+            if lane:
+                return lane
+    return None
+
+
+def _lane_from_event(event: Mapping[str, Any]) -> str | None:
+    """Extract a lane assignment from a persisted history/lane transition event."""
+    field = str(event.get("field") or "").strip().lower()
+    if field in {"label", "labels"}:
+        return _lane_from_label_values(
+            event.get("new_value")
+        ) or _lane_from_label_values(event.get("old_value"))
+    if field in {"lane", "agent_lane", "agent", "assigned_lane"}:
+        value = event.get("new_value")
+        if isinstance(value, str) and value.strip():
+            raw = value.strip()
+            if raw.startswith("agent:"):
+                raw = raw.split(":", 1)[1].strip()
+            return raw or None
+    return None
+
+
+def compute_lane_throughput(
+    issues: Iterable[Any] = (),
+    history: Iterable[Any] = (),
+    day: str | date | None = None,
+    *,
+    timestamps: Iterable[Any] = (),
+) -> dict[str, int]:
+    """Count completed stories per agent lane label for the given day.
+
+    A story's lane comes from its persisted ``agent:<lane>`` label, falling
+    back to a persisted lane/label history transition, then agent attribution
+    fields, and finally the unlabelled ``homelab`` lane. Only stories
+    completed on ``day`` (via completed timestamp fields or history events)
+    are counted.
+    """
+    target_day = _iso_day(day)
+    if target_day is None:
+        return {}
+    completed: dict[object, Mapping[str, Any]] = {}
+    for record in chain(issues, timestamps):
+        if not isinstance(record, Mapping):
+            continue
+        key = _issue_key(record.get("identifier"))
+        if any(
+            _iso_day(record.get(field)) == target_day for field in _COMPLETED_FIELDS
+        ):
+            completed[key] = record
+
+    lane_by_key: dict[object, str] = {}
+    issue_by_key: dict[object, Mapping[str, Any]] = {}
+    for record in chain(issues, timestamps):
+        if not isinstance(record, Mapping):
+            continue
+        key = _issue_key(record.get("identifier"))
+        if key in completed:
+            issue_by_key.setdefault(key, record)
+        lane = _lane_from_label_values(record.get("labels"))
+        if lane:
+            lane_by_key[key] = lane
+
+    for event in history:
+        if not isinstance(event, Mapping):
+            continue
+        identifier = event.get("issue_id") or event.get("identifier")
+        key = _issue_key(identifier)
+        lane = _lane_from_event(event)
+        if lane:
+            lane_by_key[key] = lane
+        field = event.get("field")
+        new_value = event.get("new_value")
+        is_completed = field in _COMPLETED_FIELDS
+        event_at = next(
+            (
+                value
+                for name in ("at", "created_at", "timestamp")
+                if (value := event.get(name)) not in (None, "")
+            ),
+            None,
+        )
+        if event_at is None and is_completed:
+            event_at = new_value
+        if _iso_day(event_at) != target_day:
+            continue
+        if field == "state":
+            is_completed = new_value == "Done"
+        if is_completed:
+            completed.setdefault(key, {"identifier": identifier})
+
+    counts: dict[str, int] = {}
+    for key, record in completed.items():
+        issue = issue_by_key.get(key, record)
+        lane = lane_by_key.get(key)
+        if not lane and isinstance(issue, Mapping):
+            for field in ("finished_by_agent", "picked_by_agent"):
+                value = issue.get(field)
+                if isinstance(value, str) and value.strip():
+                    lane = value.strip()
+                    break
+        lane = lane or "homelab"
+        counts[lane] = counts.get(lane, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+lane_throughput = compute_lane_throughput
+
+
 def build_retro_report(
     issues: Iterable[Any] = (),
     history: Iterable[Any] = (),
