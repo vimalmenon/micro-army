@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import statistics
 import sys
 import tempfile
 from collections.abc import Mapping
@@ -28,6 +29,7 @@ from models import (
     HealthResponse,
     MeasuredCost,
     PublishVideoRequest,
+    ReportResponse,
     ScheduleVideoRequest,
     SpeechRequest,
     TtsSettings,
@@ -74,6 +76,76 @@ APP_PARTITION = "youtube"
 
 class ClioUnreachableError(RuntimeError):
     """Raised when the startup health check cannot reach a healthy Clio."""
+
+
+def _parse_report_timestamp(value: Any) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        return datetime.fromisoformat(text)
+    if isinstance(value, datetime):
+        return value
+    raise ValueError(f"unsupported timestamp type: {type(value).__name__}")
+
+
+def _report_duration_values(records: Any) -> tuple[list[float], list[float]]:
+    grooming: list[float] = []
+    cycle: list[float] = []
+    for record in records or ():
+        if not isinstance(record, Mapping):
+            continue
+        start = _parse_report_timestamp(record.get("grooming_started_at"))
+        end = _parse_report_timestamp(record.get("grooming_completed_at"))
+        if start is not None and end is not None:
+            grooming.append((end - start).total_seconds())
+        start = _parse_report_timestamp(record.get("started_at"))
+        end = _parse_report_timestamp(record.get("completed_at"))
+        if start is not None and end is not None:
+            cycle.append((end - start).total_seconds())
+    return grooming, cycle
+
+
+async def build_report_response(records: Any = None) -> ReportResponse:
+    """Build a report response, logging malformed timestamp context fail-soft."""
+    try:
+        grooming, cycle = _report_duration_values(records)
+        grooming_median = (
+            float(statistics.median(grooming)) if len(grooming) >= 2 else None
+        )
+        grooming_mean = float(statistics.mean(grooming)) if len(grooming) >= 2 else None
+        cycle_median = float(statistics.median(cycle)) if len(cycle) >= 2 else None
+        cycle_mean = float(statistics.mean(cycle)) if len(cycle) >= 2 else None
+        return ReportResponse(
+            median_grooming_duration=grooming_median,
+            mean_grooming_duration=grooming_mean,
+            median_cycle_duration=cycle_median,
+            mean_cycle_duration=cycle_mean,
+        )
+    except Exception as exc:
+        offending = []
+        for record in records or ():
+            if isinstance(record, Mapping):
+                for key in (
+                    "grooming_started_at",
+                    "grooming_completed_at",
+                    "started_at",
+                    "completed_at",
+                ):
+                    if record.get(key) not in (None, ""):
+                        offending.append(f"{key}={record.get(key)!r}")
+        logger.error(
+            "Malformed report timestamps %s: %s",
+            ", ".join(offending) or "none",
+            exc,
+        )
+        return ReportResponse()
+
+
+report_handler = build_report_response
+generate_report = build_report_response
 
 
 async def build_clio_startup_check(clio_url: str | None = None) -> dict[str, str]:
