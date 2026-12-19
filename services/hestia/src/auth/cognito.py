@@ -322,12 +322,37 @@ async def delete_user(username: str) -> dict:
         return {}
 
 
-async def list_groups(limit: int = 60, next_token: str | None = None) -> dict:
-    """List Cognito groups via list_groups."""
-    params: dict[str, str | int] = {"UserPoolId": _pool_id(), "Limit": limit}
-    if next_token:
-        params["PaginationToken"] = next_token
-    return await _call_admin("list_groups", **params)
+async def list_groups(
+    limit: int = 60,
+    next_token: str | None = None,
+) -> list[dict[str, Any]]:
+    """List all Cognito groups, paginating with NextToken and a bounded page size.
+
+    Reuses the existing module-level Cognito admin client factory and
+    cognito_user_pool_id setting. Page size is clamped to the bounded range
+    1..60 (AWS ListGroups maximum); follows NextToken until exhausted and
+    returns the collected group objects.
+    """
+    page_size = max(1, min(int(limit), 60))
+    pool_id = _pool_id()
+    client = _admin_client()
+    groups: list[dict[str, Any]] = []
+    token = next_token
+    while True:
+        params: dict[str, Any] = {"UserPoolId": pool_id, "Limit": page_size}
+        if token:
+            params["NextToken"] = token
+        response = await asyncio.to_thread(client.list_groups, **params)
+        if isinstance(response, dict):
+            page_groups = response.get("Groups") or []
+            if isinstance(page_groups, list):
+                groups.extend(group for group in page_groups if isinstance(group, dict))
+            token = response.get("NextToken") or None
+        else:
+            token = None
+        if not token:
+            break
+    return groups
 
 
 async def add_user_to_group(username: str, group_name: str) -> dict:
