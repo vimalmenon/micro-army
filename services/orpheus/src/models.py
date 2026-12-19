@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -239,6 +239,19 @@ class ContentStatusResponse(BaseModel):
     total: int = 0
     by_status: dict[str, int] = {}
     statuses: list[str] = []
+
+
+class ReportResponse(BaseModel):
+    """Report response with optional duration statistics (None when degraded)."""
+
+    median_grooming_duration: Optional[float] = None
+    mean_grooming_duration: Optional[float] = None
+    median_cycle_duration: Optional[float] = None
+    mean_cycle_duration: Optional[float] = None
+
+
+ReportDurationResponse = ReportResponse
+DurationReportResponse = ReportResponse
 
 
 TtsProvider = Literal["azure", "kokoro"]
