@@ -317,3 +317,35 @@ def build_backlog_snapshot_item(
         "created_at": created,
         "updated_at": updated,
     }
+
+
+def build_main_story_wrapper(
+    app: str,
+    id: str,
+    *,
+    title: str = "Main story wrapper",
+    acceptance_criteria: str = "",
+    created_at: str | None = None,
+    updated_at: str | None = None,
+) -> dict[str, Any]:
+    """Build the Clio KV item for the main story wrapper.
+
+    The record is keyed by ``app`` + ``id`` and carries ``main_story`` as
+    ``True`` so orphan stories can be linked to it. ``created_at`` and
+    ``updated_at`` are ISO 8601 UTC strings (``updated_at`` defaults to
+    ``created_at``).
+    """
+    created = (
+        datetime.now(timezone.utc).isoformat() if created_at is None else created_at
+    )
+    updated = created if updated_at is None else updated_at
+    return {
+        "app": app,
+        "id": id,
+        "identifier": id,
+        "title": title,
+        "main_story": True,
+        "acceptance_criteria": acceptance_criteria,
+        "created_at": created,
+        "updated_at": updated,
+    }
