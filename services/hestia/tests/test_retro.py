@@ -1,6 +1,7 @@
 """Scaffold tests for the daily retro module (COM-2242)."""
 
 import asyncio
+from datetime import date
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -15,9 +16,9 @@ RETRO_DAILY_PATH = "/internal/retro/daily"
 
 @pytest.fixture(autouse=True)
 def isolate_hestia_api_key(monkeypatch):
-    """Isolate HESTIA_API_KEY per test; never leak the real environment value."""
+    """Isolate both configured Hestia keys per test."""
     monkeypatch.delenv("HESTIA_API_KEY", raising=False)
-    yield
+    monkeypatch.setattr(settings, "api_key", "")
 
 
 def test_retro_module_exposes_entry_point():
@@ -88,6 +89,108 @@ def test_run_retro_daily_with_valid_api_key_awaits_fetchers_and_returns_no_data(
     fetch_comments.assert_awaited_once()
     assert result["day"] == "2026-12-18"
     assert result["line"] == "no data"
+    assert result["went_well"] == result["went_wrong"] == []
+
+
+def test_run_retro_daily_accepts_settings_api_key(monkeypatch):
+    monkeypatch.setattr(settings, "api_key", "svc-key")
+    result = asyncio.run(
+        retro.run_retro_daily(
+            api_key="svc-key",
+            fetch_issues=AsyncMock(return_value=[]),
+            fetch_history=AsyncMock(return_value=[]),
+            fetch_comments=AsyncMock(return_value=[]),
+        )
+    )
+    assert result["day"] == date.today().isoformat()
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_run_retro_daily_scopes_default_fetchers(monkeypatch, changed):
+    monkeypatch.setenv("HESTIA_API_KEY", "expected-key")
+    day = "2026-12-18"
+    issues = [
+        {"identifier": "COM-1", "started_at": day if changed else "2026-12-17"},
+        {"identifier": "COM-2", "created_at": "2026-12-17"},
+    ]
+    with (
+        patch.object(
+            retro.mnemosyne_client, "get_backlog", AsyncMock(return_value=issues)
+        ) as backlog,
+        patch.object(
+            retro.mnemosyne_client, "get_issue_history", AsyncMock(return_value=[])
+        ) as history,
+        patch.object(
+            retro.mnemosyne_client, "get_issue_comments", AsyncMock(return_value=[])
+        ) as comments,
+    ):
+        asyncio.run(retro.run_retro_daily(api_key="expected-key", day=day))
+
+    backlog.assert_awaited_once_with()
+    if changed:
+        history.assert_awaited_once_with(identifiers=["COM-1"])
+        comments.assert_awaited_once_with(identifiers=["COM-1"])
+    else:
+        history.assert_not_awaited()
+        comments.assert_not_awaited()
+
+
+def test_issues_changed_on_includes_only_matching_lifecycle_and_qa_dates():
+    day = date(2026, 12, 18)
+    issues = [
+        {"identifier": "COM-1", "grooming_completed_at": "2026-12-18T10:00:00Z"},
+        {"identifier": "COM-2", "completed_at": "2026-12-18"},
+        {"identifier": "COM-3", "qa_reviewed_at": day},
+        {"identifier": "COM-4", "completed_at": "2026-12-17"},
+        {"identifier": "COM-5", "grooming_completed_at": "invalid"},
+        {"identifier": "COM-6", "qa_reviewed_at": None},
+    ]
+
+    assert retro.issues_changed_on(issues, day) == ["COM-1", "COM-2", "COM-3"]
+    assert retro.issues_changed_on(issues, "invalid") == []
+
+
+def test_build_retro_report_includes_qa_and_rework_bullets():
+    day = "2026-12-18"
+    issues = [
+        {
+            "identifier": "COM-1",
+            "title": "Ship retro",
+            "qa_verdict": "pass",
+            "qa_reviewer": "analyst",
+            "qa_reviewed_at": day,
+        },
+        {
+            "identifier": "COM-2",
+            "qa_verdict": "fail",
+            "qa_reviewed_at": day,
+            "qa_findings": "Missing evidence. " + "x" * 200,
+        },
+        {"identifier": "COM-3", "qa_verdict": "fail", "qa_reviewed_at": day},
+        {"identifier": "COM-4", "qa_verdict": "pass", "qa_reviewed_at": "2026-12-17"},
+    ]
+    history = [
+        {
+            "issue_id": "COM-2",
+            "field": "state",
+            "old_value": "In Review",
+            "new_value": "In Progress",
+            "at": f"{day}T10:00:00Z",
+        }
+    ]
+    timestamps = [{"identifier": "COM-5", "qa_verdict": "pass", "qa_reviewed_at": day}]
+
+    report = retro.build_retro_report(issues, history, day=day, timestamps=timestamps)
+
+    assert report["went_well"] == [
+        "COM-1: QA pass by analyst — Ship retro",
+        "COM-5: QA pass by qa",
+    ]
+    assert report["went_wrong"] == [
+        "COM-2: QA fail — Missing evidence. " + "x" * 182,
+        "COM-3: QA fail",
+        "COM-2: reworked (back to In Progress)",
+    ]
 
 
 @pytest.fixture
@@ -182,11 +285,16 @@ def test_retro_daily_valid_key_awaits_runner_and_returns_result(
     client: TestClient, retro_api_key, header
 ):
     result = {"day": "2026-12-18", "line": "no data"}
-    with patch("src.main.retro.run_retro_daily", new=AsyncMock(return_value=result)) as run:
+    story = {"action": "created", "identifier": "COM-1"}
+    with (
+        patch("src.main.retro.run_retro_daily", new=AsyncMock(return_value=result)) as run,
+        patch.object(main, "create_daily_retro_story", AsyncMock(return_value=story)) as create,
+    ):
         response = client.post(RETRO_DAILY_PATH, headers={header: retro_api_key})
     assert response.status_code == 200
-    assert response.json() == result
+    assert response.json() == {**result, "story": story}
     run.assert_awaited_once_with(api_key=retro_api_key)
+    create.assert_awaited_once_with(day=date(2026, 12, 18), report=result)
 
 
 def test_retro_daily_runner_failure_returns_502(client: TestClient, retro_api_key):

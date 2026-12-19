@@ -10,6 +10,7 @@ from itertools import chain
 from typing import Any, Awaitable, Callable, Iterable
 
 import mnemosyne_client
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -23,12 +24,13 @@ class RetroAuthError(PermissionError):
 
 
 def validate_api_key(api_key: str | None) -> str:
-    """Validate a provided HESTIA_API_KEY against os.environ['HESTIA_API_KEY']."""
-    expected = os.environ.get("HESTIA_API_KEY")
-    if (
-        not api_key
-        or not expected
-        or not hmac.compare_digest(api_key.encode(), expected.encode())
+    """Validate a provided key against either configured Hestia key."""
+    candidates = [
+        key for key in (os.environ.get("HESTIA_API_KEY"), settings.api_key) if key
+    ]
+    if not api_key or not any(
+        hmac.compare_digest(api_key.encode(), candidate.encode())
+        for candidate in candidates
     ):
         raise RetroAuthError("Missing or invalid HESTIA_API_KEY")
     return api_key
@@ -45,6 +47,29 @@ def _iso_day(value: Any) -> str | None:
     if isinstance(value, datetime):
         value = value.date()
     return value.isoformat() if isinstance(value, date) else None
+
+
+def issues_changed_on(issues: Iterable[Any], day: Any) -> list[str]:
+    """Return issue identifiers with a lifecycle or QA timestamp on day."""
+    target_day = _iso_day(day)
+    if target_day is None:
+        return []
+    fields = (
+        "created_at",
+        "started_at",
+        "completed_at",
+        "grooming_started_at",
+        "grooming_completed_at",
+        "qa_reviewed_at",
+    )
+    return [
+        identifier
+        for issue in issues
+        if isinstance(issue, Mapping)
+        and isinstance(identifier := issue.get("identifier"), str)
+        and identifier
+        and any(_iso_day(issue.get(field)) == target_day for field in fields)
+    ]
 
 
 def _issue_key(identifier: Any) -> object:
@@ -282,6 +307,8 @@ def build_retro_report(
     completed: set[object] = set()
     reworked: set[object] = set()
     priority_mix: dict[str, int] = {}
+    went_well: list[str] = []
+    went_wrong: list[str] = []
     for record in chain(issues, timestamps):
         if not isinstance(record, Mapping):
             continue
@@ -297,7 +324,8 @@ def build_retro_report(
         if isinstance(priority, str) and priority in {"P0", "P1", "P2", "P3", "P4"}:
             priority_mix[priority] = priority_mix.get(priority, 0) + 1
         if target_day is not None:
-            key = _issue_key(record.get("identifier"))
+            identifier = record.get("identifier")
+            key = _issue_key(identifier)
             if any(
                 _iso_day(record.get(field)) == target_day for field in _GROOMED_FIELDS
             ):
@@ -306,6 +334,19 @@ def build_retro_report(
                 _iso_day(record.get(field)) == target_day for field in _COMPLETED_FIELDS
             ):
                 completed.add(key)
+            if _iso_day(record.get("qa_reviewed_at")) == target_day:
+                verdict = record.get("qa_verdict")
+                if verdict == "pass":
+                    reviewer = record.get("qa_reviewer") or "qa"
+                    title = record.get("title")
+                    bullet = f"{identifier}: QA pass by {reviewer}"
+                    went_well.append(f"{bullet} — {title}" if title else bullet)
+                elif verdict == "fail":
+                    findings = record.get("qa_findings")
+                    bullet = f"{identifier}: QA fail"
+                    went_wrong.append(
+                        f"{bullet} — {findings[:200]}" if findings else bullet
+                    )
 
     if target_day is not None:
         for event in history:
@@ -346,6 +387,12 @@ def build_retro_report(
             ):
                 reworked.add(key)
 
+    went_wrong.extend(
+        f"{identifier}: reworked (back to In Progress)"
+        for identifier in sorted(
+            str(key) for key in reworked if isinstance(key, (str, int))
+        )
+    )
     no_data = not groomed and not completed
     report = {
         "day": target_day,
@@ -353,6 +400,8 @@ def build_retro_report(
         "completed": len(completed),
         "no_data": no_data,
         "line": "no data" if no_data else "",
+        "went_well": went_well,
+        "went_wrong": went_wrong,
     }
     if reworked:
         report["rework"] = len(reworked)
@@ -369,11 +418,30 @@ async def run_retro_daily(
     fetch_history: Callable[[], Awaitable[list[Any]]] | None = None,
     fetch_comments: Callable[[], Awaitable[list[Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Entry point for the daily retro flow: validates HESTIA_API_KEY before any fetch."""
+    """Validate the Hestia key before fetching data for the daily retro."""
     validate_api_key(api_key)
-    issues = await fetch_issues() if fetch_issues is not None else []
-    history = await fetch_history() if fetch_history is not None else []
-    comments = await fetch_comments() if fetch_comments is not None else []
+    if day is None:
+        day = date.today().isoformat()
+    if fetch_issues is None:
+        fetch_issues = mnemosyne_client.get_backlog
+    issues = await fetch_issues()
+    identifiers = issues_changed_on(issues, day)
+    if fetch_history is not None:
+        history = await fetch_history()
+    else:
+        history = (
+            await mnemosyne_client.get_issue_history(identifiers=identifiers)
+            if identifiers
+            else []
+        )
+    if fetch_comments is not None:
+        comments = await fetch_comments()
+    else:
+        comments = (
+            await mnemosyne_client.get_issue_comments(identifiers=identifiers)
+            if identifiers
+            else []
+        )
     return build_retro_report(issues, history, comments, day)
 
 

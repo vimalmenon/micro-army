@@ -1772,7 +1772,12 @@ async def internal_retro_daily(
     """Service-to-service daily retro pass (idempotent daily retro story write)."""
     provided = x_api_key or hestia_api_key
     try:
-        return await retro.run_retro_daily(api_key=provided)
+        report = await retro.run_retro_daily(api_key=provided)
+        target_day = (
+            date.fromisoformat(report["day"]) if report.get("day") else date.today()
+        )
+        story = await create_daily_retro_story(day=target_day, report=report)
+        return {**report, "story": story}
     except Exception as exc:
         logger.error("internal retro daily failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc

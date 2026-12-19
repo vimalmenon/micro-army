@@ -62,15 +62,21 @@ async def get_issues() -> list[dict]:
     return await get_backlog()
 
 
-async def get_issue_history() -> list[dict]:
-    """Read issue_history entries from each issue's activity feed."""
-    issues = await get_backlog()
+async def _get_issue_identifiers() -> list[str]:
+    return [
+        issue["identifier"]
+        for issue in await get_backlog()
+        if isinstance(issue, dict) and issue.get("identifier")
+    ]
+
+
+async def get_issue_history(identifiers: list[str] | None = None) -> list[dict]:
+    """Read issue_history entries for the selected issues, or all issues."""
+    if identifiers is None:
+        identifiers = await _get_issue_identifiers()
     history: list[dict] = []
     async with httpx.AsyncClient(timeout=15.0) as client:
-        for issue in issues:
-            identifier = issue.get("identifier") if isinstance(issue, dict) else None
-            if not identifier:
-                continue
+        for identifier in identifiers:
             resp = await client.get(
                 _url(f"/api/v1/issues/{identifier}/activity"),
                 headers=_headers(),
@@ -84,15 +90,13 @@ async def get_issue_history() -> list[dict]:
     return history
 
 
-async def get_issue_comments() -> list[dict]:
-    """Read comments from every Mnemosyne issue's comments endpoint."""
-    issues = await get_backlog()
+async def get_issue_comments(identifiers: list[str] | None = None) -> list[dict]:
+    """Read comments for the selected issues, or all issues."""
+    if identifiers is None:
+        identifiers = await _get_issue_identifiers()
     comments: list[dict] = []
     async with httpx.AsyncClient(timeout=15.0) as client:
-        for issue in issues:
-            identifier = issue.get("identifier") if isinstance(issue, dict) else None
-            if not identifier:
-                continue
+        for identifier in identifiers:
             resp = await client.get(
                 _url(f"/api/v1/issues/{identifier}/comments"),
                 headers=_headers(),
