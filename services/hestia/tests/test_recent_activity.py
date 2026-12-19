@@ -159,5 +159,7 @@ def test_in_progress_response_shape_is_unchanged():
         "url",
         "agent",
         "started_at",
+        "grooming_started_at",
+        "grooming_completed_at",
     }
     assert set(InProgressResponse.model_fields) == {"items", "computed_at", "stale"}

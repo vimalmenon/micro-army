@@ -96,6 +96,8 @@ class BacklogItem(BaseModel):
     created_by: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
+    grooming_started_at: str | None = None
+    grooming_completed_at: str | None = None
     labels: list[str] = []
     sort_order: int | None = None
     picked_by_agent: Literal["homelab", "macbook", "other"] | None = None
@@ -513,6 +515,8 @@ class InProgressItem(BaseModel):
     url: str | None = None
     agent: Literal["homelab", "macbook", "other"] | None = None
     started_at: str | None = None
+    grooming_started_at: str | None = None
+    grooming_completed_at: str | None = None
 
 
 class InProgressResponse(BaseModel):
