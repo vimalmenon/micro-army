@@ -1277,6 +1277,12 @@ async def internal_story_attribution(body: StoryAttributionRequest):
 
 
 @app.get(
+    "/po/grooming/status",
+    response_model=GroomingStatusResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+@app.get(
     "/api/v1/po/grooming/status",
     response_model=GroomingStatusResponse,
     tags=["product-owner"],
