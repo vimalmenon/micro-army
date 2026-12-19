@@ -43,6 +43,16 @@ from config import settings
 
 logger = getLogger(__name__)
 
+# Existing admin-client pattern (COM-1606 confirmation, no functional change):
+# - Sync boto3 client is built per call by module-level `_admin_client()` using
+#   `boto3.client("cognito-idp", region_name=settings.cognito_region)`; there is
+#   no cached module-level client object.
+# - The user pool id is read from `settings.cognito_user_pool_id` via `_pool_id()`.
+# - Admin wrappers are async defs that call the sync boto3 method in a worker
+#   thread via `asyncio.to_thread` (through `_call_admin` or directly).
+# - Logging uses module logger `logging.getLogger(__name__)` with logger.info on
+#   mutating calls and logger.error on upstream failures.
+
 JWKS_CACHE_TTL_SECONDS = 3600  # 1 hour
 MAX_TOKEN_AGE_SECONDS = 3600  # 1 hour
 
