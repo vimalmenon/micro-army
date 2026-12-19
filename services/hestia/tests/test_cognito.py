@@ -197,3 +197,107 @@ def test_list_users_clamps_limit_and_follows_next_token_key(_cognito_configured)
         "Limit": 60,
         "PaginationToken": "next-2",
     }
+
+
+def test_add_user_to_group_success_logs_info_with_mocked_boto3_client(
+    _cognito_configured, caplog
+):
+    client = MagicMock()
+    response = {"ResponseMetadata": {"HTTPStatusCode": 200}}
+    client.admin_add_user_to_group.return_value = response
+    with (
+        patch.object(cognito, "_admin_client", return_value=client) as factory,
+        caplog.at_level(logging.INFO, logger="auth.cognito"),
+    ):
+        result = asyncio.run(cognito.add_user_to_group("alice", "Admin"))
+
+    assert result == response
+    factory.assert_called_once_with()
+    client.admin_add_user_to_group.assert_called_once_with(
+        UserPoolId="us-east-1_TESTPOOL", Username="alice", GroupName="Admin"
+    )
+    assert any(
+        record.levelname == "INFO"
+        and "admin_add_user_to_group" in record.getMessage()
+        and "called" in record.getMessage()
+        and "alice" in record.getMessage()
+        and "Admin" in record.getMessage()
+        and "us-east-1_TESTPOOL" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_add_user_to_group_client_error_logs_error_and_fails_soft(
+    _cognito_configured, caplog
+):
+    client = MagicMock()
+    client.admin_add_user_to_group.side_effect = ClientError(
+        {"Error": {"Code": "ResourceNotFoundException", "Message": "no group"}},
+        "AdminAddUserToGroup",
+    )
+    with (
+        patch.object(cognito, "_admin_client", return_value=client),
+        caplog.at_level(logging.ERROR, logger="auth.cognito"),
+    ):
+        result = asyncio.run(cognito.add_user_to_group("alice", "Admin"))
+
+    assert result == {}
+    assert any(
+        record.levelname == "ERROR"
+        and "Cognito admin_add_user_to_group failed for alice group Admin"
+        in record.getMessage()
+        and "ResourceNotFoundException" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_remove_user_from_group_success_logs_info_with_mocked_boto3_client(
+    _cognito_configured, caplog
+):
+    client = MagicMock()
+    response = {"ResponseMetadata": {"HTTPStatusCode": 200}}
+    client.admin_remove_user_from_group.return_value = response
+    with (
+        patch.object(cognito, "_admin_client", return_value=client) as factory,
+        caplog.at_level(logging.INFO, logger="auth.cognito"),
+    ):
+        result = asyncio.run(cognito.remove_user_from_group("alice", "Admin"))
+
+    assert result == response
+    factory.assert_called_once_with()
+    client.admin_remove_user_from_group.assert_called_once_with(
+        UserPoolId="us-east-1_TESTPOOL", Username="alice", GroupName="Admin"
+    )
+    assert any(
+        record.levelname == "INFO"
+        and "admin_remove_user_from_group" in record.getMessage()
+        and "called" in record.getMessage()
+        and "alice" in record.getMessage()
+        and "Admin" in record.getMessage()
+        and "us-east-1_TESTPOOL" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_remove_user_from_group_client_error_logs_error_and_fails_soft(
+    _cognito_configured, caplog
+):
+    client = MagicMock()
+    client.admin_remove_user_from_group.side_effect = ClientError(
+        {"Error": {"Code": "InternalErrorException", "Message": "boom"}},
+        "AdminRemoveUserFromGroup",
+    )
+    with (
+        patch.object(cognito, "_admin_client", return_value=client),
+        caplog.at_level(logging.ERROR, logger="auth.cognito"),
+    ):
+        result = asyncio.run(cognito.remove_user_from_group("alice", "Admin"))
+
+    assert result == {}
+    assert any(
+        record.levelname == "ERROR"
+        and "Cognito admin_remove_user_from_group failed for alice group Admin"
+        in record.getMessage()
+        and "InternalErrorException" in record.getMessage()
+        for record in caplog.records
+    )
