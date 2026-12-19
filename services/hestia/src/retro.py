@@ -3,7 +3,9 @@
 import hmac
 import logging
 import os
-from datetime import date
+from collections.abc import Mapping
+from datetime import date, datetime
+from itertools import chain
 from typing import Any, Awaitable, Callable, Iterable
 
 import mnemosyne_client
@@ -11,6 +13,8 @@ import mnemosyne_client
 logger = logging.getLogger(__name__)
 
 RETRO_LABEL = "retro:daily"
+_GROOMED_FIELDS = ("grooming_completed_at", "groomed_at", "grooming_completed")
+_COMPLETED_FIELDS = ("completed_at", "done_at", "completed")
 
 
 class RetroAuthError(PermissionError):
@@ -29,21 +33,92 @@ def validate_api_key(api_key: str | None) -> str:
     return api_key
 
 
+def _iso_day(value: Any) -> str | None:
+    if isinstance(value, str):
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if isinstance(value, datetime):
+        value = value.date()
+    return value.isoformat() if isinstance(value, date) else None
+
+
+def _issue_key(identifier: Any) -> object:
+    return identifier if isinstance(identifier, (str, int)) and identifier else object()
+
+
 def build_retro_report(
     issues: Iterable[Any] = (),
     history: Iterable[Any] = (),
     comments: Iterable[Any] = (),
-    day: str | None = None,
+    day: str | date | None = None,
     *,
     timestamps: Iterable[Any] = (),
 ) -> dict[str, Any]:
-    """Build a daily retro report (minimal scaffold: emits the explicit 'no data' line)."""
+    """Count unique groomed and completed issues for the given day without I/O.
+
+    Use issue timestamps and history, not comments. Emit "no data" if neither
+    count has a match.
+    """
+    target_day = _iso_day(day)
+    groomed: set[object] = set()
+    completed: set[object] = set()
+    if target_day is not None:
+        for record in chain(issues, timestamps):
+            if not isinstance(record, Mapping):
+                continue
+            key = _issue_key(record.get("identifier"))
+            if any(
+                _iso_day(record.get(field)) == target_day for field in _GROOMED_FIELDS
+            ):
+                groomed.add(key)
+            if any(
+                _iso_day(record.get(field)) == target_day for field in _COMPLETED_FIELDS
+            ):
+                completed.add(key)
+
+        for event in history:
+            if not isinstance(event, Mapping):
+                continue
+            field = event.get("field")
+            new_value = event.get("new_value")
+            is_groomed = field in _GROOMED_FIELDS
+            is_completed = field in _COMPLETED_FIELDS
+            event_at = next(
+                (
+                    value
+                    for name in ("at", "created_at", "timestamp")
+                    if (value := event.get(name)) not in (None, "")
+                ),
+                None,
+            )
+            if event_at is None and (is_groomed or is_completed):
+                event_at = new_value
+            if _iso_day(event_at) != target_day:
+                continue
+            if field == "state":
+                is_groomed = (
+                    event.get("old_value") == "Grooming"
+                    and isinstance(new_value, str)
+                    and new_value not in ("", "Grooming")
+                )
+                is_completed = new_value == "Done"
+            key = _issue_key(event.get("issue_id") or event.get("identifier"))
+            if is_groomed:
+                groomed.add(key)
+            if is_completed:
+                completed.add(key)
+
+    no_data = not groomed and not completed
     return {
-        "day": day,
-        "groomed": 0,
-        "completed": 0,
-        "no_data": True,
-        "line": "no data",
+        "day": target_day,
+        "groomed": len(groomed),
+        "completed": len(completed),
+        "no_data": no_data,
+        "line": "no data" if no_data else "",
     }
 
 
