@@ -79,6 +79,42 @@ def test_get_story_specs_blocked_by_string():
     assert result["blocked_by"] == ["COM-188", "COM-186"]
 
 
+def test_get_story_specs_returns_blocked_questions():
+    questions = [
+        {
+            "id": "q1",
+            "text": "Which surfaces have you verified?",
+            "options": [{"label": "All", "recommended": True}, {"label": "None"}],
+            "allow_other": True,
+            "asked_at": "2026-12-19T04:00:00Z",
+            "asked_by": "elara",
+        }
+    ]
+    with patch(
+        "po.get_item_strict",
+        new=AsyncMock(return_value={"blocked_questions": questions}),
+    ):
+        result = asyncio.run(get_story_specs("COM-607"))
+
+    assert result["blocked_questions"] == questions
+
+
+def test_get_story_specs_blocked_questions_default_empty():
+    with patch("po.get_item_strict", new=AsyncMock(return_value=None)):
+        result = asyncio.run(get_story_specs("COM-607"))
+
+    assert result["blocked_questions"] == []
+
+
+def test_story_specs_response_model_exposes_blocked_questions():
+    from sophia_models import StorySpecs
+
+    questions = [{"id": "q1", "text": "Which surfaces?", "options": []}]
+    specs = StorySpecs(identifier="COM-607", blocked_questions=questions)
+
+    assert specs.blocked_questions == questions
+
+
 def test_get_story_specs_returns_rollback_steps_and_failure_handling():
     with patch(
         "po.get_item_strict",
@@ -183,6 +219,7 @@ def test_list_story_specs():
             "rollback_steps": [],
             "test_evidence": [],
             "failure_handling": "",
+            "blocked_questions": [],
             "started_at": None,
             "completed_at": None,
             **QA_DEFAULTS,
@@ -216,6 +253,7 @@ def test_list_story_specs_returns_rollback_steps_and_failure_handling():
             "rollback_steps": ["restore database", "restart service"],
             "test_evidence": [],
             "failure_handling": "Notify the on-call engineer.",
+            "blocked_questions": [],
             "started_at": None,
             "completed_at": None,
             **QA_DEFAULTS,
@@ -247,6 +285,7 @@ def test_list_story_specs_returns_test_evidence():
             "rollback_steps": [],
             "test_evidence": ["https://a.com", "https://b.com"],
             "failure_handling": "",
+            "blocked_questions": [],
             "started_at": None,
             "completed_at": None,
             **QA_DEFAULTS,
@@ -270,6 +309,7 @@ def test_set_story_specs_updates_only_spec_fields():
         "rollback_steps": [],
         "test_evidence": [],
         "failure_handling": "",
+        "blocked_questions": [],
         "started_at": None,
         "completed_at": None,
         **QA_DEFAULTS,
@@ -357,6 +397,7 @@ def test_get_story_specs_route(client):
         "rollback_steps": [],
         "test_evidence": [],
         "failure_handling": "",
+        "blocked_questions": [],
         "started_at": None,
         "completed_at": None,
     }
@@ -377,6 +418,7 @@ def test_set_story_specs_route(client):
         "rollback_steps": ["restore database"],
         "test_evidence": ["https://example.com/run/1"],
         "failure_handling": "Notify the on-call engineer.",
+        "blocked_questions": [],
         "started_at": None,
         "completed_at": None,
     }
