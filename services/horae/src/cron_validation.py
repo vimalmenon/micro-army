@@ -17,6 +17,12 @@ SERVICE_COMMAND_ALLOWLIST: frozenset[str] = frozenset(
         "oracle_parameter_review",
         "suggest_next_refresh",
         "ux_story_generator",
+        "daily_digest",
+        "health_alert_check",
+        "story_finisher",
+        "ai_po_digest",
+        "weight_check_reminder",
+        "weekly_backup_check",
     }
 )
 HTTP_TARGET_ALLOWLIST: tuple[str, ...] = (

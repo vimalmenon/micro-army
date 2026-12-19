@@ -20,6 +20,12 @@ SERVICE_COMMAND_ENDPOINTS: dict[str, tuple[str | None, str | None]] = {
     "oracle_parameter_review": ("POST", "/api/v1/internal/oracle-parameter-review"),
     "suggest_next_refresh": ("POST", "/api/v1/internal/suggest-next-refresh"),
     "ux_story_generator": ("POST", "/api/v1/internal/ux-story-generator"),
+    "daily_digest": ("POST", "/api/v1/digest/generate"),
+    "health_alert_check": ("POST", "/api/v1/self-health/check"),
+    "story_finisher": ("POST", "/api/v1/internal/in-progress-refresh"),
+    "ai_po_digest": ("POST", "/po/digest"),
+    "weight_check_reminder": ("POST", "/api/v1/internal/weight-check"),
+    "weekly_backup_check": ("GET", "/api/v1/backups/status"),
     # Mnemosyne backup and restore-check run in-pod and have no HTTP endpoints.
 }
 

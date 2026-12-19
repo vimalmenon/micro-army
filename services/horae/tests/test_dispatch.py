@@ -59,14 +59,20 @@ def test_resolve_target_new_k8s_service_commands(monkeypatch) -> None:
     base_url = "http://hestia.microservices.svc.cluster.local:8000"
     monkeypatch.setattr("dispatch.settings.hestia_svc_url", base_url)
     monkeypatch.setattr("dispatch.settings.hestia_api_key", "secret")
-    for command, path in (
-        ("grooming_pass", "/internal/grooming/pass"),
-        ("oracle_parameter_review", "/api/v1/internal/oracle-parameter-review"),
-        ("suggest_next_refresh", "/api/v1/internal/suggest-next-refresh"),
-        ("ux_story_generator", "/api/v1/internal/ux-story-generator"),
+    for command, method, path in (
+        ("grooming_pass", "POST", "/internal/grooming/pass"),
+        ("oracle_parameter_review", "POST", "/api/v1/internal/oracle-parameter-review"),
+        ("suggest_next_refresh", "POST", "/api/v1/internal/suggest-next-refresh"),
+        ("ux_story_generator", "POST", "/api/v1/internal/ux-story-generator"),
+        ("daily_digest", "POST", "/api/v1/digest/generate"),
+        ("health_alert_check", "POST", "/api/v1/self-health/check"),
+        ("story_finisher", "POST", "/api/v1/internal/in-progress-refresh"),
+        ("ai_po_digest", "POST", "/po/digest"),
+        ("weight_check_reminder", "POST", "/api/v1/internal/weight-check"),
+        ("weekly_backup_check", "GET", "/api/v1/backups/status"),
     ):
         assert dispatch.resolve_target("service_command", command) == (
-            "POST",
+            method,
             f"{base_url}{path}",
             {"X-API-Key": "secret"},
         )
