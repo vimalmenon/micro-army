@@ -321,6 +321,12 @@ from ux_story_generator_models import UxStoryGeneratorResponse
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
+from shared.qa_evidence import (
+    QAResult,
+    evidence_present,
+    is_http_url,
+    tally_qa_results,
+)
 
 setup_logging("hestia")
 logger = logging.getLogger(__name__)
@@ -1526,6 +1532,47 @@ def _format_retro_qualitative_bullets(report: dict[str, Any]) -> str:
     return "\n\n".join(sections)
 
 
+def _qa_evidence_url(value: Any) -> str | None:
+    """Return the persisted evidence URL string from a QA evidence field."""
+    if isinstance(value, str):
+        return value or None
+    if isinstance(value, (list, tuple)):
+        candidates = [item for item in value if isinstance(item, str) and item]
+        for item in candidates:
+            if evidence_present(item):
+                return item
+        return candidates[0] if candidates else None
+    return None
+
+
+def build_qa_results(issues: list[Any] | None) -> list[dict[str, Any]]:
+    """Build QA result entries with reviewer_present/evidence_present flags.
+
+    Flags are derived from the actual persisted ``qa_reviewer`` and
+    ``qa_evidence`` fields via the shared QAResult/reviewer_present/
+    evidence_present helpers — never inferred from status or free text.
+    """
+    results: list[dict[str, Any]] = []
+    for issue in issues or []:
+        if not isinstance(issue, dict):
+            continue
+        verdict = issue.get("qa_verdict", issue.get("status"))
+        if not isinstance(verdict, str) or not verdict.strip():
+            continue
+        reviewer = issue.get("qa_reviewer") or issue.get("reviewer")
+        evidence_url = _qa_evidence_url(issue.get("qa_evidence", issue.get("evidence")))
+        entry = QAResult(
+            identifier=issue.get("identifier"),
+            status=verdict,
+            qa_verdict=verdict,
+            reviewer=reviewer,
+            qa_reviewer=reviewer,
+            evidence_url=evidence_url,
+        ).model_dump()
+        results.append(entry)
+    return results
+
+
 async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     """Build the daily retro report skeleton with a metrics block and qualitative bullets."""
     report_day = (
@@ -1610,6 +1657,8 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     bullets = _retro_bullet_items(
         base.get("bullets") or base.get("qualitative_bullets")
     )
+    qa_results = build_qa_results(issues)
+    qa_pass, qa_fail = tally_qa_results(qa_results)
     return {
         "day": report_day,
         "metrics": metrics,
@@ -1619,6 +1668,9 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
         "qa_evidence": qa_evidence,
         "labels": labels,
         "priority": priority,
+        "qa_pass": qa_pass,
+        "qa_fail": qa_fail,
+        "qa_results": qa_results,
     }
 
 
