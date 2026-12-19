@@ -726,6 +726,23 @@ def test_split_pass_unbounded_by_default(monkeypatch):
     assert result["total"] == 3
 
 
+def test_split_pass_skips_do_not_consume_budget(monkeypatch):
+    backlog = [story("P", "Grooming"), story("X", "Grooming"), story("Y", "Grooming")]
+    split = AsyncMock(
+        side_effect=[
+            {"identifier": "P", "skipped": True, "reason": "already has children"},
+            {"identifier": "X", "created": ["X-1"]},
+        ]
+    )
+    monkeypatch.setattr(grooming, "_split_with_claim", split)
+
+    result = asyncio.run(grooming.run_split_pass(backlog=backlog, limit=1))
+
+    assert split.await_args_list == [call(backlog[0]), call(backlog[1])]
+    assert result["total"] == 2
+    assert result["split"] == 1
+
+
 def test_grooming_does_not_import_po_or_snapshot():
     source = Path(grooming.__file__).read_text()
     assert "from po" not in source

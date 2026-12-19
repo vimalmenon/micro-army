@@ -837,7 +837,8 @@ async def run_split_pass(
             logger.error("split: story %s failed: %s", identifier, exc)
             outcome = {"identifier": identifier, "error": str(exc)}
         results.append(outcome)
-        processed += 1
+        if not outcome.get("skipped"):
+            processed += 1
 
     return {
         "total": len(results),
