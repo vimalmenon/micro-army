@@ -155,8 +155,9 @@ async def apply_story_structure(
     orphans = [story for story in items if _is_orphan(story)]
     if orphans:
         existing_wrapper = await get_item(STORY_APP, WRAPPER_ID)
+        wrapper_available = False
         if isinstance(existing_wrapper, dict) and existing_wrapper:
-            wrapper_created = False
+            wrapper_available = True
             logger.debug(
                 "main-story wrapper app=%s id=%s already exists; skipping",
                 STORY_APP,
@@ -179,16 +180,16 @@ async def apply_story_structure(
                 logger.error(
                     "failed to create main-story wrapper %s: %s", WRAPPER_ID, exc
                 )
-                wrapper_created = False
+                wrapper_available = False
             else:
-                wrapper_created = True
+                wrapper_available = True
                 writes += 1
                 logger.info(
                     "created main-story wrapper app=%s id=%s",
                     STORY_APP,
                     WRAPPER_ID,
                 )
-        if wrapper_created:
+        if wrapper_available:
             for orphan in orphans:
                 item = copy.deepcopy(updated_items.get(id(orphan), orphan))
                 item["app"] = STORY_APP

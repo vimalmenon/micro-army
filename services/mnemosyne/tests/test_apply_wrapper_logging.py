@@ -49,10 +49,20 @@ def test_wrapper_skip_path_does_not_log_info(caplog):
     ):
         asyncio.run(apply.apply_story_structure([_orphan()]))
 
-    assert not [
+    # Existing wrapper is not recreated and no creation/skip info is logged;
+    # the only write is the orphan link (reusing the existing wrapper).
+    created_or_skipped = [
         r
         for r in caplog.records
         if r.levelno == logging.INFO
-        and ("wrapper" in r.getMessage().lower() or "created" in r.getMessage().lower())
+        and (
+            "created main-story wrapper" in r.getMessage().lower()
+            or "already exists; skipping" in r.getMessage().lower()
+        )
     ]
-    put_item.assert_not_awaited()
+    assert not created_or_skipped
+    put_item.assert_awaited_once()
+    linked = put_item.await_args.args[0]
+    assert linked["id"] == "S-1"
+    assert linked["parent"] == apply.WRAPPER_ID
+    assert not linked.get("main_story")
