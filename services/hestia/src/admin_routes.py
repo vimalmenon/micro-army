@@ -96,6 +96,8 @@ async def post_user(body: CreateUserRequest) -> UserListItem:
         raw = await create_user(
             body.email, body.temporary_password, body.message_action
         )
+        if raw == {}:
+            raise RuntimeError("Cognito did not create the user")
         user = raw.get("User", raw) if isinstance(raw, dict) else raw
         username = user.get("Username") or user.get("username") or body.email
         for group in body.groups:

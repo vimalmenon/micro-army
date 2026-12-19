@@ -287,8 +287,14 @@ async def list_users(limit: int = 60, next_token: str | None = None) -> list[dic
 
 async def create_user(
     email: str, temporary_password: str | None = None, message_action: str = "SUPPRESS"
-) -> dict:
-    """Create a Cognito user via admin_create_user, logging success and errors."""
+) -> dict[str, Any]:
+    """Create a Cognito user via AdminCreateUser, logging and failing soft.
+
+    Reuses the existing module-level ``_admin_client`` client and
+    ``cognito_user_pool_id`` setting. Logs info for the mutating call and its
+    success, catches botocore ``ClientError``, logs an error, and returns an
+    empty dict instead of raising to the caller.
+    """
     params: dict[str, Any] = {
         "UserPoolId": _pool_id(),
         "Username": email,
@@ -306,7 +312,7 @@ async def create_user(
         result = await _call_admin("admin_create_user", **params)
     except ClientError as exc:
         logger.error("Cognito admin_create_user failed for %s: %s", email, exc)
-        raise
+        return {}
     logger.info("Cognito admin_create_user succeeded for %s", email)
     return result
 
