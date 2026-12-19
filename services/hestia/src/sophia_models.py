@@ -335,6 +335,7 @@ class StorySpecs(BaseModel):
     rollback_steps: list[str] = []
     test_evidence: list[str] = []
     failure_handling: str = ""
+    blocked_questions: list[dict[str, Any]] = []
     started_at: str | None = None
     completed_at: str | None = None
     picked_by_agent: Literal["homelab", "macbook", "other"] | None = None

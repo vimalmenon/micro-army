@@ -2927,6 +2927,7 @@ def _story_specs(identifier: str, item: dict) -> dict:
         "rollback_steps": _parse_blocked_by(item.get("rollback_steps")),
         "test_evidence": _parse_blocked_by(item.get("test_evidence")),
         "failure_handling": item.get("failure_handling", ""),
+        "blocked_questions": list(item.get("blocked_questions") or []),
         "started_at": item.get("started_at"),
         "completed_at": item.get("completed_at"),
         **{field: item[field] for field in _ATTRIBUTION_FIELDS if field in item},
