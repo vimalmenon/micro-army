@@ -244,6 +244,36 @@ def find_main_stories_missing_acceptance_criteria(
 find_stories_missing_acceptance_criteria = find_main_stories_missing_acceptance_criteria
 
 
+def find_main_story_wrapper(
+    items: list[dict[str, Any]], app: str, id: str
+) -> dict[str, Any] | None:
+    """Return an existing main-story wrapper for the given app+id key, if any.
+
+    A wrapper is a story record keyed by ``app`` and ``id`` whose ``main_story``
+    flag is truthy (or unset). Returns None on miss so apply mode can create it.
+    """
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("app") or "") != str(app):
+            continue
+        if str(item.get("id") or "") != str(id):
+            continue
+        if "main_story" in item and not item.get("main_story"):
+            continue
+        return item
+    return None
+
+
+def lookup_existing_wrapper(
+    items: list[dict[str, Any]], app: str, id: str
+) -> dict[str, Any] | None:
+    return find_main_story_wrapper(items, app, id)
+
+
+existing_wrapper_for = find_main_story_wrapper
+
+
 class ComplianceReport(BaseModel):
     """Story-structure compliance counts."""
 
