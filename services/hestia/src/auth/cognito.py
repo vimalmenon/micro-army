@@ -17,6 +17,14 @@ except ModuleNotFoundError:  # pragma: no cover - covered via patched client tes
     boto3 = None
 
 try:
+    from botocore.exceptions import ClientError
+except ModuleNotFoundError:  # pragma: no cover - covered via patched client tests
+
+    class ClientError(Exception):
+        """Fallback ClientError when botocore is unavailable."""
+
+
+try:
     from jose import jwk, jws
     from jose.constants import Algorithms
     from jose.exceptions import JWSError, JWTError
@@ -279,10 +287,27 @@ async def admin_create_user(
 
 
 async def delete_user(username: str) -> dict:
-    """Delete a Cognito user via admin_delete_user."""
-    return await _call_admin(
-        "admin_delete_user", UserPoolId=_pool_id(), Username=username
+    """Delete a Cognito user via admin_delete_user, logging and failing soft.
+
+    Reuses the module-level ``_admin_client`` client and the
+    ``cognito_user_pool_id`` setting. Logs an info line for the mutating call;
+    catches botocore ``ClientError``, logs an error, and returns an empty dict
+    instead of raising to the caller.
+    """
+    client = _admin_client()
+    pool_id = _pool_id()
+    logger.info(
+        "Cognito admin_delete_user called: username=%s pool_id=%s",
+        username,
+        pool_id,
     )
+    try:
+        return await asyncio.to_thread(
+            client.admin_delete_user, UserPoolId=pool_id, Username=username
+        )
+    except ClientError as exc:
+        logger.error("Cognito admin_delete_user failed for %s: %s", username, exc)
+        return {}
 
 
 async def list_groups(limit: int = 60, next_token: str | None = None) -> dict:
