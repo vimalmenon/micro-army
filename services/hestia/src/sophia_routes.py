@@ -13,7 +13,11 @@ import script_pipeline
 from anomaly_scan import run_scan
 from athena_client import UpstreamError, get_article, list_articles, search_articles
 from auth.cognito import CognitoClaims
-from auth.dependencies import require_admin, require_admin_or_internal, require_admin_strict
+from auth.dependencies import (
+    require_admin,
+    require_admin_or_internal,
+    require_admin_strict,
+)
 from backlog_cleanup import is_deletable
 from blog_writer import suggest_blog_topics
 from clio_client import (
@@ -168,7 +172,6 @@ from sophia_models import (
     CreateUserRequest,
     CustomNotificationRequest,
     CustomNotificationResponse,
-    UserListResponse,
     DecisionRequest,
     DecisionResponse,
     DeleteStoryResponse,
@@ -252,6 +255,7 @@ from sophia_models import (
     TransitionRequest,
     TransitionResponse,
     UserListItem,
+    UserListResponse,
     UxSuggestion,
     UxSuggestionCreateResponse,
     UxSuggestionListResponse,
@@ -299,7 +303,7 @@ async def delete_admin_user(username: str) -> dict[str, Any]:
     return result if isinstance(result, dict) else {}
 
 
-async def list_cognito_users(next_token: str | None = None) -> dict[str, Any]:
+async def list_cognito_users(next_token: str | None = None) -> list[dict]:
     """Module-level helper wrapping Cognito ListUsers via admin_routes."""
     if next_token:
         return await admin_routes.list_users(next_token=next_token)

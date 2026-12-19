@@ -327,7 +327,10 @@ def test_cognito_admin_wrappers(
         sdk_method = getattr(factory.return_value, method)
         sdk_method.return_value = {"ResponseMetadata": {"HTTPStatusCode": 200}}
         result = asyncio.run(wrapper(*args, **kwargs))
-    assert result is sdk_method.return_value
+    if wrapper is cognito.list_users:
+        assert result == sdk_method.return_value.get("Users", [])
+    else:
+        assert result is sdk_method.return_value
     sdk_method.assert_called_once_with(UserPoolId="us-east-1_TESTPOOL", **expected)
 
 

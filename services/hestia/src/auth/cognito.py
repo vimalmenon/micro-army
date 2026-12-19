@@ -234,12 +234,24 @@ async def _call_admin(method_name: str, **kwargs):
     return await asyncio.to_thread(method, **kwargs)
 
 
-async def list_users(limit: int = 60, next_token: str | None = None) -> dict:
-    """List Cognito users via list_users."""
-    params: dict[str, str | int] = {"UserPoolId": _pool_id(), "Limit": limit}
-    if next_token:
-        params["PaginationToken"] = next_token
-    return await _call_admin("list_users", **params)
+async def list_users(limit: int = 60, next_token: str | None = None) -> list[dict]:
+    """List all Cognito users starting at next_token, if provided."""
+    pool_id = _pool_id()
+    users: list[dict] = []
+    while True:
+        params: dict[str, str | int] = {"UserPoolId": pool_id, "Limit": limit}
+        if next_token:
+            params["PaginationToken"] = next_token
+        try:
+            resp = await _call_admin("list_users", **params)
+        except Exception as exc:
+            logger.error("Cognito list_users failed: %s", exc)
+            break
+        users.extend(resp.get("Users", []))
+        next_token = resp.get("PaginationToken")
+        if not next_token:
+            break
+    return users
 
 
 async def create_user(
@@ -261,7 +273,7 @@ async def list_cognito_users(
     limit: int = 60,
     next_token: str | None = None,
     pagination_token: str | None = None,
-) -> dict[str, Any]:
+) -> list[dict]:
     """Module-level async helper wrapping Cognito ListUsers with pagination token pass-through."""
     token = next_token or pagination_token
     return await list_users(limit=limit, next_token=token)
