@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import botocore
 import main
 import pytest
-from dynamo_client import DynamoClient
+from dynamo_client import DYNAMO_CLIENT_CONFIG, DynamoClient
 
 
 @pytest.fixture(autouse=True)

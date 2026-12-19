@@ -3,10 +3,21 @@ from threading import Lock, local
 from typing import Any
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from config import settings
 
 logger = logging.getLogger(__name__)
+
+# A stalled TCP connection to DynamoDB otherwise hangs a request for botocore's
+# default 60s read timeout; measured 60s+ stalls in us-east-1 that surfaced as
+# 10s read timeouts in hestia. Fail fast and retry instead.
+DYNAMO_CLIENT_CONFIG = Config(
+    connect_timeout=3,
+    read_timeout=8,
+    retries={"max_attempts": 4, "mode": "standard"},
+    max_pool_connections=50,
+)
 
 
 class DynamoClient:
