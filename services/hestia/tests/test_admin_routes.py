@@ -11,6 +11,8 @@ from auth.dependencies import require_admin_strict
 from config import settings
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
+from sophia_models import CreateUserRequest
+from sophia_routes import create_admin_user_route
 from sophia_routes import router as sophia_router
 
 ADMIN_REQUESTS = [
@@ -136,6 +138,20 @@ def test_list_users_maps_cognito_response(client, admin_headers):
         "total": 1,
     }
     upstream.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize("handler", [admin_routes.post_user, create_admin_user_route])
+def test_create_user_fail_soft_result_stops_group_assignment(handler):
+    body = CreateUserRequest(email="a@b.com", groups=["Admin"])
+    with (
+        patch.object(admin_routes, "create_user", return_value={}),
+        patch.object(admin_routes, "add_user_to_group") as add,
+        pytest.raises(HTTPException) as exc,
+    ):
+        asyncio.run(handler(body))
+
+    assert exc.value.status_code == 502
+    add.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

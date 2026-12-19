@@ -119,7 +119,9 @@ def test_create_user_success_logs_info_with_mocked_boto3_client(
     )
 
 
-def test_create_user_client_error_logs_error_and_raises(_cognito_configured, caplog):
+def test_create_user_client_error_logs_error_and_fails_soft(
+    _cognito_configured, caplog
+):
     client = MagicMock()
     client.admin_create_user.side_effect = ClientError(
         {"Error": {"Code": "UsernameExistsException", "Message": "exists"}},
@@ -129,8 +131,8 @@ def test_create_user_client_error_logs_error_and_raises(_cognito_configured, cap
         patch.object(cognito, "_admin_client", return_value=client),
         caplog.at_level(logging.ERROR, logger="auth.cognito"),
     ):
-        with pytest.raises(ClientError):
-            asyncio.run(cognito.create_user("dup@example.com"))
+        result = asyncio.run(cognito.create_user("dup@example.com"))
+    assert result == {}
     assert any(
         record.levelname == "ERROR"
         and "admin_create_user failed for dup@example.com" in record.getMessage()

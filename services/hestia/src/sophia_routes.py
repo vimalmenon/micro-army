@@ -408,6 +408,8 @@ async def admin_create_user(
 ) -> UserListItem:
     """Create a Cognito user via the admin_create_user Cognito wrapper and assign groups."""
     raw = await admin_routes.create_user(email, temporary_password, message_action)
+    if raw == {}:
+        raise RuntimeError("Cognito did not create the user")
     user = raw.get("User", raw) if isinstance(raw, dict) else raw
     username = user.get("Username") or user.get("username") or email
     group_list = list(groups or [])
