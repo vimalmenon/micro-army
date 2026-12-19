@@ -12,10 +12,10 @@ def _credentials():
     return HTTPAuthorizationCredentials(scheme="Bearer", credentials="test-token")
 
 
-def test_dev_bypass_active_require_admin_strict_denies_with_401(dev_bypass_active):
+def test_dev_bypass_active_require_admin_strict_denies_with_403(dev_bypass_active):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(require_admin_strict(None))
-    assert exc.value.status_code in (401, 403)
+    assert exc.value.status_code == 403
 
 
 def test_dev_bypass_active_non_strict_require_admin_allows(dev_bypass_active):
