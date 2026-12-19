@@ -31,3 +31,19 @@ class IntegrationTestResponse(BaseModel):
     message: str = ""
     details: dict[str, Any] = Field(default_factory=dict)
     tested_at: str
+
+
+class IntegrationEnableRequest(BaseModel):
+    enabled: bool = True
+
+
+class IntegrationDisableRequest(BaseModel):
+    enabled: bool = False
+
+
+class IntegrationEnableResponse(IntegrationResponse):
+    pass
+
+
+class IntegrationDisableResponse(IntegrationResponse):
+    pass
