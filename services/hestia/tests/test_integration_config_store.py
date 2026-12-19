@@ -1,3 +1,5 @@
+import logging
+from inspect import signature
 import asyncio
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
@@ -144,3 +146,134 @@ def test_integration_config_store_clio_write_failure_maps_upstream_error():
         pytest.raises(UpstreamError, match="Clio integration write failed"),
     ):
         asyncio.run(store.upsert_integration("webpush", enabled=False))
+
+
+import asyncio
+import logging
+from inspect import signature
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+import integration_config_store as config_store
+
+
+def _saved_item(app, id, **fields):
+    return {"app": app, "id": id, **fields}
+
+
+def test_read_miss_returns_none():
+    with patch.object(config_store, "get_item", new=AsyncMock(return_value=None)) as get_item:
+        assert asyncio.run(config_store.read_config("slack")) is None
+
+    get_item.assert_awaited_once_with("integration-config", "slack")
+
+
+def test_read_returns_record():
+    record = {"app": "integration-config", "id": "slack", "name": "Slack"}
+    with patch.object(config_store, "get_item", new=AsyncMock(return_value=record)):
+        assert asyncio.run(config_store.read_config("slack")) == record
+
+
+def test_read_clio_failure_logs_error_and_returns_none(caplog):
+    with patch.object(config_store, "get_item", new=AsyncMock(side_effect=RuntimeError("clio down"))):
+        assert asyncio.run(config_store.read_config("slack")) is None
+
+    assert (
+        "integration_config_store",
+        logging.ERROR,
+        "Failed to read integration config slack: clio down",
+    ) in caplog.record_tuples
+
+
+def test_upsert_create_sets_created_and_updated_timestamps_and_logs_info(caplog):
+    put_item = AsyncMock(side_effect=_saved_item)
+    with (
+        patch.object(config_store, "get_item", new=AsyncMock(return_value=None)),
+        patch.object(config_store, "put_item", new=put_item),
+        caplog.at_level(logging.INFO, logger="integration_config_store"),
+    ):
+        result = asyncio.run(
+            config_store.upsert_config(
+                "slack", name="Slack", enabled=True, config={"webhook": "https://x"}, actor="alice"
+            )
+        )
+
+    put_item.assert_awaited_once()
+    assert put_item.await_args.args == ("integration-config", "slack")
+    fields = put_item.await_args.kwargs
+    assert fields["created_at"] == fields["updated_at"]
+    assert fields["updated_by"] == fields["actor"] == "alice"
+    assert fields["name"] == "Slack"
+    assert fields["config"] == {"webhook": "https://x"}
+    assert fields["enabled"] is True
+    assert result == {"app": "integration-config", "id": "slack", **fields}
+    assert (
+        "integration_config_store",
+        logging.INFO,
+        "Upserted integration config slack by alice",
+    ) in caplog.record_tuples
+
+
+def test_upsert_update_preserves_created_at_and_refreshes_updated_at_and_updated_by():
+    original_time = "2026-12-18T00:00:00+00:00"
+    existing = {
+        "app": "integration-config",
+        "id": "slack",
+        "name": "Old",
+        "enabled": False,
+        "config": {},
+        "created_at": original_time,
+        "updated_at": original_time,
+        "updated_by": "old",
+    }
+    with (
+        patch.object(config_store, "get_item", new=AsyncMock(return_value=existing)),
+        patch.object(config_store, "put_item", new=AsyncMock(side_effect=_saved_item)),
+    ):
+        result = asyncio.run(config_store.upsert_config("slack", name="New", enabled=True, actor="bob"))
+
+    assert result["created_at"] == original_time
+    assert result["updated_at"] != original_time
+    assert result["updated_by"] == result["actor"] == "bob"
+    assert result["name"] == "New"
+    assert result["enabled"] is True
+    assert result["config"] == {}
+
+
+def test_upsert_put_failure_fail_soft_logs_error_returns_none(caplog):
+    with (
+        patch.object(config_store, "get_item", new=AsyncMock(return_value=None)),
+        patch.object(config_store, "put_item", new=AsyncMock(side_effect=RuntimeError("clio write"))),
+    ):
+        assert asyncio.run(config_store.upsert_config("slack")) is None
+
+    assert (
+        "integration_config_store",
+        logging.ERROR,
+        "Failed to upsert integration config slack: clio write",
+    ) in caplog.record_tuples
+
+
+def test_upsert_read_failure_does_not_write(caplog):
+    put_item = AsyncMock()
+    with (
+        patch("clio_client.httpx.AsyncClient.get", return_value=httpx.Response(503)),
+        patch.object(config_store, "put_item", new=put_item),
+    ):
+        assert asyncio.run(config_store.upsert_config("slack")) is None
+
+    put_item.assert_not_awaited()
+    assert (
+        "integration_config_store",
+        logging.ERROR,
+        "Failed to read integration config slack before upsert: clio get item failed: HTTP 503",
+    ) in caplog.record_tuples
+
+
+def test_public_functions_documented_and_typed():
+    for function in (config_store.read_config, config_store.upsert_config):
+        assert function.__doc__
+        sig = signature(function)
+        assert sig.return_annotation is not sig.empty
+        assert all(param.annotation is not sig.empty for param in sig.parameters.values())
