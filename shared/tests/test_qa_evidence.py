@@ -95,3 +95,42 @@ def test_evidence_present_false_for_missing_or_none():
     assert QAResult(status="pass").evidence_present is False
     assert QAResult(status="pass", evidence_url=None).evidence_present is False
     assert QAResult(status="pass", evidence="").evidence_present is False
+
+
+def test_reviewer_present_true_for_non_empty_strings():
+    from qa_evidence import QAResult, reviewer_present
+
+    assert reviewer_present(reviewer_id="reviewer-1") is True
+    assert reviewer_present(reviewer_name="Maya") is True
+    for record in (
+        {"reviewer": "elara"},
+        {"qa_reviewer": "elara"},
+        {"reviewer_identifier": "id-1"},
+        "elara",
+        QAResult(reviewer="elara"),
+        QAResult(reviewer_id="id-1"),
+        QAResult(reviewer_name="Maya"),
+        QAResult(reviewer_identifier="id-1"),
+    ):
+        assert reviewer_present(record) is True
+
+
+def test_reviewer_present_false_for_missing_none_and_whitespace():
+    from qa_evidence import QAResult, reviewer_present
+
+    for record in (None, "", "   ", {}, {"reviewer": None}, {"reviewer": 123}, object(), QAResult()):
+        assert reviewer_present(record) is False
+    assert QAResult(reviewer="   ").reviewer_present is False
+    assert QAResult(reviewer_id=None, reviewer_name="").reviewer_present is False
+    assert reviewer_present("elara", reviewer_id=" ") is False
+
+
+def test_qa_result_reviewer_present_field_snake_case_and_serialized():
+    from qa_evidence import QAResult
+
+    assert "reviewer_present" in QAResult.model_fields or "reviewer_present" in QAResult.model_computed_fields
+    result = QAResult(identifier="COM-1", reviewer_name="Maya")
+    assert result.reviewer_present is True
+    assert result.model_dump()["reviewer_present"] is True
+    assert result.model_dump()["reviewer_name"] == "Maya"
+    assert isinstance(result.reviewer_present, bool)
