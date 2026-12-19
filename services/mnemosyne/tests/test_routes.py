@@ -31,6 +31,17 @@ def test_health(client: TestClient):
     assert response.json()["sqlite_path"].endswith("mnemosyne_test.db")
 
 
+def test_livez(client: TestClient, monkeypatch):
+    def fail_get_connection():
+        raise AssertionError("/livez must not open SQLite")
+
+    monkeypatch.setattr(main_module, "get_connection", fail_get_connection)
+    response = client.get("/livez")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
 def test_metrics(client: TestClient):
     response = client.get("/metrics")
 
