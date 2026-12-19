@@ -38,15 +38,29 @@ Endpoints:
 
 **DECISION:** The Kubernetes CronJob `schedule` is the only time trigger. The registry `cron_expr` is a validated, human-readable mirror for display and validation only. Horae has no scheduler loop, so seeding a Kubernetes-only job with `enabled=true` cannot cause a double run. Horae only dispatches when explicitly called and does not re-evaluate `cron_expr`.
 
-These Kubernetes-only jobs are seeded as registry mirrors. All use `reporting_medium: none` because they do not route reports through Horae.
+These Kubernetes-only jobs are seeded as registry mirrors.
 
-| Job | `cron_expr` | Timezone |
-| --- | --- | --- |
-| `grooming-pass` | `*/25 * * * *` | `Asia/Hong_Kong` |
-| `mnemosyne-backup` | `0 3 * * *` | `Asia/Hong_Kong` |
-| `mnemosyne-restore-check` | `0 4 * * 0` | `Asia/Hong_Kong` |
-| `oracle-parameter-review` | `0 3 * * *` | `Asia/Hong_Kong` |
-| `suggest-next-refresh` | `15 * * * *` | `Asia/Hong_Kong` |
-| `ux-story-generator` | `0 */3 * * *` | `Asia/Hong_Kong` |
+| Job | `cron_expr` | Timezone | `reporting_medium` |
+| --- | --- | --- | --- |
+| `grooming-pass` | `*/25 * * * *` | `Asia/Hong_Kong` | `none` |
+| `mnemosyne-backup` | `0 3 * * *` | `Asia/Hong_Kong` | `none` |
+| `mnemosyne-restore-check` | `0 4 * * 0` | `Asia/Hong_Kong` | `none` |
+| `oracle-parameter-review` | `0 3 * * *` | `Asia/Hong_Kong` | `none` |
+| `suggest-next-refresh` | `15 * * * *` | `Asia/Hong_Kong` | `none` |
+| `ux-story-generator` | `0 */3 * * *` | `Asia/Hong_Kong` | `none` |
+| `daily-digest` | `0 4 * * *` | `UTC` | `none` |
+| `health-alert-check` | `*/15 * * * *` | `Asia/Hong_Kong` | `none` |
+| `story-finisher` | `*/15 * * * *` | `Asia/Hong_Kong` | `telegram` |
+| `ai-po-digest` | `30 8 * * *` | `Asia/Hong_Kong` | `telegram` |
+| `weight-check-reminder` | `15 6 * * 1` | `Asia/Hong_Kong` | `none` |
+| `weekly-backup-check` | `0 10 * * 6` | `Asia/Hong_Kong` | `telegram` |
 
-The four Hestia-wired jobs (`grooming-pass`, `oracle-parameter-review`, `suggest-next-refresh`, and `ux-story-generator`) can also be run manually via `POST /api/v1/dispatch/{job}`. `mnemosyne-backup` and `mnemosyne-restore-check` run `python3 -m backup backup` and `python3 -m backup restore-check` in their pods, respectively. They are registry-only and cannot be dispatched through Horae.
+Hestia-wired jobs can also be run manually via `POST /api/v1/dispatch/{job}`. `mnemosyne-backup` and `mnemosyne-restore-check` run `python3 -m backup backup` and `python3 -m backup restore-check` in their pods, respectively. They are registry-only and cannot be dispatched through Horae.
+
+### Hermes cron migration
+
+The last six jobs in the table (`daily-digest` through `weekly-backup-check`) run as CronJobs in the `microservices` namespace, with manifests in `homelab-army`. Disable each corresponding Hermes cron entry in the same change window before enabling its Kubernetes CronJob; never leave both active.
+
+Use `X-API-Key` over the in-cluster service URL. Before cutover, verify that the public ingress does not inject the internal key on requests to these routes.
+
+`mnemosyne-done-watch`, the COM-1115 done watch, and the paused jobs (`argocd-health`, `story-burst-watcher`, and Sophia accuracy check) remain on Hermes.

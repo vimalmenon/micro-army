@@ -87,6 +87,12 @@ def test_validate_target() -> None:
         "oracle_parameter_review",
         "suggest_next_refresh",
         "ux_story_generator",
+        "daily_digest",
+        "health_alert_check",
+        "story_finisher",
+        "ai_po_digest",
+        "weight_check_reminder",
+        "weekly_backup_check",
     ):
         assert validate_target("service_command", command) is None
     assert validate_target("service_command", "rm -rf /")

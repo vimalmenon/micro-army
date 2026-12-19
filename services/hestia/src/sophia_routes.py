@@ -1900,7 +1900,7 @@ async def po_delete_story(identifier: str):
     "/po/digest",
     response_model=DigestResponse,
     tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_or_internal)],
 )
 async def po_digest():
     """Aggregate next + improvements + drift into one digest."""

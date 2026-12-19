@@ -26,7 +26,12 @@ from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
 from athena_client import UpstreamError
-from auth.dependencies import require_admin, require_admin_strict, require_internal
+from auth.dependencies import (
+    require_admin,
+    require_admin_or_internal,
+    require_admin_strict,
+    require_internal,
+)
 from backlog_cleanup import run_cleanup
 from backup_routes import router as backup_router
 from backup_status import get_backup_status
@@ -334,6 +339,10 @@ logger = logging.getLogger(__name__)
 # DynamoDB partition key for contact submissions (same as Angelos)
 APP_PARTITION = "CA#ContactSubmission"
 
+WEIGHT_CHECK_REMINDER_TEXT = (
+    "⚖️ <b>Weekly weight check reminder</b>\nPlease log this week's weight."
+)
+
 KOKORO_MEDIA_TYPES = {
     "mp3": "audio/mpeg",
     "wav": "audio/wav",
@@ -566,7 +575,9 @@ async def self_health():
 
 
 @app.post(
-    "/api/v1/self-health/check", tags=["system"], dependencies=[Depends(require_admin)]
+    "/api/v1/self-health/check",
+    tags=["system"],
+    dependencies=[Depends(require_admin_or_internal)],
 )
 async def self_health_check():
     """Run the admin dashboard self-monitoring check and notify on degradation."""
@@ -720,7 +731,9 @@ async def update_alert_routing(tier: str, request: AlertRoutingUpdateRequest):
 
 
 @app.post(
-    "/api/v1/digest/generate", tags=["system"], dependencies=[Depends(require_admin)]
+    "/api/v1/digest/generate",
+    tags=["system"],
+    dependencies=[Depends(require_admin_or_internal)],
 )
 async def generate_daily_digest():
     """Generate, store, and deliver the daily operations digest."""
@@ -772,7 +785,9 @@ async def cluster_nodes():
 
 
 @app.get(
-    "/api/v1/backups/status", tags=["system"], dependencies=[Depends(require_admin)]
+    "/api/v1/backups/status",
+    tags=["system"],
+    dependencies=[Depends(require_admin_or_internal)],
 )
 async def backups_status():
     """List backup CronJob last-run status + restore readiness + failure alerts."""
@@ -1210,6 +1225,32 @@ async def internal_suggest_next_refresh():
 async def internal_in_progress_refresh() -> dict:
     """Service-to-service in-progress-only snapshot refresh (finisher tick, no LLM)."""
     return await refresh_in_progress_snapshot()
+
+
+async def send_weight_check_reminder() -> dict:
+    """Send the weekly weight check reminder through Hermes."""
+    url = f"{settings.hermes_svc_url.rstrip('/')}/send-html"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(url, json={"text": WEIGHT_CHECK_REMINDER_TEXT})
+    except Exception as exc:
+        logger.error("weight check reminder failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if not response.is_success:
+        raise HTTPException(
+            status_code=502, detail=f"hermes returned {response.status_code}"
+        )
+    return {"status": "sent", "reminder": "weekly-weight-check"}
+
+
+@app.post(
+    "/api/v1/internal/weight-check",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_weight_check() -> dict:
+    """Service-to-service weekly weight check reminder trigger (15m/weight CronJob)."""
+    return await send_weight_check_reminder()
 
 
 @app.post(

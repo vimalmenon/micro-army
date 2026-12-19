@@ -10,12 +10,12 @@ def test_health(client) -> None:
 
 
 def test_list_jobs(client) -> None:
-    """The seeded registry contains ten jobs."""
+    """The seeded registry contains sixteen jobs."""
     response = client.get("/api/v1/jobs")
     assert response.status_code == 200
     items = response.json()["items"]
     assert isinstance(items, list)
-    assert len(items) == 10
+    assert len(items) == 16
     assert {item["name"] for item in items} == {
         "story-classifier",
         "oracle-po-sync",
@@ -27,6 +27,12 @@ def test_list_jobs(client) -> None:
         "oracle-parameter-review",
         "suggest-next-refresh",
         "ux-story-generator",
+        "daily-digest",
+        "health-alert-check",
+        "story-finisher",
+        "ai-po-digest",
+        "weight-check-reminder",
+        "weekly-backup-check",
     }
     for item in items:
         assert item["name"]
@@ -42,21 +48,28 @@ def test_k8s_only_jobs_registered_with_manifest_metadata(client) -> None:
     assert response.status_code == 200
     jobs = {item["name"]: item for item in response.json()["items"]}
 
-    for name, cron_expr, target in (
-        ("grooming-pass", "*/25 * * * *", "grooming_pass"),
-        ("mnemosyne-backup", "0 3 * * *", "mnemosyne_backup"),
-        ("mnemosyne-restore-check", "0 4 * * 0", "mnemosyne_restore_check"),
-        ("oracle-parameter-review", "0 3 * * *", "oracle_parameter_review"),
-        ("suggest-next-refresh", "15 * * * *", "suggest_next_refresh"),
-        ("ux-story-generator", "0 */3 * * *", "ux_story_generator"),
+    hk = "Asia/Hong_Kong"
+    for name, cron_expr, timezone, target, reporting_medium in (
+        ("grooming-pass", "*/25 * * * *", hk, "grooming_pass", "none"),
+        ("mnemosyne-backup", "0 3 * * *", hk, "mnemosyne_backup", "none"),
+        ("mnemosyne-restore-check", "0 4 * * 0", hk, "mnemosyne_restore_check", "none"),
+        ("oracle-parameter-review", "0 3 * * *", hk, "oracle_parameter_review", "none"),
+        ("suggest-next-refresh", "15 * * * *", hk, "suggest_next_refresh", "none"),
+        ("ux-story-generator", "0 */3 * * *", hk, "ux_story_generator", "none"),
+        ("daily-digest", "0 4 * * *", "UTC", "daily_digest", "none"),
+        ("health-alert-check", "*/15 * * * *", hk, "health_alert_check", "none"),
+        ("story-finisher", "*/15 * * * *", hk, "story_finisher", "telegram"),
+        ("ai-po-digest", "30 8 * * *", hk, "ai_po_digest", "telegram"),
+        ("weight-check-reminder", "15 6 * * 1", hk, "weight_check_reminder", "none"),
+        ("weekly-backup-check", "0 10 * * 6", hk, "weekly_backup_check", "telegram"),
     ):
         job = jobs[name]
         assert job["cron_expr"] == cron_expr
-        assert job["timezone"] == "Asia/Hong_Kong"
+        assert job["timezone"] == timezone
         assert job["enabled"] is True
         assert job["target_type"] == "service_command"
         assert job["target"] == target
-        assert job["reporting_medium"] == "none"
+        assert job["reporting_medium"] == reporting_medium
         assert job["reporting_target"] is None
         assert job["last_run_at"] is None
         assert job["last_status"] is None
