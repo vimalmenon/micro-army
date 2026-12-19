@@ -1654,12 +1654,14 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     }
     if not metrics:
         metrics = {"groomed": 0, "completed": 0}
+    if base.get("priority_mix"):
+        metrics["priority_mix"] = base["priority_mix"]
     bullets = _retro_bullet_items(
         base.get("bullets") or base.get("qualitative_bullets")
     )
     qa_results = build_qa_results(issues)
     qa_pass, qa_fail = tally_qa_results(qa_results)
-    return {
+    report = {
         "day": report_day,
         "metrics": metrics,
         "bullets": bullets,
@@ -1672,6 +1674,9 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
         "qa_fail": qa_fail,
         "qa_results": qa_results,
     }
+    if "priority_mix" in metrics:
+        report["priority_mix"] = metrics["priority_mix"]
+    return report
 
 
 def build_retro_story_payload(

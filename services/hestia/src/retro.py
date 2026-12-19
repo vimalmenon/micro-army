@@ -161,10 +161,22 @@ def build_retro_report(
     groomed: set[object] = set()
     completed: set[object] = set()
     reworked: set[object] = set()
-    if target_day is not None:
-        for record in chain(issues, timestamps):
-            if not isinstance(record, Mapping):
-                continue
+    priority_mix: dict[str, int] = {}
+    for record in chain(issues, timestamps):
+        if not isinstance(record, Mapping):
+            continue
+        priority = record.get("priority")
+        if (
+            isinstance(priority, int)
+            and not isinstance(priority, bool)
+            and 0 <= priority <= 4
+        ):
+            priority = f"P{priority}"
+        elif isinstance(priority, str):
+            priority = priority.strip().upper()
+        if isinstance(priority, str) and priority in {"P0", "P1", "P2", "P3", "P4"}:
+            priority_mix[priority] = priority_mix.get(priority, 0) + 1
+        if target_day is not None:
             key = _issue_key(record.get("identifier"))
             if any(
                 _iso_day(record.get(field)) == target_day for field in _GROOMED_FIELDS
@@ -175,6 +187,7 @@ def build_retro_report(
             ):
                 completed.add(key)
 
+    if target_day is not None:
         for event in history:
             if not isinstance(event, Mapping):
                 continue
@@ -223,6 +236,8 @@ def build_retro_report(
     }
     if reworked:
         report["rework"] = len(reworked)
+    if priority_mix:
+        report["priority_mix"] = priority_mix
     return report
 
 
