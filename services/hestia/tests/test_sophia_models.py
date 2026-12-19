@@ -250,3 +250,33 @@ def test_agent_list_response():
     assert AgentListResponse(items=[agent]).model_dump() == {
         "items": [agent.model_dump()],
     }
+
+
+def test_backlog_item_exposes_grooming_timestamps():
+    from sophia_models import BacklogItem
+
+    item = BacklogItem(
+        identifier="COM-1",
+        title="Groom me",
+        grooming_started_at="2026-12-19T05:52:29+00:00",
+        grooming_completed_at="2026-12-19T06:10:00+00:00",
+    )
+
+    dumped = item.model_dump()
+    assert dumped["grooming_started_at"] == "2026-12-19T05:52:29+00:00"
+    assert dumped["grooming_completed_at"] == "2026-12-19T06:10:00+00:00"
+
+
+def test_in_progress_item_exposes_grooming_timestamps():
+    from sophia_models import InProgressItem
+
+    item = InProgressItem(
+        identifier="COM-1",
+        title="Working it",
+        grooming_started_at="2026-12-19T05:52:29+00:00",
+        grooming_completed_at=None,
+    )
+
+    dumped = item.model_dump()
+    assert dumped["grooming_started_at"] == "2026-12-19T05:52:29+00:00"
+    assert dumped["grooming_completed_at"] is None
