@@ -212,3 +212,14 @@ def test_status_route_registration(app):
     assert [dependency.dependency for dependency in route.dependencies] == [
         require_admin
     ]
+
+
+def test_status_route_is_also_served_without_api_prefix(client, dev_bypass_active):
+    record = GroomingStatusResponse(promoted=1, flagged=2, split=3)
+    with patch(
+        "src.main.build_grooming_status", new=AsyncMock(return_value=record)
+    ):
+        response = client.get("/po/grooming/status")
+
+    assert response.status_code == 200
+    assert response.json() == record.model_dump()
