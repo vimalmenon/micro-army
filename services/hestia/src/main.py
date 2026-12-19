@@ -1657,11 +1657,20 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     bullets = _retro_bullet_items(
         base.get("bullets") or base.get("qualitative_bullets")
     )
+    lane_throughput = retro.compute_lane_throughput(
+        issues=issues,
+        history=issue_history,
+        day=report_day,
+        timestamps=timestamps,
+    )
+    if lane_throughput:
+        metrics["lane_throughput"] = lane_throughput
     qa_results = build_qa_results(issues)
     qa_pass, qa_fail = tally_qa_results(qa_results)
     return {
         "day": report_day,
         "metrics": metrics,
+        "lane_throughput": lane_throughput,
         "bullets": bullets,
         "qa_verdict": qa_verdict,
         "qa_reviewer": qa_reviewer,
