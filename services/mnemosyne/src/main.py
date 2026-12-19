@@ -195,6 +195,12 @@ async def health() -> HealthResponse:
         conn.close()
 
 
+@app.get("/livez", tags=["system"])
+async def livez() -> dict[str, str]:
+    """Liveness probe endpoint that does not touch SQLite."""
+    return {"status": "ok"}
+
+
 @app.get(
     "/api/v1/backups/status",
     response_model=BackupStatus,
