@@ -12,7 +12,12 @@ from db import get_connection
 from fastapi import HTTPException
 
 from shared.issue_activity import activity_sort_key, read_issue_activity
-from shared.profiles import validate_profile_if_present
+from shared.profiles import (
+    PROFILE_LABEL_PREFIX,
+    STORY_PROFILES,
+    profile_labels,
+    validate_profile_if_present,
+)
 from shared.qa_evidence import is_http_url
 
 logger = logging.getLogger(__name__)
@@ -20,6 +25,33 @@ logger = logging.getLogger(__name__)
 _in_flight_state_updates: contextvars.ContextVar[frozenset[str]] = (
     contextvars.ContextVar("mnemosyne_in_flight_state_updates", default=frozenset())
 )
+
+
+def validate_profile_labels(labels: list[str] | tuple[str, ...] | None) -> str:
+    """Return the single allowlisted profile:* label or raise HTTPException 422.
+
+    Uses the shared STORY_PROFILES allowlist for create_issue callers requiring
+    an explicit profile. Missing, multiple, and unknown profile labels fail.
+    """
+    found = profile_labels(labels)
+    allowed = ", ".join(f"{PROFILE_LABEL_PREFIX}{name}" for name in STORY_PROFILES)
+    if not found:
+        raise HTTPException(
+            status_code=422, detail=f"story needs exactly one profile label ({allowed})"
+        )
+    if len(found) > 1:
+        raise HTTPException(
+            status_code=422,
+            detail=f"story has multiple profile labels: {', '.join(sorted(found))}",
+        )
+    label = found[0]
+    name = label[len(PROFILE_LABEL_PREFIX) :]
+    if name not in STORY_PROFILES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown profile '{name}' (allowed: {', '.join(STORY_PROFILES)})",
+        )
+    return label
 
 
 def _iso_now() -> str:
