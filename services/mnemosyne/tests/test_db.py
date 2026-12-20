@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from contextlib import closing
 
@@ -104,6 +105,26 @@ class TestDatabase:
             assert row["id"] == "COM-1"
         finally:
             conn.close()
+
+    def test_wal_is_persisted_for_later_connections(self, db_path: str):
+        init_db(db_path)
+
+        # get_connection only runs PRAGMA journal_mode=WAL on the first
+        # connection per path; the mode itself is stored in the file header.
+        with closing(get_connection(db_path)) as conn:
+            assert wal_mode(conn) == "wal"
+
+        raw = sqlite3.connect(db_path)
+        try:
+            assert raw.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        finally:
+            raw.close()
+
+        # a different file gets its own first connection and is switched too
+        other = db_path + ".other"
+        with closing(get_connection(other)) as conn2:
+            assert wal_mode(conn2) == "wal"
+        os.remove(other)
 
     def test_table_counts_empty(self, db_path: str):
         init_db(db_path)
