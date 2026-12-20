@@ -38,4 +38,12 @@ def test_disk_hygiene_cronjob_manifest():
     shell, flag, script = dispatch["command"]
     assert (shell, flag) == ("/bin/sh", "-c")
     assert "curl " in script
-    assert "-X POST http://hermes.microservices.svc.cluster.local:8000/internal/disk-hygiene" in script
+    assert script.count("-X POST") == 2
+    assert (
+        "-X POST http://hermes.microservices.svc.cluster.local:8000/disk-hygiene"
+        in script
+    )
+    assert (
+        "-X POST http://hermes.microservices.svc.cluster.local:8000/root-disk" in script
+    )
+    assert "/internal/disk-hygiene" not in script
