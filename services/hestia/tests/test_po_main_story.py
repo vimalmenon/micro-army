@@ -76,24 +76,27 @@ def test_main_story_workstream_groups_and_summarizes_children():
         "identifier": "MAIN-A",
         "title": "Story MAIN-A",
         "children": [
-            {"identifier": "A-1", "title": "Story A-1", "state": "Done", "priority": 1},
+            {"identifier": "A-1", "title": "Story A-1", "state": "Done", "priority": 1, "labels": []},
             {
                 "identifier": "A-2",
                 "title": "Story A-2",
                 "state": "In Progress",
                 "priority": 1,
+                "labels": [],
             },
             {
                 "identifier": "A-4",
                 "title": "Story A-4",
                 "state": "Archived",
                 "priority": 2,
+                "labels": [],
             },
             {
                 "identifier": "A-3",
                 "title": "Story A-3",
                 "state": "Todo",
                 "priority": None,
+                "labels": [],
             },
         ],
         "started": True,
@@ -123,19 +126,22 @@ def test_main_story_workstream_sorts_only_standalone_leaves_as_orphans():
             "title": "Story LEAF-B",
             "state": "Todo",
             "priority": 2,
+            "labels": [],
         },
         {
             "identifier": "LEAF-C",
             "title": "Story LEAF-C",
             "state": "Todo",
             "priority": 2,
+            "labels": [],
         },
-        {"identifier": "LEAF-A", "title": "", "state": None, "priority": None},
+        {"identifier": "LEAF-A", "title": "", "state": None, "priority": None, "labels": []},
         {
             "identifier": "LEAF-D",
             "title": "Story LEAF-D",
             "state": "Todo",
             "priority": "1",
+            "labels": [],
         },
     ]
 
