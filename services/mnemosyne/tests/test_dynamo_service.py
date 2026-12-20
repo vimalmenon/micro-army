@@ -186,7 +186,9 @@ def test_import_replaces_read_models_and_preserves_explicit_ids(dynamo):
 
 def test_mutations_through_rest(dynamo, client, headers):
     path = "/api/v1/issues/COM-1"
-    assert client.post("/api/v1/issues", json={"title": "Story"}, headers=headers).status_code == 201
+    assert client.post(
+        "/api/v1/issues", json={"title": "Story", "labels": ["profile:admin"]}, headers=headers
+    ).status_code == 201
     assert service.update_priority("COM-1", 2, "tester")["priority"] == 2
     assert service.update_assignee("COM-1", "dev@example.com")["assignee"] == "dev@example.com"
     assert service.find_user_by_email("dev@example.com") is None
@@ -205,7 +207,11 @@ def test_mutations_through_rest(dynamo, client, headers):
 
 def test_sqlite_rest_accepts_numeric_cursor_and_label_filter(client, headers):
     for title, labels in [("First", ["bug"]), ("Second", ["bug"]), ("Third", [])]:
-        response = client.post("/api/v1/issues", json={"title": title, "labels": labels}, headers=headers)
+        response = client.post(
+            "/api/v1/issues",
+            json={"title": title, "labels": [*labels, "profile:admin"]},
+            headers=headers,
+        )
         assert response.status_code == 201
     params = {"state": "Backlog", "label": "bug", "limit": 1}
     first = client.get("/api/v1/issues", params=params, headers=headers).json()

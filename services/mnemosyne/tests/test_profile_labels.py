@@ -1,5 +1,8 @@
-"""Profile label rules on Mnemosyne issue creation (COM-2213)."""
+"""Profile label rules on Mnemosyne issue creation."""
 
+import logging
+
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -19,21 +22,24 @@ def test_create_stores_the_profile_label(client: TestClient, headers):
     assert set(issue["labels"]) == {"profile:admin", "Backend"}
 
 
-def test_create_without_profile_label_is_allowed_for_non_story_creates(client: TestClient, headers):
-    response = create(client, headers, labels=["Backend"])
-    assert response.status_code == 201
-
-
-def test_create_with_two_profile_labels_is_rejected(client: TestClient, headers):
-    response = create(client, headers, labels=["profile:admin", "profile:vimalmenon"])
+@pytest.mark.parametrize(
+    ("labels", "message"),
+    [
+        (["Backend"], "story needs exactly one profile label"),
+        (["profile:admin", "profile:vimalmenon"], "multiple profile labels"),
+        (["profile:mobile"], "unknown profile 'mobile'"),
+    ],
+    ids=["missing-profile", "multiple-profiles", "unknown-profile"],
+)
+def test_create_rejects_invalid_profile_labels(client: TestClient, headers, caplog, labels, message):
+    with caplog.at_level(logging.ERROR, logger="main"):
+        response = create(client, headers, labels=labels)
     assert response.status_code == 422
-    assert "multiple profile labels" in response.json()["detail"]
-
-
-def test_create_with_an_unknown_profile_is_rejected(client: TestClient, headers):
-    response = create(client, headers, labels=["profile:mobile"])
-    assert response.status_code == 422
-    assert "unknown profile 'mobile'" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert message in detail
+    assert ("main", logging.ERROR, f"create_issue profile label validation failed: {detail}") in (
+        caplog.record_tuples
+    )
 
 
 def test_rejected_create_leaves_no_issue_behind(client: TestClient, headers):

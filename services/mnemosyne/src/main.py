@@ -253,10 +253,11 @@ def _http_error(exc: ValueError) -> HTTPException:
     status_code=201,
     dependencies=[Depends(auth.require_api_key)],
 )
-def create_issue(
+async def create_issue(
     body: IssueCreateRequest, request: Request
 ) -> CreateIssueResponse:
     try:
+        service.validate_profile_labels(body.labels)
         result = service.create_issue(
             body.title,
             body.description,
@@ -265,6 +266,9 @@ def create_issue(
             actor=auth.actor(request),
             labels=body.labels,
         )
+    except HTTPException as exc:
+        logger.error("create_issue profile label validation failed: %s", exc.detail)
+        raise
     except ValueError as exc:
         raise _http_error(exc) from exc
     return CreateIssueResponse(**result)

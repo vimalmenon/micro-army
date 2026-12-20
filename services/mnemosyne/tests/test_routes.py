@@ -12,6 +12,14 @@ from main import app
 from services.hestia.scripts.unblock_apollo_blocked_children import get_activity
 
 
+def _create_issue(client: TestClient, headers, title, **fields):
+    return client.post(
+        "/api/v1/issues",
+        json={"title": title, "labels": ["profile:admin"], **fields},
+        headers=headers,
+    )
+
+
 def test_health(client: TestClient):
     response = client.get("/health")
 
@@ -72,11 +80,7 @@ def test_issue_endpoints_require_api_key(client: TestClient, headers):
 
 
 def test_create_and_get_issue(client: TestClient, headers):
-    response = client.post(
-        "/api/v1/issues",
-        json={"title": "First issue", "description": "d", "priority": 2},
-        headers=headers,
-    )
+    response = _create_issue(client, headers, "First issue", description="d", priority=2)
     assert response.status_code == 201
     assert response.json() == {
         "identifier": "COM-1",
@@ -118,7 +122,7 @@ def test_list_issues_response_has_items_with_grooming_timestamp_keys(
     client: TestClient, headers
 ):
     for title in ("Groomed issue", "Untouched issue"):
-        response = client.post("/api/v1/issues", json={"title": title}, headers=headers)
+        response = _create_issue(client, headers, title)
         assert response.status_code == 201
 
     for state in ("Grooming", "In Progress"):
@@ -193,8 +197,8 @@ def test_list_issues_handler_returns_wrapper_with_grooming_fields():
 
 
 def test_list_state_filter_and_pagination(client: TestClient, headers):
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
-    client.post("/api/v1/issues", json={"title": "Second"}, headers=headers)
+    _create_issue(client, headers, "First")
+    _create_issue(client, headers, "Second")
 
     response = client.post(
         "/api/v1/issues/COM-1/state",
@@ -233,7 +237,7 @@ def test_get_unknown_404(client: TestClient, headers):
 
 
 def test_update_issue_title(client: TestClient, headers):
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    _create_issue(client, headers, "First")
 
     response = client.patch(
         "/api/v1/issues/COM-1",
@@ -246,11 +250,7 @@ def test_update_issue_title(client: TestClient, headers):
 
 def test_update_issue_sets_and_changes_parent(client: TestClient, headers):
     for title in ("First parent", "Second parent", "Story"):
-        response = client.post(
-            "/api/v1/issues",
-            json={"title": title, "description": "Details", "priority": 2},
-            headers=headers,
-        )
+        response = _create_issue(client, headers, title, description="Details", priority=2)
         assert response.status_code == 201
 
     path = "/api/v1/issues/COM-3"
@@ -278,7 +278,7 @@ def test_update_issue_sets_and_changes_parent(client: TestClient, headers):
 def test_update_issue_rejects_invalid_parent(
     client: TestClient, headers, parent, status, detail
 ):
-    created = client.post("/api/v1/issues", json={"title": "Story"}, headers=headers)
+    created = _create_issue(client, headers, "Story")
     assert created.status_code == 201
     path = "/api/v1/issues/COM-1"
 
@@ -294,7 +294,7 @@ def test_update_issue_normalizes_parent_and_records_changes(
     from config import settings
 
     for title in ("Parent", "Story"):
-        response = client.post("/api/v1/issues", json={"title": title}, headers=headers)
+        response = _create_issue(client, headers, title)
         assert response.status_code == 201
 
     path = "/api/v1/issues/COM-2"
@@ -322,7 +322,7 @@ def test_update_issue_normalizes_parent_and_records_changes(
 
 
 def test_update_state(client: TestClient, headers):
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    _create_issue(client, headers, "First")
 
     response = client.post(
         "/api/v1/issues/COM-1/state",
@@ -341,7 +341,7 @@ def test_update_state(client: TestClient, headers):
 
 
 def test_update_state_accepts_grooming(client: TestClient, headers):
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    _create_issue(client, headers, "First")
 
     response = client.post(
         "/api/v1/issues/COM-1/state",
@@ -353,7 +353,7 @@ def test_update_state_accepts_grooming(client: TestClient, headers):
 
 
 def test_update_state_with_matching_expected_state(client: TestClient, headers):
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    _create_issue(client, headers, "First")
     path = "/api/v1/issues/COM-1/state"
     assert (
         client.post(path, json={"state": "Blocked"}, headers=headers).status_code == 200
@@ -367,7 +367,7 @@ def test_update_state_with_matching_expected_state(client: TestClient, headers):
 
 
 def test_update_priority(client: TestClient, headers):
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    _create_issue(client, headers, "First")
 
     response = client.post(
         "/api/v1/issues/COM-1/priority",
@@ -386,7 +386,7 @@ def test_update_priority(client: TestClient, headers):
 
 
 def test_delete_issue(client: TestClient, headers):
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    _create_issue(client, headers, "First")
 
     response = client.delete("/api/v1/issues/COM-1", headers=headers)
     assert response.status_code == 200
@@ -400,7 +400,7 @@ def test_history_rows(client: TestClient, headers):
     from config import settings
     from db import get_connection
 
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    _create_issue(client, headers, "First")
     client.post(
         "/api/v1/issues/COM-1/state",
         json={"state": "In Progress"},
@@ -467,7 +467,7 @@ def test_assignee_flow(client: TestClient, headers):
     finally:
         conn.close()
 
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    _create_issue(client, headers, "First")
 
     response = client.post(
         "/api/v1/issues/COM-1/assignee",
@@ -615,9 +615,7 @@ def test_import_issues_advances_sequence(client: TestClient, headers):
     )
     assert response.status_code == 200
 
-    response = client.post(
-        "/api/v1/issues", json={"title": "New issue"}, headers=headers
-    )
+    response = _create_issue(client, headers, "New issue")
     assert response.status_code == 201
     assert response.json()["identifier"] == "COM-201"
 
@@ -625,7 +623,7 @@ def test_import_issues_advances_sequence(client: TestClient, headers):
 def test_add_comment(client: TestClient, headers, monkeypatch):
     import service
 
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    _create_issue(client, headers, "First")
     timestamp = "2025-01-03T10:00:00+00:00"
     monkeypatch.setattr(service, "_iso_now", lambda: timestamp)
     headers = {**headers, "X-Actor": "Alice"}
@@ -655,7 +653,7 @@ def test_list_comments_requires_key_and_existing_issue(client: TestClient, heade
     assert client.get(path).status_code == 401
     assert client.get(path, headers=headers).status_code == 404
 
-    client.post("/api/v1/issues", json={"title": "Empty"}, headers=headers)
+    _create_issue(client, headers, "Empty")
     response = client.get(path, headers=headers)
     assert response.status_code == 200
     activity = client.get("/api/v1/issues/COM-1/activity", headers=headers).json()
@@ -767,7 +765,7 @@ def test_label_flow(client: TestClient, headers):
     from config import settings
     from db import get_connection
 
-    client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    _create_issue(client, headers, "First")
     headers = {**headers, "X-Actor": "Alice"}
     path = "/api/v1/issues/COM-1/labels"
     label = "agent:macbook"
@@ -775,12 +773,12 @@ def test_label_flow(client: TestClient, headers):
     for _ in range(2):
         response = client.post(path, json={"label": label}, headers=headers)
         assert response.status_code == 200
-        assert response.json()["labels"] == [label]
+        assert response.json()["labels"] == [label, "profile:admin"]
 
     for _ in range(2):
         response = client.delete(f"{path}/{label}", headers=headers)
         assert response.status_code == 200
-        assert response.json()["labels"] == []
+        assert response.json()["labels"] == ["profile:admin"]
 
     conn = get_connection(settings.db_path)
     try:

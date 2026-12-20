@@ -22,7 +22,9 @@ EMPTY_REVIEW = {
 @pytest.fixture
 def issue(client, headers):
     assert (
-        client.post(ISSUES, json={"title": "QA gate"}, headers=headers).status_code
+        client.post(
+            ISSUES, json={"title": "QA gate", "labels": ["profile:admin"]}, headers=headers
+        ).status_code
         == 201
     )
 
@@ -354,7 +356,9 @@ def test_reopening_through_another_terminal_state_clears_completion(
 
 def test_create_cannot_use_its_allocated_identifier_as_parent(client, headers):
     response = client.post(
-        ISSUES, json={"title": "Child", "parent_id": "COM-1"}, headers=headers
+        ISSUES,
+        json={"title": "Child", "parent_id": "COM-1", "labels": ["profile:admin"]},
+        headers=headers,
     )
     assert response.status_code == 422
     assert client.get(ISSUE, headers=headers).status_code == 404
