@@ -1,5 +1,6 @@
 """Mnemosyne REST client for issue management."""
 
+import asyncio
 import logging
 
 import httpx
@@ -29,6 +30,22 @@ def _require_api_key() -> None:
         raise UpstreamError("MNEMOSYNE_API_KEY not set")
 
 
+BACKLOG_PAGE_SIZE = 250
+BACKLOG_PAGE_CONCURRENCY = 4
+
+
+async def _fetch_page(client: httpx.AsyncClient, offset: int) -> dict:
+    """Fetch one page of the Mnemosyne backlog."""
+    resp = await client.get(
+        _url("/api/v1/issues"),
+        params={"limit": BACKLOG_PAGE_SIZE, "offset": offset},
+        headers=_headers(),
+    )
+    if not 200 <= resp.status_code < 300:
+        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+    return resp.json()
+
+
 async def get_backlog(*, strict: bool = False) -> list[dict]:
     if not settings.mnemosyne_api_key:
         if strict:
@@ -36,25 +53,32 @@ async def get_backlog(*, strict: bool = False) -> list[dict]:
         logger.warning("MNEMOSYNE_API_KEY not set; returning empty backlog")
         return []
 
-    items: list[dict] = []
-    offset = 0
-
     async with httpx.AsyncClient(timeout=15.0) as client:
-        while True:
-            resp = await client.get(
-                _url("/api/v1/issues"),
-                params={"limit": 250, "offset": offset},
-                headers=_headers(),
-            )
-            if not 200 <= resp.status_code < 300:
-                raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+        first = await _fetch_page(client, 0)
+        items: list[dict] = list(first.get("items", []))
+        next_cursor = first.get("next_cursor")
+        if next_cursor is None:
+            return items
 
-            data = resp.json()
-            items.extend(data.get("items", []))
-            next_cursor = data.get("next_cursor")
-            if next_cursor is None:
-                return items
-            offset = next_cursor
+        total = first.get("total")
+        if not isinstance(total, int) or total <= BACKLOG_PAGE_SIZE:
+            # No usable total to size the fan-out: walk the cursor sequentially.
+            offset: int | str | None = next_cursor
+            while offset is not None:
+                page = await _fetch_page(client, int(offset))
+                items.extend(page.get("items", []))
+                offset = page.get("next_cursor")
+            return items
+
+        offsets = list(range(BACKLOG_PAGE_SIZE, total, BACKLOG_PAGE_SIZE))
+        for start in range(0, len(offsets), BACKLOG_PAGE_CONCURRENCY):
+            chunk = offsets[start : start + BACKLOG_PAGE_CONCURRENCY]
+            pages = await asyncio.gather(
+                *(_fetch_page(client, offset) for offset in chunk)
+            )
+            for page in pages:
+                items.extend(page.get("items", []))
+        return items
 
 
 async def get_issues() -> list[dict]:

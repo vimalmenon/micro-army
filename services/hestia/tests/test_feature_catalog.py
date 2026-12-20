@@ -3,12 +3,23 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from feature_catalog import (
     KOKORO_FEATURE_ENTRY,
     build_feature_catalog,
+    invalidate_feature_catalog_cache,
     seed_feature_catalog,
 )
 from feature_classifier import CANONICAL_FEATURES, FEATURE_KEYS, SLUG_BY_FEATURE
+
+
+@pytest.fixture(autouse=True)
+def _clear_catalog_caches():
+    """Every test starts and ends with an empty catalog/wiki cache."""
+    invalidate_feature_catalog_cache()
+    yield
+    invalidate_feature_catalog_cache()
 
 
 def test_canonical_features_unchanged():
@@ -217,3 +228,69 @@ def test_feature_catalog_kokoro_entry_present_with_expected_id_and_name():
     assert kokoro["api_endpoints"] == ["POST /v1/audio/speech"]
     assert kokoro["status"] == "live"
     assert kokoro["source"] == "manual"
+
+
+def test_build_feature_catalog_serves_cached_catalog_within_ttl():
+    seeded = [
+        {
+            "id": "product-owner",
+            "name": "Product Owner",
+            "description": "PO",
+            "status": "live",
+            "owning_agent": "product-owner",
+            "canonical_feature_key": "Product Owner",
+            "aliases": [],
+            "docs_slug": None,
+            "routes": [],
+            "api_endpoints": [],
+            "last_updated": None,
+            "source": "curated",
+        }
+    ]
+    query = AsyncMock(return_value=seeded)
+    rollup = AsyncMock(
+        return_value={"features": [{"feature": "Product Owner", "done": 1, "total": 2}]}
+    )
+    articles = AsyncMock(return_value=[])
+
+    with (
+        patch("feature_catalog.query_items", new=query),
+        patch("feature_catalog.seed_feature_catalog", new=AsyncMock()),
+        patch("feature_catalog.rollup_story_features", new=rollup),
+        patch("feature_catalog.list_articles", new=articles),
+    ):
+        first = asyncio.run(build_feature_catalog())
+        second = asyncio.run(build_feature_catalog())
+
+    assert query.await_count == 1
+    assert rollup.await_count == 1
+    assert articles.await_count == 1
+    assert second is first
+
+
+def test_invalidate_forces_rebuild_and_new_rollup():
+    query = AsyncMock(return_value=[])
+    rollups = [
+        AsyncMock(return_value={"features": []}),
+        AsyncMock(return_value={"features": []}),
+    ]
+    articles = AsyncMock(return_value=[])
+    calls = {"n": 0}
+
+    async def rollup():
+        rollup_mock = rollups[min(calls["n"], 1)]
+        calls["n"] += 1
+        return await rollup_mock()
+
+    with (
+        patch("feature_catalog.query_items", new=query),
+        patch("feature_catalog.seed_feature_catalog", new=AsyncMock()),
+        patch("feature_catalog.rollup_story_features", new=rollup),
+        patch("feature_catalog.list_articles", new=articles),
+    ):
+        asyncio.run(build_feature_catalog())
+        invalidate_feature_catalog_cache()
+        asyncio.run(build_feature_catalog())
+
+    assert query.await_count == 2
+    assert articles.await_count == 2
