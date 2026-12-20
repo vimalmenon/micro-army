@@ -56,6 +56,9 @@ class ImportIssue(BaseModel):
     completed_at: str | None = None
     grooming_started_at: str | None = None
     grooming_completed_at: str | None = None
+    wrapper_id: str | None = None
+    linked_at: str | None = None
+    updated_at: str | None = None
     assignee: str | None = None
     linear_id: str | None = None
     labels: list[str] = []
@@ -169,6 +172,9 @@ class IssueResponse(BaseModel):
     completed_at: str | None
     grooming_started_at: str | None = None
     grooming_completed_at: str | None = None
+    wrapper_id: str | None = None
+    linked_at: str | None = None
+    updated_at: str | None = None
     qa_verdict: str | None = None
     qa_findings: str = ""
     qa_evidence: list[str] = []
