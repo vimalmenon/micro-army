@@ -1,0 +1,33 @@
+from pathlib import Path
+
+import yaml
+
+
+def test_disk_hygiene_cronjob_manifest():
+    root = Path(__file__).resolve().parents[3]
+    path = root / "k8s/microservices/hermes-disk-hygiene-cronjob.yaml"
+    manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
+
+    assert manifest["apiVersion"] == "batch/v1"
+    assert manifest["kind"] == "CronJob"
+    metadata = manifest["metadata"]
+    assert metadata["name"] == "hermes-disk-hygiene"
+    assert metadata["namespace"] == "microservices"
+    assert metadata["labels"]["app"] == "hermes-disk-hygiene"
+
+    spec = manifest["spec"]
+    assert spec["schedule"] == "*/15 * * * *"  # Arachne's cadence
+    template = spec["jobTemplate"]["spec"]["template"]
+    assert template["metadata"]["labels"]["app"] == "hermes-disk-hygiene"
+    pod = template["spec"]
+    assert pod["restartPolicy"] == "Never"
+    containers = pod["containers"]
+    assert isinstance(containers, list) and containers
+    dispatch = containers[0]
+    assert isinstance(dispatch, dict)
+    assert dispatch["name"] == "dispatch"
+    assert dispatch["image"] == "curlimages/curl:8.9.1"
+    shell, flag, script = dispatch["command"]
+    assert (shell, flag) == ("/bin/sh", "-c")
+    assert "curl " in script
+    assert "-X POST http://hermes.microservices.svc.cluster.local:8000/internal/disk-hygiene" in script

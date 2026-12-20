@@ -1,0 +1,45 @@
+# Disk hygiene skeleton and follow-up: COM-2892 / COM-2894 / COM-2897.
+# Arachne precedent: services/arachne/cronjob.yaml in homelab-army (*/15 * * * *).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hermes-disk-hygiene
+  namespace: microservices
+  labels:
+    app: hermes-disk-hygiene
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: Asia/Hong_Kong
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 2
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels:
+            app: hermes-disk-hygiene
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: dispatch
+              image: curlimages/curl:8.9.1
+              imagePullPolicy: IfNotPresent
+              # Internal route needs no API key; cleanup and root-disk checks follow in COM-2894.
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -e
+                  curl -sf --max-time 120 --retry 3 --retry-delay 3 --retry-connrefused \
+                    -X POST http://hermes.microservices.svc.cluster.local:8000/internal/disk-hygiene
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
