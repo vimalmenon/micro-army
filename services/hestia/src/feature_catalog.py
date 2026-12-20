@@ -154,7 +154,7 @@ async def seed_feature_catalog() -> int:
 
 
 CATALOG_CACHE_TTL_SECONDS = 60.0
-WIKI_INDEX_CACHE_TTL_SECONDS = 300.0
+WIKI_INDEX_CACHE_TTL_SECONDS = 1800.0
 
 _catalog_cache: tuple[float, list[dict]] | None = None
 _wiki_index_cache: tuple[float, list[dict]] | None = None
