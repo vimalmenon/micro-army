@@ -50,7 +50,7 @@ def _remove_path(path: Path) -> None:
             shutil.rmtree(path)
     except FileNotFoundError:
         return
-    except OSError:
+    except Exception:
         logger.warning("Failed to remove %s", path, exc_info=True)
 
 
@@ -62,14 +62,18 @@ def _prune_directory_contents(
 ) -> int:
     if directory is None:
         return 0
-    path = Path(directory).expanduser()
-    if not path.exists():
-        return 0
     try:
+        path = Path(directory).expanduser()
+        if not path.exists():
+            return 0
         candidates = [child for child in path.iterdir() if child.exists()]
-    except OSError:
+        freed = sum(_path_size(child) for child in candidates)
+        if not dry_run:
+            for child in candidates:
+                _remove_path(child)
+    except Exception as exc:
+        logger.warning("Disk hygiene %s failed: %s", label, exc, exc_info=True)
         return 0
-    freed = sum(_path_size(child) for child in candidates)
     if dry_run:
         logger.info(
             "Disk hygiene %s dry_run candidate=%s candidates=%d freed_bytes=%d",
@@ -79,8 +83,6 @@ def _prune_directory_contents(
             freed,
         )
         return freed
-    for child in candidates:
-        _remove_path(child)
     logger.info("Disk hygiene %s pruned=%s freed_bytes=%d", label, path, freed)
     return freed
 
@@ -130,18 +132,22 @@ def prune_backup_zips(
     dry_run: bool = False,
 ) -> int:
     """Prune stale pre-update backup zips; missing directory is a no-op."""
-    path = Path(backup_dir).expanduser()
-    if not path.is_dir():
-        return 0
     try:
+        path = Path(backup_dir).expanduser()
+        if not path.is_dir():
+            return 0
         candidates = sorted(
             child
             for child in path.iterdir()
             if child.is_file() and child.suffix.lower() == ".zip"
         )
-    except OSError:
+        freed = sum(_path_size(child) for child in candidates)
+        if not dry_run:
+            for child in candidates:
+                _remove_path(child)
+    except Exception as exc:
+        logger.warning("Disk hygiene backup_zips failed: %s", exc, exc_info=True)
         return 0
-    freed = sum(_path_size(child) for child in candidates)
     if dry_run:
         logger.info(
             "Disk hygiene backup_zips dry_run candidate=%s candidates=%d freed_bytes=%d",
@@ -150,10 +156,44 @@ def prune_backup_zips(
             freed,
         )
         return freed
-    for child in candidates:
-        _remove_path(child)
     logger.info("Disk hygiene backup_zips pruned=%s freed_bytes=%d", path, freed)
     return freed
+
+
+def prune_old_tools(
+    tools_dir: str | os.PathLike[str] | None = None,
+    *,
+    dry_run: bool = False,
+    protected: set[str] | None = None,
+) -> int:
+    """Prune direct children except facts.json and caller-protected names.
+
+    Callers must supply any active tool names that need to be kept.
+    """
+    try:
+        if tools_dir is None:
+            tools_dir = Path.home() / ".hermes" / "tools"
+        path = Path(tools_dir).expanduser()
+        if not path.is_dir():
+            return 0
+        excluded = {"facts.json"} | (protected or set())
+        candidates = [child for child in path.iterdir() if child.name not in excluded]
+        freed = sum(_path_size(child) for child in candidates)
+        if dry_run:
+            logger.info(
+                "Disk hygiene old_tools dry_run candidate=%s candidates=%d freed_bytes=%d",
+                path,
+                len(candidates),
+                freed,
+            )
+            return freed
+        for child in candidates:
+            _remove_path(child)
+        logger.info("Disk hygiene old_tools pruned=%s freed_bytes=%d", path, freed)
+        return freed
+    except Exception as exc:
+        logger.warning("Disk hygiene old_tools failed: %s", exc, exc_info=True)
+        return 0
 
 
 prune_apt = prune_apt_cache
@@ -161,6 +201,8 @@ prune_npm = prune_npm_cache
 prune_uv = prune_uv_cache
 prune_backups = prune_backup_zips
 prune_stale_backups = prune_backup_zips
+prune_tools = prune_old_tools
+prune_hermes_tools = prune_old_tools
 
 
 def run_disk_hygiene(dry_run: bool = False) -> int:
