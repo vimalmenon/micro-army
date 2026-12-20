@@ -136,6 +136,51 @@ def test_get_backlog_paginates(monkeypatch):
     assert [item["identifier"] for item in items] == ["COM-1", "COM-2"]
 
 
+def test_get_backlog_retries_a_page_that_times_out(monkeypatch):
+    """A single slow Mnemosyne page must not abort the backlog read."""
+    monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
+    page = MagicMock(
+        status_code=200,
+        json=MagicMock(
+            return_value={
+                "items": [{"identifier": "COM-1", "title": "T"}],
+                "total": 1,
+                "next_cursor": None,
+            }
+        ),
+    )
+    with (
+        patch("mnemosyne_client.httpx.AsyncClient") as mock_client,
+        patch("mnemosyne_client.asyncio.sleep", new=AsyncMock()) as slept,
+    ):
+        mock_client.return_value.__aenter__.return_value.get = AsyncMock(
+            side_effect=[httpx.ReadTimeout(""), page]
+        )
+        items = asyncio.run(mnemosyne_client.get_backlog())
+
+    assert [item["identifier"] for item in items] == ["COM-1"]
+    assert slept.await_count == 1
+
+
+def test_get_backlog_names_the_failure_when_pages_keep_timing_out(monkeypatch):
+    """Persistent timeouts raise UpstreamError with a message, not an empty one."""
+    monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
+    with (
+        patch("mnemosyne_client.httpx.AsyncClient") as mock_client,
+        patch("mnemosyne_client.asyncio.sleep", new=AsyncMock()),
+    ):
+        mock_client.return_value.__aenter__.return_value.get = AsyncMock(
+            side_effect=httpx.ReadTimeout("")
+        )
+        with pytest.raises(UpstreamError) as excinfo:
+            asyncio.run(mnemosyne_client.get_backlog())
+
+    message = str(excinfo.value)
+    assert "offset 0" in message
+    assert "3 attempts" in message
+    assert "ReadTimeout" in message
+
+
 def test_linear_backlog_includes_children_from_later_pages(monkeypatch):
     monkeypatch.setattr(linear_client.settings, "linear_api_key", "test-key")
     post = AsyncMock(

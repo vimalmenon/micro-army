@@ -960,3 +960,17 @@ def test_clarification_questions_allow_other_and_bounded_options_for_every_item(
         assert len(options) <= 4
         if any(option["recommended"] for option in options):
             assert options[0]["recommended"] is True
+
+
+def test_grooming_pass_names_the_input_that_failed(monkeypatch):
+    """A stalled Mnemosyne read must surface a message, not an empty 502."""
+
+    async def boom():
+        raise RuntimeError("")
+
+    monkeypatch.setattr(grooming, "get_backlog", boom)
+    with pytest.raises(UpstreamError) as excinfo:
+        asyncio.run(grooming._load_pass_inputs())
+    message = str(excinfo.value)
+    assert "backlog fetch failed" in message
+    assert "RuntimeError" in message

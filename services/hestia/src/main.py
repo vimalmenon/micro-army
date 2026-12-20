@@ -1308,7 +1308,7 @@ async def internal_grooming_pass() -> GroomingPassResponse:
         result = await run_grooming_pass()
         return GroomingPassResponse(**result)
     except Exception as exc:
-        logger.error("internal grooming pass failed: %s", exc)
+        logger.error("internal grooming pass failed: %s", exc, exc_info=True)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
