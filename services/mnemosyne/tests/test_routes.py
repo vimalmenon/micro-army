@@ -134,7 +134,7 @@ def test_list_issues_response_has_items_with_grooming_timestamp_keys(
     assert issues["COM-2"]["grooming_completed_at"] is None
 
 
-def test_list_issues_handler_returns_wrapper_with_grooming_fields_via_asyncio_run():
+def test_list_issues_handler_returns_wrapper_with_grooming_fields():
     untouched_issue = {
         "identifier": "COM-2",
         "title": "Untouched issue",
@@ -161,16 +161,12 @@ def test_list_issues_handler_returns_wrapper_with_grooming_fields_via_asyncio_ru
         **timestamps,
     }
     payload = {"items": [groomed_issue, untouched_issue], "total": 2, "next_cursor": None}
-    list_issues_mock = AsyncMock(return_value=payload)
 
-    async def run_handler():
-        with patch.object(main_module.service, "list_issues") as patched:
-            patched.return_value = await list_issues_mock()
-            return await main_module.list_issues(state=None, limit=50, offset=0)
+    with patch.object(main_module.service, "list_issues") as patched:
+        patched.return_value = payload
+        result = main_module.list_issues(state=None, limit=50, offset=0)
 
-    result = asyncio.run(run_handler())
-
-    list_issues_mock.assert_awaited_once()
+    patched.assert_called_once_with(None, 50, 0)
     assert isinstance(result.items, list)
     assert len(result.items) == 2
     groomed, untouched = result.model_dump()["items"]

@@ -73,11 +73,15 @@ def _next_identifier(conn) -> str:
     return f"COM-{nxt}"
 
 
-def build_issue_dict(conn, row) -> dict:
-    labels = conn.execute(
-        "SELECT label FROM issue_labels WHERE issue_id=? ORDER BY label",
-        (row["id"],),
-    ).fetchall()
+def build_issue_dict(conn, row, labels: list[str] | None = None) -> dict:
+    if labels is None:
+        labels = [
+            label["label"]
+            for label in conn.execute(
+                "SELECT label FROM issue_labels WHERE issue_id=? ORDER BY label",
+                (row["id"],),
+            ).fetchall()
+        ]
     try:
         evidence = json.loads(row["qa_evidence"])
     except (ValueError, TypeError):
@@ -101,7 +105,7 @@ def build_issue_dict(conn, row) -> dict:
         "assignee": row["assignee"] or None,
         "parent": row["parent_id"] or None,
         "url": row["url"] or None,
-        "labels": [label["label"] for label in labels],
+        "labels": list(labels),
         "qa_verdict": row["qa_verdict"],
         "qa_findings": row["qa_findings"],
         "qa_evidence": evidence,
@@ -136,8 +140,23 @@ def list_issues(state: str | None = None, limit: int = 50, offset: int = 0) -> d
             (*params, limit, offset),
         ).fetchall()
 
+        labels_by_issue: dict[str, list[str]] = {}
+        if rows:
+            placeholders = ",".join("?" for _ in rows)
+            for label_row in conn.execute(
+                "SELECT issue_id, label FROM issue_labels "
+                f"WHERE issue_id IN ({placeholders}) ORDER BY label",
+                tuple(row["id"] for row in rows),
+            ):
+                labels_by_issue.setdefault(label_row["issue_id"], []).append(
+                    label_row["label"]
+                )
+
         return {
-            "items": [build_issue_dict(conn, row) for row in rows],
+            "items": [
+                build_issue_dict(conn, row, labels_by_issue.get(row["id"], []))
+                for row in rows
+            ],
             "total": total,
             "next_cursor": str(offset + limit) if offset + limit < total else None,
         }

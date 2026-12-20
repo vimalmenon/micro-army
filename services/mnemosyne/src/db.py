@@ -145,12 +145,28 @@ def ensure_grooming_timestamp_columns(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE issues ADD COLUMN {name} TEXT")
 
 
+def ensure_paging_index(conn: sqlite3.Connection) -> None:
+    """Index the ORDER BY created_at DESC, id DESC paging query.
+
+    Legacy tables created before created_at existed cannot be indexed; skip
+    them instead of failing the whole startup.
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(issues)")}
+    if "created_at" not in columns:
+        return
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_issues_created_at_id "
+        "ON issues(created_at DESC, id DESC)"
+    )
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     """Create the database schema."""
     conn.executescript(SCHEMA)
     ensure_created_by_column(conn)
     ensure_qa_review_columns(conn)
     ensure_grooming_timestamp_columns(conn)
+    ensure_paging_index(conn)
 
 
 def init_db(db_path: str | None = None) -> None:
