@@ -21,3 +21,25 @@ class SendMessageResponse(BaseModel):
     chat_id: str
     status: str = "sent"
     sent_at: str = ""
+
+
+class RootDiskCheckRequest(BaseModel):
+    """Optional parameters for a root-disk usage check."""
+
+    path: str = "/"
+    threshold_percent: float = Field(default=80.0, ge=0, le=100)
+
+
+class RootDiskCheckResponse(BaseModel):
+    """Root-disk usage and alert result, with an optional fail-soft error."""
+
+    usage: float = Field(default=0.0, ge=0, le=100)
+    alert: bool = False
+    error: Optional[str] = None
+
+
+RootDiskRequest = RootDiskCheckRequest
+DiskCheckRequest = RootDiskCheckRequest
+DiskUsageResponse = RootDiskCheckResponse
+RootDiskResponse = RootDiskCheckResponse
+RootDiskStatusResponse = RootDiskCheckResponse
