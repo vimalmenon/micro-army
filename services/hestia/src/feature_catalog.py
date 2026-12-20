@@ -157,13 +157,15 @@ CATALOG_CACHE_TTL_SECONDS = 60.0
 WIKI_INDEX_CACHE_TTL_SECONDS = 1800.0
 
 _catalog_cache: tuple[float, list[dict]] | None = None
+_catalog_refresh_task: "asyncio.Task[list[dict]] | None" = None
 _wiki_index_cache: tuple[float, list[dict]] | None = None
 
 
 def invalidate_feature_catalog_cache() -> None:
-    """Drop the cached catalog and wiki index."""
-    global _catalog_cache, _wiki_index_cache
+    """Drop the cached catalog, its refresh task and the wiki index."""
+    global _catalog_cache, _catalog_refresh_task, _wiki_index_cache
     _catalog_cache = None
+    _catalog_refresh_task = None
     _wiki_index_cache = None
 
 
@@ -187,21 +189,47 @@ async def _wiki_articles() -> list[dict]:
     return articles
 
 
+async def _refresh_catalog() -> list[dict]:
+    """Rebuild the catalog cache, keeping the previous value on failure."""
+    global _catalog_cache
+    try:
+        entries = await _assemble_feature_catalog()
+    except Exception:
+        logger.warning("failed to rebuild the feature catalog", exc_info=True)
+        if _catalog_cache is None:
+            raise
+        _catalog_cache = (
+            time.monotonic() + CATALOG_CACHE_TTL_SECONDS,
+            _catalog_cache[1],
+        )
+        return _catalog_cache[1]
+
+    _catalog_cache = (time.monotonic() + CATALOG_CACHE_TTL_SECONDS, entries)
+    return entries
+
+
 async def build_feature_catalog() -> list[dict]:
     """Return curated feature records enriched with live rollup and wiki data.
 
-    The assembled catalog is cached for ``CATALOG_CACHE_TTL_SECONDS``: building
-    it pages the whole Mnemosyne backlog, reads the Clio story-feature mapping
-    and lists every wiki article, which is too slow to repeat on each page load.
+    The assembled catalog is cached for ``CATALOG_CACHE_TTL_SECONDS`` because
+    building it pages the whole Mnemosyne backlog, reads the Clio story-feature
+    mapping and lists every wiki article. Once cached, a stale catalog is
+    returned straight away and rebuilt in the background (stale-while-revalidate)
+    so a slow upstream never blocks a page load.
     """
-    global _catalog_cache
+    global _catalog_refresh_task
     now = time.monotonic()
-    if _catalog_cache is not None and now < _catalog_cache[0]:
-        return _catalog_cache[1]
+    if _catalog_cache is not None:
+        expires_at, entries = _catalog_cache
+        if now < expires_at:
+            return entries
+        if _catalog_refresh_task is None or _catalog_refresh_task.done():
+            _catalog_refresh_task = asyncio.create_task(_refresh_catalog())
+        return entries
 
-    entries = await _assemble_feature_catalog()
-    _catalog_cache = (time.monotonic() + CATALOG_CACHE_TTL_SECONDS, entries)
-    return entries
+    if _catalog_refresh_task is None or _catalog_refresh_task.done():
+        _catalog_refresh_task = asyncio.create_task(_refresh_catalog())
+    return await asyncio.shield(_catalog_refresh_task)
 
 
 async def _assemble_feature_catalog() -> list[dict]:
