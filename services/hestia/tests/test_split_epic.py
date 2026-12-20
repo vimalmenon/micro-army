@@ -1,4 +1,6 @@
 import asyncio
+
+import httpx
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
@@ -552,3 +554,30 @@ def test_manual_child_creation_honors_split_claim(upstream, split_store, monkeyp
 
     asyncio.run(run())
     create.assert_not_awaited()
+
+
+class _BlankError(Exception):
+    def __str__(self) -> str:
+        return ""
+
+
+def test_fail_detail_names_blank_exception_and_httpx_request():
+    assert grooming._fail_detail(_BlankError()) == "_BlankError"
+    request = httpx.Request("GET", "http://mnemosyne:8000/api/v1/issues/COM-1")
+    timeout = httpx.ReadTimeout("", request=request)
+    assert grooming._fail_detail(timeout) == (
+        "ReadTimeout calling http://mnemosyne:8000/api/v1/issues/COM-1"
+    )
+    assert grooming._fail_detail(UpstreamError("store down")) == "store down"
+
+
+def test_split_pass_names_blank_exception(monkeypatch, caplog):
+    parent = story("B", "Grooming")
+    monkeypatch.setattr(
+        grooming, "_split_with_claim", AsyncMock(side_effect=_BlankError())
+    )
+
+    result = asyncio.run(grooming.run_split_pass(backlog=[parent]))
+
+    assert result["results"][0]["error"] == "_BlankError"
+    assert "split: story B failed: _BlankError" in caplog.text

@@ -322,6 +322,23 @@ def classify_story(
     }
 
 
+def _fail_detail(exc: BaseException) -> str:
+    """Describe an exception without ever rendering an empty message.
+
+    httpx timeouts have an empty str(), so ``%s`` logged nothing. Keep non-empty
+    messages verbatim for compatibility, otherwise name the type and failing URL.
+    """
+    detail = str(exc).strip()
+    if detail:
+        return detail
+    detail = type(exc).__name__
+    request = getattr(exc, "request", None)
+    url = getattr(request, "url", None)
+    if url is not None:
+        detail = f"{detail} calling {url}"
+    return detail
+
+
 async def _load_pass_inputs() -> tuple[list[dict], dict[str, dict], list[dict]]:
     """Read the three upstream inputs the pass needs, naming the one that failed.
 
@@ -440,7 +457,7 @@ async def run_grooming_pass() -> dict:
                     identifier,
                 )
         except Exception as exc:
-            logger.error("grooming: story %s failed: %s", identifier, exc)
+            logger.error("grooming: story %s failed: %s", identifier, _fail_detail(exc))
             response.results.append(
                 GroomingStoryResult(
                     identifier=identifier,
@@ -448,8 +465,8 @@ async def run_grooming_pass() -> dict:
                     previous_state=state,
                     new_state=current_state,
                     decision="error",
-                    reason=f"error: {exc}",
-                    error=str(exc),
+                    reason=f"error: {_fail_detail(exc)}",
+                    error=_fail_detail(exc),
                     structure_compliant=result.structure_compliant if result else None,
                     structure_violations=result.structure_violations if result else [],
                 )
@@ -473,8 +490,8 @@ async def run_grooming_pass() -> dict:
     try:
         split_result = await run_split_pass(backlog, limit=MAX_SPLITS_PER_PASS)
     except Exception as exc:
-        logger.error("grooming: split pass failed: %s", exc)
-        split_result = {"error": str(exc)}
+        logger.error("grooming: split pass failed: %s", _fail_detail(exc))
+        split_result = {"error": _fail_detail(exc)}
     response.split = SplitPassResponse(**split_result)
     try:
         await persist_grooming_status(
@@ -483,7 +500,7 @@ async def run_grooming_pass() -> dict:
             split=int(getattr(response.split, "split", 0) or 0),
         )
     except Exception as exc:
-        logger.error("grooming: status persist failed: %s", exc)
+        logger.error("grooming: status persist failed: %s", _fail_detail(exc))
     return response.model_dump()
 
 
@@ -737,7 +754,9 @@ async def split_story(
                 None,
             )
             if existing is None:
-                issue = await create_issue(title, description, priority, identifier, child_labels)
+                issue = await create_issue(
+                    title, description, priority, identifier, child_labels
+                )
                 child_id = issue["identifier"]
             else:
                 child_id = existing["identifier"]
@@ -877,8 +896,8 @@ async def run_split_pass(
         try:
             outcome = await _split_with_claim(story)
         except Exception as exc:
-            logger.error("split: story %s failed: %s", identifier, exc)
-            outcome = {"identifier": identifier, "error": str(exc)}
+            logger.error("split: story %s failed: %s", identifier, _fail_detail(exc))
+            outcome = {"identifier": identifier, "error": _fail_detail(exc)}
         results.append(outcome)
         if not outcome.get("skipped"):
             processed += 1
