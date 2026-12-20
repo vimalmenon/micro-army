@@ -21,6 +21,9 @@ from oracle import _append_knowledge
 logger = logging.getLogger(__name__)
 
 CODE_ANALYSIS_APP = "code-analysis"
+# POST /vimal/query takes ~18.7s from the Hestia pod for ~5.9k analysis items.
+# Allow 60s here without changing the 10s default for other Clio calls.
+CODE_ANALYSIS_QUERY_TIMEOUT = 60.0
 AGENT_NAME = "Apollo"
 GATHER_MARKERS = CODE_MARKERS + SUPPRESSION_MARKERS
 
@@ -267,7 +270,8 @@ async def get_analysis(identifier: str) -> dict | None:
 
 
 async def list_analyses() -> list[dict]:
-    items = await query_items(CODE_ANALYSIS_APP)
+    """List stored analyses with a longer timeout for the large Clio app."""
+    items = await query_items(CODE_ANALYSIS_APP, timeout=CODE_ANALYSIS_QUERY_TIMEOUT)
     return [
         {"identifier": item.get("id"), **item["analysis"]}
         for item in items

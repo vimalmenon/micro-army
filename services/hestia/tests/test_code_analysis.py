@@ -1,12 +1,13 @@
 import asyncio
+import json
 import logging
 import os
 import tempfile
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from code_analysis import (
+    CODE_ANALYSIS_QUERY_TIMEOUT,
     _gather_code_signals,
     _grep_repos,
     _is_duplicate,
@@ -195,19 +196,70 @@ def test_get_analysis_returns_none_when_missing():
 
 
 def test_list_analyses_maps_stored_items():
-    with patch(
-        "code_analysis.query_items",
-        new=AsyncMock(
-            return_value=[
-                {"id": "COM-1", "analysis": {"risk": "low"}},
-                {"id": "COM-2", "analysis": {"risk": "high"}},
-            ]
-        ),
-    ):
+    query_mock = AsyncMock(
+        return_value=[
+            {"id": "COM-1", "analysis": {"risk": "low"}},
+            {"id": "COM-2", "analysis": {"risk": "high"}},
+        ]
+    )
+    with patch("code_analysis.query_items", new=query_mock):
         assert asyncio.run(list_analyses()) == [
             {"identifier": "COM-1", "risk": "low"},
             {"identifier": "COM-2", "risk": "high"},
         ]
+    query_mock.assert_awaited_once_with(
+        "code-analysis", timeout=CODE_ANALYSIS_QUERY_TIMEOUT
+    )
+    assert CODE_ANALYSIS_QUERY_TIMEOUT > 18.7
+
+
+def test_list_analyses_returns_com_6682_after_analyze_story():
+    story = {"title": "Update grooming", "description": "Include stored analyses"}
+    generated = {
+        "affected_files": [f"f{i}.py" for i in range(10)],
+        "risk": "medium",
+        "effort": "M",
+        "notes": "mocked",
+    }
+    stored = {}
+
+    async def fake_put(app, id_, **fields):
+        stored["item"] = {"app": app, "id": id_, **fields}
+        return stored["item"]
+
+    query_mock = AsyncMock(side_effect=lambda *a, **k: [stored["item"]])
+
+    async def analyze_and_list():
+        await analyze_story("COM-6682", repo_context="mocked repo context")
+        return await list_analyses()
+
+    with (
+        patch(
+            "code_analysis.issue_client.get_issue", new=AsyncMock(return_value=story)
+        ),
+        patch(
+            "code_analysis.pythia_client.generate_text",
+            new=AsyncMock(return_value=json.dumps(generated)),
+        ),
+        patch("code_analysis.get_article", new=AsyncMock(return_value={})),
+        patch("code_analysis.put_item", new=AsyncMock(side_effect=fake_put)),
+        patch("code_analysis._append_knowledge", new=AsyncMock()),
+        patch("code_analysis.query_items", new=query_mock),
+    ):
+        analyses = asyncio.run(analyze_and_list())
+
+    assert analyses == [
+        {
+            "identifier": "COM-6682",
+            "title": story["title"],
+            **generated,
+            "standards": [],
+            "code_inspected": True,
+        }
+    ]
+    query_mock.assert_awaited_once_with(
+        "code-analysis", timeout=CODE_ANALYSIS_QUERY_TIMEOUT
+    )
 
 
 def test_analysis_line_empty_when_unavailable():
@@ -336,9 +388,7 @@ def test_suggest_improvement_stories_returns_pending_proposal_if_persist_fails(
             "code_analysis.pythia_client.generate_text",
             new=AsyncMock(return_value=generated),
         ),
-        patch(
-            "code_analysis.issue_client.get_backlog", new=AsyncMock(return_value=[])
-        ),
+        patch("code_analysis.issue_client.get_backlog", new=AsyncMock(return_value=[])),
         patch(
             "code_analysis.put_item", new=AsyncMock(side_effect=Exception("clio down"))
         ) as put_item,

@@ -1,6 +1,7 @@
 """Tests for the Clio wiki write client."""
 
 import asyncio
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -11,6 +12,7 @@ from clio_client import (
     get_item,
     get_item_strict,
     put_wiki_article,
+    query_items,
     update_item_fields,
     update_wiki_article,
 )
@@ -111,6 +113,54 @@ def test_strict_read_and_field_update_wrap_transport_errors(clio_http):
         asyncio.run(get_item_strict("po", "specs:COM-1"))
     with pytest.raises(UpstreamError, match="clio update item failed: offline"):
         asyncio.run(update_item_fields("po", "specs:COM-1", {"qa_verdict": "pass"}))
+
+
+def test_query_items_default_timeout_is_10s_for_small_app(monkeypatch):
+    items = [{"app": "po", "id": "specs:COM-1"}]
+    monkeypatch.setattr("clio_client.settings.clio_svc_url", "http://clio/")
+    with patch("clio_client.httpx.AsyncClient") as factory:
+        post = AsyncMock(return_value=httpx.Response(200, json={"items": items}))
+        factory.return_value.__aenter__.return_value.post = post
+        result = asyncio.run(query_items("po", id_prefix="specs:"))
+
+    factory.assert_called_once_with(timeout=10.0)
+    assert result == items
+    assert post.await_args.kwargs["json"] == {
+        "key_condition_expression": "app = :app AND begins_with(id, :prefix)",
+        "expression_attr_values": {":app": "po", ":prefix": "specs:"},
+    }
+
+
+def test_query_items_honors_longer_timeout_for_code_analysis(monkeypatch):
+    items = [
+        {
+            "app": "code-analysis",
+            "id": "COM-6682",
+            "analysis": {
+                "effort": "M",
+                "affected_files": [f"f{i}.py" for i in range(10)],
+            },
+        }
+    ]
+    monkeypatch.setattr("clio_client.settings.clio_svc_url", "http://clio/")
+    with patch("clio_client.httpx.AsyncClient") as factory:
+        factory.return_value.__aenter__.return_value.post = AsyncMock(
+            return_value=httpx.Response(200, json={"items": items})
+        )
+        result = asyncio.run(query_items("code-analysis", timeout=60.0))
+
+    factory.assert_called_once_with(timeout=60.0)
+    assert factory.call_args.kwargs["timeout"] > 18.7 > 10.0
+    assert result == items
+
+
+def test_query_items_read_timeout_still_fails_soft_by_default(clio_http, caplog):
+    clio_http.post.side_effect = httpx.ReadTimeout("timed out")
+    with caplog.at_level(logging.WARNING, logger="clio_client"):
+        result = asyncio.run(query_items("code-analysis", timeout=60.0))
+
+    assert result == []
+    assert "clio query items failed" in caplog.text
 
 
 class TestUpdateWikiArticle:
