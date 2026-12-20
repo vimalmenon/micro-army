@@ -64,6 +64,12 @@ class Settings:
     mnemosyne_qa_api_key: str = field(
         default_factory=lambda: os.getenv("MNEMOSYNE_QA_API_KEY", "")
     )
+    # Optional label filter for the board read (grooming pass and friends): when
+    # set, only issues carrying this label are fetched, so a sweep runs in
+    # seconds instead of walking the whole ~4.3k-story board. Empty = whole board.
+    groom_scope_label: str = field(
+        default_factory=lambda: os.getenv("GROOM_SCOPE_LABEL", "").strip()
+    )
     classify_batch: int = field(
         default_factory=lambda: int(os.getenv("CLASSIFY_BATCH", "40"))
     )

@@ -30,7 +30,7 @@ def test_function_signatures_match(name):
     linear = inspect.signature(getattr(linear_client, name))
     mnemosyne = inspect.signature(getattr(mnemosyne_client, name))
     extras = {
-        "get_backlog": {"strict", "state"},
+        "get_backlog": {"strict", "state", "label"},
         "update_issue": {
             "parent_id",
             "invalidate_qa",
@@ -137,6 +137,35 @@ def test_get_backlog_paginates(monkeypatch):
         {"limit": 250, "state": "In Progress"},
         {"limit": 250, "state": "In Progress", "cursor": "opaque-cursor"},
     ]
+
+
+def test_get_backlog_scopes_to_groom_scope_label(monkeypatch):
+    """GROOM_SCOPE_LABEL narrows the board read so a sweep stays short."""
+    monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
+    monkeypatch.setattr(
+        mnemosyne_client.settings, "groom_scope_label", "dynamo-migration"
+    )
+    page = MagicMock(
+        status_code=200,
+        json=MagicMock(
+            return_value={
+                "items": [{"identifier": "COM-5326", "title": "T"}],
+                "total": 1,
+                "next_cursor": None,
+            }
+        ),
+    )
+
+    with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
+        get = AsyncMock(side_effect=[page])
+        mock_client.return_value.__aenter__.return_value.get = get
+        items = asyncio.run(mnemosyne_client.get_backlog())
+
+    assert [item["identifier"] for item in items] == ["COM-5326"]
+    assert get.await_args_list[0].kwargs["params"] == {
+        "limit": 250,
+        "label": "dynamo-migration",
+    }
 
 
 def test_get_backlog_retries_a_page_that_times_out(monkeypatch):
@@ -453,7 +482,9 @@ def test_update_issue_routes_parent_only_patch_to_mnemosyne(monkeypatch):
     )
     with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
         mock_client.return_value.__aenter__.return_value.patch = patch_issue
-        assert asyncio.run(issue_client.update_issue("COM-1", parent_id="COM-2")) == result
+        assert (
+            asyncio.run(issue_client.update_issue("COM-1", parent_id="COM-2")) == result
+        )
 
     patch_issue.assert_awaited_once()
     assert patch_issue.await_args.args[0].endswith("/api/v1/issues/COM-1")
