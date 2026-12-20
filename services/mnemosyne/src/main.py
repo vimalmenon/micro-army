@@ -58,7 +58,10 @@ _READYZ_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="readyz"
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Starting mnemosyne...")
-    init_db()
+    if settings.store_backend == "dynamo":
+        logger.info("Using DynamoDB store table=%s", settings.dynamo_table_name)
+    else:
+        init_db()
     yield
     logger.info("Shutting down mnemosyne...")
 
@@ -285,8 +288,37 @@ async def link_orphans_to_wrapper(
     return linked
 
 
+def _dynamo_readyz_ping() -> None:
+    """Probe the DynamoDB table with a lightweight DescribeTable call."""
+    import dynamo_store
+
+    response = dynamo_store.get_client().describe_table(
+        TableName=settings.dynamo_table_name
+    )
+    status = response.get("Table", {}).get("TableStatus")
+    if status != "ACTIVE":
+        raise RuntimeError(f"DynamoDB table {settings.dynamo_table_name} is {status}")
+
+
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 def health() -> HealthResponse:
+    if settings.store_backend == "dynamo":
+        try:
+            import dynamo_store
+
+            counts = dynamo_store.get_table_counts()
+        except Exception as exc:
+            logger.error("DynamoDB health probe failed: %s", exc, exc_info=True)
+            raise HTTPException(
+                status_code=503, detail="dynamodb health probe failed"
+            ) from exc
+        return HealthResponse(
+            service="mnemosyne",
+            status="ok",
+            sqlite_path="dynamodb",
+            wal_mode="dynamo",
+            counts=TableCounts(**counts),
+        )
     conn = get_connection()
     try:
         return HealthResponse(
@@ -314,17 +346,27 @@ async def readyz() -> dict[str, str]:
     checkpoint stall yields a fast 503 instead of a multi-second queue stall.
     """
     loop = asyncio.get_running_loop()
+    dynamo = settings.store_backend == "dynamo"
+    probe = _dynamo_readyz_ping if dynamo else readyz_ping
     try:
         await asyncio.wait_for(
-            loop.run_in_executor(_READYZ_EXECUTOR, readyz_ping),
+            loop.run_in_executor(_READYZ_EXECUTOR, probe),
             timeout=_READYZ_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError as exc:
-        logger.warning("readyz sqlite probe timed out after %.1fs", _READYZ_TIMEOUT_SECONDS)
-        raise HTTPException(status_code=503, detail="sqlite probe timed out") from exc
+        logger.warning(
+            "readyz %s probe timed out after %.1fs",
+            "dynamodb" if dynamo else "sqlite",
+            _READYZ_TIMEOUT_SECONDS,
+        )
+        detail = "dynamodb probe timed out" if dynamo else "sqlite probe timed out"
+        raise HTTPException(status_code=503, detail=detail) from exc
     except sqlite3.Error as exc:
         logger.warning("readyz sqlite probe failed: %s", exc)
         raise HTTPException(status_code=503, detail="sqlite probe failed") from exc
+    except Exception as exc:
+        logger.warning("readyz dynamodb probe failed: %s", exc)
+        raise HTTPException(status_code=503, detail="dynamodb probe failed") from exc
     return {"status": "ok"}
 
 
