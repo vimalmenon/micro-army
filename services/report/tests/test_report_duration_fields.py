@@ -1,4 +1,4 @@
-from models import DailyReport, Report, ReportModel
+from models import DailyReport, Report, ReportModel, RetroReport
 
 DURATION_FIELDS = (
     "median_grooming_duration",
@@ -42,3 +42,4 @@ def test_report_model_existing_defaults_and_instantiation_without_duration():
     assert report.qa_results == []
     assert ReportModel is Report
     assert DailyReport is Report
+    assert RetroReport is Report
