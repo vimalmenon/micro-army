@@ -35,18 +35,35 @@ def _require_api_key() -> None:
 
 BACKLOG_PAGE_SIZE = 250
 BACKLOG_PAGE_CONCURRENCY = 4
+# Mnemosyne answers in ~50ms but its SQLite (NFS-backed) stalls for seconds under a
+# write burst, so a 15s page timeout turned one slow page into a 502 for the whole
+# grooming pass. Retry transport failures instead of failing the pass.
+BACKLOG_TIMEOUT = 30.0
+PAGE_ATTEMPTS = 3
+PAGE_RETRY_DELAYS = (1.0, 3.0)
 
 
 async def _fetch_page(client: httpx.AsyncClient, offset: int) -> dict:
-    """Fetch one page of the Mnemosyne backlog."""
-    resp = await client.get(
-        _url("/api/v1/issues"),
-        params={"limit": BACKLOG_PAGE_SIZE, "offset": offset},
-        headers=_headers(),
+    """Fetch one page of the Mnemosyne backlog, retrying transport hiccups."""
+    last_exc: Exception | None = None
+    for attempt in range(PAGE_ATTEMPTS):
+        try:
+            resp = await client.get(
+                _url("/api/v1/issues"),
+                params={"limit": BACKLOG_PAGE_SIZE, "offset": offset},
+                headers=_headers(),
+            )
+            if not 200 <= resp.status_code < 300:
+                raise UpstreamError(f"mnemosyne returned {resp.status_code}")
+            return resp.json()
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+            if attempt < PAGE_ATTEMPTS - 1:
+                await asyncio.sleep(PAGE_RETRY_DELAYS[attempt])
+    raise UpstreamError(
+        f"mnemosyne page at offset {offset} failed after {PAGE_ATTEMPTS} attempts "
+        f"({type(last_exc).__name__})"
     )
-    if not 200 <= resp.status_code < 300:
-        raise UpstreamError(f"mnemosyne returned {resp.status_code}")
-    return resp.json()
 
 
 async def get_backlog(*, strict: bool = False) -> list[dict]:
@@ -56,7 +73,7 @@ async def get_backlog(*, strict: bool = False) -> list[dict]:
         logger.warning("MNEMOSYNE_API_KEY not set; returning empty backlog")
         return []
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    async with httpx.AsyncClient(timeout=BACKLOG_TIMEOUT) as client:
         first = await _fetch_page(client, 0)
         items: list[dict] = list(first.get("items", []))
         next_cursor = first.get("next_cursor")

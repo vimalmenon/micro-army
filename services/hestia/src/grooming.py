@@ -321,13 +321,45 @@ def classify_story(
     }
 
 
+async def _load_pass_inputs() -> tuple[list[dict], dict[str, dict], list[dict]]:
+    """Read the three upstream inputs the pass needs, naming the one that failed.
+
+    An unguarded httpx.ReadTimeout here has an empty str(), so the route logged
+    nothing useful and answered an opaque 502.
+    """
+    try:
+        backlog = await get_backlog()
+    except Exception as exc:
+        logger.error("grooming: backlog fetch failed: %r", exc, exc_info=True)
+        raise UpstreamError(
+            f"grooming pass aborted: backlog fetch failed "
+            f"({type(exc).__name__}{f': {exc}' if str(exc) else ''})"
+        ) from exc
+    try:
+        specs_by_id = {
+            item["id"].removeprefix("specs:"): item
+            for item in await query_items("po", id_prefix="specs:", strict=True)
+            if item.get("id", "").startswith("specs:")
+        }
+    except Exception as exc:
+        logger.error("grooming: specs fetch failed: %r", exc, exc_info=True)
+        raise UpstreamError(
+            f"grooming pass aborted: specs fetch failed "
+            f"({type(exc).__name__}{f': {exc}' if str(exc) else ''})"
+        ) from exc
+    try:
+        analyses_raw = await list_analyses()
+    except Exception as exc:
+        logger.error("grooming: analyses fetch failed: %r", exc, exc_info=True)
+        raise UpstreamError(
+            f"grooming pass aborted: analyses fetch failed "
+            f"({type(exc).__name__}{f': {exc}' if str(exc) else ''})"
+        ) from exc
+    return backlog, specs_by_id, analyses_raw
+
+
 async def run_grooming_pass() -> dict:
-    backlog = await get_backlog()
-    specs_by_id = {
-        item["id"].removeprefix("specs:"): item
-        for item in await query_items("po", id_prefix="specs:", strict=True)
-        if item.get("id", "").startswith("specs:")
-    }
+    backlog, specs_by_id, analyses_raw = await _load_pass_inputs()
     blocker_states = {
         item["identifier"]: item.get("state")
         for item in backlog
@@ -343,7 +375,7 @@ async def run_grooming_pass() -> dict:
         ):
             children_by_parent.setdefault(parent.strip(), []).append(story)
 
-    analyses = {item["identifier"]: item for item in await list_analyses()}
+    analyses = {item["identifier"]: item for item in analyses_raw}
     response = GroomingPassResponse(total=len(backlog))
     for story in backlog:
         state = normalize_state(story.get("state")) if isinstance(story, dict) else ""
