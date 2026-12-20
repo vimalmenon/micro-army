@@ -67,6 +67,7 @@ from grooming import (
     format_clarification_comment,
     run_grooming_pass,
     run_split_pass,
+    split_preview_mode,
 )
 from grooming_models import (
     GroomingPassResponse,
@@ -1322,9 +1323,10 @@ async def internal_grooming_pass() -> GroomingPassResponse:
     dependencies=[Depends(require_internal)],
 )
 async def internal_grooming_split() -> SplitPassResponse:
-    """Manual ops split; /internal/grooming/pass also splits automatically."""
+    """Preview proposed splits without creating sub-stories; apply is separate."""
     try:
-        result = await run_split_pass()
+        with split_preview_mode():
+            result = await run_split_pass()
         return SplitPassResponse(**result)
     except Exception as exc:
         logger.error("internal grooming split failed: %s", exc)
