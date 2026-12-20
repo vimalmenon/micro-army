@@ -5,6 +5,7 @@ import issue_client
 import po
 import pytest
 from athena_client import UpstreamError
+from story_structure import PLACEHOLDER_ACCEPTANCE_CRITERIA
 
 CANONICAL_PATH = "/po/story-structure/compliance"
 ALIAS_PATH = "/po/story-structure"
@@ -36,7 +37,13 @@ def backlog_reads(monkeypatch):
             ]
         ),
     )
-    return {"total": len(backlog), "missing_acceptance_criteria": 2, "unparented": 2}
+    return {
+        "total": len(backlog),
+        "missing_acceptance_criteria": 2,
+        "placeholder_acceptance_criteria": 0,
+        "blocked_placeholder_acceptance_criteria": 0,
+        "unparented": 2,
+    }
 
 
 @pytest.fixture
@@ -78,7 +85,32 @@ def test_violations_include_the_original_backlog_items(backlog_reads):
         "total": len(backlog),
         "items": backlog,
         "missing_acceptance_criteria": [backlog[2], backlog[5]],
+        "placeholder_acceptance_criteria": [],
+        "blocked_placeholder_acceptance_criteria": [],
         "unparented": [backlog[4], backlog[5]],
+    }
+
+
+def test_compliance_reports_placeholder_only_specs(backlog_reads):
+    backlog = po.get_backlog.return_value
+    main, blocked = backlog[2], backlog[4]
+    blocked["state"] = " blocked "
+    po.list_story_specs.return_value.extend(
+        {
+            "identifier": item["identifier"],
+            "acceptance_criteria": PLACEHOLDER_ACCEPTANCE_CRITERIA,
+        }
+        for item in (main, blocked)
+    )
+    violations = asyncio.run(po.story_structure_violations())
+    assert violations["missing_acceptance_criteria"] == [main, blocked, backlog[5]]
+    assert violations["placeholder_acceptance_criteria"] == [main, blocked]
+    assert violations["blocked_placeholder_acceptance_criteria"] == [blocked]
+    assert asyncio.run(po.story_structure_compliance()) == {
+        **backlog_reads,
+        "missing_acceptance_criteria": 3,
+        "placeholder_acceptance_criteria": 2,
+        "blocked_placeholder_acceptance_criteria": 1,
     }
 
 

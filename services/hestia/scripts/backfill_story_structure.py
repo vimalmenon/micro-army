@@ -21,15 +21,24 @@ import mnemosyne_client
 import po
 from clio_client import get_item_strict, put_item, update_item_fields
 from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
+from story_states import normalize_state
+from story_structure import (
+    PLACEHOLDER_ACCEPTANCE_CRITERIA,
+    has_real_acceptance_criteria,
+    is_placeholder_acceptance_criteria,
+)
 
 logger = logging.getLogger("backfill_story_structure")
-PLACEHOLDER = "Acceptance criteria to be defined."
-WRAPPER_TITLE = "Story structure backfill wrapper"
-WRAPPER_DESCRIPTION = (
+OPEN_BACKFILL_STATES = frozenset({"Backlog", "Grooming", "In Progress", "Blocked"})
+PLACEHOLDER_WRITE_STATES = OPEN_BACKFILL_STATES - {"Blocked"}
+PLACEHOLDER = PLACEHOLDER_ACCEPTANCE_CRITERIA
+BUCKET_TITLE_PREFIX = "Story structure backfill bucket: "
+BUCKET_DESCRIPTION = (
     "## Acceptance criteria\n"
-    "- The wrapper groups legacy stories that were missing a parent "
-    "so the backlog passes story-structure validation.\n"
+    "- Groups legacy stories without an inferable epic/feature parent under a "
+    "deterministic navigable bucket.\n"
 )
+ISSUE_REFERENCE = re.compile(r"\b[A-Z][A-Z0-9]*-\d+\b", re.IGNORECASE)
 SPEC_APP = "po"
 WIKI_PATH = REPO_ROOT / "wiki" / "story-structure.md"
 SIGNOFF_FORBIDDEN = ("pending", "todo", "tbd", "required", "template", "awaiting")
@@ -110,11 +119,76 @@ def update_audit_report(
     path.write_text(text, encoding="utf-8")
 
 
-def find_wrapper(items: list[dict]) -> dict | None:
-    return next(
-        (item for item in items if (item.get("title") or "").strip() == WRAPPER_TITLE),
-        None,
+def _identifier(item: dict) -> str:
+    return str(item.get("identifier") or "").strip()
+
+
+def _story_state(item: dict) -> str:
+    return normalize_state(item.get("state") or item.get("status"))
+
+
+def is_epic_or_feature_candidate(item: dict, items: list[dict]) -> bool:
+    identifier = _identifier(item)
+    title = (item.get("title") or "").strip().casefold()
+    return (
+        any(
+            label.strip().casefold() in {"epic", "feature", "main-story"}
+            for label in item.get("labels") or []
+        )
+        or title.startswith(("epic:", "feature:", "epic ", "feature "))
+        or (
+            bool(identifier)
+            and any(
+                _identifier(child) != identifier
+                and (child.get("parent") or child.get("parent_id") or "").strip()
+                == identifier
+                for child in items
+            )
+        )
     )
+
+
+def infer_parent_identifier(story: dict, items: list[dict]) -> str | None:
+    identifier = _identifier(story).casefold()
+    candidates = {
+        candidate_id.casefold(): item
+        for item in items
+        if (candidate_id := _identifier(item))
+        and candidate_id.casefold() != identifier
+        and is_epic_or_feature_candidate(item, items)
+    }
+    text = [story.get("title") or "", story.get("description") or ""]
+    for source in [*(story.get("labels") or []), *text]:
+        for reference in ISSUE_REFERENCE.finditer(source):
+            if candidate := candidates.get(reference[0].casefold()):
+                return _identifier(candidate)
+
+    text = [source.casefold() for source in text]
+    return min(
+        (
+            _identifier(item)
+            for item in candidates.values()
+            if len(title := (item.get("title") or "").strip().casefold()) >= 8
+            and any(title in source for source in text)
+        ),
+        default=None,
+    )
+
+
+def bucket_key(story: dict) -> str:
+    created = story.get("created_at") or story.get("createdAt")
+    if isinstance(created, str):
+        try:
+            date = datetime.fromisoformat(created)
+        except ValueError:
+            pass
+        else:
+            return f"{date.year}-Q{(date.month - 1) // 3 + 1}"
+    return "undated"
+
+
+def bucket_title(key: str) -> str:
+    return BUCKET_TITLE_PREFIX + key
 
 
 async def run_backfill(
@@ -137,51 +211,75 @@ async def run_backfill(
         **before,
         "placeholders": 0,
         "wrappers": 0,
+        "buckets": 0,
         "linked_orphans": 0,
         "writes": 0,
         "failures": 0,
     }
+    items = violations["items"]
+    buckets = {
+        item["title"]: identifier
+        for item in items
+        if (item.get("title") or "").startswith(BUCKET_TITLE_PREFIX)
+        and (identifier := _identifier(item))
+    }
+    bucket_ids = set(buckets.values())
+    eligible_orphans = [
+        story
+        for story in unparented
+        if _story_state(story) in OPEN_BACKFILL_STATES
+        and (identifier := _identifier(story))
+        and identifier not in bucket_ids
+    ]
+    eligible_missing = sum(
+        _story_state(story) in PLACEHOLDER_WRITE_STATES
+        and bool(identifier := _identifier(story))
+        and identifier not in bucket_ids
+        for story in missing
+    )
+    print(f"Open-state eligible missing acceptance criteria: {eligible_missing}")
+    print(f"Open-state eligible unparented stories: {len(eligible_orphans)}")
     if not apply:
         if update_wiki:
             update_audit_report(wiki_path or WIKI_PATH, before=before, after=None)
         return summary
 
-    wrapper = find_wrapper(violations["items"])
-    wrapper_id = str(wrapper.get("identifier") or "").strip() if wrapper else ""
-    if unparented and wrapper is None:
+    for story in eligible_orphans:
+        identifier = _identifier(story)
+        parent_id = infer_parent_identifier(story, items)
+        if not parent_id:
+            title = bucket_title(bucket_key(story))
+            parent_id = buckets.get(title)
+            if not parent_id:
+                try:
+                    created = await mnemosyne_client.create_issue(
+                        title,
+                        BUCKET_DESCRIPTION,
+                        None,
+                        None,
+                        [profile_label(DEFAULT_STORY_PROFILE)],
+                    )
+                    parent_id = created["identifier"]
+                    buckets[title] = parent_id
+                    bucket_ids.add(parent_id)
+                    summary["buckets"] += 1
+                    summary["writes"] += 1
+                except Exception as exc:
+                    logger.error("failed to create bucket %s: %s", title, exc)
+                    summary["failures"] += 1
+                    continue
+        if parent_id == identifier:
+            continue
         try:
-            created = await mnemosyne_client.create_issue(
-                WRAPPER_TITLE,
-                WRAPPER_DESCRIPTION,
-                None,
-                None,
-                [profile_label(DEFAULT_STORY_PROFILE)],
-            )
-            wrapper_id = created["identifier"]
-            summary["wrappers"] += 1
+            await mnemosyne_client.update_issue(identifier, parent_id=parent_id)
+            summary["linked_orphans"] += 1
             summary["writes"] += 1
+            logger.info("linked orphan %s to parent %s", identifier, parent_id)
         except Exception as exc:
-            logger.error("failed to create wrapper: %s", exc)
+            logger.error(
+                "failed to link orphan %s to parent %s: %s", identifier, parent_id, exc
+            )
             summary["failures"] += 1
-
-    if wrapper_id:
-        for story in unparented:
-            identifier = str(story.get("identifier") or "").strip()
-            if not identifier or identifier == wrapper_id:
-                continue
-            try:
-                await mnemosyne_client.update_issue(identifier, parent_id=wrapper_id)
-                summary["linked_orphans"] += 1
-                summary["writes"] += 1
-                logger.info("linked orphan %s to wrapper %s", identifier, wrapper_id)
-            except Exception as exc:
-                logger.error(
-                    "failed to link orphan %s to wrapper %s: %s",
-                    identifier,
-                    wrapper_id,
-                    exc,
-                )
-                summary["failures"] += 1
 
     try:
         violations2 = await po.story_structure_violations()
@@ -191,8 +289,12 @@ async def run_backfill(
 
     now_iso = datetime.now(timezone.utc).isoformat()
     for story in violations2["missing_acceptance_criteria"]:
-        identifier = str(story.get("identifier") or "").strip()
-        if not identifier or identifier == wrapper_id:
+        identifier = _identifier(story)
+        if (
+            not identifier
+            or identifier in bucket_ids
+            or _story_state(story) not in PLACEHOLDER_WRITE_STATES
+        ):
             continue
         spec_id = f"specs:{identifier}"
         try:
@@ -200,6 +302,15 @@ async def run_backfill(
         except Exception as exc:
             logger.error("failed to read po spec %s: %s", spec_id, exc)
             summary["failures"] += 1
+            continue
+
+        specs = existing if isinstance(existing, dict) else {}
+        if is_placeholder_acceptance_criteria(specs.get("acceptance_criteria")):
+            continue
+        criteria = po.story_acceptance_criteria(story, specs)
+        if is_placeholder_acceptance_criteria(
+            criteria
+        ) and not has_real_acceptance_criteria(criteria):
             continue
 
         fields = {"acceptance_criteria": PLACEHOLDER, "updated_at": now_iso}

@@ -61,7 +61,13 @@ from scope_profiles import (
     record_profile_usage,
 )
 from story_states import ACTIVE_STATES, TERMINAL_STATES, normalize_state
-from story_structure import StoryStructure, structure_children, validate_story_structure
+from story_structure import (
+    StoryStructure,
+    has_real_acceptance_criteria,
+    is_placeholder_acceptance_criteria,
+    structure_children,
+    validate_story_structure,
+)
 from title_prefix import parse_profile_tag
 
 from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
@@ -1465,7 +1471,7 @@ async def pick_story(
 
 
 def _has_acceptance_criteria(story: dict, specs: dict) -> bool:
-    if (specs.get("acceptance_criteria") or "").strip():
+    if has_real_acceptance_criteria(specs.get("acceptance_criteria")):
         return True
     sections = re.finditer(
         r"^[ \t]*##(?:[ \t]+\d+\.)?[ \t]+acceptance[ \t]+criteria[ \t]*\r?\n"
@@ -1473,7 +1479,14 @@ def _has_acceptance_criteria(story: dict, specs: dict) -> bool:
         story.get("description") or "",
         re.IGNORECASE | re.MULTILINE | re.DOTALL,
     )
-    return any(section[1].strip() for section in sections)
+    return any(has_real_acceptance_criteria(section[1]) for section in sections)
+
+
+def _is_placeholder_only_acceptance_criteria(story: dict, specs: dict) -> bool:
+    criteria = story_acceptance_criteria(story, specs)
+    return is_placeholder_acceptance_criteria(
+        criteria
+    ) and not has_real_acceptance_criteria(criteria)
 
 
 async def submit_qa_review(
@@ -1513,6 +1526,11 @@ async def submit_qa_review(
             has_review and current_state == state
         ):
             raise UpstreamError("story must be In Review for QA review")
+        if _is_placeholder_only_acceptance_criteria(story, item):
+            raise UpstreamError(
+                "story has placeholder-only acceptance criteria; "
+                "replace them with real acceptance criteria before moving to Done"
+            )
         reviewer = (agent or QA_AGENT).strip() or QA_AGENT
         if not has_review:
             if any(
@@ -1844,10 +1862,28 @@ def _check_ready(checklist: dict) -> None:
 async def transition_story(identifier: str, state: str) -> dict:
     """Move a story to a non-terminal workflow state (Pending/Ready/Blocked/...)."""
     state = (state or "").strip()
+    if state == "Done":
+        try:
+            story = await _ensure_editable(identifier)
+            specs = await _load_story_specs_item(identifier) or {}
+        except Exception as exc:
+            raise UpstreamError("unsupported transition state: Done") from exc
+        if _is_placeholder_only_acceptance_criteria(story, specs):
+            raise UpstreamError(
+                f"story {identifier} has placeholder-only acceptance criteria; "
+                f"replace them with real acceptance criteria before moving to {state}"
+            )
     if state not in _ACTIVE_STATES:
         raise UpstreamError(f"unsupported transition state: {state}")
     async with _get_review_lock(identifier):
         story = await _ensure_editable(identifier)
+        if state == "In Progress" and _is_placeholder_only_acceptance_criteria(
+            story, await _load_story_specs_item(identifier) or {}
+        ):
+            raise UpstreamError(
+                f"story {identifier} has placeholder-only acceptance criteria; "
+                f"replace them with real acceptance criteria before moving to {state}"
+            )
         if state == REVIEW_STATE:
             if normalize_state(story.get("state")) != "In Progress":
                 raise UpstreamError(
@@ -2691,6 +2727,8 @@ async def story_structure_violations() -> dict:
             children_by_parent.setdefault(parent, []).append(item)
 
     missing_acceptance_criteria = []
+    placeholder_acceptance_criteria = []
+    blocked_placeholder_acceptance_criteria = []
     unparented = []
     for item in backlog:
         story = StoryStructure.model_validate(item)
@@ -2703,6 +2741,10 @@ async def story_structure_violations() -> dict:
         codes = {violation.code for violation in result.blocking_violations}
         if "missing_acceptance_criteria" in codes:
             missing_acceptance_criteria.append(item)
+        if is_placeholder_acceptance_criteria(criteria):
+            placeholder_acceptance_criteria.append(item)
+        if "blocked_placeholder_acceptance_criteria" in codes:
+            blocked_placeholder_acceptance_criteria.append(item)
         if "unparented_story" in codes:
             unparented.append(item)
 
@@ -2710,6 +2752,8 @@ async def story_structure_violations() -> dict:
         "total": len(backlog),
         "items": backlog,
         "missing_acceptance_criteria": missing_acceptance_criteria,
+        "placeholder_acceptance_criteria": placeholder_acceptance_criteria,
+        "blocked_placeholder_acceptance_criteria": blocked_placeholder_acceptance_criteria,
         "unparented": unparented,
     }
 
@@ -2720,6 +2764,12 @@ async def story_structure_compliance() -> dict:
     return {
         "total": violations["total"],
         "missing_acceptance_criteria": len(violations["missing_acceptance_criteria"]),
+        "placeholder_acceptance_criteria": len(
+            violations["placeholder_acceptance_criteria"]
+        ),
+        "blocked_placeholder_acceptance_criteria": len(
+            violations["blocked_placeholder_acceptance_criteria"]
+        ),
         "unparented": len(violations["unparented"]),
     }
 

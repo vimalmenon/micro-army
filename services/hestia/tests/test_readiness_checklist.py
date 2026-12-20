@@ -2,7 +2,7 @@
 
 import pytest
 from readiness import readiness_checklist
-from story_structure import StoryStructure
+from story_structure import PLACEHOLDER_ACCEPTANCE_CRITERIA, StoryStructure
 
 
 def _item(result: dict, key: str) -> dict:
@@ -51,6 +51,16 @@ def test_acceptance_criteria_can_come_from_specs():
         {"identifier": "COM-100"}, specs={"acceptance_criteria": "AC"}
     )
     assert _item(result, "acceptance_criteria")["passed"] is True
+
+
+def test_placeholder_only_acceptance_criteria_do_not_count_for_readiness():
+    result = readiness_checklist(
+        {"identifier": "COM-100", "state": "Blocked", "children": ["COM-101"]},
+        specs={"acceptance_criteria": PLACEHOLDER_ACCEPTANCE_CRITERIA},
+    )
+    assert not _item(result, "acceptance_criteria")["passed"]
+    assert _item(result, "placeholder_acceptance_criteria")["blocking"]
+    assert _item(result, "blocked_placeholder_acceptance_criteria")["blocking"]
 
 
 def test_latest_does_not_count_as_testable():

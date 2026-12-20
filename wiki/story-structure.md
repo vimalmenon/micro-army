@@ -29,7 +29,7 @@ python3 services/hestia/scripts/backfill_story_structure.py
 python3 services/hestia/scripts/backfill_story_structure.py --apply --update-wiki
 ```
 
-Dry run performs no Mnemosyne or Clio writes. Apply creates or reuses a main-story wrapper, links orphans via a Mnemosyne `parent_id` PATCH, and writes placeholders for the remaining missing acceptance criteria only to Clio `po` specs. It never rewrites existing Mnemosyne descriptions or resets QA. Per-story failures are logged without stopping the rest of the backfill. With `--update-wiki`, dry run records the before counts and apply records both before and after counts.
+Dry run performs no Mnemosyne or Clio writes. Apply is constrained to OPEN stories only (Backlog, Grooming, In Progress, Blocked; Done and Archived are never touched): each orphan is re-parented to an inferred existing epic/feature parent when possible, otherwise grouped under a deterministic per-quarter bucket (`Story structure backfill bucket: <YYYY-Qn>`, never a single global wrapper). Placeholder writes are explicit `[STORY-STRUCTURE-PLACEHOLDER]` markers in Clio `po` specs for missing-AC Backlog/Grooming/In Progress stories only; Blocked and Archived stories never get a placeholder. Compliance counts placeholder-only acceptance criteria as still non-compliant and flags Blocked placeholder stories for the PO. Apply is idempotent: re-running skips existing markers and existing buckets so the second run reports 0 writes. It never rewrites existing Mnemosyne descriptions or resets QA. Per-story failures are logged without stopping the rest of the backfill. With `--update-wiki`, dry run records the before counts and apply records both before and after counts.
 
 ## Sign-off
 
@@ -37,8 +37,12 @@ Backfill apply mode requires recorded PO and Oracle sign-off. After reviewing th
 dry-run output, replace each `_pending_` entry with the approver and approval date
 or provide sign-off entries in `BACKFILL_SIGNOFF` separated by `;` or `|`.
 
-- PO: _pending_ — owner approval required before `--apply`
-- Oracle: _pending_ — Oracle approval required before `--apply`
+- Oracle: approved with constraints — dc-594645364866
+- PO: approved with constraints — Vimal, 2026-12-21
+
+### Oracle constraints (dc-594645364866, verbatim)
+
+APPROVE WITH CONSTRAINTS — do not run the apply as designed. Sign-off is conditional on the following being implemented in COM-4660 before --apply: (1) Scope the backfill to open states only — Backlog, Grooming, In Progress, Blocked. Exclude Done (81 AC-missing, 115 unparented) and Archived (5) from both the wrapper re-parenting and the placeholder write; rewriting historical Done/Archived records is an irreversible mutation of closed history and would falsify the compliance metric. (2) Do not create a single 'Story structure backfill wrapper' story. Re-parent orphans to their existing epic/feature parent where one can be inferred; only where no parent is inferable, group by a deterministic key (e.g. per-epic or per-quarter bucket) so the hierarchy stays navigable rather than collapsing 222 stories under one node. (3) The placeholder 'Acceptance criteria to be defined.' must be written as an explicit placeholder marker, not as acceptance criteria — it must not satisfy the compliance check. Compliance must count placeholder-only stories as non-compliant, otherwise the recompute reports a false pass. (4) Require real acceptance criteria before anything ships: add a gate so a story with placeholder-only AC cannot transition to In Progress or Done. (5) Blocked (3 AC-missing, 7 unparented) and Archived (5) get no placeholder write; Blocked stories are flagged for the PO to resolve the blocker first. (6) Dry-run must be re-run and its counts re-published after these constraints are coded, and the apply must be idempotent and re-runnable. (7) The wiki/story-structure.md ## Sign-off line records this as 'approved with constraints' and lists the constraints verbatim.
 
 ## Backfill audit report
 

@@ -1847,6 +1847,8 @@ class ReadinessResponse(BaseModel):
 class StoryStructureComplianceResponse(BaseModel):
     total: int = 0
     missing_acceptance_criteria: int = 0
+    placeholder_acceptance_criteria: int = 0
+    blocked_placeholder_acceptance_criteria: int = 0
     unparented: int = 0
 
 

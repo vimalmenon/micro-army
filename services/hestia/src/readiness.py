@@ -5,11 +5,18 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
-from story_structure import StoryStructure, structure_children, validate_story_structure
+from story_structure import (
+    StoryStructure,
+    has_real_acceptance_criteria,
+    structure_children,
+    validate_story_structure,
+)
 
 _TERMINAL_STATES = {"Done", "Canceled", "Duplicate", "Archived"}
 _STRUCTURE_LABELS = {
     "missing_acceptance_criteria": "Missing acceptance criteria",
+    "placeholder_acceptance_criteria": "Placeholder-only acceptance criteria",
+    "blocked_placeholder_acceptance_criteria": "Blocked with placeholder-only acceptance criteria",
     "unparented_story": "Unparented story",
     "invalid_parent": "Invalid parent",
     "invalid_child_linkage": "Invalid child linkage",
@@ -105,7 +112,7 @@ def readiness_checklist(story, specs=None, children=None, blocker_states=None):
         (
             "acceptance_criteria",
             "Acceptance criteria",
-            bool(acceptance_criteria),
+            has_real_acceptance_criteria(acceptance_criteria),
             "Acceptance criteria are described.",
             "Acceptance criteria are missing.",
         ),
