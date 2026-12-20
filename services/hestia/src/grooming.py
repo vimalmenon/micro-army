@@ -10,7 +10,8 @@ po.main_story_workstream rather than archived or labeled split-epic.
 import json
 import logging
 import re
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from time import time
 from typing import Any
 from uuid import uuid4
@@ -18,7 +19,12 @@ from uuid import uuid4
 from athena_client import UpstreamError
 from clio_client import ClioConflictError, query_items, update_item_fields
 from code_analysis import analyze_story, get_analysis, list_analyses
-from grooming_models import GroomingPassResponse, GroomingStoryResult, SplitPassResponse
+from grooming_models import (
+    GroomingPassResponse,
+    GroomingStoryResult,
+    ProposedSplitItem,
+    SplitPassResponse,
+)
 from grooming_status_store import persist_grooming_status
 from issue_client import add_comment, create_issue, get_backlog, update_state
 from models import ClarificationQuestion, QuestionOption
@@ -35,6 +41,16 @@ BLOCKED_STATE = "Blocked"
 SMALL_EFFORT = "S"
 MAX_SMALL_AFFECTED_FILES = 3
 MAX_SPLITS_PER_PASS = 10
+_SPLIT_PREVIEW: ContextVar[bool] = ContextVar("split_preview", default=False)
+
+
+@contextmanager
+def split_preview_mode():
+    token = _SPLIT_PREVIEW.set(True)
+    try:
+        yield
+    finally:
+        _SPLIT_PREVIEW.reset(token)
 
 
 def affected_file_count(analysis: dict | None) -> int:
@@ -875,10 +891,96 @@ async def _split_with_claim(story: dict) -> dict:
         return outcome
 
 
+async def _run_split_preview_pass(
+    backlog: list[dict] | None = None, *, limit: int | None = None
+) -> dict:
+    """Plan splits without claiming parents or writing issues."""
+    if backlog is None:
+        backlog = await get_backlog()
+
+    children_by_parent: dict[str, list[str]] = {}
+    for story in backlog:
+        if not isinstance(story, dict):
+            continue
+        parent, child = story.get("parent"), story.get("identifier")
+        if isinstance(parent, str) and parent and child and parent != child:
+            children_by_parent.setdefault(parent, []).append(child)
+
+    results = []
+    all_proposed: list[ProposedSplitItem] = []
+    processed = 0
+    for story in backlog:
+        if (
+            not isinstance(story, dict)
+            or normalize_state(story.get("state")) != GROOMING_STATE
+        ):
+            continue
+
+        identifier = str(story.get("identifier") or "")
+        if limit is not None and processed >= limit:
+            break
+        items: list[ProposedSplitItem] = []
+        try:
+            if SPLIT_EPIC_LABEL in (story.get("labels") or []):
+                outcome = _skipped_split(identifier, "already split")
+            elif children := children_by_parent.get(identifier):
+                outcome = _skipped_split(
+                    identifier, "already has children", sorted(children)
+                )
+            else:
+                analysis = await get_analysis(identifier)
+                if not isinstance(analysis, dict):
+                    outcome = _skipped_split(identifier, "analysis unavailable")
+                else:
+                    plan = await plan_split(story, analysis)
+                    valid, rejected = partition_children(plan)
+                    rejected_titles = [
+                        str(
+                            (child.get("title") if isinstance(child, dict) else None)
+                            or ""
+                        ).strip()
+                        or "untitled"
+                        for child in rejected
+                    ]
+                    items = [
+                        ProposedSplitItem(
+                            title=child["title"].strip(),
+                            parent=identifier,
+                            parent_group=identifier,
+                        )
+                        for child in valid
+                    ]
+                    outcome = {
+                        "identifier": identifier,
+                        "created": [],
+                        "rejected": rejected_titles,
+                        "archived": False,
+                        "main_story": bool(items),
+                        "skipped": False,
+                    }
+        except Exception as exc:
+            logger.error("split: story %s failed: %s", identifier, _fail_detail(exc))
+            outcome = {"identifier": identifier, "error": _fail_detail(exc)}
+        results.append(outcome)
+        all_proposed.extend(items)
+        if not outcome.get("skipped"):
+            processed += 1
+
+    return {
+        "total": len(results),
+        "split": 0,
+        "results": results,
+        "proposed": [item.model_dump() for item in all_proposed],
+    }
+
+
 async def run_split_pass(
     backlog: list[dict] | None = None, *, limit: int | None = None
 ) -> dict:
     """Split Grooming stories without children, isolating per-story failures."""
+    if _SPLIT_PREVIEW.get():
+        return await _run_split_preview_pass(backlog, limit=limit)
+
     if backlog is None:
         backlog = await get_backlog()
     results = []
