@@ -11,6 +11,7 @@ import asyncio
 import logging
 from unittest.mock import AsyncMock, patch
 
+import disk_hygiene
 import main
 from fastapi.testclient import TestClient
 from main import app
@@ -137,3 +138,34 @@ def test_send_route_still_validates_empty_text():
 
     assert resp.status_code == 422
     mock_send.assert_not_called()
+
+
+def test_root_disk_check_route_success():
+    helper = AsyncMock(return_value={"usage": 81.5, "alert": True})
+    with patch.object(disk_hygiene, "check_root_disk", helper):
+        response = asyncio.run(
+            main.root_disk_check_route(
+                main.RootDiskCheckRequest(path="/data", threshold_percent=80)
+            )
+        )
+
+    assert response.usage == 81.5
+    assert response.alert is True
+    assert response.error is None
+    helper.assert_awaited_once_with(path="/data", threshold_percent=80)
+
+
+def test_root_disk_check_route_fails_soft(caplog):
+    helper = AsyncMock(side_effect=RuntimeError("df failed"))
+    with (
+        patch.object(disk_hygiene, "check_root_disk", helper),
+        caplog.at_level(logging.ERROR, logger=main.__name__),
+    ):
+        response = asyncio.run(main.root_disk_check_route(None))
+
+    assert response.usage == 0.0
+    assert response.alert is False
+    assert response.error == "df failed"
+    assert (main.__name__, logging.ERROR, "Root disk check failed: df failed") in (
+        caplog.record_tuples
+    )
