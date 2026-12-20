@@ -553,7 +553,7 @@ def test_update_issue_routes_parent_only_patch_to_mnemosyne(monkeypatch):
 
     patch_issue.assert_awaited_once()
     assert patch_issue.await_args.args[0].endswith("/api/v1/issues/COM-1")
-    assert patch_issue.await_args.kwargs["json"] == {"parent_id": "COM-2"}
+    assert patch_issue.await_args.kwargs["json"] == {"parent": "COM-2"}
 
 
 def test_update_issue_rejects_parent_change_on_linear(monkeypatch):
