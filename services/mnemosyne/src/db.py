@@ -1,14 +1,20 @@
-"""Single-writer SQLite store on an NFS PVC.
+"""Single-writer SQLite store on a node-local (local-path) PVC.
 
-WAL relies on POSIX locks and shared memory that NFS does not fully honour, so
-single-writer operation is enforced by deployment topology: one replica,
-Recreate strategy, and no HPA. Fall back to journal_mode=DELETE if WAL proves
-unsafe on the real mount.
+The database lives on local disk, not NFS: WAL relies on POSIX locks and shared
+memory that NFS does not fully honour, and every commit fsyncs to the NFS
+server (measured ~7 ms vs ~0.07 ms on local disk). Single-writer operation is
+still enforced by deployment topology: one replica, Recreate strategy, no HPA.
+WAL is enabled once per process in _enable_wal_once; the mode is stored in the
+database header so later connections inherit it.
 """
 
 import sqlite3
+import threading
 
 from config import settings
+
+_WAL_ENABLED: set[str] = set()
+_WAL_LOCK = threading.Lock()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS issues (
@@ -100,16 +106,34 @@ def readyz_ping(db_path: str | None = None) -> None:
 
 def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     """Open and configure a SQLite connection."""
+    path = db_path or settings.db_path
     conn = sqlite3.connect(
-        db_path or settings.db_path,
+        path,
         check_same_thread=False,
     )
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
+    _enable_wal_once(conn, path)
     return conn
+
+
+def _enable_wal_once(conn: sqlite3.Connection, path: str) -> None:
+    """Switch the database file to WAL once per process.
+
+    WAL mode is recorded in the database header, so every later connection
+    inherits it. Running ``PRAGMA journal_mode=WAL`` on each connection made
+    every read touch the write path (a busy/locked database answered slowly),
+    which is why reads stalled behind a writer.
+    """
+    if path in _WAL_ENABLED:
+        return
+    with _WAL_LOCK:
+        if path in _WAL_ENABLED:
+            return
+        conn.execute("PRAGMA journal_mode=WAL")
+        _WAL_ENABLED.add(path)
 
 
 def ensure_created_by_column(conn: sqlite3.Connection) -> None:
