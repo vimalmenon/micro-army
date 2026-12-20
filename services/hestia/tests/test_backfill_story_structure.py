@@ -156,7 +156,11 @@ def test_apply_links_then_fills_specs_and_rerun_writes_nothing(
         mocks["create_issue"].assert_not_awaited()
     else:
         mocks["create_issue"].assert_awaited_once_with(
-            backfill.WRAPPER_TITLE, backfill.WRAPPER_DESCRIPTION, None, None
+            backfill.WRAPPER_TITLE,
+            backfill.WRAPPER_DESCRIPTION,
+            None,
+            None,
+            ["profile:admin"],
         )
         assert "## Acceptance criteria\n- " in backfill.WRAPPER_DESCRIPTION
     assert summary == {

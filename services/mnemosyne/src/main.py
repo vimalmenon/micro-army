@@ -249,6 +249,7 @@ def create_issue(
             body.priority,
             body.parent_id,
             actor=auth.actor(request),
+            labels=body.labels,
         )
     except ValueError as exc:
         raise _http_error(exc) from exc

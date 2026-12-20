@@ -11,6 +11,7 @@ from db import get_connection
 from fastapi import HTTPException
 
 from shared.issue_activity import activity_sort_key, read_issue_activity
+from shared.profiles import validate_profile_if_present
 from shared.qa_evidence import is_http_url
 
 logger = logging.getLogger(__name__)
@@ -170,7 +171,10 @@ def create_issue(
     priority: int | None = None,
     parent_id: str | None = None,
     actor: str = "elara",
+    labels: list[str] | None = None,
 ) -> dict:
+    label_list = sorted(set(labels or ()))
+    validate_profile_if_present(label_list)
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -204,6 +208,12 @@ def create_issue(
                 _iso_now(),
             ),
         )
+
+        for label in label_list:
+            conn.execute(
+                "INSERT OR IGNORE INTO issue_labels (issue_id, label) VALUES (?, ?)",
+                (identifier, label),
+            )
 
         conn.commit()
         return {"identifier": identifier, "url": None, "created_by": actor}

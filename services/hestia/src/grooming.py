@@ -24,6 +24,7 @@ from issue_client import add_comment, create_issue, get_backlog, update_state
 from models import ClarificationQuestion, QuestionOption
 from pythia_client import generate_text
 from readiness import readiness_checklist, story_acceptance_criteria
+from shared.profiles import DEFAULT_STORY_PROFILE, profile_label, profile_labels
 from story_states import STORY_STATES, normalize_state
 from story_structure import validate_story_structure
 
@@ -709,6 +710,7 @@ async def split_story(
         rejected_titles.append(str(title or "").strip() or "untitled")
 
     created = []
+    child_labels = profile_labels(labels) or [profile_label(DEFAULT_STORY_PROFILE)]
     priority = parent.get("priority")
     child_ids = dict((progress or {}).get("child_ids", {}))
     prepared = list((progress or {}).get("prepared", []))
@@ -735,7 +737,7 @@ async def split_story(
                 None,
             )
             if existing is None:
-                issue = await create_issue(title, description, priority, identifier)
+                issue = await create_issue(title, description, priority, identifier, child_labels)
                 child_id = issue["identifier"]
             else:
                 child_id = existing["identifier"]

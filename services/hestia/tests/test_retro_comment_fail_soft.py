@@ -27,7 +27,7 @@ def test_create_appends_comment_to_created_story():
 
     assert result == {"action": "created", "identifier": "COM-901"}
     client.create_issue.assert_awaited_once_with(
-        "Retro — 2026-12-18", description="desc"
+        "Retro — 2026-12-18", description="desc", labels=["profile:admin"]
     )
     client.add_label.assert_awaited_once_with("COM-901", retro.RETRO_LABEL)
     client.add_comment.assert_awaited_once_with(

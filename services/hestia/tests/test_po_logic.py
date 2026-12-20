@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import po
 import pytest
 from athena_client import UpstreamError
+from shared.profiles import ProfileLabelError
 from po import (
     ANALYSIS_TOP_N,
     _active_stories,
@@ -1009,6 +1010,49 @@ class TestDetectDrift:
 
 class TestCreateStory:
 
+    def test_create_story_attaches_the_profile_label(self, split_store):
+        with (
+            patch(
+                "po.create_issue",
+                new=AsyncMock(return_value={"identifier": "COM-170", "url": "u"}),
+            ) as create_mock,
+            patch(
+                "po.review_and_refine_story",
+                new=AsyncMock(return_value={"title": "Profile story", "description": "desc"}),
+            ),
+        ):
+            asyncio.run(create_story("Profile story", "desc", 2, profile="vimalmenon"))
+
+        assert create_mock.await_args.args[4] == ["profile:vimalmenon"]
+
+    def test_create_story_defaults_the_profile_label_to_admin(self, split_store):
+        with (
+            patch(
+                "po.create_issue",
+                new=AsyncMock(return_value={"identifier": "COM-171", "url": "u"}),
+            ) as create_mock,
+            patch(
+                "po.review_and_refine_story",
+                new=AsyncMock(return_value={"title": "Untagged story", "description": "desc"}),
+            ),
+        ):
+            asyncio.run(create_story("Untagged story", "desc", 3))
+
+        assert create_mock.await_args.args[4] == ["profile:admin"]
+
+    def test_create_story_rejects_an_unknown_profile(self, split_store):
+        with (
+            patch("po.create_issue", new=AsyncMock()) as create_mock,
+            patch(
+                "po.review_and_refine_story",
+                new=AsyncMock(return_value={"title": "Bad", "description": "desc"}),
+            ),
+        ):
+            with pytest.raises(ProfileLabelError):
+                asyncio.run(create_story("Bad", "desc", 2, profile="mobile"))
+
+        create_mock.assert_not_awaited()
+
     def test_creates_issue(self, split_store):
         with (
             patch(
@@ -1220,7 +1264,9 @@ class TestCreateStoryFromInput:
         assert result["identifier"] == "COM-161"
         assert result["title"] == "Dark mode"
         assert result["priority"] == 2
-        create_mock.assert_called_once_with("Dark mode", "Add a toggle", 2)
+        create_mock.assert_called_once_with(
+            "Dark mode", "Add a toggle", 2, labels=["profile:admin"]
+        )
 
     def test_malformed_json_falls_back_to_input(self):
         with (
@@ -1234,7 +1280,9 @@ class TestCreateStoryFromInput:
 
         assert result["title"] == "build a thing"
         assert result["priority"] == 3
-        create_mock.assert_called_once_with("build a thing", "", 3)
+        create_mock.assert_called_once_with(
+            "build a thing", "", 3, labels=["profile:admin"]
+        )
 
 
 class TestStoryStructureRulePrompts:

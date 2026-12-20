@@ -1500,6 +1500,7 @@ async def po_create_story(body: CreateStoryRequest):
             body.parent,
             body.acceptance_criteria,
             body.state,
+            body.profile,
         )
     except NotReadyError as exc:
         logger.warning("story not ready: %s", exc)
@@ -1519,7 +1520,7 @@ async def po_create_story(body: CreateStoryRequest):
 async def po_create_story_from_input(body: CreateStoryFromInputRequest):
     """Create a new Linear story from free-form stakeholder input."""
     try:
-        result = await create_story_from_input(body.input)
+        result = await create_story_from_input(body.input, body.profile)
     except UpstreamError as exc:
         logger.error("upstream error creating story from input: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))

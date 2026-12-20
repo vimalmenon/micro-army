@@ -20,6 +20,7 @@ if __name__ == "__main__":
 import mnemosyne_client
 import po
 from clio_client import get_item_strict, put_item, update_item_fields
+from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 
 logger = logging.getLogger("backfill_story_structure")
 PLACEHOLDER = "Acceptance criteria to be defined."
@@ -150,7 +151,11 @@ async def run_backfill(
     if unparented and wrapper is None:
         try:
             created = await mnemosyne_client.create_issue(
-                WRAPPER_TITLE, WRAPPER_DESCRIPTION, None, None
+                WRAPPER_TITLE,
+                WRAPPER_DESCRIPTION,
+                None,
+                None,
+                [profile_label(DEFAULT_STORY_PROFILE)],
             )
             wrapper_id = created["identifier"]
             summary["wrappers"] += 1
