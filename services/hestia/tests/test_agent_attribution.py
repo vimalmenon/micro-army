@@ -201,6 +201,42 @@ def test_get_backlog_enriches_items_with_agent_attribution():
     assert "picked_by_agent" not in result[1]
 
 
+def test_get_backlog_enriches_acceptance_criteria_from_specs_or_description():
+    stories = [
+        {"identifier": "COM-1", "description": ""},
+        {
+            "identifier": "COM-2",
+            "description": "Scope\n\n## Acceptance criteria\n- derived from description",
+        },
+        {"identifier": "COM-3", "description": "Scope only"},
+    ]
+    attribution = {
+        "COM-1": {
+            "picked_by_agent": None,
+            "finished_by_agent": None,
+            "picked_at": None,
+            "finished_at": None,
+            "acceptance_criteria": "Saved specs criteria",
+        },
+        "COM-3": {
+            "picked_by_agent": None,
+            "finished_by_agent": None,
+            "picked_at": None,
+            "finished_at": None,
+            "acceptance_criteria": " ",
+        },
+    }
+    with (
+        patch("po._store_get_backlog", new=AsyncMock(return_value=stories)),
+        patch("po._agent_attribution_map", new=AsyncMock(return_value=attribution)),
+    ):
+        result = asyncio.run(get_backlog())
+
+    assert result[0]["acceptance_criteria"] == "Saved specs criteria"
+    assert result[1]["acceptance_criteria"] == "- derived from description"
+    assert "acceptance_criteria" not in result[2]
+
+
 def test_agent_attribution_map_reads_specs_items():
     with patch(
         "po.query_items",
@@ -220,12 +256,14 @@ def test_agent_attribution_map_reads_specs_items():
             "finished_by_agent": None,
             "picked_at": None,
             "finished_at": None,
+            "acceptance_criteria": None,
         },
         "COM-2": {
             "picked_by_agent": None,
             "finished_by_agent": "macbook",
             "picked_at": None,
             "finished_at": None,
+            "acceptance_criteria": None,
         },
     }
 

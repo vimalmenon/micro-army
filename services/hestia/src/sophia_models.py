@@ -106,6 +106,7 @@ class BacklogItem(BaseModel):
     finished_by_agent: Literal["homelab", "macbook", "other"] | None = None
     picked_at: str | None = None
     finished_at: str | None = None
+    acceptance_criteria: str = ""
 
 
 class BacklogEpic(BaseModel):

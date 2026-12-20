@@ -426,7 +426,12 @@ async def get_issue(identifier: str) -> dict:
         "state": data["state"],
         "assignee_id": None,
         "assignee": data.get("assignee"),
+        "parent": data.get("parent"),
+        "started_at": data.get("started_at"),
         "completed_at": data.get("completed_at"),
+        "picked_at": data.get("picked_at"),
+        "finished_at": data.get("finished_at"),
+        "acceptance_criteria": data.get("acceptance_criteria") or "",
         **{key: value for key, value in data.items() if key.startswith("qa_")},
     }
 

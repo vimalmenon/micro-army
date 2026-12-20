@@ -10,7 +10,7 @@ from uuid import uuid4
 import boto3
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from config import settings
-from models import COMPACT_ISSUE_FIELDS, compact_issue
+from models import COMPACT_ISSUE_FIELDS, compact_issue, extract_acceptance_criteria
 
 ISSUE_APP = "mnemosyne-issue"
 STATE_APP = "mnemosyne-state"
@@ -130,10 +130,19 @@ def _attrs(item: dict) -> dict:
     return attrs
 
 
+def _with_lifecycle_fields(issue: dict) -> dict:
+    issue["acceptance_criteria"] = issue.get(
+        "acceptance_criteria"
+    ) or extract_acceptance_criteria(issue.get("description"))
+    issue["picked_at"] = issue.get("picked_at") or issue.get("started_at")
+    issue["finished_at"] = issue.get("finished_at") or issue.get("completed_at")
+    return issue
+
+
 def _issue_attrs(item: dict) -> dict:
     attrs = _attrs(item)
     attrs["identifier"] = _unpad(attrs["identifier"])
-    return attrs
+    return _with_lifecycle_fields(attrs)
 
 
 def _key(app: str, record_id: str) -> dict:
@@ -372,7 +381,9 @@ def create_issue(
         "created_at": created_at or _now(),
         "labels": sorted(set(labels or ())),
     }
-    return _insert_issue(client, issue, actor, issue["created_at"])
+    return _insert_issue(
+        client, _with_lifecycle_fields(issue), actor, issue["created_at"]
+    )
 
 
 def _new_issue(identifier: str) -> dict:
