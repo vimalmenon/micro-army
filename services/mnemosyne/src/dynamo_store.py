@@ -1,5 +1,7 @@
 """DynamoDB persistence for Mnemosyne issue documents and their read models."""
 
+import base64
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from time import sleep
@@ -138,6 +140,28 @@ def _key(app: str, record_id: str) -> dict:
     return {"app": {"S": app}, "id": {"S": record_id}}
 
 
+def encode_cursor(key: dict | None) -> str | None:
+    if key is None:
+        return None
+    return base64.urlsafe_b64encode(
+        json.dumps(key, separators=(",", ":")).encode()
+    ).decode()
+
+
+def decode_cursor(cursor: str | None) -> dict | None:
+    if cursor is None:
+        return None
+    try:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", cursor):
+            raise ValueError
+        key = json.loads(base64.b64decode(cursor, altchars=b"-_", validate=True))
+        if not isinstance(key, dict) or not key:
+            raise ValueError
+        return key
+    except (ValueError, TypeError) as exc:
+        raise ValueError("invalid cursor") from exc
+
+
 def _condition(expression: str) -> dict:
     return {"ConditionExpression": expression, "ExpressionAttributeNames": _KEY_NAMES}
 
@@ -218,13 +242,7 @@ def _issue_put_transaction(
         names["#state"] = "state"
         values[":expected_state"] = expected_state
     if old_issue is not None:
-        # Full-document puts must also detect concurrent edits in the same state.
-        names["#updated_at"] = "updated_at"
-        if "updated_at" in old_issue:
-            condition += " AND #updated_at = :previous_update"
-            values[":previous_update"] = old_issue["updated_at"]
-        else:
-            condition += " AND attribute_not_exists(#updated_at)"
+        condition += " AND " + _version_condition(old_issue, names, values)
     actions = [
         _put(
             ISSUE_APP,
@@ -260,7 +278,9 @@ def _issue_put_transaction(
 
     parent = issue.get("parent")
     old_parent = old_issue.get("parent") if old_issue is not None else None
-    if parent:
+    if parent and (
+        not old_parent or pad_identifier(old_parent) != pad_identifier(parent)
+    ):
         actions.append(
             _put(
                 CHILD_APP,
@@ -282,6 +302,14 @@ def _issue_put_transaction(
     actions.extend(_history_item(identifier, entry) for entry in history_entries or ())
     actions.extend(extra_items or ())
     _transact(client, actions)
+
+
+def _version_condition(issue: dict, names: dict, values: dict) -> str:
+    names["#updated_at"] = "updated_at"
+    if "updated_at" not in issue:
+        return "attribute_not_exists(#updated_at)"
+    values[":previous_update"] = issue["updated_at"]
+    return "#updated_at = :previous_update"
 
 
 def _now() -> str:
@@ -333,19 +361,31 @@ def create_issue(
     client = client if client is not None else get_client()
     identifier = _unpad(identifier or next_identifier(client))
     parent = _parent_for(identifier, parent)
-    labels = sorted(set(labels or ()))
-    created_at = created_at or _now()
-    issue = dict(
+    issue = {
+        **_new_issue(identifier),
+        "title": title,
+        "description": description,
+        "priority": priority,
+        "parent": parent,
+        "url": url,
+        "created_by": actor,
+        "created_at": created_at or _now(),
+        "labels": sorted(set(labels or ())),
+    }
+    return _insert_issue(client, issue, actor, issue["created_at"])
+
+
+def _new_issue(identifier: str) -> dict:
+    return dict(
         identifier=identifier,
-        title=title,
-        description=description,
+        title="",
+        description="",
         state="Backlog",
-        priority=priority,
-        parent=parent,
-        url=url,
-        created_at=created_at,
-        updated_at=created_at,
-        created_by=actor,
+        priority=None,
+        parent=None,
+        url=None,
+        created_at=None,
+        created_by="elara",
         started_at=None,
         completed_at=None,
         grooming_started_at=None,
@@ -359,20 +399,28 @@ def create_issue(
         qa_reviewer=None,
         qa_submission_token=None,
         qa_specs_revision=None,
-        labels=labels,
+        labels=[],
     )
+
+
+def _insert_issue(
+    client, issue: dict, actor: str, now: str, *, seq: int = 0, **kwargs
+) -> dict:
+    issue["updated_at"] = now
+    identifier, labels = issue["identifier"], issue["labels"]
     _issue_put_transaction(
         client,
         issue=issue,
         added_labels=labels,
         counter_deltas={
             "total": 1,
-            "state#Backlog": 1,
+            f"state#{issue['state']}": 1,
             **{f"label#{label}": 1 for label in labels},
         },
         history_entries=[
-            _history(identifier, 0, "created", None, title, actor, created_at)
+            _history(identifier, seq, "created", None, issue["title"], actor, now)
         ],
+        **kwargs,
     )
     return issue
 
@@ -395,20 +443,32 @@ def _require_issue(client, identifier: str) -> dict:
 
 
 def _commit_edit(
-    client, old: dict, issue: dict, fields: list[str], actor: str, *, now: str, **kwargs
+    client,
+    old: dict,
+    issue: dict,
+    fields: list[str],
+    actor: str,
+    *,
+    now: str,
+    extra_items: list[dict] | None = None,
+    **kwargs,
 ) -> dict:
     issue["updated_at"] = now
     identifier = issue["identifier"]
     counter_id = _history_counter(identifier)
-    seq = get_counter(counter_id, client)
-    reserve = _add(COUNTER_APP, counter_id, len(fields))
-    # Reserve the history sequence inside the edit so rejected writes leave it unchanged.
-    reserve["ConditionExpression"] = (
-        "#value = :previous"
-        if seq
-        else "attribute_not_exists(#value) OR #value = :previous"
-    )
-    reserve["ExpressionAttributeValues"][":previous"] = _SERIALIZER.serialize(seq)
+    actions = list(extra_items or ())
+    seq = 0
+    if fields:
+        seq = get_counter(counter_id, client)
+        reserve = _add(COUNTER_APP, counter_id, len(fields))
+        # Reserve the history sequence inside the edit so rejected writes leave it unchanged.
+        reserve["ConditionExpression"] = (
+            "#value = :previous"
+            if seq
+            else "attribute_not_exists(#value) OR #value = :previous"
+        )
+        reserve["ExpressionAttributeValues"][":previous"] = _SERIALIZER.serialize(seq)
+        actions.append({"Update": reserve})
     _issue_put_transaction(
         client,
         issue=issue,
@@ -425,10 +485,41 @@ def _commit_edit(
             )
             for offset, field in enumerate(fields, start=1)
         ],
-        extra_items=[{"Update": reserve}],
+        extra_items=actions,
         **kwargs,
     )
     return issue
+
+
+def _edit_issue(
+    client, old: dict, changes: dict, actor: str, *,
+    expected_state: str | None = None, now: str | None = None, **kwargs,
+) -> dict:
+    changes = {
+        field: value for field, value in changes.items() if value != old.get(field)
+    }
+    if not changes and not kwargs.get("extra_items"):
+        return old
+    issue = {**old, **changes}
+    added = sorted(set(issue["labels"]) - set(old["labels"]))
+    removed = sorted(set(old["labels"]) - set(issue["labels"]))
+    deltas = {f"label#{label}": 1 for label in added}
+    deltas.update({f"label#{label}": -1 for label in removed})
+    if issue["state"] != old["state"]:
+        deltas.update({f"state#{old['state']}": -1, f"state#{issue['state']}": 1})
+    return _commit_edit(
+        client,
+        old,
+        issue,
+        list(changes),
+        actor,
+        now=now or _edit_time(old),
+        expected_state=old["state"] if expected_state is None else expected_state,
+        added_labels=added,
+        removed_labels=removed,
+        counter_deltas=deltas,
+        **kwargs,
+    )
 
 
 def update_issue(
@@ -439,11 +530,27 @@ def update_issue(
     parent=UNSET,
     priority=UNSET,
     url=UNSET,
+    assignee=UNSET,
+    qa_verdict=UNSET,
+    qa_findings=UNSET,
+    qa_evidence=UNSET,
+    qa_reviewed_at=UNSET,
+    qa_reviewer=UNSET,
+    qa_submission_token=UNSET,
+    qa_specs_revision=UNSET,
+    started_at=UNSET,
+    completed_at=UNSET,
+    grooming_started_at=UNSET,
+    grooming_completed_at=UNSET,
+    created_by=UNSET,
+    linear_id=UNSET,
+    state=UNSET,
+    expected_issue: dict | None = None,
     actor: str = "elara",
     client=None,
 ) -> dict:
     client = client if client is not None else get_client()
-    old = _require_issue(client, identifier)
+    old = expected_issue if expected_issue is not None else _require_issue(client, identifier)
     changes = {
         field: value
         for field, value in dict(
@@ -452,20 +559,25 @@ def update_issue(
             parent=UNSET if parent is UNSET else _parent_for(old["identifier"], parent),
             priority=priority,
             url=url,
+            assignee=assignee,
+            qa_verdict=qa_verdict,
+            qa_findings=qa_findings,
+            qa_evidence=qa_evidence,
+            qa_reviewed_at=qa_reviewed_at,
+            qa_reviewer=qa_reviewer,
+            qa_submission_token=qa_submission_token,
+            qa_specs_revision=qa_specs_revision,
+            started_at=started_at,
+            completed_at=completed_at,
+            grooming_started_at=grooming_started_at,
+            grooming_completed_at=grooming_completed_at,
+            created_by=created_by,
+            linear_id=linear_id,
+            state=state,
         ).items()
-        if value is not UNSET and value != old[field]
+        if value is not UNSET
     }
-    if not changes:
-        return old
-    return _commit_edit(
-        client,
-        old,
-        {**old, **changes},
-        list(changes),
-        actor,
-        now=_edit_time(old),
-        expected_state=old["state"],
-    )
+    return _edit_issue(client, old, changes, actor)
 
 
 def update_state(
@@ -473,11 +585,13 @@ def update_state(
     new_state: str,
     *,
     expected_state: str | None = None,
+    expected_issue: dict | None = None,
+    changes: dict | None = None,
     actor: str = "elara",
     client=None,
 ) -> dict:
     client = client if client is not None else get_client()
-    old = _require_issue(client, identifier)
+    old = expected_issue if expected_issue is not None else _require_issue(client, identifier)
     previous = old["state"]
     expected_state = previous if expected_state is None else expected_state
     if new_state == previous:
@@ -487,20 +601,21 @@ def update_state(
             )
         return old
     now = _edit_time(old)
-    issue = {**old, "state": new_state}
-    if new_state == "Done" and not old["completed_at"]:
-        issue["completed_at"] = now
-    if new_state == "Grooming" and not old["grooming_started_at"]:
-        issue["grooming_started_at"] = now
-    return _commit_edit(
-        client,
-        old,
-        issue,
-        ["state"],
-        actor,
-        now=now,
-        expected_state=expected_state,
-        counter_deltas={f"state#{previous}": -1, f"state#{new_state}": 1},
+    if changes is None:
+        changes = {}
+        if new_state == "Done" and not old["completed_at"]:
+            changes["completed_at"] = now
+        if new_state == "Grooming" and not old["grooming_started_at"]:
+            changes["grooming_started_at"] = now
+        # The low-level state setter historically records just the state change.
+        return _commit_edit(
+            client, old, {**old, **changes, "state": new_state}, ["state"], actor,
+            now=now, expected_state=expected_state,
+            counter_deltas={f"state#{previous}": -1, f"state#{new_state}": 1},
+        )
+    return _edit_issue(
+        client, old, {**changes, "state": new_state}, actor,
+        now=now, expected_state=expected_state,
     )
 
 
@@ -512,23 +627,8 @@ def _change_label(
     labels = set(old["labels"])
     if (label in labels) == add:
         return old
-    if add:
-        labels.add(label)
-        actions = {"added_labels": [label]}
-    else:
-        labels.remove(label)
-        actions = {"removed_labels": [label]}
-    return _commit_edit(
-        client,
-        old,
-        {**old, "labels": sorted(labels)},
-        ["labels"],
-        actor,
-        now=_edit_time(old),
-        expected_state=old["state"],
-        counter_deltas={f"label#{label}": 1 if add else -1},
-        **actions,
-    )
+    labels.symmetric_difference_update({label})
+    return _edit_issue(client, old, {"labels": sorted(labels)}, actor)
 
 
 def add_label(
@@ -553,31 +653,26 @@ def _issue_check(identifier: str) -> dict:
 
 def add_comment(
     identifier: str,
-    author: str,
+    author: str | None,
     body: str,
     *,
     created_at: str | None = None,
     ulid: str | None = None,
+    include_id: bool = False,
     client=None,
 ) -> dict:
     client = client if client is not None else get_client()
-    identifier = _require_issue(client, identifier)["identifier"]
+    issue = _require_issue(client, identifier)
+    identifier = issue["identifier"]
     created_at = created_at or _now()
     ulid = ulid or uuid4().hex[:26]
     comment = dict(issue_id=identifier, author=author, body=body, created_at=created_at)
-    _transact(
-        client,
-        [
-            _issue_check(identifier),
-            _put(
-                COMMENT_APP,
-                comment_key(identifier, created_at, ulid),
-                comment,
-                **_condition(_ABSENT),
-            ),
-        ],
+    key = comment_key(identifier, created_at, ulid)
+    _edit_issue(
+        client, issue, {}, author or "elara",
+        extra_items=[_put(COMMENT_APP, key, comment, **_condition(_ABSENT))],
     )
-    return comment
+    return _comment_with_id(comment, key) if include_id else comment
 
 
 def add_history(
@@ -598,12 +693,18 @@ def add_history(
     return entry
 
 
-def _query_page(client, app: str, prefix: str, consistent: bool, **kwargs) -> dict:
+def _query_page(client, app: str, prefix: str | None, consistent: bool, **kwargs) -> dict:
+    expression = "#app = :app"
+    names, values = {"#app": "app"}, {":app": app}
+    if prefix is not None:
+        expression += " AND begins_with(#id, :prefix)"
+        names["#id"] = "id"
+        values[":prefix"] = prefix
     return client.query(
         TableName=settings.dynamo_table_name,
-        KeyConditionExpression="#app = :app AND begins_with(#id, :prefix)",
-        ExpressionAttributeNames=_KEY_NAMES,
-        ExpressionAttributeValues=_serialize({":app": app, ":prefix": prefix}),
+        KeyConditionExpression=expression,
+        ExpressionAttributeNames=names,
+        ExpressionAttributeValues=_serialize(values),
         ConsistentRead=consistent,
         **kwargs,
     )
@@ -621,12 +722,17 @@ def _query(client, app: str, prefix: str, consistent: bool = True):
         start = {"ExclusiveStartKey": key}
 
 
+def _comment_with_id(comment: dict, key: str) -> dict:
+    identifier = comment["issue_id"]
+    return {**comment, "id": f"{identifier}{key[len(pad_identifier(identifier)):]}"}
+
+
 def list_comments(
-    identifier: str, *, client=None, consistent: bool = True
+    identifier: str, *, client=None, consistent: bool = True, include_id: bool = False
 ) -> list[dict]:
     client = client if client is not None else get_client()
     return [
-        _attrs(item)
+        _comment_with_id(_attrs(item), item["id"]["S"]) if include_id else _attrs(item)
         for item in _query(
             client, COMMENT_APP, f"{pad_identifier(identifier)}#", consistent
         )
@@ -696,7 +802,10 @@ def list_issue_ids_by_label(label: str, client=None) -> list[str]:
 
 def get_issues_by_label(label: str, client=None) -> list[dict]:
     client = client if client is not None else get_client()
-    identifiers = list_issue_ids_by_label(label, client)
+    return _batch_get_issues(client, list_issue_ids_by_label(label, client))
+
+
+def _batch_get_issues(client, identifiers: list[str]) -> list[dict]:
     table = settings.dynamo_table_name
     issues = {}
     for offset in range(0, len(identifiers), 100):
@@ -719,6 +828,170 @@ def get_issues_by_label(label: str, client=None) -> list[dict]:
                 "DynamoDB BatchGetItem left issue keys unprocessed after retries"
             )
     return [issues[identifier] for identifier in identifiers if identifier in issues]
+
+
+def list_issues(
+    state: str | None = None,
+    label: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    cursor: str | None = None,
+    *,
+    client=None,
+) -> dict:
+    client = client if client is not None else get_client()
+    key = decode_cursor(cursor)
+    if label is not None:
+        if key is not None:
+            index = key.get("offset")
+            if key.keys() != {"offset"} or type(index) is not int or index < 0:
+                raise ValueError("invalid cursor")
+            offset = index
+        issues = get_issues_by_label(label, client)
+        if state is not None:
+            issues = [issue for issue in issues if issue["state"] == state]
+        issues.sort(
+            key=lambda issue: (issue["created_at"] or "", issue["identifier"]),
+            reverse=True,
+        )
+        total = (
+            len(issues) if state is not None else get_counter(f"label#{label}", client)
+        )
+        end = offset + limit
+        return {
+            "items": issues[offset:end],
+            "total": total,
+            "next_cursor": encode_cursor({"offset": end}) if end < len(issues) else None,
+        }
+
+    app, prefix = (ISSUE_APP, None) if state is None else (STATE_APP, f"{state}#")
+    if key is not None:
+        sort_key = key.get("id")
+        if (
+            key.keys() != {"app", "id"}
+            or key["app"] != {"S": app}
+            or not isinstance(sort_key, dict)
+            or sort_key.keys() != {"S"}
+            or not isinstance(sort_key["S"], str)
+            or not sort_key["S"]
+            or (prefix is not None and not sort_key["S"].startswith(prefix))
+        ):
+            raise ValueError("invalid cursor")
+        offset = 0
+    total = get_counter("total" if state is None else f"state#{state}", client)
+
+    def fetch(size: int, start: dict | None) -> dict:
+        return _query_page(
+            client, app, prefix, True,
+            Limit=size, ScanIndexForward=False,
+            **({"ExclusiveStartKey": start} if start is not None else {}),
+        )
+
+    while offset > 0:
+        page = fetch(min(offset, 250), key)
+        offset -= len(page["Items"])
+        if not (key := page.get("LastEvaluatedKey")):
+            return {"items": [], "total": total, "next_cursor": None}
+
+    page = fetch(limit, key)
+    items = [_issue_attrs(item) for item in page["Items"]]
+    if state is not None:
+        items = [
+            issue
+            for issue in _batch_get_issues(client, [item["identifier"] for item in items])
+            if issue["state"] == state
+        ]
+    return {
+        "items": items,
+        "total": total,
+        "next_cursor": encode_cursor(page.get("LastEvaluatedKey")),
+    }
+
+
+def _delete(app: str, record_id: str, **kwargs) -> dict:
+    return _action("Delete", Key=_key(app, record_id), **kwargs)
+
+
+def delete_issue(identifier: str, *, client=None) -> bool:
+    client = client if client is not None else get_client()
+    old = get_issue(identifier, client=client)
+    if old is None:
+        return False
+    identifier, state = old["identifier"], old["state"]
+    names, values = dict(_KEY_NAMES), {}
+    condition = _EXISTS + " AND " + _version_condition(old, names, values)
+    labels = old["labels"]
+    actions = [
+        _delete(
+            ISSUE_APP,
+            issue_key(identifier),
+            ConditionExpression=condition,
+            ExpressionAttributeNames=names,
+            **({"ExpressionAttributeValues": _serialize(values)} if values else {}),
+        ),
+        _delete(STATE_APP, state_card_key(state, identifier)),
+        *(_delete(LABEL_APP, label_item_key(label, identifier)) for label in labels),
+    ]
+    if old["parent"]:
+        actions.append(_delete(CHILD_APP, child_link_key(old["parent"], identifier)))
+    actions.extend(
+        _delete(CHILD_APP, child_link_key(identifier, child))
+        for child in list_children(identifier, client=client)
+    )
+    actions.extend(
+        {"Update": _add(COUNTER_APP, counter, -1)}
+        for counter in ("total", f"state#{state}", *(f"label#{label}" for label in labels))
+    )
+    _transact(client, actions)
+    return True
+
+
+def import_issue(
+    identifier: str, fields: dict, comments: list[dict], old: dict | None
+) -> None:
+    client = get_client()
+    identifier = _unpad(identifier)
+    fields = {**fields, "parent": _parent_for(identifier, fields["parent"])}
+    prefix = f"{pad_identifier(identifier)}#"
+    previous = {
+        item["id"]["S"]: _attrs(item) for item in _query(client, COMMENT_APP, prefix)
+    }
+    replacement = {}
+    for index, comment in enumerate(comments):
+        at = comment.get("created_at")
+        key = comment_key(identifier, at or "", f"import-{index:09d}")
+        replacement[key] = dict(
+            issue_id=identifier, author=comment.get("author"),
+            body=comment.get("body", ""), created_at=at,
+        )
+    actions = [_delete(COMMENT_APP, key) for key in previous.keys() - replacement.keys()]
+    actions.extend(
+        _put(COMMENT_APP, key, comment)
+        for key, comment in replacement.items() if comment != previous.get(key)
+    )
+    if match := _IDENTIFIER.fullmatch(identifier):
+        # Advance the allocator without moving it backward under concurrent imports.
+        update = _add(SEQ_APP, ISSUE_SEQ_ID, int(match[1]))
+        update["UpdateExpression"] = "SET #value = :delta"
+        update["ConditionExpression"] = "attribute_not_exists(#value) OR #value < :delta"
+        try:
+            client.update_item(**update)
+        except client.exceptions.ConditionalCheckFailedException:
+            pass
+    if old is None:
+        seq = 0
+        if client.get_item(
+            TableName=settings.dynamo_table_name,
+            Key=_key(HISTORY_APP, history_key(identifier, 0)),
+            ConsistentRead=True,
+        ).get("Item"):
+            seq = _increment(client, COUNTER_APP, _history_counter(identifier))
+        _insert_issue(
+            client, {**_new_issue(identifier), **fields}, "import", _now(),
+            seq=seq, extra_items=actions,
+        )
+    else:
+        _edit_issue(client, old, fields, "import", extra_items=actions)
 
 
 def get_counter(counter_id: str, client=None) -> int:

@@ -30,7 +30,7 @@ def test_function_signatures_match(name):
     linear = inspect.signature(getattr(linear_client, name))
     mnemosyne = inspect.signature(getattr(mnemosyne_client, name))
     extras = {
-        "get_backlog": {"strict"},
+        "get_backlog": {"strict", "state"},
         "update_issue": {
             "parent_id",
             "invalidate_qa",
@@ -110,8 +110,8 @@ def test_get_backlog_paginates(monkeypatch):
         json=MagicMock(
             return_value={
                 "items": [{"identifier": "COM-1", "title": "T"}],
-                "total": 2,
-                "next_cursor": "250",
+                "total": 600,
+                "next_cursor": "opaque-cursor",
             }
         ),
     )
@@ -127,13 +127,16 @@ def test_get_backlog_paginates(monkeypatch):
     )
 
     with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
-        mock_client.return_value.__aenter__.return_value.get = AsyncMock(
-            side_effect=[page1, page2]
-        )
-        items = asyncio.run(mnemosyne_client.get_backlog())
+        get = AsyncMock(side_effect=[page1, page2])
+        mock_client.return_value.__aenter__.return_value.get = get
+        items = asyncio.run(mnemosyne_client.get_backlog(state="In Progress"))
 
     assert len(items) == 2
     assert [item["identifier"] for item in items] == ["COM-1", "COM-2"]
+    assert [call.kwargs["params"] for call in get.await_args_list] == [
+        {"limit": 250, "state": "In Progress"},
+        {"limit": 250, "state": "In Progress", "cursor": "opaque-cursor"},
+    ]
 
 
 def test_get_backlog_retries_a_page_that_times_out(monkeypatch):
@@ -176,7 +179,7 @@ def test_get_backlog_names_the_failure_when_pages_keep_timing_out(monkeypatch):
             asyncio.run(mnemosyne_client.get_backlog())
 
     message = str(excinfo.value)
-    assert "offset 0" in message
+    assert "cursor None" in message
     assert "3 attempts" in message
     assert "ReadTimeout" in message
 

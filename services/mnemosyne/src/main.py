@@ -292,8 +292,18 @@ def list_issues(
     state: str | None = None,
     limit: int = Query(default=50, ge=1, le=250),
     offset: int = Query(default=0, ge=0),
+    cursor: str | None = None,
+    label: str | None = None,
 ) -> IssueListResponse:
-    data = service.list_issues(state, limit, offset)
+    filters = {
+        key: value
+        for key, value in (("cursor", cursor), ("label", label))
+        if value is not None
+    }
+    try:
+        data = service.list_issues(state, limit, offset, **filters)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return IssueListResponse(
         items=[IssueResponse(**issue) for issue in data["items"]],
         total=data["total"],
@@ -405,7 +415,12 @@ def update_priority(
     dependencies=[Depends(auth.require_api_key)],
 )
 def delete_issue(identifier: str) -> DeleteIssueResponse:
-    return DeleteIssueResponse(**service.delete_issue(identifier))
+    try:
+        return DeleteIssueResponse(**service.delete_issue(identifier))
+    except ValueError as exc:
+        if str(exc) == "issue not found":
+            return DeleteIssueResponse(identifier=identifier, deleted=False)
+        raise _http_error(exc) from exc
 
 
 @app.post(

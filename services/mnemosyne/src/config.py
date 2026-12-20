@@ -4,6 +4,13 @@ from dataclasses import dataclass, field
 
 @dataclass
 class Settings:
+    store_backend: str = field(
+        default_factory=lambda: (
+            os.getenv("MNEMOSYNE_STORE_BACKEND")
+            or os.getenv("MNEMOSYNE_STORE")
+            or "sqlite"
+        ).strip().lower()
+    )
     db_path: str = field(
         default_factory=lambda: os.getenv("MNEMOSYNE_DB_PATH", "/data/mnemosyne.db")
     )
