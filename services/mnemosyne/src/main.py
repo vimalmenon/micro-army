@@ -181,7 +181,7 @@ async def build_compliance_report() -> ComplianceReport:
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
-async def health() -> HealthResponse:
+def health() -> HealthResponse:
     conn = get_connection()
     try:
         return HealthResponse(
@@ -206,7 +206,7 @@ async def livez() -> dict[str, str]:
     response_model=BackupStatus,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def backup_status() -> BackupStatus:
+def backup_status() -> BackupStatus:
     return BackupStatus(
         **get_backup_status(settings.backup_dir, settings.backup_max_age_hours)
     )
@@ -225,7 +225,7 @@ def _http_error(exc: ValueError) -> HTTPException:
     status_code=201,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def create_issue(
+def create_issue(
     body: IssueCreateRequest, request: Request
 ) -> CreateIssueResponse:
     try:
@@ -246,7 +246,7 @@ async def create_issue(
     response_model=ImportResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def import_issues(body: ImportRequest) -> ImportResponse:
+def import_issues(body: ImportRequest) -> ImportResponse:
     try:
         result = service.import_issues([i.model_dump() for i in body.issues])
     except ValueError as exc:
@@ -259,7 +259,7 @@ async def import_issues(body: ImportRequest) -> ImportResponse:
     response_model=IssueListResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def list_issues(
+def list_issues(
     state: str | None = None,
     limit: int = Query(default=50, ge=1, le=250),
     offset: int = Query(default=0, ge=0),
@@ -277,7 +277,7 @@ async def list_issues(
     response_model=IssueResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def get_issue(identifier: str) -> IssueResponse:
+def get_issue(identifier: str) -> IssueResponse:
     issue = service.get_issue(identifier)
     if issue is None:
         raise HTTPException(404, "issue not found")
@@ -289,7 +289,7 @@ async def get_issue(identifier: str) -> IssueResponse:
     response_model=IssueResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def update_issue(
+def update_issue(
     identifier: str, body: IssueUpdateRequest, request: Request
 ) -> IssueResponse:
     try:
@@ -310,7 +310,7 @@ async def update_issue(
     response_model=IssueResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def update_state(
+def update_state(
     identifier: str,
     body: StateUpdateRequest,
     request: Request,
@@ -334,7 +334,7 @@ async def update_state(
     response_model=QAReviewResponse,
     dependencies=[Depends(auth.require_api_key), Depends(auth.require_qa_api_key)],
 )
-async def record_qa_review(
+def record_qa_review(
     identifier: str, body: QAReviewRequest, request: Request
 ) -> QAReviewResponse:
     reviewer = body.reviewer or auth.actor(request)
@@ -357,7 +357,7 @@ async def record_qa_review(
     response_model=IssueResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def update_priority(
+def update_priority(
     identifier: str,
     body: PriorityUpdateRequest,
     request: Request,
@@ -375,7 +375,7 @@ async def update_priority(
     response_model=DeleteIssueResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def delete_issue(identifier: str) -> DeleteIssueResponse:
+def delete_issue(identifier: str) -> DeleteIssueResponse:
     return DeleteIssueResponse(**service.delete_issue(identifier))
 
 
@@ -384,7 +384,7 @@ async def delete_issue(identifier: str) -> DeleteIssueResponse:
     response_model=IssueResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def update_assignee(
+def update_assignee(
     identifier: str,
     body: AssigneeUpdateRequest,
     request: Request,
@@ -406,7 +406,7 @@ async def update_assignee(
     response_model=CommentListResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def list_comments(identifier: str) -> CommentListResponse:
+def list_comments(identifier: str) -> CommentListResponse:
     try:
         activity = service.get_activity(identifier)
     except ValueError as exc:
@@ -423,7 +423,7 @@ async def list_comments(identifier: str) -> CommentListResponse:
     response_model=ActivityResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def get_activity(identifier: str) -> ActivityResponse:
+def get_activity(identifier: str) -> ActivityResponse:
     try:
         return ActivityResponse(**service.get_activity(identifier))
     except ValueError as exc:
@@ -435,7 +435,7 @@ async def get_activity(identifier: str) -> ActivityResponse:
     response_model=CommentResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def add_comment(
+def add_comment(
     identifier: str, body: CommentCreateRequest, request: Request
 ) -> CommentResponse:
     author = auth.actor(request) if body.author is None else body.author
@@ -452,7 +452,7 @@ async def add_comment(
     response_model=IssueResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def add_label(
+def add_label(
     identifier: str, body: LabelAddRequest, request: Request
 ) -> IssueResponse:
     try:
@@ -460,7 +460,7 @@ async def add_label(
     except ValueError as exc:
         raise _http_error(exc) from exc
 
-    return await get_issue(identifier)
+    return get_issue(identifier)
 
 
 @app.delete(
@@ -468,13 +468,13 @@ async def add_label(
     response_model=IssueResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def remove_label(identifier: str, label: str, request: Request) -> IssueResponse:
+def remove_label(identifier: str, label: str, request: Request) -> IssueResponse:
     try:
         service.remove_label(identifier, label, auth.actor(request))
     except ValueError as exc:
         raise _http_error(exc) from exc
 
-    return await get_issue(identifier)
+    return get_issue(identifier)
 
 
 @app.get(
@@ -482,7 +482,7 @@ async def remove_label(identifier: str, label: str, request: Request) -> IssueRe
     response_model=UserResponse,
     dependencies=[Depends(auth.require_api_key)],
 )
-async def find_user_by_email(email: str) -> UserResponse:
+def find_user_by_email(email: str) -> UserResponse:
     user = service.find_user_by_email(email)
     if user is None:
         raise HTTPException(404, "user not found")
