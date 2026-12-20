@@ -134,3 +134,139 @@ def test_qa_result_reviewer_present_field_snake_case_and_serialized():
     assert result.model_dump()["reviewer_present"] is True
     assert result.model_dump()["reviewer_name"] == "Maya"
     assert isinstance(result.reviewer_present, bool)
+
+
+def test_coverage_summary_all_pass_case():
+    from qa_evidence import build_coverage_summary
+
+    pairs = [
+        ("shared/qa_evidence.py", 97.0),
+        ("services/report/src/models.py", 100.0),
+        ("services/report/src/main.py", 82.5),
+    ]
+    summary = build_coverage_summary(pairs)
+
+    assert summary["overall_status"] == "PASS"
+    assert summary["all_passed"] is True
+    assert summary["threshold"] == 70.0
+    assert summary["threshold_percent"] == 70.0
+    assert summary["passed"] == [
+        "shared/qa_evidence.py",
+        "services/report/src/models.py",
+        "services/report/src/main.py",
+    ]
+    assert summary["failed"] == []
+    assert summary["pass_count"] == 3
+    assert summary["fail_count"] == 0
+    assert summary["below_threshold"] == []
+    assert summary["below_threshold_text"] == []
+    assert summary["below_threshold_modules"] == []
+    assert summary["below_threshold_count"] == 0
+    assert [
+        (record["module"], record["percentage"], record["status"])
+        for record in summary["modules"]
+    ] == [
+        ("shared/qa_evidence.py", 97.0, "PASS"),
+        ("services/report/src/models.py", 100.0, "PASS"),
+        ("services/report/src/main.py", 82.5, "PASS"),
+    ]
+
+
+def test_coverage_summary_mixed_lists_below_threshold_module_with_percentage():
+    from qa_evidence import build_coverage_summary
+
+    summary = build_coverage_summary(
+        [
+            ("shared/qa_evidence.py", 96.0),
+            ("services/report/src/main.py", 62.5),
+        ]
+    )
+
+    assert summary["overall_status"] == "FAIL"
+    assert summary["all_passed"] is False
+    assert summary["passed"] == ["shared/qa_evidence.py"]
+    assert summary["failed"] == ["services/report/src/main.py"]
+    assert summary["pass_count"] == 1
+    assert summary["fail_count"] == 1
+    assert summary["below_threshold"] == [
+        {
+            "module": "services/report/src/main.py",
+            "percentage": 62.5,
+            "line_coverage_percent": 62.5,
+            "text": "services/report/src/main.py: 62.5%",
+        }
+    ]
+    assert summary["below_threshold_text"] == [
+        "services/report/src/main.py: 62.5%"
+    ]
+    assert summary["below_threshold_modules"] == ["services/report/src/main.py"]
+    assert summary["below_threshold_count"] == 1
+    failing = next(
+        record
+        for record in summary["modules"]
+        if record["module"] == "services/report/src/main.py"
+    )
+    assert failing["percentage"] == 62.5
+    assert failing["line_coverage_percent"] == 62.5
+    assert failing["status"] == "FAIL"
+    assert failing["passed"] is False
+    assert "services/report/src/main.py" in summary["below_threshold_text"][0]
+    assert "62.5%" in summary["below_threshold_text"][0]
+
+
+def test_coverage_summary_boundary_exactly_seventy_percent_passes():
+    from qa_evidence import build_coverage_summary
+
+    summary = build_coverage_summary(
+        [
+            ("boundary.py", 70),
+            ("below.py", 69.99),
+            ("above.py", 70.01),
+        ]
+    )
+
+    by_module = {record["module"]: record for record in summary["modules"]}
+    assert by_module["boundary.py"]["percentage"] == 70.0
+    assert isinstance(by_module["boundary.py"]["percentage"], float)
+    assert by_module["boundary.py"]["status"] == "PASS"
+    assert by_module["boundary.py"]["passed"] is True
+    assert by_module["below.py"]["status"] == "FAIL"
+    assert by_module["below.py"]["passed"] is False
+    assert by_module["above.py"]["status"] == "PASS"
+    assert summary["passed"] == ["boundary.py", "above.py"]
+    assert summary["failed"] == ["below.py"]
+    assert summary["below_threshold_text"] == ["below.py: 69.99%"]
+    assert summary["overall_status"] == "FAIL"
+
+    exact_only = build_coverage_summary([("exact.py", 70.0)])
+    assert exact_only["overall_status"] == "PASS"
+    assert exact_only["all_passed"] is True
+    assert exact_only["failed"] == []
+    assert exact_only["below_threshold_text"] == []
+
+
+def test_coverage_summary_explicitly_lists_multiple_failing_modules_with_percentages():
+    from qa_evidence import build_coverage_summary
+
+    summary = build_coverage_summary(
+        [
+            ("passing.py", 70.0),
+            ("failing_a.py", 69.5),
+            ("failing_b.py", 40.0),
+        ]
+    )
+
+    assert summary["overall_status"] == "FAIL"
+    assert summary["failed"] == ["failing_a.py", "failing_b.py"]
+    assert summary["pass_count"] == 1
+    assert summary["fail_count"] == 2
+    assert summary["below_threshold_count"] == 2
+    assert summary["below_threshold_text"] == [
+        "failing_a.py: 69.5%",
+        "failing_b.py: 40%",
+    ]
+    assert summary["below_threshold_modules"] == ["failing_a.py", "failing_b.py"]
+    assert [
+        (record["module"], record["percentage"])
+        for record in summary["below_threshold"]
+    ] == [("failing_a.py", 69.5), ("failing_b.py", 40.0)]
