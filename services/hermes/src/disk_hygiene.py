@@ -163,6 +163,73 @@ prune_backups = prune_backup_zips
 prune_stale_backups = prune_backup_zips
 
 
+TOOLS_METADATA_NAMES = frozenset({"facts.json", ".install.lock"})
+
+
+def prune_tools_directory(
+    tools_dir: str | os.PathLike[str] | None = None,
+    facts_path: str | Path | None = None,
+    *,
+    dry_run: bool = False,
+) -> int:
+    """Prune ~/.hermes/tools entries not referenced in facts.json, fail-closed.
+
+    Protected active-version entries from facts.json are never deleted. If
+    facts.json is missing, unreadable, or malformed the loader's failure flag
+    makes this a no-op (returns 0 and deletes nothing). A missing tools
+    directory is also a no-op. ``dry_run`` reports candidates and freed bytes
+    without deleting anything; freed bytes are logged via ``logger.info``.
+    """
+    path = (
+        Path(tools_dir).expanduser()
+        if tools_dir is not None
+        else Path.home() / ".hermes" / "tools"
+    )
+    facts = load_facts_protected_versions(facts_path)
+    if facts.failed:
+        logger.warning(
+            "Disk hygiene tools_directory skipped=%s reason=facts_unavailable",
+            path,
+        )
+        return 0
+    if not path.is_dir():
+        return 0
+    protected = facts.protected
+    try:
+        entries = sorted(
+            child for child in path.iterdir() if child.name not in TOOLS_METADATA_NAMES
+        )
+    except OSError:
+        return 0
+    candidates = [child for child in entries if child.name not in protected]
+    protected_count = sum(1 for child in entries if child.name in protected)
+    freed = sum(_path_size(child) for child in candidates)
+    if dry_run:
+        logger.info(
+            "Disk hygiene tools_directory dry_run candidate=%s candidates=%d "
+            "protected=%d freed_bytes=%d",
+            path,
+            len(candidates),
+            protected_count,
+            freed,
+        )
+        return freed
+    for child in candidates:
+        _remove_path(child)
+    logger.info(
+        "Disk hygiene tools_directory pruned=%s candidates=%d protected=%d "
+        "freed_bytes=%d",
+        path,
+        len(candidates),
+        protected_count,
+        freed,
+    )
+    return freed
+
+
+prune_tools = prune_tools_directory
+
+
 def run_disk_hygiene(dry_run: bool = False) -> int:
     """Run disk hygiene and return freed bytes (0 when nothing was pruned)."""
     try:
