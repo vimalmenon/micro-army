@@ -260,8 +260,9 @@ def test_terminal_transition_blank_or_missing_timestamps_are_ignored(value):
 
     assert updates == [("2026-12-18T10:00:00+00:00", "COM-1")]
 
-@pytest.mark.parametrize("new_state", ["In Progress", "In Review"])
-def test_child_transition_sets_parent_started_at(monkeypatch, new_state):
+
+@pytest.fixture
+def mnemosyne_conn(monkeypatch):
     old_path = list(sys.path)
     sys.path.insert(0, str(_REPO_ROOT))
     sys.path.insert(0, str(_MNEMOSYNE_SRC))
@@ -278,16 +279,56 @@ def test_child_transition_sets_parent_started_at(monkeypatch, new_state):
         conn.executescript(db_module.SCHEMA)
         connection = Mock(wraps=conn, close=Mock())
         with patch.object(mnemosyne_service, "get_connection", return_value=connection):
-            parent_id = mnemosyne_service.create_issue("Parent")["identifier"]
-            child_id = mnemosyne_service.create_issue("Child", parent_id=parent_id)[
-                "identifier"
-            ]
-            query = "SELECT id, started_at FROM issues"
-            assert dict(conn.execute(query))[parent_id] is None
+            yield conn
 
-            transition = AsyncMock(side_effect=mnemosyne_service.update_state)
-            asyncio.run(transition(child_id, new_state))
 
-            started_at = dict(conn.execute(query))
-            assert started_at[parent_id] is not None
-            assert started_at[parent_id] == started_at[child_id]
+@pytest.mark.parametrize("new_state", ["In Progress", "In Review"])
+def test_child_transition_sets_parent_started_at(mnemosyne_conn, new_state):
+    parent_id = mnemosyne_service.create_issue("Parent")["identifier"]
+    child_id = mnemosyne_service.create_issue("Child", parent_id=parent_id)["identifier"]
+    query = "SELECT id, started_at FROM issues"
+    assert dict(mnemosyne_conn.execute(query))[parent_id] is None
+
+    transition = AsyncMock(side_effect=mnemosyne_service.update_state)
+    asyncio.run(transition(child_id, new_state))
+
+    started_at = dict(mnemosyne_conn.execute(query))
+    assert started_at[parent_id] is not None
+    assert started_at[parent_id] == started_at[child_id]
+
+
+def test_parent_started_at_not_overwritten_when_non_null(mnemosyne_conn):
+    parent_id = mnemosyne_service.create_issue("Parent")["identifier"]
+    child_id = mnemosyne_service.create_issue("Child", parent_id=parent_id)["identifier"]
+    fixed = "2026-12-19T10:00:00+00:00"
+    mnemosyne_conn.execute(
+        "UPDATE issues SET started_at=? WHERE id=?", (fixed, parent_id)
+    )
+    mnemosyne_conn.commit()
+
+    transition = AsyncMock(side_effect=mnemosyne_service.update_state)
+    asyncio.run(transition(child_id, "In Progress"))
+
+    started_at = dict(mnemosyne_conn.execute("SELECT id, started_at FROM issues"))
+    assert started_at[parent_id] == fixed
+    assert started_at[child_id] is not None
+
+
+def test_missing_parent_transition_does_not_raise(mnemosyne_conn, caplog):
+    child_id = mnemosyne_service.create_issue("Orphan child", parent_id="COM-999")[
+        "identifier"
+    ]
+
+    transition = AsyncMock(side_effect=mnemosyne_service.update_state)
+    with caplog.at_level("ERROR", logger=mnemosyne_service.logger.name):
+        asyncio.run(transition(child_id, "In Progress"))
+    assert not caplog.records
+
+    child = mnemosyne_conn.execute(
+        "SELECT state, started_at FROM issues WHERE id=?", (child_id,)
+    ).fetchone()
+    assert child["state"] == "In Progress"
+    assert child["started_at"] is not None
+    assert mnemosyne_conn.execute(
+        "SELECT id FROM issues WHERE id='COM-999'"
+    ).fetchone() is None
