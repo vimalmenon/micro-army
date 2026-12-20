@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import backfill_story_structure as backfill
 import httpx
 import pytest
+from backfill_story_structure import PLACEHOLDER, WRAPPER_ID, build_story_record
 
 
 def test_dry_run_makes_zero_put_item_calls_and_prints_before_counts(capsys, tmp_path):
@@ -542,6 +543,59 @@ def test_build_story_record_has_annotated_return_docstring_and_validates_fields(
     assert item["updated_at"] == now
     assert item["created_at"] == snapshot["created_at"]
     assert story == snapshot
+
+
+@pytest.fixture
+def started_story():
+    return {
+        "id": "S-1",
+        "acceptance_criteria": "Done",
+        "parent": None,
+        "started_at": "2026-01-01T09:30:00.123+05:30",
+    }
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"acceptance_criteria": PLACEHOLDER}, {"parent": WRAPPER_ID}],
+    ids=["placeholder", "parent-relink"],
+)
+def test_build_story_record_preserves_started_at(started_story, overrides):
+    started_at = started_story["started_at"]
+    now = "2026-12-18T12:00:00Z"
+
+    record = build_story_record(started_story, now=now, **overrides)
+
+    assert record["started_at"] == started_at
+    assert record["updated_at"] == now
+    assert {field: record[field] for field in overrides} == overrides
+
+
+def test_build_story_record_preserves_started_at_across_both_steps(started_story):
+    started_story["acceptance_criteria"] = ""
+    started_at = started_story["started_at"]
+    now = "2026-12-18T12:00:00Z"
+
+    placeholder = build_story_record(
+        started_story, now=now, acceptance_criteria=PLACEHOLDER
+    )
+    relinked = build_story_record(placeholder, now=now, parent=WRAPPER_ID)
+
+    assert relinked["acceptance_criteria"] == PLACEHOLDER
+    assert relinked["parent"] == WRAPPER_ID
+    assert relinked["started_at"] == placeholder["started_at"] == started_at
+    assert started_story["started_at"] == started_at
+
+
+def test_build_story_record_preserves_null_started_at():
+    record = build_story_record(
+        {"id": "S-1", "started_at": None},
+        now="2026-12-18T12:00:00Z",
+        acceptance_criteria=PLACEHOLDER,
+        parent=WRAPPER_ID,
+    )
+
+    assert record["started_at"] is None
 
 
 def test_build_story_record_preserves_null_parent_for_unparented_source():
