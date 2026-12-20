@@ -808,8 +808,8 @@ def _derive_started_at_from_children(
                 continue
             if not isinstance(value, str):
                 raise TypeError("child started_at must be a string or None")
-            if value:
-                child_start_times.append(value)
+            if value.strip():
+                child_start_times.append(value.strip())
         if child_start_times:
             _set_started_at_if_null(conn, identifier, min(child_start_times))
     except Exception:
