@@ -25,7 +25,9 @@ def assert_issue_creator(client, headers, creator):
 
 
 def test_create_sets_created_by_from_actor_and_default(client: TestClient, headers):
-    response = client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    response = client.post(
+        "/api/v1/issues", json={"title": "First", "labels": ["profile:admin"]}, headers=headers
+    )
     assert response.status_code == 201
     assert response.json() == {
         "identifier": "COM-1",
@@ -38,7 +40,7 @@ def test_create_sets_created_by_from_actor_and_default(client: TestClient, heade
 def test_create_sets_created_by_from_x_actor_header(client: TestClient, headers):
     response = client.post(
         "/api/v1/issues",
-        json={"title": "First"},
+        json={"title": "First", "labels": ["profile:admin"]},
         headers={**headers, "X-Actor": "Alice"},
     )
     assert response.status_code == 201
@@ -48,7 +50,9 @@ def test_create_sets_created_by_from_x_actor_header(client: TestClient, headers)
 
 def test_mutation_responses_preserve_creator(client: TestClient, headers):
     response = client.post(
-        "/api/v1/issues", json={"title": "First"}, headers={**headers, "X-Actor": "Bob"}
+        "/api/v1/issues",
+        json={"title": "First", "labels": ["profile:admin"]},
+        headers={**headers, "X-Actor": "Bob"},
     )
     assert response.status_code == 201
 
@@ -69,7 +73,9 @@ def test_mutation_responses_preserve_creator(client: TestClient, headers):
 def test_reentrant_update_state_returns_without_recursion(
     client: TestClient, headers, monkeypatch
 ):
-    response = client.post("/api/v1/issues", json={"title": "Reentrant"}, headers=headers)
+    response = client.post(
+        "/api/v1/issues", json={"title": "Reentrant", "labels": ["profile:admin"]}, headers=headers
+    )
     assert response.status_code == 201
 
     calls = []
@@ -178,7 +184,9 @@ def test_import_accepts_created_by_and_defaults(client: TestClient, headers):
 def test_reimport_preserves_creator(client: TestClient, headers, creator_fields):
     path = "/api/v1/issues"
     created = client.post(
-        path, json={"title": "Original"}, headers={**headers, "X-Actor": "alice"}
+        path,
+        json={"title": "Original", "labels": ["profile:admin"]},
+        headers={**headers, "X-Actor": "alice"},
     )
     assert created.status_code == 201
     identifier = created.json()["identifier"]
@@ -205,10 +213,14 @@ def test_reimport_preserves_creator(client: TestClient, headers, creator_fields)
 
 
 def _create_parent_and_child(client: TestClient, headers) -> None:
-    response = client.post("/api/v1/issues", json={"title": "Parent"}, headers=headers)
+    response = client.post(
+        "/api/v1/issues", json={"title": "Parent", "labels": ["profile:admin"]}, headers=headers
+    )
     assert response.status_code == 201
     response = client.post(
-        "/api/v1/issues", json={"title": "Child", "parent_id": "COM-1"}, headers=headers
+        "/api/v1/issues",
+        json={"title": "Child", "parent_id": "COM-1", "labels": ["profile:admin"]},
+        headers=headers,
     )
     assert response.status_code == 201
 

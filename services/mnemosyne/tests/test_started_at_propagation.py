@@ -46,11 +46,13 @@ def _started_at_updates(statements):
 
 
 def _create_parent_and_child(client, headers):
-    response = client.post("/api/v1/issues", json={"title": "Parent"}, headers=headers)
+    response = client.post(
+        "/api/v1/issues", json={"title": "Parent", "labels": ["profile:admin"]}, headers=headers
+    )
     assert response.status_code == 201
     response = client.post(
         "/api/v1/issues",
-        json={"title": "Child", "parent_id": "COM-1"},
+        json={"title": "Child", "parent_id": "COM-1", "labels": ["profile:admin"]},
         headers=headers,
     )
     assert response.status_code == 201
@@ -189,7 +191,9 @@ def test_terminal_transition_with_children(
 
 
 def test_terminal_transition_without_children_leaves_started_at_null(client, headers):
-    response = client.post("/api/v1/issues", json={"title": "Issue"}, headers=headers)
+    response = client.post(
+        "/api/v1/issues", json={"title": "Issue", "labels": ["profile:admin"]}, headers=headers
+    )
     assert response.status_code == 201
 
     response = client.post(

@@ -8,7 +8,9 @@ ISSUES = "/api/v1/issues"
 
 def _create(client, headers, title, parent_id=None):
     response = client.post(
-        ISSUES, json={"title": title, "parent_id": parent_id}, headers=headers
+        ISSUES,
+        json={"title": title, "parent_id": parent_id, "labels": ["profile:admin"]},
+        headers=headers,
     )
     assert response.status_code == 201, response.text
     return response.json()["identifier"]

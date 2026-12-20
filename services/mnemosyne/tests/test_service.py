@@ -419,11 +419,13 @@ def test_update_state_computes_propagation_targets_once():
     assert call_args_list[0].args == (conn, "COM-2")
     assert len(history) == 1
 def test_each_propagation_target_receives_exactly_one_store_update(client, headers):
-    response = client.post("/api/v1/issues", json={"title": "Parent"}, headers=headers)
+    response = client.post(
+        "/api/v1/issues", json={"title": "Parent", "labels": ["profile:admin"]}, headers=headers
+    )
     assert response.status_code == 201
     response = client.post(
         "/api/v1/issues",
-        json={"title": "Child", "parent_id": "COM-1"},
+        json={"title": "Child", "parent_id": "COM-1", "labels": ["profile:admin"]},
         headers=headers,
     )
     assert response.status_code == 201
@@ -474,7 +476,9 @@ def test_zero_propagation_targets_makes_no_store_updates():
 
 
 def test_specs_publication_logs_audit_line(client, headers, caplog):
-    created = client.post("/api/v1/issues", json={"title": "Audit"}, headers=headers)
+    created = client.post(
+        "/api/v1/issues", json={"title": "Audit", "labels": ["profile:admin"]}, headers=headers
+    )
     assert created.status_code == 201
     caplog.set_level(logging.INFO)
     response = client.patch(

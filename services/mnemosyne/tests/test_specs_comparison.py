@@ -43,7 +43,7 @@ def test_specs_not_identical_when_value_differs(left, right):
 
 def test_update_issue_calls_specs_helper_before_write(client, headers):
     created = client.post(
-        "/api/v1/issues", json={"title": "Specs helper"}, headers=headers
+        "/api/v1/issues", json={"title": "Specs helper", "labels": ["profile:admin"]}, headers=headers
     )
     assert created.status_code == 201
     identifier = created.json()["identifier"]
@@ -83,7 +83,7 @@ def test_identical_specs_publish_is_strict_noop_zero_updates_and_history(
     client, headers, db_path
 ):
     created = client.post(
-        "/api/v1/issues", json={"title": "Specs noop"}, headers=headers
+        "/api/v1/issues", json={"title": "Specs noop", "labels": ["profile:admin"]}, headers=headers
     )
     assert created.status_code == 201
     identifier = created.json()["identifier"]

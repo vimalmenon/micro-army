@@ -6,11 +6,15 @@ from db import get_connection
 def test_review_starts_issue_records_history_and_can_complete(client, headers, db_path):
     issues = "/api/v1/issues"
     assert (
-        client.post(issues, json={"title": "Review me"}, headers=headers).status_code
+        client.post(
+            issues, json={"title": "Review me", "labels": ["profile:admin"]}, headers=headers
+        ).status_code
         == 201
     )
     assert (
-        client.post(issues, json={"title": "Other issue"}, headers=headers).status_code
+        client.post(
+            issues, json={"title": "Other issue", "labels": ["profile:admin"]}, headers=headers
+        ).status_code
         == 201
     )
 

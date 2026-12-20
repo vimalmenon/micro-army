@@ -5,7 +5,9 @@ from db import get_connection
 
 def _create_issue(client, headers):
     client.post(
-        "/api/v1/issues", json={"title": "Grooming timestamps"}, headers=headers
+        "/api/v1/issues",
+        json={"title": "Grooming timestamps", "labels": ["profile:admin"]},
+        headers=headers,
     ).raise_for_status()
 
 

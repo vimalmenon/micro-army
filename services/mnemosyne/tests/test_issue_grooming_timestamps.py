@@ -62,7 +62,9 @@ def test_issue_response_serializes_grooming_timestamps(timestamps):
 
 def test_get_issue_returns_null_grooming_timestamps(client: TestClient, headers):
     response = client.post(
-        "/api/v1/issues", json={"title": ISSUE_SUMMARY["title"]}, headers=headers
+        "/api/v1/issues",
+        json={"title": ISSUE_SUMMARY["title"], "labels": ["profile:admin"]},
+        headers=headers,
     )
     assert response.status_code == 201
 
@@ -74,7 +76,9 @@ def test_get_issue_returns_null_grooming_timestamps(client: TestClient, headers)
 
 
 def _create_issue(client: TestClient, headers, title: str):
-    response = client.post("/api/v1/issues", json={"title": title}, headers=headers)
+    response = client.post(
+        "/api/v1/issues", json={"title": title, "labels": ["profile:admin"]}, headers=headers
+    )
     assert response.status_code == 201
 
 
@@ -121,7 +125,7 @@ def test_service_get_issue_preserves_fields_with_null_grooming_timestamps(
         "assignee": None,
         "parent": None,
         "url": None,
-        "labels": [],
+        "labels": ["profile:admin"],
         "qa_verdict": None,
         "qa_findings": "",
         "qa_evidence": [],

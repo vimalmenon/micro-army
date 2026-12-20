@@ -32,7 +32,9 @@ def test_write_history_dedupes_identical_transitions(db_path):
 
 
 def test_state_history_dedupes_repeated_transitions(client: TestClient, headers):
-    response = client.post("/api/v1/issues", json={"title": "First"}, headers=headers)
+    response = client.post(
+        "/api/v1/issues", json={"title": "First", "labels": ["profile:admin"]}, headers=headers
+    )
     assert response.status_code == 201
 
     for state in ("In Progress", "Backlog", "In Progress"):
