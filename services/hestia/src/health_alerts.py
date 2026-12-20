@@ -155,16 +155,39 @@ async def check_root_disk_and_notify() -> dict:
         result = check_root_disk_usage()
         usage = result.get("usage", 0.0)
         if not result.get("alert"):
-            return {"alert": False, "usage": usage, "pushed": 0, "checked_at": _now()}
-        pushed = 1 if await _push(
+            response = {
+                "alert": False,
+                "usage": usage,
+                "pushed": 0,
+                "checked_at": _now(),
+            }
+            if "error" in result:
+                response["error"] = result["error"]
+            return response
+        pushed_ok = await _push(
             f"⚠️ Hestia root disk usage is {usage:.1f}%",
             f"Root disk usage is {usage:.1f}% (threshold "
             f"{result.get('threshold_percent', 80.0)}%). Free space on the Hestia host.",
-        ) else 0
-        return {"alert": True, "usage": usage, "pushed": pushed, "checked_at": _now()}
+        )
+        if not pushed_ok:
+            logger.error("Root disk usage alert push failed for %.1f%% usage", usage)
+            return {
+                "alert": False,
+                "usage": usage,
+                "pushed": 0,
+                "error": "Failed to push root disk alert",
+                "checked_at": _now(),
+            }
+        return {"alert": True, "usage": usage, "pushed": 1, "checked_at": _now()}
     except Exception as exc:
-        logger.warning("Root disk usage alert check failed: %s", exc, exc_info=True)
-        return {"alert": False, "usage": None, "pushed": 0, "error": str(exc), "checked_at": _now()}
+        logger.error("Root disk usage alert check failed: %s", exc, exc_info=True)
+        return {
+            "alert": False,
+            "usage": None,
+            "pushed": 0,
+            "error": str(exc),
+            "checked_at": _now(),
+        }
 
 
 check_root_disk_usage_and_notify = check_root_disk_and_notify

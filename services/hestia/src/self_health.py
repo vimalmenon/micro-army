@@ -26,19 +26,27 @@ ROOT_DISK_THRESHOLD_PERCENT = ROOT_DISK_USAGE_ALERT_THRESHOLD
 DISK_USAGE_ALERT_THRESHOLD = ROOT_DISK_USAGE_ALERT_THRESHOLD
 
 
-
 def check_root_disk_usage(
     path: str = "/", threshold_percent: float = ROOT_DISK_USAGE_ALERT_THRESHOLD
-) -> dict[str, float | bool]:
+) -> dict[str, float | bool | str | None]:
     """Return root-disk usage percent and whether it meets the 80% alert threshold."""
-    usage = shutil.disk_usage(path)
-    percent_used = (usage.used / usage.total * 100.0) if usage.total else 0.0
-    percent_used = round(percent_used, 2)
-    return {
-        "usage": percent_used,
-        "alert": percent_used >= threshold_percent,
-        "threshold_percent": threshold_percent,
-    }
+    try:
+        usage = shutil.disk_usage(path)
+        percent_used = (usage.used / usage.total * 100.0) if usage.total else 0.0
+        percent_used = round(percent_used, 2)
+        return {
+            "usage": percent_used,
+            "alert": percent_used >= threshold_percent,
+            "threshold_percent": threshold_percent,
+        }
+    except Exception as exc:
+        logger.error("Root disk usage check failed: %s", exc, exc_info=True)
+        return {
+            "usage": None,
+            "alert": False,
+            "threshold_percent": threshold_percent,
+            "error": str(exc),
+        }
 
 
 get_root_disk_usage = check_root_disk_usage
@@ -180,9 +188,7 @@ async def get_self_health() -> dict:
     return {
         "service": "hestia",
         "status": (
-            "healthy"
-            if all(d["status"] == "up" for d in dependencies)
-            else "degraded"
+            "healthy" if all(d["status"] == "up" for d in dependencies) else "degraded"
         ),
         "version": images.get("hestia", ""),
         **process_health,
