@@ -1,24 +1,179 @@
 """Disk hygiene helper for Hermes.
 
-Runs safe cache/cleanup tasks and returns the number of bytes freed. The
-implementation is intentionally small and idempotent; the Hermes route wraps it
-in fail-soft error handling.
+Runs safe, idempotent cache/cleanup tasks and returns the number of bytes freed.
+Missing paths are no-ops, a dry run reports candidates without deleting, and
+the Hermes route wraps the run in fail-soft error handling.
 """
 
 from __future__ import annotations
 
+import logging
+import os
 import shutil
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 DISK_ALERT_THRESHOLD_PERCENT = 80.0
 
 
+def _path_size(path: Path) -> int:
+    """Return total size in bytes for a file or directory (missing -> 0)."""
+    try:
+        if path.is_symlink() or path.is_file():
+            return path.stat().st_size
+        if path.is_dir():
+            total = 0
+            for root, dirs, files in os.walk(path):
+                dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
+                for name in files:
+                    candidate = Path(root) / name
+                    try:
+                        if candidate.is_symlink() or candidate.is_file():
+                            total += candidate.stat().st_size
+                    except OSError:
+                        continue
+            return total
+    except OSError:
+        return 0
+    return 0
+
+
+def _remove_path(path: Path) -> None:
+    try:
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        logger.warning("Failed to remove %s", path, exc_info=True)
+
+
+def _prune_directory_contents(
+    directory: str | os.PathLike[str] | None,
+    *,
+    label: str,
+    dry_run: bool,
+) -> int:
+    if directory is None:
+        return 0
+    path = Path(directory).expanduser()
+    if not path.exists():
+        return 0
+    try:
+        candidates = [child for child in path.iterdir() if child.exists()]
+    except OSError:
+        return 0
+    freed = sum(_path_size(child) for child in candidates)
+    if dry_run:
+        logger.info(
+            "Disk hygiene %s dry_run candidate=%s candidates=%d freed_bytes=%d",
+            label,
+            path,
+            len(candidates),
+            freed,
+        )
+        return freed
+    for child in candidates:
+        _remove_path(child)
+    logger.info("Disk hygiene %s pruned=%s freed_bytes=%d", label, path, freed)
+    return freed
+
+
+def prune_apt_cache(
+    cache_dir: str | os.PathLike[str] = "/var/cache/apt/archives",
+    *,
+    dry_run: bool = False,
+) -> int:
+    """Prune apt cache files; missing directory is a no-op."""
+    return _prune_directory_contents(cache_dir, label="apt_cache", dry_run=dry_run)
+
+
+def prune_npm_cache(
+    cache_dir: str | os.PathLike[str] | None = None,
+    *,
+    dry_run: bool = False,
+) -> int:
+    """Prune the npm cache; missing directory is a no-op."""
+    path = (
+        Path(cache_dir)
+        if cache_dir is not None
+        else Path(os.environ.get("npm_config_cache", "~/.npm")).expanduser()
+    )
+    if path.name == ".npm":
+        path = path / "_cacache"
+    return _prune_directory_contents(path, label="npm_cache", dry_run=dry_run)
+
+
+def prune_uv_cache(
+    cache_dir: str | os.PathLike[str] | None = None,
+    *,
+    dry_run: bool = False,
+) -> int:
+    """Prune the uv cache; missing directory is a no-op."""
+    path = (
+        Path(cache_dir)
+        if cache_dir is not None
+        else Path(os.environ.get("UV_CACHE_DIR", "~/.cache/uv")).expanduser()
+    )
+    return _prune_directory_contents(path, label="uv_cache", dry_run=dry_run)
+
+
+def prune_backup_zips(
+    backup_dir: str | os.PathLike[str] = "~/.hermes/backups",
+    *,
+    dry_run: bool = False,
+) -> int:
+    """Prune stale pre-update backup zips; missing directory is a no-op."""
+    path = Path(backup_dir).expanduser()
+    if not path.is_dir():
+        return 0
+    try:
+        candidates = sorted(
+            child
+            for child in path.iterdir()
+            if child.is_file() and child.suffix.lower() == ".zip"
+        )
+    except OSError:
+        return 0
+    freed = sum(_path_size(child) for child in candidates)
+    if dry_run:
+        logger.info(
+            "Disk hygiene backup_zips dry_run candidate=%s candidates=%d freed_bytes=%d",
+            path,
+            len(candidates),
+            freed,
+        )
+        return freed
+    for child in candidates:
+        _remove_path(child)
+    logger.info("Disk hygiene backup_zips pruned=%s freed_bytes=%d", path, freed)
+    return freed
+
+
+prune_apt = prune_apt_cache
+prune_npm = prune_npm_cache
+prune_uv = prune_uv_cache
+prune_backups = prune_backup_zips
+prune_stale_backups = prune_backup_zips
+
+
 def run_disk_hygiene(dry_run: bool = False) -> int:
     """Run disk hygiene and return freed bytes (0 when nothing was pruned)."""
-    if dry_run:
+    try:
+        freed = (
+            prune_apt_cache(dry_run=dry_run)
+            + prune_npm_cache(dry_run=dry_run)
+            + prune_uv_cache(dry_run=dry_run)
+            + prune_backup_zips(dry_run=dry_run)
+        )
+    except Exception:
+        logger.warning("Disk hygiene run failed", exc_info=True)
         return 0
-    # Cleanup is additive and safe to re-run; no files are removed unless a
-    # concrete pruning task is configured.
-    return 0
+    logger.info("Disk hygiene complete freed_bytes=%d dry_run=%s", freed, dry_run)
+    return freed
 
 
 cleanup_disk = run_disk_hygiene
