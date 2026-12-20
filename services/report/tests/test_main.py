@@ -109,3 +109,9 @@ def test_report_and_dailyreport_model_defaults() -> None:
         assert report.mean_grooming_duration is None
         assert report.median_cycle_duration is None
         assert report.mean_cycle_duration is None
+
+
+def test_get_report_returns_report():
+    report = asyncio.run(main.get_report())
+
+    assert isinstance(report, Report)
