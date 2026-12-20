@@ -441,7 +441,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"^https?://(admin|hestia)\.(completeautomate\.com|homelab\.local)$",
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-API-Key"],
+    allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Correlation-ID"],
+    expose_headers=["X-Correlation-ID", "X-Request-ID"],
     max_age=600,
 )
 

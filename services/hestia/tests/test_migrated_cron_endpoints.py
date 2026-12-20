@@ -99,4 +99,5 @@ def test_send_weight_check_reminder(monkeypatch, outcome, error):
         json={
             "text": "⚖️ <b>Weekly weight check reminder</b>\nPlease log this week's weight."
         },
+        headers={},
     )
