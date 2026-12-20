@@ -1,14 +1,15 @@
 import json
+import logging
 from functools import partial
 
-import pytest
-
 import disk_hygiene
+import pytest
 from disk_hygiene import (
     load_protected_active_versions,
     prune_apt_cache,
     prune_backup_zips,
     prune_npm_cache,
+    prune_tools_directory,
     prune_uv_cache,
     run_disk_hygiene,
 )
@@ -104,3 +105,127 @@ def test_disk_hygiene_rerun_on_cleared_dirs(tmp_path, monkeypatch):
 
     assert run_disk_hygiene() == 16
     assert run_disk_hygiene() == 0
+
+
+def _write_tools_facts(path, entries):
+    path.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "packages": {
+                    f"pkg-{index}": {"entry": entry, "version": str(index)}
+                    for index, entry in enumerate(entries)
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_prune_tools_directory_never_deletes_protected_entries(tmp_path, caplog):
+    tools = tmp_path / "tools"
+    protected = tools / "node-26.12.1-darwin-x64"
+    write_file(protected / "bin" / "node", b"x" * 10)
+    stale = tools / "node-old-darwin-x64"
+    write_file(stale / "bin" / "node", b"y" * 20)
+    write_file(tools / "facts.json", b"{}")
+    write_file(tools / ".install.lock", b"")
+    facts = _write_tools_facts(tmp_path / "facts.json", ["node-26.12.1-darwin-x64"])
+
+    with caplog.at_level(logging.INFO, logger="disk_hygiene"):
+        freed = prune_tools_directory(tools, facts)
+
+    assert freed == 20
+    assert protected.exists()
+    assert (protected / "bin" / "node").read_bytes() == b"x" * 10
+    assert not stale.exists()
+    assert (tools / "facts.json").exists()
+    assert (tools / ".install.lock").exists()
+    assert "freed_bytes=20" in caplog.text
+    assert "protected=1" in caplog.text
+    assert "candidates=1" in caplog.text
+    assert prune_tools_directory(tools, facts) == 0
+
+
+def test_prune_tools_directory_dry_run_reports_without_deleting(tmp_path, caplog):
+    tools = tmp_path / "tools"
+    protected = tools / "uv-0.13.5-darwin-x64"
+    write_file(protected / "uv", b"p" * 5)
+    stale = tools / "uv-0.12.0-darwin-x64"
+    write_file(stale / "uv", b"s" * 30)
+    facts = _write_tools_facts(tmp_path / "facts.json", ["uv-0.13.5-darwin-x64"])
+
+    with caplog.at_level(logging.INFO, logger="disk_hygiene"):
+        freed = prune_tools_directory(tools, facts, dry_run=True)
+
+    assert freed == 30
+    assert (stale / "uv").exists()
+    assert (protected / "uv").exists()
+    assert "dry_run" in caplog.text
+    assert "candidates=1" in caplog.text
+    assert "protected=1" in caplog.text
+    assert "freed_bytes=30" in caplog.text
+
+
+def test_prune_tools_directory_missing_directory_is_noop(tmp_path):
+    missing = tmp_path / "missing-tools"
+    facts = _write_tools_facts(tmp_path / "facts.json", ["node-active"])
+
+    assert prune_tools_directory(missing, facts) == 0
+    assert not missing.exists()
+
+
+def test_prune_tools_directory_fail_closed_when_facts_missing(tmp_path, caplog):
+    tools = tmp_path / "tools"
+    stale = tools / "stale-entry"
+    write_file(stale / "file", b"z" * 12)
+    missing_facts = tmp_path / "missing-facts.json"
+
+    with caplog.at_level(logging.WARNING, logger="disk_hygiene"):
+        freed = prune_tools_directory(tools, missing_facts)
+
+    assert freed == 0
+    assert stale.exists()
+    assert "facts_unavailable" in caplog.text
+    assert "skipped=" in caplog.text
+
+
+def test_prune_tools_directory_fail_closed_when_facts_unparseable(tmp_path, caplog):
+    tools = tmp_path / "tools"
+    stale = tools / "stale-entry"
+    write_file(stale / "file", b"z" * 12)
+    facts = tmp_path / "facts.json"
+    facts.write_text("{not : valid json", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="disk_hygiene"):
+        freed = prune_tools_directory(tools, facts)
+
+    assert freed == 0
+    assert stale.exists()
+    assert "facts_unavailable" in caplog.text
+
+    facts.write_text(json.dumps({"packages": ["not", "a", "dict"]}), encoding="utf-8")
+    assert prune_tools_directory(tools, facts) == 0
+    assert stale.exists()
+
+
+def test_prune_tools_directory_default_path_uses_home_with_tmp_fixture(
+    tmp_path, monkeypatch
+):
+    fake_home = tmp_path / "home"
+    tools = fake_home / ".hermes" / "tools"
+    protected = tools / "python-3.14.9-darwin-x64"
+    write_file(protected / "python", b"a" * 4)
+    stale = tools / "python-3.13.0-darwin-x64"
+    write_file(stale / "python", b"b" * 9)
+    facts = _write_tools_facts(tmp_path / "facts.json", ["python-3.14.9-darwin-x64"])
+    monkeypatch.setattr(disk_hygiene.Path, "home", classmethod(lambda cls: fake_home))
+
+    assert prune_tools_directory(facts_path=facts) == 9
+    assert protected.exists()
+    assert not stale.exists()
+
+
+def test_prune_tools_alias_exists():
+    assert disk_hygiene.prune_tools is prune_tools_directory
