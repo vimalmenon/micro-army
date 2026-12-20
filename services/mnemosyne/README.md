@@ -25,6 +25,9 @@ SQLite single-writer operation is enforced by deployment topology:
 
 SQLite WAL relies on locking behaviour that NFS may not safely provide. If WAL
 proves unsafe on the real mount, fall back to `journal_mode=DELETE`.
+NFS lock and checkpoint stalls can still delay database operations, even with a
+single writer. See [COM-4689: SQLite stalls on NFS](../../docs/reviews/COM-4689-sqlite-nfs-stalls.md)
+for the incident evidence and the proposed move to local storage.
 
 ## Schema
 
@@ -38,7 +41,12 @@ The database contains:
 The labels JSON column was deliberately dropped in favour of the `issue_labels`
 join table (single source of truth).
 
-## Health endpoint
+## Health endpoints
+
+`GET /livez` checks that the service responds without touching SQLite.
+`GET /readyz` runs a lightweight SQLite ping asynchronously on dedicated
+workers. It returns `503` if the probe fails or exceeds its 0.8-second wait
+budget, without waiting for a stalled NFS operation to finish.
 
 `GET /health` returns:
 

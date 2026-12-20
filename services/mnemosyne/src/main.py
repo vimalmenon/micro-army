@@ -1,5 +1,8 @@
+import asyncio
 import logging
+import sqlite3
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
 import auth
@@ -7,7 +10,7 @@ import httpx
 import service
 from backup import get_backup_status
 from config import settings
-from db import get_connection, init_db, table_counts, wal_mode
+from db import get_connection, init_db, readyz_ping, table_counts, wal_mode
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from models import (
     BACKLOG_SNAPSHOT_APP,
@@ -44,6 +47,9 @@ from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("mnemosyne")
 logger = logging.getLogger(__name__)
+
+_READYZ_TIMEOUT_SECONDS = 0.8
+_READYZ_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="readyz")
 
 
 @asynccontextmanager
@@ -202,16 +208,24 @@ async def livez() -> dict[str, str]:
 
 
 @app.get("/readyz", tags=["system"])
-def readyz() -> dict[str, str]:
-    """Readiness probe: SQLite must answer a trivial query, without table scans.
+async def readyz() -> dict[str, str]:
+    """Run the SQLite ping off the event loop and outside the shared sync pool.
 
-    Deliberately cheaper than /health: no COUNT(*) over the big tables.
+    Wait at most 0.8 seconds on the dedicated executor so an NFS lock or
+    checkpoint stall yields a fast 503 instead of a multi-second queue stall.
     """
-    conn = get_connection()
+    loop = asyncio.get_running_loop()
     try:
-        conn.execute("SELECT 1").fetchone()
-    finally:
-        conn.close()
+        await asyncio.wait_for(
+            loop.run_in_executor(_READYZ_EXECUTOR, readyz_ping),
+            timeout=_READYZ_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError as exc:
+        logger.warning("readyz sqlite probe timed out after %.1fs", _READYZ_TIMEOUT_SECONDS)
+        raise HTTPException(status_code=503, detail="sqlite probe timed out") from exc
+    except sqlite3.Error as exc:
+        logger.warning("readyz sqlite probe failed: %s", exc)
+        raise HTTPException(status_code=503, detail="sqlite probe failed") from exc
     return {"status": "ok"}
 
 

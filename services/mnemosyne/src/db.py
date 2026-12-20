@@ -88,6 +88,16 @@ CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 """
 
 
+def readyz_ping(db_path: str | None = None) -> None:
+    """Probe SQLite on a fresh connection without WAL or schema/lock setup."""
+    conn = sqlite3.connect(db_path or settings.db_path, timeout=0.5)
+    try:
+        conn.execute("PRAGMA busy_timeout=500")
+        conn.execute("SELECT 1").fetchone()
+    finally:
+        conn.close()
+
+
 def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     """Open and configure a SQLite connection."""
     conn = sqlite3.connect(
