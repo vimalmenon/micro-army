@@ -189,3 +189,46 @@ def test_rollup_failure_rolls_back_ancestors_but_keeps_child_committed(
         assert issue["completed_at"] is None
         assert _rollup_history(db_path, identifier) == []
     assert "container rollup failed" in caplog.text
+
+
+def _qa_review(client, headers, identifier, verdict="pass", **fields):
+    if "submission_token" not in fields:
+        fields["submission_token"] = _get(client, headers, identifier)[
+            "qa_submission_token"
+        ]
+    return client.post(
+        f"{ISSUES}/{identifier}/qa-review",
+        json={"verdict": verdict, **fields},
+        headers={**headers, "X-QA-API-Key": "test-qa-key"},
+    )
+
+
+def test_qa_pass_rolls_up_parent_container(client, headers, db_path):
+    parent = _create(client, headers, "Parent")
+    child = _create(client, headers, "Child", parent)
+    _move(client, headers, parent, "Grooming")
+    _move(client, headers, child, "In Review")
+
+    response = _qa_review(
+        client,
+        headers,
+        child,
+        evidence=["https://github.com/vimalmenon/micro-army/pull/745"],
+    )
+    assert response.status_code == 200, response.text
+    assert _get(client, headers, child)["state"] == "Done"
+
+    rolled = _assert_rolled_up(client, headers, db_path, parent, "Grooming")
+    assert rolled["qa_verdict"] is None
+
+
+def test_qa_fail_leaves_parent_container_open(client, headers, db_path):
+    parent = _create(client, headers, "Parent")
+    child = _create(client, headers, "Child", parent)
+    _move(client, headers, child, "In Review")
+
+    response = _qa_review(client, headers, child, verdict="fail", findings="nope")
+    assert response.status_code == 200, response.text
+    assert _get(client, headers, parent)["state"] == "Backlog"
+    assert _get(client, headers, parent)["completed_at"] is None
+    assert _rollup_history(db_path, parent) == []
