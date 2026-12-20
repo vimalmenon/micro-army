@@ -7,6 +7,7 @@ the Hermes route wraps the run in fail-soft error handling.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -15,6 +16,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 DISK_ALERT_THRESHOLD_PERCENT = 80.0
+FACTS_PATH = Path.home() / ".hermes" / "tools" / "facts.json"
 
 
 def _path_size(path: Path) -> int:
@@ -190,3 +192,38 @@ def check_root_disk(
 
 
 root_disk_check = check_root_disk
+
+
+def load_protected_active_versions(path: str | Path | None = None) -> set[str]:
+    """Return the set of protected active tool-version entries from facts.json.
+
+    Reads ``~/.hermes/tools/facts.json`` (or ``path`` when supplied) and returns
+    the ``entry`` directory names recorded for every package under
+    ``packages``. These are the active installed versions that disk hygiene must
+    never prune. A missing, unreadable, or malformed facts file fails soft and
+    returns an empty set instead of raising.
+    """
+    facts_path = FACTS_PATH if path is None else Path(path)
+    try:
+        raw = facts_path.read_text(encoding="utf-8-sig")
+        data = json.loads(raw)
+    except (OSError, TypeError, ValueError):
+        return set()
+
+    if not isinstance(data, dict):
+        return set()
+    packages = data.get("packages")
+    if not isinstance(packages, dict):
+        return set()
+
+    protected: set[str] = set()
+    for info in packages.values():
+        if not isinstance(info, dict):
+            continue
+        entry = info.get("entry")
+        if isinstance(entry, str) and entry.strip():
+            protected.add(entry.strip())
+    return protected
+
+
+get_protected_active_versions = load_protected_active_versions
