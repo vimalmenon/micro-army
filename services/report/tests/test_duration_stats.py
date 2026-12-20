@@ -392,3 +392,49 @@ def test_duration_stats_reads_cycle_start_added_after_creation():
 
     assert result["median_cycle_duration"] == 3 * 3600
     assert result["mean_cycle_duration"] == 3 * 3600
+
+
+def test_duration_stats_skips_empty_grooming_starts():
+    result = compute_duration_stats(
+        [
+            {"grooming_started_at": "", "grooming_completed_at": _iso(2)},
+            {"grooming_started_at": "", "grooming_completed_at": _iso(4)},
+        ]
+    )
+
+    assert result["median_grooming_duration"] is None
+    assert result["mean_grooming_duration"] is None
+
+
+def test_duration_stats_accepts_zulu_timestamps():
+    result = compute_duration_stats(
+        grooming_pairs=[
+            (_iso(0).replace("+00:00", "Z"), _iso(2)),
+            (_iso(0), _iso(4).replace("+00:00", "Z")),
+        ]
+    )
+
+    assert result["median_grooming_duration"] == 3.0 * 3600
+    assert result["mean_grooming_duration"] == 3.0 * 3600
+
+
+def test_duration_stats_accepts_datetime_endpoints():
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    result = compute_duration_stats(
+        grooming_pairs=[
+            (start, start + timedelta(hours=1)),
+            (start, start + timedelta(hours=2)),
+        ]
+    )
+
+    assert result["median_grooming_duration"] == 1.5 * 3600
+    assert result["mean_grooming_duration"] == 1.5 * 3600
+
+
+def test_duration_stats_computes_valid_explicit_cycle_pairs():
+    result = compute_duration_stats(cycle_pairs=[(_iso(0), _iso(2)), (_iso(1), _iso(5))])
+
+    assert result["median_cycle_duration"] == 3.0 * 3600
+    assert result["mean_cycle_duration"] == 3.0 * 3600
+    assert result["median_grooming_duration"] is None
+    assert result["mean_grooming_duration"] is None
