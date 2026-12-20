@@ -64,6 +64,7 @@ from focus_areas import (
     list_focus_areas,
 )
 from grooming import (
+    child_description,
     format_clarification_comment,
     run_grooming_pass,
     run_split_pass,
@@ -91,7 +92,13 @@ from horae_client import (
     update_job,
 )
 from integration_routes import router as integration_router
-from issue_client import add_comment, get_backlog, update_state
+from issue_client import (
+    add_comment,
+    create_issue,
+    delete_issue,
+    get_backlog,
+    update_state,
+)
 from linear_importer import run_import_and_verify
 from log_explorer import search_logs
 from loki_client import list_app_labels
@@ -153,7 +160,7 @@ from oracle_scope import (
 )
 from po import record_state_attribution
 from portfolio import get_portfolio
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from rag_proxy import router as rag_proxy_router
 from release_notes import get_release_notes
 from scope_allocation import compute_quota
@@ -333,6 +340,7 @@ from ux_story_generator_models import UxStoryGeneratorResponse
 from shared.correlation import CorrelationIdMiddleware, correlation_headers
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
+from shared.profiles import DEFAULT_STORY_PROFILE, profile_label, profile_labels
 from shared.qa_evidence import (
     QAResult,
     evidence_present,
@@ -1331,6 +1339,199 @@ async def internal_grooming_split() -> SplitPassResponse:
     except Exception as exc:
         logger.error("internal grooming split failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+class SplitApplyItem(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    title: str
+    description: str = ""
+    size: str | None = None
+    effort: str | None = None
+    affected_files: list[str] | None = None
+    acceptance_criteria: list[str] | str | None = None
+    parent: str | None = None
+    priority: int | None = None
+    labels: list[str] | None = None
+
+
+class SplitApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    parent_identifier: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "parent_identifier", "parent_id", "parent", "identifier"
+        ),
+    )
+    items: list[SplitApplyItem] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "items", "accepted_items", "selected_items", "accepted", "selected"
+        ),
+    )
+
+
+class SplitApplyResponse(BaseModel):
+    parent: str
+    created: list[str] = Field(default_factory=list)
+    existing: list[str] = Field(default_factory=list)
+    rolled_back: list[str] = Field(default_factory=list)
+    skipped: list[dict[str, Any]] = Field(default_factory=list)
+    error: str | None = None
+
+
+def _split_title_key(title: object) -> str:
+    return " ".join(str(title or "").split()).casefold()
+
+
+async def _apply_grooming_split(
+    request: SplitApplyRequest,
+) -> SplitApplyResponse | JSONResponse:
+    """Create only the accepted proposed sub-stories under the parent, idempotently."""
+    parent_id = str(request.parent_identifier or "").strip()
+    if not parent_id:
+        parent_id = next(
+            (
+                str(item.parent or "").strip()
+                for item in request.items
+                if str(item.parent or "").strip()
+            ),
+            "",
+        )
+    if not parent_id:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": "parent_identifier is required",
+                "error": "parent_identifier is required",
+            },
+        )
+
+    created: list[str] = []
+    existing: list[str] = []
+    skipped: list[dict[str, Any]] = []
+
+    try:
+        if not request.items:
+            return SplitApplyResponse(parent=parent_id)
+
+        backlog = await get_backlog()
+        parent = next(
+            (
+                item
+                for item in backlog
+                if isinstance(item, dict) and item.get("identifier") == parent_id
+            ),
+            None,
+        )
+        existing_by_title: dict[str, str] = {}
+        for item in backlog:
+            if not isinstance(item, dict):
+                continue
+            item_parent = (
+                item.get("parent")
+                or item.get("parent_id")
+                or item.get("parent_identifier")
+            )
+            identifier = str(item.get("identifier") or "").strip()
+            if item_parent == parent_id and identifier:
+                existing_by_title.setdefault(
+                    _split_title_key(item.get("title")), identifier
+                )
+
+        parent_labels = list((parent or {}).get("labels") or [])
+        child_labels = profile_labels(parent_labels) or [
+            profile_label(DEFAULT_STORY_PROFILE)
+        ]
+        default_priority = (parent or {}).get("priority")
+        seen_titles: set[str] = set()
+        seen_existing: set[str] = set()
+
+        for item in request.items:
+            title = " ".join(str(item.title or "").split())
+            if not title:
+                skipped.append({"title": item.title, "reason": "untitled"})
+                continue
+            key = _split_title_key(title)
+            if key in seen_titles:
+                skipped.append({"title": title, "reason": "duplicate"})
+                continue
+            seen_titles.add(key)
+            if key in existing_by_title:
+                child_id = existing_by_title[key]
+                if child_id not in seen_existing:
+                    seen_existing.add(child_id)
+                    existing.append(child_id)
+                continue
+
+            child_spec = item.model_dump()
+            child_spec["title"] = title
+            description = child_description(child_spec)
+            priority = item.priority if item.priority is not None else default_priority
+            issue = await create_issue(
+                title, description, priority, parent_id, child_labels
+            )
+            child_id = str(issue["identifier"])
+            created.append(child_id)
+            await update_state(child_id, "Todo")
+            existing_by_title[key] = child_id
+
+        return SplitApplyResponse(
+            parent=parent_id, created=created, existing=existing, skipped=skipped
+        )
+    except Exception as exc:  # noqa: BLE001 — roll back on unexpected upstream failures
+        logger.error(
+            "grooming split apply failed for %s: %s", parent_id, exc, exc_info=True
+        )
+        rolled_back: list[str] = []
+        for child_id in reversed(created):
+            try:
+                await delete_issue(child_id)
+                rolled_back.append(child_id)
+            except Exception as cleanup_exc:  # noqa: BLE001 — best-effort rollback
+                logger.error(
+                    "grooming split apply rollback failed for %s: %s",
+                    child_id,
+                    cleanup_exc,
+                )
+        return JSONResponse(
+            status_code=502,
+            content={
+                "detail": str(exc),
+                "error": str(exc),
+                "parent": parent_id,
+                "created": [],
+                "existing": existing,
+                "rolled_back": rolled_back,
+                "skipped": skipped,
+            },
+        )
+
+
+@app.post(
+    "/po/grooming/split/apply",
+    response_model=SplitApplyResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+@app.post(
+    "/api/v1/po/grooming/split/apply",
+    response_model=SplitApplyResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+@app.post(
+    "/internal/grooming/split/apply",
+    response_model=SplitApplyResponse,
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def po_grooming_split_apply(
+    payload: SplitApplyRequest,
+) -> SplitApplyResponse | JSONResponse:
+    """Apply only the accepted proposed split items under their parent story."""
+    return await _apply_grooming_split(payload)
 
 
 async def get_item(app: str, id_: str) -> dict | None:
