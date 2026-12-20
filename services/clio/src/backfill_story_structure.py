@@ -197,7 +197,8 @@ def build_story_record(
 
     ``story`` is the source record. ``now`` supplies the update timestamp
     (defaulting to the current UTC time). ``acceptance_criteria`` and ``parent``
-    override those fields when provided.
+    override those fields when provided. ``started_at`` is copied unchanged,
+    including when it is null.
 
     Return the validated copy, or raise ValueError for invalid fields.
     """
