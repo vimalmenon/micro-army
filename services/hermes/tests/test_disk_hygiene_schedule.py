@@ -52,3 +52,22 @@ def test_disk_hygiene_cronjob_runs_both_in_same_job():
     assert containers[0]["name"] == "dispatch"
     assert pod_spec["restartPolicy"] == "Never"
     assert manifest["spec"]["concurrencyPolicy"] == "Forbid"
+
+
+def test_disk_hygiene_cronjob_namespace_and_cleanup_figures_in_comments():
+    raw_text, manifest = _load_cronjob()
+
+    assert manifest["metadata"]["namespace"] == "microservices"
+    comments = "\n".join(
+        line for line in raw_text.splitlines() if line.lstrip().startswith("#")
+    )
+    assert "2026-12-18" in comments
+    for figure in (
+        "apt 7.0GB",
+        "npm 2.9GB",
+        "uv 1.8GB",
+        "backup zips 2.1GB",
+        "old tools 1.6GB",
+        "93% -> 66%",
+    ):
+        assert figure in comments
