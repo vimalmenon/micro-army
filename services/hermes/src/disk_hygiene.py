@@ -12,6 +12,7 @@ import logging
 import os
 import shutil
 from pathlib import Path
+from typing import NamedTuple
 
 logger = logging.getLogger(__name__)
 
@@ -194,27 +195,38 @@ def check_root_disk(
 root_disk_check = check_root_disk
 
 
-def load_protected_active_versions(path: str | Path | None = None) -> set[str]:
-    """Return the set of protected active tool-version entries from facts.json.
+class FactsLoadResult(NamedTuple):
+    """Result of loading facts.json: protected entries plus failure flag."""
 
-    Reads ``~/.hermes/tools/facts.json`` (or ``path`` when supplied) and returns
-    the ``entry`` directory names recorded for every package under
-    ``packages``. These are the active installed versions that disk hygiene must
-    never prune. A missing, unreadable, or malformed facts file fails soft and
-    returns an empty set instead of raising.
+    protected: set[str]
+    failed: bool
+
+    @property
+    def ok(self) -> bool:
+        return not self.failed
+
+
+def load_facts_protected_versions(path: str | Path | None = None) -> FactsLoadResult:
+    """Load protected active tool-version entries and a fail-closed flag.
+
+    Reads ``~/.hermes/tools/facts.json`` (or ``path`` when supplied) and builds
+    the set of referenced active-version ``entry`` directory names under
+    ``packages``. Returns ``(protected, failed)``: missing, unreadable, or
+    unparseable/malformed facts return an empty protected set with ``failed``
+    True so callers must not prune.
     """
     facts_path = FACTS_PATH if path is None else Path(path)
     try:
         raw = facts_path.read_text(encoding="utf-8-sig")
         data = json.loads(raw)
     except (OSError, TypeError, ValueError):
-        return set()
+        return FactsLoadResult(protected=set(), failed=True)
 
     if not isinstance(data, dict):
-        return set()
+        return FactsLoadResult(protected=set(), failed=True)
     packages = data.get("packages")
     if not isinstance(packages, dict):
-        return set()
+        return FactsLoadResult(protected=set(), failed=True)
 
     protected: set[str] = set()
     for info in packages.values():
@@ -223,7 +235,35 @@ def load_protected_active_versions(path: str | Path | None = None) -> set[str]:
         entry = info.get("entry")
         if isinstance(entry, str) and entry.strip():
             protected.add(entry.strip())
-    return protected
+    return FactsLoadResult(protected=protected, failed=False)
 
 
+load_facts = load_facts_protected_versions
+load_facts_with_status = load_facts_protected_versions
+load_facts_status = load_facts_protected_versions
+read_facts_protected = load_facts_protected_versions
+load_protected_active_versions_with_status = load_facts_protected_versions
+load_protected_active_versions_with_failure_flag = load_facts_protected_versions
+load_protected_versions_with_status = load_facts_protected_versions
+
+
+def load_protected_active_versions(path: str | Path | None = None) -> set[str]:
+    """Return the set of protected active tool-version entries from facts.json.
+
+    Reads ``~/.hermes/tools/facts.json`` (or ``path`` when supplied) and returns
+    the ``entry`` directory names recorded for every package under
+    ``packages``. These are the active installed versions that disk hygiene must
+    never prune. A missing, unreadable, or malformed facts file fails soft and
+    returns an empty set instead of raising; callers that prune must use
+    ``load_facts_protected_versions`` to observe the failure flag.
+    """
+    return load_facts_protected_versions(path).protected
+
+
+def facts_pruning_allowed(path: str | Path | None = None) -> bool:
+    """Return True only when facts.json loaded successfully (fail-closed)."""
+    return load_facts_protected_versions(path).ok
+
+
+pruning_allowed = facts_pruning_allowed
 get_protected_active_versions = load_protected_active_versions
