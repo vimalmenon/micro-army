@@ -148,14 +148,39 @@ def is_epic_or_feature_candidate(item: dict, items: list[dict]) -> bool:
     )
 
 
-def infer_parent_identifier(story: dict, items: list[dict]) -> str | None:
+def epic_or_feature_candidates(items: list[dict]) -> dict[str, dict]:
+    """Case-folded candidate index computed once (was O(n^2) per orphan)."""
+    parents = {
+        str(child.get("parent") or child.get("parent_id") or "").strip()
+        for child in items
+    }
+    parents.discard("")
+    out: dict[str, dict] = {}
+    for item in items:
+        candidate_id = _identifier(item)
+        if not candidate_id:
+            continue
+        labels = {str(label).strip().casefold() for label in (item.get("labels") or [])}
+        title = (item.get("title") or "").strip().casefold()
+        if (
+            labels & {"epic", "feature", "main-story"}
+            or title.startswith(("epic:", "feature:", "epic ", "feature "))
+            or candidate_id in parents
+        ):
+            out[candidate_id.casefold()] = item
+    return out
+
+
+def infer_parent_identifier(
+    story: dict, candidates: dict[str, dict] | list[dict]
+) -> str | None:
     identifier = _identifier(story).casefold()
+    if isinstance(candidates, list):
+        candidates = epic_or_feature_candidates(candidates)
     candidates = {
-        candidate_id.casefold(): item
-        for item in items
-        if (candidate_id := _identifier(item))
-        and candidate_id.casefold() != identifier
-        and is_epic_or_feature_candidate(item, items)
+        candidate_id: item
+        for candidate_id, item in candidates.items()
+        if candidate_id != identifier
     }
     text = [story.get("title") or "", story.get("description") or ""]
     for source in [*(story.get("labels") or []), *text]:
@@ -244,9 +269,10 @@ async def run_backfill(
             update_audit_report(wiki_path or WIKI_PATH, before=before, after=None)
         return summary
 
+    candidate_index = epic_or_feature_candidates(items)
     for story in eligible_orphans:
         identifier = _identifier(story)
-        parent_id = infer_parent_identifier(story, items)
+        parent_id = infer_parent_identifier(story, candidate_index)
         if not parent_id:
             title = bucket_title(bucket_key(story))
             parent_id = buckets.get(title)
