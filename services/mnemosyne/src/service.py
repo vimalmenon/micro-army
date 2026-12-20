@@ -918,7 +918,7 @@ def record_qa_review(
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            """SELECT state, qa_verdict, qa_submission_token, qa_findings,
+            """SELECT state, parent_id, qa_verdict, qa_submission_token, qa_findings,
                       qa_evidence, qa_reviewed_at, qa_reviewer, qa_specs_revision
                FROM issues WHERE id=?""",
             (identifier,),
@@ -996,6 +996,8 @@ def record_qa_review(
                 conn, identifier, "qa_verdict", row["qa_verdict"], verdict, reviewer
             )
         conn.commit()
+        if state in _TERMINAL_STATES and row["parent_id"] is not None:
+            _rollup_terminal_parents(identifier, row["parent_id"])
         return result
     finally:
         conn.close()
