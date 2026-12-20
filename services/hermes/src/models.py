@@ -23,6 +23,21 @@ class SendMessageResponse(BaseModel):
     sent_at: str = ""
 
 
+class DiskHygieneRequest(BaseModel):
+    """Request to run disk hygiene."""
+
+    dry_run: bool = Field(False, description="Preview cleanup without deleting files.")
+
+
+class DiskHygieneResponse(BaseModel):
+    """Result of a disk hygiene run."""
+
+    freed_bytes: int = Field(
+        0, ge=0, description="Bytes freed; zero on dry runs or degraded runs."
+    )
+    error: Optional[str] = None
+
+
 class RootDiskCheckRequest(BaseModel):
     """Optional parameters for a root-disk usage check."""
 
