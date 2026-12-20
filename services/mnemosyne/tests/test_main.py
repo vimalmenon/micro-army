@@ -74,3 +74,48 @@ def test_compliance_upstream_clio_failure_path(client, caplog):
         in record.getMessage()
         for record in caplog.records
     )
+
+
+def test_build_orphan_stories_returns_only_stories_without_parent():
+    items = [
+        {"id": "S-1", "parent": "MAIN-1"},
+        {"id": "S-2", "parent": None},
+        {"id": "S-3"},
+        {"id": "MAIN-1", "main_story": True, "parent": None},
+    ]
+    query = AsyncMock(return_value=items)
+
+    with patch.object(main, "query_items", new=query):
+        orphans = asyncio.run(main.build_orphan_stories())
+
+    assert [story["id"] for story in orphans] == ["S-2", "S-3"]
+    query.assert_awaited_once_with(main.STORY_APP)
+
+
+def test_build_orphan_stories_returns_empty_list_when_all_parented():
+    items = [
+        {"id": "S-1", "parent": "MAIN-1"},
+        {"id": "S-2", "parent": "MAIN-1"},
+    ]
+    with patch.object(main, "query_items", new=AsyncMock(return_value=items)):
+        assert asyncio.run(main.build_orphan_stories()) == []
+
+
+def test_build_orphan_stories_empty_store():
+    with patch.object(main, "query_items", new=AsyncMock(return_value=[])):
+        assert asyncio.run(main.build_orphan_stories()) == []
+
+
+def test_build_orphan_stories_fail_soft_on_clio_error(caplog):
+    caplog.set_level(logging.ERROR, logger="main")
+    query = AsyncMock(side_effect=RuntimeError("clio down"))
+
+    with patch.object(main, "query_items", new=query):
+        assert asyncio.run(main.build_orphan_stories()) == []
+
+    assert any(
+        record.name == "main"
+        and record.levelno == logging.ERROR
+        and "orphan detection" in record.getMessage()
+        for record in caplog.records
+    )
