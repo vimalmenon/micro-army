@@ -1,7 +1,9 @@
 """Scaffold tests for the daily retro module (COM-2242)."""
 
 import asyncio
-from datetime import date
+from collections.abc import Callable
+from datetime import date, datetime
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -12,6 +14,59 @@ from fastapi.testclient import TestClient
 from src import main
 
 RETRO_DAILY_PATH = "/internal/retro/daily"
+CLIO_STORY_APP = "story"
+CLIO_CREATED_AT = "2026-12-17T09:00:00+00:00"
+CLIO_UPDATED_AT = "2026-12-18T09:00:00+00:00"
+
+
+def build_clio_issue(
+    identifier: str = "COM-1",
+    *,
+    app: str = CLIO_STORY_APP,
+    created_at: str = CLIO_CREATED_AT,
+    updated_at: str = CLIO_UPDATED_AT,
+    **overrides: Any,
+) -> dict[str, Any]:
+    """Build a Clio-shaped issue with app, id/identifier, and ISO timestamps.
+
+    Overrides merge on top of the snake_case defaults, including created_at
+    and updated_at via keyword arguments.
+    """
+    issue: dict[str, Any] = {
+        "app": app,
+        "id": identifier,
+        "identifier": identifier,
+        "title": f"Story {identifier}",
+        "state": "Grooming",
+        "priority": 2,
+        "labels": [],
+        "created_at": created_at,
+        "updated_at": updated_at,
+    }
+    issue.update(overrides)
+    return issue
+
+
+def build_clio_issues(
+    identifiers: list[str] | tuple[str, ...] = ("COM-1", "COM-2"),
+    **overrides: Any,
+) -> list[dict[str, Any]]:
+    return [build_clio_issue(identifier, **overrides) for identifier in identifiers]
+
+
+@pytest.fixture
+def clio_issue_factory() -> Callable[..., dict[str, Any]]:
+    return build_clio_issue
+
+
+@pytest.fixture
+def clio_issue() -> dict[str, Any]:
+    return build_clio_issue("COM-1")
+
+
+@pytest.fixture
+def clio_issues() -> list[dict[str, Any]]:
+    return build_clio_issues(("COM-1", "COM-2", "COM-3"))
 
 
 @pytest.fixture(autouse=True)
@@ -302,3 +357,56 @@ def test_retro_daily_runner_failure_returns_502(client: TestClient, retro_api_ke
         response = client.post(RETRO_DAILY_PATH, headers={"X-API-Key": retro_api_key})
     assert response.status_code == 502
     assert response.json() == {"detail": "boom"}
+
+
+def test_build_clio_issue_helper_includes_clio_required_fields_and_iso_timestamps():
+    issue = build_clio_issue("COM-42", state="In Review", priority=1)
+
+    assert issue["app"] == "story"
+    assert issue["id"] == issue["identifier"] == "COM-42"
+    assert issue["created_at"] == CLIO_CREATED_AT
+    assert issue["updated_at"] == CLIO_UPDATED_AT
+    assert datetime.fromisoformat(issue["created_at"]).utcoffset() is not None
+    assert datetime.fromisoformat(issue["updated_at"]).utcoffset() is not None
+    assert issue["state"] == "In Review"
+    assert issue["priority"] == 1
+    assert all(key == key.lower() and "-" not in key and " " not in key for key in issue)
+    assert issue["labels"] == []
+
+
+def test_clio_issue_fixtures_return_reusable_clio_shaped_issues(
+    clio_issue: dict[str, Any],
+    clio_issue_factory: Callable[..., dict[str, Any]],
+    clio_issues: list[dict[str, Any]],
+):
+    assert clio_issue["app"] == "story"
+    assert clio_issue["id"] == "COM-1"
+    assert {"created_at", "updated_at"} <= clio_issue.keys()
+
+    completed_at = "2026-12-18T10:00:00+00:00"
+    issue = clio_issue_factory("COM-9", completed_at=completed_at)
+    assert issue["id"] == "COM-9"
+    assert issue["completed_at"] == completed_at
+    assert [issue["identifier"] for issue in clio_issues] == ["COM-1", "COM-2", "COM-3"]
+
+
+def test_build_clio_issues_supports_custom_identifiers_and_overrides():
+    created_at = "2026-12-15T09:00:00+00:00"
+    updated_at = "2026-12-16T09:00:00+00:00"
+    issues = build_clio_issues(
+        ["COM-7", "COM-8"],
+        app="story",
+        state="Ready",
+        created_at=created_at,
+        updated_at=updated_at,
+    )
+
+    assert [issue["id"] for issue in issues] == ["COM-7", "COM-8"]
+    for issue in issues:
+        assert issue["app"] == "story"
+        assert issue["state"] == "Ready"
+        assert issue["created_at"] == created_at
+        assert issue["updated_at"] == updated_at
+        assert datetime.fromisoformat(issue["created_at"]).utcoffset() is not None
+        assert datetime.fromisoformat(issue["updated_at"]).utcoffset() is not None
+    assert issues[0]["labels"] is not issues[1]["labels"]
