@@ -177,9 +177,17 @@ async def put_item(app: str, id_: str, **fields) -> dict:
 
 
 async def query_items(
-    app: str, id_prefix: str | None = None, *, strict: bool = False
+    app: str,
+    id_prefix: str | None = None,
+    *,
+    strict: bool = False,
+    timeout: float = 10.0,
 ) -> list[dict]:
-    """Query Clio KV items by app and optional id prefix."""
+    """Query Clio KV items by app and optional id prefix (default timeout: 10.0s).
+
+    Pass a longer timeout for large apps such as code-analysis (~5.9k items,
+    ~18.7s) so a slow query doesn't fall back to returning [].
+    """
     expression_attr_values = {":app": app}
     key_condition_expression = "app = :app"
     if id_prefix:
@@ -191,7 +199,7 @@ async def query_items(
     }
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/query"
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(url, json=payload, headers=correlation_headers())
     except httpx.HTTPError as exc:
         if strict:
