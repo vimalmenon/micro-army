@@ -95,7 +95,6 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
         check_same_thread=False,
     )
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -173,6 +172,9 @@ def init_db(db_path: str | None = None) -> None:
     """Initialize the database schema."""
     conn = get_connection(db_path)
     try:
+        # journal_mode is stored in the database file, so set it once here rather
+        # than on every connection open.
+        conn.execute("PRAGMA journal_mode=WAL")
         init_schema(conn)
         conn.commit()
     finally:
