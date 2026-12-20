@@ -14,6 +14,13 @@ from pydantic import (
 )
 from story_states import STORY_STATES, TERMINAL_STATES, normalize_state
 
+PLACEHOLDER_ACCEPTANCE_CRITERIA_MARKER = "[STORY-STRUCTURE-PLACEHOLDER]"
+PLACEHOLDER_ACCEPTANCE_CRITERIA = (
+    PLACEHOLDER_ACCEPTANCE_CRITERIA_MARKER
+    + " Acceptance criteria to be defined — replace this placeholder with real "
+    "acceptance criteria before In Progress or Done."
+)
+
 
 def _normalize_children(value: Any) -> Any:
     if value is None:
@@ -90,12 +97,27 @@ class StoryStructureResult(BaseModel):
         return [violation for violation in self.violations if violation.blocking]
 
 
-def _has_acceptance_criteria(value: object) -> bool:
+def is_placeholder_acceptance_criteria(value: object) -> bool:
     if isinstance(value, str):
-        return bool(value.strip())
+        return PLACEHOLDER_ACCEPTANCE_CRITERIA_MARKER in value
+    if isinstance(value, (list, tuple)):
+        nonempty = [item for item in value if isinstance(item, str) and item.strip()]
+        return bool(nonempty) and all(
+            is_placeholder_acceptance_criteria(item) for item in nonempty
+        )
+    return False
+
+
+def has_real_acceptance_criteria(value: object) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip()) and not is_placeholder_acceptance_criteria(value)
     return isinstance(value, (list, tuple)) and any(
-        isinstance(criterion, str) and criterion.strip() for criterion in value
+        isinstance(item, str) and has_real_acceptance_criteria(item) for item in value
     )
+
+
+def _has_acceptance_criteria(value: object) -> bool:
+    return has_real_acceptance_criteria(value)
 
 
 def validate_story_structure(
@@ -115,6 +137,12 @@ def validate_story_structure(
     identifier = story.identifier.strip()
     role: Literal["main", "sub-story"] = "sub-story" if story.parent else "main"
     violations: list[StoryStructureViolation] = []
+    criteria = acceptance_criteria
+    if criteria is None:
+        criteria = story.acceptance_criteria
+        if criteria is None and story.specs is not None:
+            criteria = story.specs.get("acceptance_criteria")
+    placeholder = is_placeholder_acceptance_criteria(criteria)
 
     if role == "sub-story":
         if story.parent == identifier:
@@ -136,11 +164,17 @@ def validate_story_structure(
                 )
             )
 
-        criteria = acceptance_criteria
-        if criteria is None:
-            criteria = story.acceptance_criteria
-            if criteria is None and story.specs is not None:
-                criteria = story.specs.get("acceptance_criteria")
+        if placeholder:
+            violations.append(
+                StoryStructureViolation(
+                    code="placeholder_acceptance_criteria",
+                    field="acceptance_criteria",
+                    message=(
+                        "Acceptance criteria contains only a placeholder marker; "
+                        "real acceptance criteria are required."
+                    ),
+                )
+            )
         if not _has_acceptance_criteria(criteria):
             violations.append(
                 StoryStructureViolation(
@@ -184,6 +218,17 @@ def validate_story_structure(
                 )
 
     state = normalize_state(story.state)
+    if state == "Blocked" and placeholder:
+        violations.append(
+            StoryStructureViolation(
+                code="blocked_placeholder_acceptance_criteria",
+                field="acceptance_criteria",
+                message=(
+                    "Blocked story has placeholder-only acceptance criteria; "
+                    "PO must resolve the blocker first."
+                ),
+            )
+        )
     state_valid = state in STORY_STATES
     if not state_valid:
         violations.append(

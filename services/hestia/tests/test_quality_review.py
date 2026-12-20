@@ -10,6 +10,7 @@ from auth.cognito import CognitoClaims
 from clio_client import ClioConflictError
 from mnemosyne_client import IssueNotFoundError
 from sophia_models import StorySpecs
+from story_structure import PLACEHOLDER_ACCEPTANCE_CRITERIA
 
 IDENTIFIER = "COM-1"
 NOW = "2026-12-17T00:55:40+00:00"
@@ -44,6 +45,7 @@ def workflow(monkeypatch):
         ({}, "## 2. Acceptance Criteria\n\n# Notes\nnot criteria", False),
         ({}, "## Acceptance criteria\n\n## Notes\nnot criteria", False),
         ({}, "## Acceptance criteria", False),
+        ({}, f"## Acceptance criteria\n{PLACEHOLDER_ACCEPTANCE_CRITERIA}", False),
         ({"acceptance_criteria": "  "}, "Mentions ## Acceptance criteria.", False),
     ],
 )
@@ -223,6 +225,13 @@ def test_submit_review_persists_verdict_and_moves_story(
         ("Done", "AC", "pass", EVIDENCE, "must be In Review"),
         ("In Progress", "AC", "pass", EVIDENCE, "story must be In Review"),
         ("In Review", "", "pass", EVIDENCE, "acceptance criteria are required"),
+        (
+            "In Review",
+            PLACEHOLDER_ACCEPTANCE_CRITERIA,
+            "pass",
+            EVIDENCE,
+            "placeholder-only acceptance criteria",
+        ),
         ("In Review", "AC", "pass", " , \n ", "evidence is required"),
         ("In Review", "AC", "fail", None, "findings are required"),
     ],

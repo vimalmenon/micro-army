@@ -1,6 +1,13 @@
 import pytest
 from pydantic import ValidationError
-from story_structure import StoryStructure, validate_story_structure
+from story_structure import (
+    PLACEHOLDER_ACCEPTANCE_CRITERIA,
+    PLACEHOLDER_ACCEPTANCE_CRITERIA_MARKER,
+    StoryStructure,
+    has_real_acceptance_criteria,
+    is_placeholder_acceptance_criteria,
+    validate_story_structure,
+)
 
 
 def assert_blocking(result, expected):
@@ -23,6 +30,41 @@ def test_main_story_requires_nonempty_acceptance_criteria(criteria):
     )
 
     assert_blocking(result, {"missing_acceptance_criteria": "acceptance_criteria"})
+
+
+@pytest.mark.parametrize("state", ["Backlog", " blocked "])
+def test_placeholder_only_criteria_block_story_structure(state):
+    result = validate_story_structure(
+        {
+            "identifier": "COM-1",
+            "state": state,
+            "children": ["COM-2"],
+            "specs": {"acceptance_criteria": [PLACEHOLDER_ACCEPTANCE_CRITERIA, " "]},
+        }
+    )
+    expected = {
+        "missing_acceptance_criteria": "acceptance_criteria",
+        "placeholder_acceptance_criteria": "acceptance_criteria",
+    }
+    if result.state == "Blocked":
+        expected["blocked_placeholder_acceptance_criteria"] = "acceptance_criteria"
+    assert_blocking(result, expected)
+
+
+@pytest.mark.parametrize(
+    "criteria, placeholder, real",
+    [
+        (PLACEHOLDER_ACCEPTANCE_CRITERIA, True, False),
+        (["", PLACEHOLDER_ACCEPTANCE_CRITERIA], True, False),
+        ((PLACEHOLDER_ACCEPTANCE_CRITERIA, "Verify the result"), False, True),
+        (PLACEHOLDER_ACCEPTANCE_CRITERIA_MARKER.lower(), False, True),
+        ([], False, False),
+        ([" "], False, False),
+    ],
+)
+def test_classify_acceptance_criteria(criteria, placeholder, real):
+    assert is_placeholder_acceptance_criteria(criteria) is placeholder
+    assert has_real_acceptance_criteria(criteria) is real
 
 
 def test_main_story_requires_children_even_with_acceptance_criteria():
