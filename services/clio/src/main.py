@@ -13,6 +13,7 @@ from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
 
+from backfill_story_structure import STORY_APP
 from config import settings
 from dynamo_client import DynamoClient
 from models import (
@@ -59,7 +60,53 @@ def _build_key(app: str, id: str | None = None) -> dict:
     return key
 
 
-STORY_PARTITION = "story"
+STORY_PARTITION = STORY_APP
+
+
+async def read_story_comment_and_qa_text(story_id: str) -> dict[str, Any]:
+    """Read verbatim comment bodies and QA verdict text from the story partition."""
+    try:
+        result = dynamo.query(
+            settings.dynamo_table_name,
+            key_condition_expression="app = :app",
+            expression_attr_values={":app": STORY_PARTITION},
+        )
+        if inspect.isawaitable(result):
+            result = await result
+
+        for story in result or []:
+            if (
+                not isinstance(story, dict)
+                or str(story.get("app") or STORY_APP) != STORY_APP
+                or (story.get("id") != story_id and story.get("identifier") != story_id)
+            ):
+                continue
+
+            comments: list[str] = []
+            entries = story.get("comments")
+            if isinstance(entries, list):
+                for entry in entries:
+                    if isinstance(entry, dict):
+                        body = entry.get("body")
+                        entry = body if isinstance(body, str) else entry.get("text")
+                    if isinstance(entry, str):
+                        comments.append(entry)
+
+            verdict = story.get("qa_verdict")
+            if not isinstance(verdict, str):
+                verdict = story.get("qa_verdict_text")
+            return {
+                "comments": comments,
+                "qa_verdict": verdict if isinstance(verdict, str) else "",
+            }
+    except Exception as exc:
+        logger.error("failed to read story comment/QA text for %s: %s", story_id, exc)
+    return {"comments": [], "qa_verdict": ""}
+
+
+read_story_comment_and_qa_verdict = read_story_comment_and_qa_text
+read_story_comments_and_qa_verdict = read_story_comment_and_qa_text
+fetch_story_comment_and_qa_text = read_story_comment_and_qa_text
 
 
 async def propagate_parent_started_at(
