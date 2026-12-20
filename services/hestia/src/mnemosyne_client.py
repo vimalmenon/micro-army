@@ -252,6 +252,7 @@ async def create_issue(
     description: str = "",
     priority: int | None = None,
     parent_id: str | None = None,
+    labels: list[str] | None = None,
 ) -> dict:
     _require_api_key()
 
@@ -263,6 +264,7 @@ async def create_issue(
                 "description": description,
                 "priority": priority,
                 "parent_id": parent_id,
+                "labels": list(labels or []),
             },
             headers=_headers(),
         )

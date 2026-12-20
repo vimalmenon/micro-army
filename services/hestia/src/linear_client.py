@@ -218,8 +218,14 @@ async def create_issue(
     description: str = "",
     priority: int | None = None,
     parent_id: str | None = None,
+    labels: list[str] | None = None,
 ) -> dict:
-    """Create a Linear issue in the COM team. Returns {identifier, url}."""
+    """Create a Linear issue in the COM team. Returns {identifier, url}.
+
+    ``labels`` is accepted for signature parity with the Mnemosyne client but not
+    written: Linear is frozen read-only (labels cannot be written there).
+    """
+    del labels
     if not settings.linear_api_key:
         raise UpstreamError("LINEAR_API_KEY not set")
 

@@ -3,6 +3,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
+
 
 class ChatTurn(BaseModel):
     question: str
@@ -117,6 +119,7 @@ class MainStoryChild(BaseModel):
     title: str
     state: str | None = None
     priority: int | None = None
+    labels: list[str] = []
 
 
 class MainStoryGroup(BaseModel):
@@ -603,6 +606,13 @@ class CreateStoryRequest(BaseModel):
     priority: int | None = None
     parent: str | None = None
     state: str | None = None
+    profile: str
+
+    @field_validator("profile")
+    @classmethod
+    def _profile_on_allowlist(cls, value: str) -> str:
+        profile_label(value)  # ProfileLabelError -> 422
+        return value
 
 
 class CreateStoryResponse(BaseModel):
@@ -612,6 +622,7 @@ class CreateStoryResponse(BaseModel):
 
 class CreateStoryFromInputRequest(BaseModel):
     input: str
+    profile: str = DEFAULT_STORY_PROFILE
 
 
 class CreateStoryFromInputResponse(BaseModel):

@@ -658,7 +658,7 @@ def test_split_children_have_analysis_in_next_cycle(
         }
     ]
 
-    async def create(title, description, priority, parent):
+    async def create(title, description, priority, parent, labels=None):
         backlog["P-1"] = story(
             "P-1",
             "Backlog",
@@ -666,6 +666,7 @@ def test_split_children_have_analysis_in_next_cycle(
             description=description,
             priority=priority,
             parent=parent,
+            labels=list(labels or []),
         )
         return {"identifier": "P-1"}
 
@@ -681,6 +682,7 @@ def test_split_children_have_analysis_in_next_cycle(
         f"{grooming.DEFAULT_TEST_PLAN}",
         2,
         "P",
+        ["profile:admin"],
     )
     assert upstream.update_state.await_args_list == [
         call("P", "Grooming"),

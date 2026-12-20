@@ -23,8 +23,9 @@ async def create_issue(
     description: str = "",
     priority: int | None = None,
     parent_id: str | None = None,
+    labels: list[str] | None = None,
 ) -> dict:
-    return await _selected().create_issue(title, description, priority, parent_id)
+    return await _selected().create_issue(title, description, priority, parent_id, labels)
 
 
 async def update_state(identifier: str, state_name: str) -> dict:

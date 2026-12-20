@@ -64,6 +64,7 @@ from story_states import ACTIVE_STATES, TERMINAL_STATES, normalize_state
 from story_structure import StoryStructure, structure_children, validate_story_structure
 from title_prefix import parse_profile_tag
 
+from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 from shared.qa_evidence import is_http_url
 
 logger = logging.getLogger(__name__)
@@ -1354,8 +1355,10 @@ async def create_story(
     parent_id: str | None = None,
     acceptance_criteria: str = "",
     state: str | None = None,
+    profile: str | None = None,
 ) -> dict:
-    """Create a Linear story from an approved suggestion."""
+    """Create a story from an approved suggestion; it carries one profile:<name> label."""
+    labels = [profile_label(profile or DEFAULT_STORY_PROFILE)]
     if state:
         state = normalize_state(state)
         if state == REVIEW_STATE:
@@ -1391,9 +1394,9 @@ async def create_story(
                 raise UpstreamError(
                     f"split in progress for parent {parent_id}; retry later"
                 )
-            created = await create_issue(title, description, priority, parent_id)
+            created = await create_issue(title, description, priority, parent_id, labels)
     else:
-        created = await create_issue(title, description, priority, parent_id)
+        created = await create_issue(title, description, priority, parent_id, labels)
     if acceptance_criteria.strip():
         await _try_write_spec_fields(
             created["identifier"], {"acceptance_criteria": acceptance_criteria.strip()}
@@ -2055,8 +2058,9 @@ def _parse_json_object(text: str) -> dict:
         return {}
 
 
-async def create_story_from_input(input_text: str) -> dict:
-    """Turn a free-form stakeholder input into a new Linear story, via the LLM."""
+async def create_story_from_input(input_text: str, profile: str | None = None) -> dict:
+    """Turn a free-form stakeholder input into a new story, via the LLM."""
+    labels = [profile_label(profile or DEFAULT_STORY_PROFILE)]
     template_text = await _story_template_text()
     template_line = (
         f"\n\nFollow this reusable story template when writing the description "
@@ -2081,7 +2085,7 @@ async def create_story_from_input(input_text: str) -> dict:
     description = (data.get("description") or "").strip()
     priority = data.get("priority") if isinstance(data.get("priority"), int) else 3
 
-    created = await create_issue(title, description, priority)
+    created = await create_issue(title, description, priority, labels=labels)
     await classify_story_on_create(created["identifier"], title, description)
     return {
         "identifier": created.get("identifier"),
@@ -2127,9 +2131,10 @@ async def decide(
 ) -> dict:
     """Apply a decision: 'approved' also creates a Linear story; all are logged to the wiki."""
     decision = (decision or "postponed").lower()
+    labels = [profile_label(DEFAULT_STORY_PROFILE)]
     identifier = None
     if decision == "approved":
-        created = await create_issue(title, description, priority)
+        created = await create_issue(title, description, priority, labels=labels)
         identifier = created.get("identifier")
     await record_decision(title, decision, description)
     return {"decision": decision, "title": title, "identifier": identifier}
@@ -2312,6 +2317,7 @@ def main_story_workstream(items: list[dict]) -> dict:
             "title": item.get("title", ""),
             "state": item.get("state"),
             "priority": item.get("priority"),
+            "labels": list(item.get("labels") or []),
         }
         if not parent:
             standalone.append(story)

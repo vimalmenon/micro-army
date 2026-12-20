@@ -33,6 +33,7 @@ class IssueCreateRequest(BaseModel):
     description: str = ""
     priority: int | None = Field(default=None, ge=0, le=4)
     parent_id: str | None = None
+    labels: list[str] = []
 
 
 class ImportComment(BaseModel):

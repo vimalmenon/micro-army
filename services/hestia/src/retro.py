@@ -9,6 +9,7 @@ from datetime import date, datetime, timezone
 from itertools import chain
 from typing import Any, Awaitable, Callable, Iterable
 
+from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 import mnemosyne_client
 from config import settings
 
@@ -477,7 +478,9 @@ async def publish_daily_retro(day: date, description: str) -> dict:
         return {"action": "updated", "identifier": identifier}
 
     created = await mnemosyne_client.create_issue(
-        retro_title(day), description=description
+        retro_title(day),
+        description=description,
+        labels=[profile_label(DEFAULT_STORY_PROFILE)],
     )
     identifier = created["identifier"]
     await mnemosyne_client.add_label(identifier, RETRO_LABEL)

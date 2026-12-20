@@ -81,9 +81,10 @@ def test_split_creates_todo_children_and_keeps_parent_as_main_story(
         f"{grooming.DEFAULT_TEST_PLAN}",
         2,
         "P",
+        ["profile:admin"],
     )
     assert second[0] == "Second"
-    assert second[2:] == (2, "P")
+    assert second[2:] == (2, "P", ["profile:admin"])
     assert second[1].startswith("## Acceptance criteria\n- Implement")
     assert "Second" in second[1]
     assert "focused test" in second[1]
@@ -376,7 +377,7 @@ def test_split_pass_rerun_skips_parent_without_planning_again(
     parent = story("P", "Grooming", parent="P")
     backlog = [parent]
 
-    async def create(title, description, priority, parent_id):
+    async def create(title, description, priority, parent_id, labels=None):
         identifier = title
         backlog.append(story(identifier, parent=parent_id, description=description))
         return {"identifier": identifier}
@@ -437,7 +438,7 @@ def test_split_serializes_and_resumes_partial_plan(upstream, split_store, failur
             await release.wait()
             return [child("A"), child("B")]
 
-        async def create(title, description, priority, parent_id):
+        async def create(title, description, priority, parent_id, labels=None):
             nonlocal failed
             if title == "B" and failure == "create" and not failed:
                 failed = True
@@ -508,7 +509,7 @@ def test_split_recovers_lost_acquisition_and_abandoned_release(
     backlog = [parent]
     upstream.get_backlog.side_effect = lambda: list(backlog)
 
-    async def create(title, description, priority, parent_id):
+    async def create(title, description, priority, parent_id, labels=None):
         backlog.append(story("A", parent=parent_id, description=description))
         return {"identifier": "A"}
 
