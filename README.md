@@ -20,17 +20,21 @@ Microservices army — backend services running on the homelab k3s cluster.
 | **arachne** | Tunnel sync — reconciles k3s ingresses with Cloudflare Tunnel | Python |
 | **argus** | Screenshot library — uploads screenshots to Atlas and records metadata in Clio | FastAPI + Atlas + Clio |
 | **horae** | Cron-job registry — validates and dispatches registered jobs over HTTP; reports via Hermes or Iris | FastAPI + Clio + Hermes + Iris |
-| **mnemosyne** | NFS-backed issue store — COM team backlog and stories, replacing Linear | FastAPI + SQLite + NFS |
+| **mnemosyne** | Issue store — COM team backlog and stories, replacing Linear (SQLite on node-local disk; NFS only for backups) | FastAPI + SQLite |
 | **rag-orchestrator** | RAG & LLM orchestration — searches Athena, answers log questions via Loki, delegates generation to Pythia, stores Sophia conversations in Clio | FastAPI + Athena + Loki + Pythia + Clio |
+| **agora** | Authenticated gateway — one gate in front of every upstream API (Clio, Grafana, GitHub) via a declarative registry + per-token rate limits | FastAPI + httpx |
+| **report** | Report service — grooming/cycle duration stats, lane throughput, priority mix | FastAPI (no image yet) |
 | **arch** | Landing page — static marketing site | Static HTML |
 | **azure-quiz** | AZ-104 quiz app — Azure certification practice | React (retired) |
+
+`agora` and `report` are source-only for now — no homelab-army manifests yet.
 
 ## Architecture
 
 Full application architecture — what each service is, what it's connected to, and how it works — lives in [`docs/architecture.md`](docs/architecture.md).
 
-- 15 microservices + 3 web apps, all on the **Olympus** k3s cluster
-- Sources of truth: **Clio** (DynamoDB) for structured app/service data, **Atlas** (S3) for binary assets, and **Mnemosyne** (SQLite/NFS) for COM backlog and stories
+- 16 containerized microservices plus a report service, all on the **Olympus** k3s cluster (the web apps — admin, marketing, portfolio — moved to [vimalmenon/web](https://github.com/vimalmenon/web))
+- Sources of truth: **Clio** (DynamoDB) for structured app/service data, **Atlas** (S3) for binary assets, and **Mnemosyne** (SQLite, node-local) for COM backlog and stories
 - API gateway: **Hestia** → proxies Clio/Pythia, enforces admin auth
 - RAG Q&A: **rag-orchestrator** → retrieves from Athena, generates via Pythia (proxied by Hestia)
 - External: AWS DynamoDB / S3 / Cognito, Telegram, Cloudflare, DeepSeek, SMTP
@@ -42,9 +46,13 @@ micro-army/
 ├── services/
 │   └── <service-name>/
 │       ├── src/          # Python source code (where applicable)
-│       ├── public/       # Static assets (where applicable)
-│       ├── Dockerfile
+│       ├── tests/
+│       ├── Dockerfile    # containerized services
 │       └── requirements.txt
+├── shared/               # shared Python helpers (correlation, health, logging, metrics)
+├── docs/                 # architecture, reviews, plans
+├── k8s/                  # local/dev manifests
+├── wiki/                 # product decisions & story structure
 └── README.md
 ```
 
