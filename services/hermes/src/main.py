@@ -6,21 +6,24 @@ import inspect
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from numbers import Number
 
 from fastapi import FastAPI, HTTPException
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
 
-from config import settings
 import disk_hygiene
+from config import settings
 from models import (
     DiskHygieneRequest,
     DiskHygieneResponse,
     HealthResponse,
+    RootDiskCheckRequest,
+    RootDiskCheckResponse,
     SendMessageRequest,
     SendMessageResponse,
 )
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
-from shared.correlation import CorrelationIdMiddleware
 from telegram_sender import telegram_sender
 
 setup_logging("hermes")
@@ -104,9 +107,7 @@ async def _run_disk_hygiene(dry_run: bool) -> DiskHygieneResponse:
         if isinstance(result, dict):
             freed = result.get("freed_bytes", 0)
             error = result.get("error")
-            return DiskHygieneResponse(
-                freed_bytes=max(int(freed or 0), 0), error=error
-            )
+            return DiskHygieneResponse(freed_bytes=max(int(freed or 0), 0), error=error)
         return DiskHygieneResponse(freed_bytes=max(int(result or 0), 0))
     except Exception as exc:
         logger.error("Disk hygiene failed: %s", exc)
@@ -120,3 +121,62 @@ async def disk_hygiene_route(req: DiskHygieneRequest | None = None):
     """Run disk hygiene and return freed bytes, failing soft on errors."""
     dry_run = bool(req.dry_run) if req is not None else False
     return await _run_disk_hygiene(dry_run)
+
+
+check_root_disk = disk_hygiene.check_root_disk
+_ORIGINAL_CHECK_ROOT_DISK = check_root_disk
+
+
+def _root_disk_helper():
+    if check_root_disk is not _ORIGINAL_CHECK_ROOT_DISK:
+        return check_root_disk
+    return disk_hygiene.check_root_disk
+
+
+async def _run_root_disk_check(
+    req: RootDiskCheckRequest | None = None,
+) -> RootDiskCheckResponse:
+    try:
+        if req is None:
+            req = RootDiskCheckRequest()
+        helper = _root_disk_helper()
+        try:
+            result = helper(path=req.path, threshold_percent=req.threshold_percent)
+        except TypeError:
+            try:
+                result = helper(path=req.path)
+            except TypeError:
+                result = helper()
+        if inspect.isawaitable(result):
+            result = await result
+
+        error = None
+        if isinstance(result, dict):
+            usage = float(result.get("usage", 0.0) or 0.0)
+            alert = bool(result.get("alert", False))
+            error = result.get("error")
+        elif isinstance(result, (tuple, list)) and len(result) >= 2:
+            usage, alert = float(result[0] or 0), bool(result[1])
+        elif hasattr(result, "usage") and hasattr(result, "alert"):
+            usage, alert = float(result.usage or 0), bool(result.alert)
+        elif isinstance(result, Number):
+            usage = float(result or 0)
+            alert = usage >= req.threshold_percent
+        else:
+            raise TypeError("Unsupported root disk check result")
+
+        return RootDiskCheckResponse(
+            usage=min(max(usage, 0.0), 100.0), alert=alert, error=error
+        )
+    except Exception as exc:
+        logger.error("Root disk check failed: %s", exc)
+        return RootDiskCheckResponse(usage=0.0, alert=False, error=str(exc))
+
+
+@app.post("/root-disk", response_model=RootDiskCheckResponse)
+@app.post("/root-disk/check", response_model=RootDiskCheckResponse)
+@app.post("/disk-check", response_model=RootDiskCheckResponse)
+@app.post("/disk/check", response_model=RootDiskCheckResponse)
+async def root_disk_check_route(req: RootDiskCheckRequest | None = None):
+    """Check root-disk usage and alert status, failing soft on errors."""
+    return await _run_root_disk_check(req)
