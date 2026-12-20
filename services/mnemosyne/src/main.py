@@ -201,6 +201,20 @@ async def livez() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get("/readyz", tags=["system"])
+def readyz() -> dict[str, str]:
+    """Readiness probe: SQLite must answer a trivial query, without table scans.
+
+    Deliberately cheaper than /health: no COUNT(*) over the big tables.
+    """
+    conn = get_connection()
+    try:
+        conn.execute("SELECT 1").fetchone()
+    finally:
+        conn.close()
+    return {"status": "ok"}
+
+
 @app.get(
     "/api/v1/backups/status",
     response_model=BackupStatus,

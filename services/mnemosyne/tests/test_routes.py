@@ -42,6 +42,17 @@ def test_livez(client: TestClient, monkeypatch):
     assert response.json() == {"status": "ok"}
 
 
+def test_readyz(client: TestClient, monkeypatch):
+    def fail_table_counts(conn):
+        raise AssertionError("/readyz must not scan table counts")
+
+    monkeypatch.setattr(main_module, "table_counts", fail_table_counts)
+    response = client.get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
 def test_metrics(client: TestClient):
     response = client.get("/metrics")
 
