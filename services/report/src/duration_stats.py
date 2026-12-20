@@ -386,3 +386,53 @@ rework_count = build_rework_count
 compute_rework_count = build_rework_count
 count_rework = build_rework_count
 reworked_story_count = build_rework_count
+
+
+def _priority_key(value: Any) -> Optional[str]:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        if 0 <= value <= 4:
+            return f"P{value}"
+        return str(value)
+    if isinstance(value, str):
+        normalized = value.strip()
+        if not normalized:
+            return None
+        lowered = normalized.lower()
+        if lowered.startswith("p") and lowered[1:].isdigit():
+            number = int(lowered[1:])
+            if 0 <= number <= 4:
+                return f"P{number}"
+            return normalized.upper()
+        if normalized.isdigit():
+            number = int(normalized)
+            if 0 <= number <= 4:
+                return f"P{number}"
+            return str(number)
+        return normalized
+    text = str(value).strip()
+    return text or None
+
+
+def build_priority_mix(records: Iterable[Any] = ()) -> dict[str, int]:
+    """Count records per priority value, normalizing P0-P4 labels and ints."""
+    counts: dict[str, int] = {}
+    for record in records or ():
+        if isinstance(record, Mapping):
+            priority = record.get("priority")
+        elif isinstance(record, str):
+            priority = record
+        else:
+            priority = None
+        key = _priority_key(priority)
+        if key is None:
+            continue
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+priority_mix = build_priority_mix
+priority_mix_counts = build_priority_mix
+compute_priority_mix = build_priority_mix
+build_priority_distribution = build_priority_mix
