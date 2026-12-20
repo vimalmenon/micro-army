@@ -332,3 +332,23 @@ def test_missing_parent_transition_does_not_raise(mnemosyne_conn, caplog):
     assert mnemosyne_conn.execute(
         "SELECT id FROM issues WHERE id='COM-999'"
     ).fetchone() is None
+
+
+def test_duration_stats_empty_sample_list_returns_none_without_zero_division():
+    result = compute_duration_stats([])
+    assert result == {
+        "median_grooming_duration": None,
+        "mean_grooming_duration": None,
+        "median_cycle_duration": None,
+        "mean_cycle_duration": None,
+    }
+    assert all(value is None for value in result.values())
+
+    empty_pairs = compute_duration_stats(grooming_pairs=[], cycle_pairs=[])
+    assert empty_pairs == {
+        "median_grooming_duration": None,
+        "mean_grooming_duration": None,
+        "median_cycle_duration": None,
+        "mean_cycle_duration": None,
+    }
+    assert all(value is None for value in empty_pairs.values())
