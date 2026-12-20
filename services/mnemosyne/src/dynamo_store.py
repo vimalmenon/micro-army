@@ -492,8 +492,14 @@ def _commit_edit(
 
 
 def _edit_issue(
-    client, old: dict, changes: dict, actor: str, *,
-    expected_state: str | None = None, now: str | None = None, **kwargs,
+    client,
+    old: dict,
+    changes: dict,
+    actor: str,
+    *,
+    expected_state: str | None = None,
+    now: str | None = None,
+    **kwargs,
 ) -> dict:
     changes = {
         field: value for field, value in changes.items() if value != old.get(field)
@@ -550,7 +556,11 @@ def update_issue(
     client=None,
 ) -> dict:
     client = client if client is not None else get_client()
-    old = expected_issue if expected_issue is not None else _require_issue(client, identifier)
+    old = (
+        expected_issue
+        if expected_issue is not None
+        else _require_issue(client, identifier)
+    )
     changes = {
         field: value
         for field, value in dict(
@@ -591,7 +601,11 @@ def update_state(
     client=None,
 ) -> dict:
     client = client if client is not None else get_client()
-    old = expected_issue if expected_issue is not None else _require_issue(client, identifier)
+    old = (
+        expected_issue
+        if expected_issue is not None
+        else _require_issue(client, identifier)
+    )
     previous = old["state"]
     expected_state = previous if expected_state is None else expected_state
     if new_state == previous:
@@ -609,13 +623,22 @@ def update_state(
             changes["grooming_started_at"] = now
         # The low-level state setter historically records just the state change.
         return _commit_edit(
-            client, old, {**old, **changes, "state": new_state}, ["state"], actor,
-            now=now, expected_state=expected_state,
+            client,
+            old,
+            {**old, **changes, "state": new_state},
+            ["state"],
+            actor,
+            now=now,
+            expected_state=expected_state,
             counter_deltas={f"state#{previous}": -1, f"state#{new_state}": 1},
         )
     return _edit_issue(
-        client, old, {**changes, "state": new_state}, actor,
-        now=now, expected_state=expected_state,
+        client,
+        old,
+        {**changes, "state": new_state},
+        actor,
+        now=now,
+        expected_state=expected_state,
     )
 
 
@@ -669,7 +692,10 @@ def add_comment(
     comment = dict(issue_id=identifier, author=author, body=body, created_at=created_at)
     key = comment_key(identifier, created_at, ulid)
     _edit_issue(
-        client, issue, {}, author or "elara",
+        client,
+        issue,
+        {},
+        author or "elara",
         extra_items=[_put(COMMENT_APP, key, comment, **_condition(_ABSENT))],
     )
     return _comment_with_id(comment, key) if include_id else comment
@@ -693,7 +719,9 @@ def add_history(
     return entry
 
 
-def _query_page(client, app: str, prefix: str | None, consistent: bool, **kwargs) -> dict:
+def _query_page(
+    client, app: str, prefix: str | None, consistent: bool, **kwargs
+) -> dict:
     expression = "#app = :app"
     names, values = {"#app": "app"}, {":app": app}
     if prefix is not None:
@@ -861,7 +889,9 @@ def list_issues(
         return {
             "items": issues[offset:end],
             "total": total,
-            "next_cursor": encode_cursor({"offset": end}) if end < len(issues) else None,
+            "next_cursor": (
+                encode_cursor({"offset": end}) if end < len(issues) else None
+            ),
         }
 
     app, prefix = (ISSUE_APP, None) if state is None else (STATE_APP, f"{state}#")
@@ -882,8 +912,12 @@ def list_issues(
 
     def fetch(size: int, start: dict | None) -> dict:
         return _query_page(
-            client, app, prefix, True,
-            Limit=size, ScanIndexForward=False,
+            client,
+            app,
+            prefix,
+            True,
+            Limit=size,
+            ScanIndexForward=False,
             **({"ExclusiveStartKey": start} if start is not None else {}),
         )
 
@@ -898,7 +932,9 @@ def list_issues(
     if state is not None:
         items = [
             issue
-            for issue in _batch_get_issues(client, [item["identifier"] for item in items])
+            for issue in _batch_get_issues(
+                client, [item["identifier"] for item in items]
+            )
             if issue["state"] == state
         ]
     return {
@@ -940,7 +976,11 @@ def delete_issue(identifier: str, *, client=None) -> bool:
     )
     actions.extend(
         {"Update": _add(COUNTER_APP, counter, -1)}
-        for counter in ("total", f"state#{state}", *(f"label#{label}" for label in labels))
+        for counter in (
+            "total",
+            f"state#{state}",
+            *(f"label#{label}" for label in labels),
+        )
     )
     _transact(client, actions)
     return True
@@ -961,19 +1001,26 @@ def import_issue(
         at = comment.get("created_at")
         key = comment_key(identifier, at or "", f"import-{index:09d}")
         replacement[key] = dict(
-            issue_id=identifier, author=comment.get("author"),
-            body=comment.get("body", ""), created_at=at,
+            issue_id=identifier,
+            author=comment.get("author"),
+            body=comment.get("body", ""),
+            created_at=at,
         )
-    actions = [_delete(COMMENT_APP, key) for key in previous.keys() - replacement.keys()]
+    actions = [
+        _delete(COMMENT_APP, key) for key in previous.keys() - replacement.keys()
+    ]
     actions.extend(
         _put(COMMENT_APP, key, comment)
-        for key, comment in replacement.items() if comment != previous.get(key)
+        for key, comment in replacement.items()
+        if comment != previous.get(key)
     )
     if match := _IDENTIFIER.fullmatch(identifier):
         # Advance the allocator without moving it backward under concurrent imports.
         update = _add(SEQ_APP, ISSUE_SEQ_ID, int(match[1]))
         update["UpdateExpression"] = "SET #value = :delta"
-        update["ConditionExpression"] = "attribute_not_exists(#value) OR #value < :delta"
+        update["ConditionExpression"] = (
+            "attribute_not_exists(#value) OR #value < :delta"
+        )
         try:
             client.update_item(**update)
         except client.exceptions.ConditionalCheckFailedException:
@@ -987,8 +1034,12 @@ def import_issue(
         ).get("Item"):
             seq = _increment(client, COUNTER_APP, _history_counter(identifier))
         _insert_issue(
-            client, {**_new_issue(identifier), **fields}, "import", _now(),
-            seq=seq, extra_items=actions,
+            client,
+            {**_new_issue(identifier), **fields},
+            "import",
+            _now(),
+            seq=seq,
+            extra_items=actions,
         )
     else:
         _edit_issue(client, old, fields, "import", extra_items=actions)
@@ -1015,4 +1066,37 @@ def get_counts(client=None) -> dict:
             }
             for group, prefix in (("states", "state#"), ("labels", "label#"))
         },
+    }
+
+
+def count_app_items(app_name: str, client=None) -> int:
+    """Return the number of items stored under one app partition."""
+    client = client if client is not None else get_client()
+    total = 0
+    kwargs: dict = {
+        "TableName": settings.dynamo_table_name,
+        "KeyConditionExpression": "#app = :app",
+        "ExpressionAttributeNames": {"#app": "app"},
+        "ExpressionAttributeValues": {":app": {"S": app_name}},
+        "Select": "COUNT",
+    }
+    while True:
+        response = client.query(**kwargs)
+        total += int(response.get("Count", 0))
+        last_key = response.get("LastEvaluatedKey")
+        if not last_key:
+            return total
+        kwargs["ExclusiveStartKey"] = last_key
+
+
+def get_table_counts(client=None) -> dict[str, int]:
+    """Return health counts for issues, comments, history and labels."""
+    client = client if client is not None else get_client()
+    counts = get_counts(client)
+    labels_by_name = counts.get("labels", {})
+    return {
+        "issues": int(counts.get("total", 0)),
+        "comments": count_app_items(COMMENT_APP, client),
+        "history": count_app_items(HISTORY_APP, client),
+        "labels": sum(int(value) for value in labels_by_name.values()),
     }
