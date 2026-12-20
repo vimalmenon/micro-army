@@ -6,6 +6,7 @@ import logging
 import httpx
 from athena_client import UpstreamError
 from config import settings
+
 from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,10 @@ PAGE_RETRY_DELAYS = (1.0, 3.0)
 
 
 async def _fetch_page(
-    client: httpx.AsyncClient, cursor: str | None = None, state: str | None = None
+    client: httpx.AsyncClient,
+    cursor: str | None = None,
+    state: str | None = None,
+    label: str | None = None,
 ) -> dict:
     """Fetch one page of the Mnemosyne backlog, retrying transport hiccups."""
     params: dict[str, int | str] = {"limit": BACKLOG_PAGE_SIZE}
@@ -51,6 +55,8 @@ async def _fetch_page(
         params["cursor"] = cursor
     if state is not None:
         params["state"] = state
+    if label is not None:
+        params["label"] = label
     last_exc: Exception | None = None
     for attempt in range(PAGE_ATTEMPTS):
         try:
@@ -72,18 +78,25 @@ async def _fetch_page(
     )
 
 
-async def get_backlog(*, strict: bool = False, state: str | None = None) -> list[dict]:
+async def get_backlog(
+    *, strict: bool = False, state: str | None = None, label: str | None = None
+) -> list[dict]:
     if not settings.mnemosyne_api_key:
         if strict:
             _require_api_key()
         logger.warning("MNEMOSYNE_API_KEY not set; returning empty backlog")
         return []
 
+    # GROOM_SCOPE_LABEL narrows the board read to one label so a maintenance
+    # sweep (e.g. one epic) finishes inside the CronJob's budget instead of
+    # walking all ~4.3k stories. Empty = whole board.
+    scope_label = label if label is not None else (settings.groom_scope_label or None)
+
     async with httpx.AsyncClient(timeout=BACKLOG_TIMEOUT) as client:
-        page = await _fetch_page(client, state=state)
+        page = await _fetch_page(client, state=state, label=scope_label)
         items: list[dict] = list(page.get("items", []))
         while (cursor := page.get("next_cursor")) is not None:
-            page = await _fetch_page(client, cursor, state)
+            page = await _fetch_page(client, cursor, state, scope_label)
             items.extend(page.get("items", []))
         return items
 
