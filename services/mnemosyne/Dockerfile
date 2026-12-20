@@ -5,6 +5,7 @@ COPY services/mnemosyne/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY services/mnemosyne/src/ ./src/
+COPY services/mnemosyne/scripts/ ./scripts/
 COPY shared/ ./shared/
 ENV PYTHONPATH=/app/src:/app/shared
 
