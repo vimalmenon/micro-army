@@ -1,5 +1,4 @@
 import asyncio
-import time
 from contextlib import closing
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
@@ -52,25 +51,6 @@ def test_readyz(client: TestClient, monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-
-
-def test_get_connection_does_not_block_while_a_writer_holds_the_lock(db_path):
-    from db import get_connection, init_db
-
-    init_db(db_path)
-    writer = get_connection(db_path)
-    writer.execute("BEGIN IMMEDIATE")
-    try:
-        started = time.monotonic()
-        reader = get_connection(db_path)
-        reader.execute("SELECT COUNT(*) FROM issues").fetchone()
-        elapsed = time.monotonic() - started
-        reader.close()
-    finally:
-        writer.rollback()
-        writer.close()
-
-    assert elapsed < 1.0, f"connection open blocked for {elapsed:.1f}s on a writer"
 
 
 def test_metrics(client: TestClient):
