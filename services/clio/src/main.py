@@ -5,11 +5,16 @@ import logging
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from typing import Any
 
 from botocore.exceptions import ClientError
+from fastapi import FastAPI, HTTPException, Path
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
+
 from config import settings
 from dynamo_client import DynamoClient
-from fastapi import FastAPI, HTTPException, Path
 from models import (
     DeleteResponse,
     HealthResponse,
@@ -19,10 +24,6 @@ from models import (
     ScanRequest,
     UpdateRequest,
 )
-
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("clio")
 logger = logging.getLogger(__name__)
@@ -59,6 +60,72 @@ def _build_key(app: str, id: str | None = None) -> dict:
 
 
 STORY_PARTITION = "story"
+
+
+async def propagate_parent_started_at(
+    story: dict[str, Any],
+    parent: dict[str, Any] | None = None,
+) -> bool:
+    """Propagate a child's ``started_at`` to a parent where it is NULL or absent.
+
+    Uses a direct DynamoDB update and leaves a supplied or fetched parent's
+    non-NULL timestamp unchanged. Errors are logged and never raised.
+
+    Args:
+        story: Child story containing the timestamp and optional parent reference.
+        parent: Parent record to update, or None to look it up in DynamoDB.
+
+    Returns:
+        True if the timestamp was written; False if skipped or on error.
+    """
+    story_id = parent_id = None
+    try:
+        if not isinstance(story, dict):
+            return False
+        started_at = story.get("started_at")
+        if not isinstance(started_at, str) or not started_at.strip():
+            return False
+        story_id = str(story.get("id") or story.get("identifier") or "")
+
+        if parent is None:
+            parent_ref = story.get("parent_id") or story.get("parent")
+            if not isinstance(parent_ref, str) or not parent_ref.strip():
+                return False
+            parent_id = parent_ref.strip()
+            parent = dynamo.get_item(
+                settings.dynamo_table_name, {"app": STORY_PARTITION, "id": parent_id}
+            )
+            if inspect.isawaitable(parent):
+                parent = await parent
+
+        if not isinstance(parent, dict) or parent.get("started_at") is not None:
+            return False
+        parent_id = str(parent.get("id") or parent.get("identifier") or "").strip()
+        if not parent_id:
+            return False
+        key = {"app": str(parent.get("app") or STORY_PARTITION), "id": parent_id}
+        result = dynamo.update_item(
+            settings.dynamo_table_name,
+            key=key,
+            update_expression="SET started_at = :started_at",
+            expression_attr_values={":started_at": started_at},
+        )
+        if inspect.isawaitable(result):
+            await result
+
+        parent["started_at"] = started_at
+        logger.info(
+            "Propagated started_at for parent %s from story %s", parent_id, story_id
+        )
+        return True
+    except Exception as exc:
+        logger.error(
+            "Failed to propagate parent started_at for story %s (parent %s): %s",
+            story_id,
+            parent_id,
+            exc,
+        )
+        return False
 
 
 def build_unparented_stories_backfill(
