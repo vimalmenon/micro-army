@@ -60,6 +60,9 @@ def test_issue_response_serializes_grooming_timestamps(timestamps):
         "wrapper_id": None,
         "linked_at": None,
         "updated_at": None,
+        "acceptance_criteria": "",
+        "picked_at": None,
+        "finished_at": None,
     }
     assert dumped == expected
     for name, value in expected.items():
@@ -83,7 +86,9 @@ def test_get_issue_returns_null_grooming_timestamps(client: TestClient, headers)
 
 def _create_issue(client: TestClient, headers, title: str):
     response = client.post(
-        "/api/v1/issues", json={"title": title, "labels": ["profile:admin"]}, headers=headers
+        "/api/v1/issues",
+        json={"title": title, "labels": ["profile:admin"]},
+        headers=headers,
     )
     assert response.status_code == 201
 
@@ -139,6 +144,9 @@ def test_service_get_issue_preserves_fields_with_null_grooming_timestamps(
         "qa_reviewer": None,
         "qa_submission_token": None,
         "qa_specs_revision": None,
+        "acceptance_criteria": "",
+        "picked_at": None,
+        "finished_at": None,
     }
     assert issue.keys() == expected.keys()
     assert issue == expected

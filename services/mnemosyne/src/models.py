@@ -1,7 +1,24 @@
+import re
 from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+_ACCEPTANCE_CRITERIA_RE = re.compile(
+    r"^ {0,3}##[ \t]+(?:[0-9]+\.[ \t]+)?acceptance[ \t]+criteria"
+    r"(?:[ \t]+#+)?[ \t]*(?:\r?\n|\Z)"
+    r"(.*?)(?=^ {0,3}#{1,2}(?:[ \t]|\r?$)|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+
+
+def extract_acceptance_criteria(description: object) -> str:
+    """Return the markdown acceptance-criteria section body, or an empty string."""
+    if not isinstance(description, str):
+        return ""
+    match = _ACCEPTANCE_CRITERIA_RE.search(description)
+    return match.group(1).strip() if match else ""
+
 
 COMPACT_ISSUE_FIELDS = (
     "identifier",
@@ -207,6 +224,9 @@ class IssueResponse(BaseModel):
     qa_reviewer: str | None = None
     qa_submission_token: str | None = None
     qa_specs_revision: str | None = None
+    acceptance_criteria: str = ""
+    picked_at: str | None = None
+    finished_at: str | None = None
 
 
 class IssueListResponse(BaseModel):

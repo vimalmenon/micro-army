@@ -233,6 +233,7 @@ _AGENT_TIMESTAMP_FIELDS = {
     "finished_by_agent": "finished_at",
 }
 _ATTRIBUTION_FIELDS = (*_AGENT_TIMESTAMP_FIELDS, *_AGENT_TIMESTAMP_FIELDS.values())
+_SPEC_ENRICHMENT_FIELDS = (*_ATTRIBUTION_FIELDS, "acceptance_criteria")
 # Backfill sentinel when attribution exists but no historical timestamp is available.
 UNKNOWN_ATTRIBUTION_TIMESTAMP = "1970-01-01T00:00:00Z"
 
@@ -278,6 +279,13 @@ async def get_backlog(*, compact: bool = False) -> list[dict]:
             item.update(
                 {field: attribution.get(field) for field in _ATTRIBUTION_FIELDS}
             )
+            criteria = attribution.get("acceptance_criteria")
+            if isinstance(criteria, str) and criteria.strip():
+                item["acceptance_criteria"] = criteria.strip()
+        if not item.get("acceptance_criteria"):
+            derived = story_acceptance_criteria(item)
+            if isinstance(derived, str) and derived.strip():
+                item["acceptance_criteria"] = derived.strip()
     return items
 
 
@@ -337,7 +345,7 @@ async def _agent_attribution_map() -> dict[str, dict]:
         if not item_id.startswith("specs:"):
             continue
         result[item_id[len("specs:") :]] = {
-            field: item.get(field) for field in _ATTRIBUTION_FIELDS
+            field: item.get(field) for field in _SPEC_ENRICHMENT_FIELDS
         }
     return result
 
@@ -1404,7 +1412,9 @@ async def create_story(
                 raise UpstreamError(
                     f"split in progress for parent {parent_id}; retry later"
                 )
-            created = await create_issue(title, description, priority, parent_id, labels)
+            created = await create_issue(
+                title, description, priority, parent_id, labels
+            )
     else:
         created = await create_issue(title, description, priority, parent_id, labels)
     if acceptance_criteria.strip():

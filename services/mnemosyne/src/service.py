@@ -10,7 +10,7 @@ from auth import VALID_STATES
 from config import settings
 from db import get_connection
 from fastapi import HTTPException
-from models import compact_issue
+from models import compact_issue, extract_acceptance_criteria
 
 from shared.issue_activity import activity_sort_key, read_issue_activity
 from shared.profiles import (
@@ -148,6 +148,9 @@ def build_issue_dict(conn, row, labels: list[str] | None = None) -> dict:
         "qa_reviewer": row["qa_reviewer"],
         "qa_submission_token": row["qa_submission_token"],
         "qa_specs_revision": row["qa_specs_revision"],
+        "acceptance_criteria": extract_acceptance_criteria(row["description"]),
+        "picked_at": row["started_at"],
+        "finished_at": row["completed_at"],
     }
 
 
@@ -498,10 +501,15 @@ def update_issue(
         import dynamo_service
 
         return dynamo_service.update_issue(
-            identifier, title, description, parent=parent, invalidate_qa=invalidate_qa,
+            identifier,
+            title,
+            description,
+            parent=parent,
+            invalidate_qa=invalidate_qa,
             qa_specs_revision=qa_specs_revision,
             expected_qa_specs_revision=expected_qa_specs_revision,
-            caller=caller, source=source,
+            caller=caller,
+            source=source,
         )
     if (
         title is None
@@ -1026,7 +1034,11 @@ def record_qa_review(
         import dynamo_service
 
         return dynamo_service.record_qa_review(
-            identifier, verdict, findings, evidence, reviewer,
+            identifier,
+            verdict,
+            findings,
+            evidence,
+            reviewer,
             submission_token=submission_token,
         )
     verdict = verdict.strip().lower()

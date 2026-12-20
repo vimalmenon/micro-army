@@ -129,6 +129,32 @@ class TestPoBacklog:
         assert body["items"][0]["identifier"] == "COM-127"
         assert body["items"][0]["parent"] == "COM-122"
 
+    def test_backlog_response_exposes_lifecycle_v2_fields(self, client):
+        item = {
+            "identifier": "COM-7050",
+            "title": "Lifecycle story",
+            "state": "In Review",
+            "parent": "COM-1784",
+            "created_by": "elara",
+            "acceptance_criteria": "- criterion one\n- criterion two",
+            "started_at": "2026-12-20T23:00:00Z",
+            "completed_at": None,
+            "picked_at": "2026-12-20T23:00:00Z",
+            "finished_at": None,
+            "labels": ["profile:admin"],
+        }
+        with patch("sophia_routes.get_backlog", new=AsyncMock(return_value=[item])):
+            resp = client.get("/po/backlog")
+
+        assert resp.status_code == 200
+        [story] = resp.json()["items"]
+        assert story["acceptance_criteria"] == "- criterion one\n- criterion two"
+        assert story["parent"] == "COM-1784"
+        assert story["state"] == "In Review"
+        assert story["created_by"] == "elara"
+        assert story["picked_at"] == "2026-12-20T23:00:00Z"
+        assert story["finished_at"] is None
+
     def test_backlog_response_omits_descriptions_and_keeps_list_fields(self, client):
         fields = {
             "title": "Backlog story",
@@ -446,7 +472,12 @@ class TestPoCreateStory:
         ) as create_mock:
             resp = client.post(
                 "/po/create-story",
-                json={"title": "New", "description": "d", "priority": 2, "profile": "vimalmenon"},
+                json={
+                    "title": "New",
+                    "description": "d",
+                    "priority": 2,
+                    "profile": "vimalmenon",
+                },
             )
 
         assert resp.status_code == 200
@@ -462,7 +493,9 @@ class TestPoCreateStory:
 
     def test_rejects_an_unknown_profile(self, client):
         with patch("sophia_routes.create_story", new=AsyncMock()) as create_mock:
-            resp = client.post("/po/create-story", json={"title": "New", "profile": "mobile"})
+            resp = client.post(
+                "/po/create-story", json={"title": "New", "profile": "mobile"}
+            )
 
         assert resp.status_code == 422
         create_mock.assert_not_awaited()
@@ -472,7 +505,9 @@ class TestPoCreateStory:
             "sophia_routes.create_story",
             new=AsyncMock(side_effect=UpstreamError("boom")),
         ):
-            resp = client.post("/po/create-story", json={"title": "New", "profile": "admin"})
+            resp = client.post(
+                "/po/create-story", json={"title": "New", "profile": "admin"}
+            )
 
         assert resp.status_code == 502
 

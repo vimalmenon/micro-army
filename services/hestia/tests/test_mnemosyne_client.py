@@ -319,6 +319,12 @@ def test_get_issue_shape_parity(monkeypatch):
                 "created_by": "elara",
                 "state": "Todo",
                 "assignee": "Alice",
+                "parent": "COM-10",
+                "started_at": "2026-12-20T23:00:00Z",
+                "completed_at": None,
+                "picked_at": "2026-12-20T23:00:00Z",
+                "finished_at": None,
+                "acceptance_criteria": "- criterion",
             }
         ),
     )
@@ -339,9 +345,19 @@ def test_get_issue_shape_parity(monkeypatch):
         "state",
         "assignee_id",
         "assignee",
+        "parent",
+        "started_at",
+        "picked_at",
+        "finished_at",
+        "acceptance_criteria",
     }
     assert result["assignee_id"] is None
     assert result["created_by"] == "elara"
+    assert result["parent"] == "COM-10"
+    assert result["started_at"] == "2026-12-20T23:00:00Z"
+    assert result["picked_at"] == "2026-12-20T23:00:00Z"
+    assert result["finished_at"] is None
+    assert result["acceptance_criteria"] == "- criterion"
 
 
 def test_issue_store_flag_selects_client(monkeypatch):
