@@ -20,8 +20,8 @@ def _create_issue(client: TestClient, headers, title, **fields):
     )
 
 
-def test_health(client: TestClient):
-    response = client.get("/health")
+def test_health(sqlite_client: TestClient):
+    response = sqlite_client.get("/health")
 
     assert response.status_code == 200
     assert response.json() == {

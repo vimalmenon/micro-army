@@ -55,13 +55,13 @@ def test_readyz_timeout(monkeypatch):
     assert exc.value.detail == "sqlite probe timed out"
 
 
-def test_readyz_sqlite_error(client: TestClient, monkeypatch):
+def test_readyz_sqlite_error(sqlite_client: TestClient, monkeypatch):
     def locked_ping():
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(main, "readyz_ping", locked_ping)
 
-    response = client.get("/readyz")
+    response = sqlite_client.get("/readyz")
 
     assert response.status_code == 503
     assert response.json() == {"detail": "sqlite probe failed"}
