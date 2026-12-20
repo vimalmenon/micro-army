@@ -16,7 +16,12 @@ from typing import Any, Sequence
 
 import httpx
 
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label, profile_labels
+from shared.profiles import (
+    DEFAULT_STORY_PROFILE,
+    PROFILE_LABEL_PREFIX,
+    profile_label,
+    profile_labels,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +64,21 @@ def issues_missing_profile(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [item for item in items if not profile_labels(item.get("labels") or [])]
 
 
+def classify_issue(issue: dict[str, Any]) -> str:
+    """Classify an issue for profile-label backfill.
+
+    Returns ``"skip"`` when the issue already carries any label beginning with
+    ``profile:``; otherwise returns ``"update"`` because it needs
+    ``profile:admin``. Pure: performs no I/O and does not mutate ``issue``.
+    """
+    labels = issue.get("labels") if isinstance(issue, dict) else None
+    if isinstance(labels, (list, tuple)):
+        for label in labels:
+            if isinstance(label, str) and label.startswith(PROFILE_LABEL_PREFIX):
+                return "skip"
+    return "update"
+
+
 async def run_backfill(
     *,
     apply_writes: bool = False,
@@ -99,11 +119,29 @@ async def run_backfill(
     return result
 
 
+class _ProfileBackfillArgumentParser(argparse.ArgumentParser):
+    """Parser that exposes an explicit dry-run default for the backfill mode."""
+
+    def parse_args(self, args: Sequence[str] | None = None, namespace: Any = None):
+        parsed = super().parse_args(args, namespace)
+        if not parsed.dry_run and not parsed.apply:
+            parsed.dry_run = True
+        elif parsed.apply:
+            parsed.dry_run = False
+        return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ProfileBackfillArgumentParser(
         description="Backfill profile labels on issues (default: dry-run)"
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="preview changes without writing (default)",
+    )
+    mode.add_argument(
         "--apply",
         action="store_true",
         help="write the profile label (default: dry-run)",
@@ -119,7 +157,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO)
-    asyncio.run(run_backfill(apply_writes=args.apply, profile=args.profile))
+    apply_writes = bool(args.apply) and not bool(args.dry_run)
+    asyncio.run(run_backfill(apply_writes=apply_writes, profile=args.profile))
     return 0
 
 
