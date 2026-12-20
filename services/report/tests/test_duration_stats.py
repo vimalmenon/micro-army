@@ -352,3 +352,43 @@ def test_duration_stats_empty_sample_list_returns_none_without_zero_division():
         "mean_cycle_duration": None,
     }
     assert all(value is None for value in empty_pairs.values())
+
+
+def test_duration_stats_skips_absent_cycle_timestamps():
+    """Compute grooming stats when both cycle timestamps are absent."""
+    records = [
+        {"grooming_started_at": _iso(0), "grooming_completed_at": _iso(1)},
+        {"grooming_started_at": _iso(0), "grooming_completed_at": _iso(2)},
+    ]
+
+    result = compute_duration_stats(records)
+
+    assert result["median_cycle_duration"] is None
+    assert result["mean_cycle_duration"] is None
+    assert result["median_grooming_duration"] == 1.5 * 3600
+    assert result["mean_grooming_duration"] == 1.5 * 3600
+
+
+def test_duration_stats_skips_none_cycle_start():
+    """Skip incomplete cycle pairs with an explicit None start."""
+    records = [
+        {"started_at": None, "completed_at": _iso(2)},
+        {"started_at": None, "completed_at": _iso(4)},
+    ]
+
+    result = compute_duration_stats(records)
+
+    assert result["median_cycle_duration"] is None
+    assert result["mean_cycle_duration"] is None
+
+
+def test_duration_stats_reads_cycle_start_added_after_creation():
+    """Use cycle starts added to the records before the call."""
+    records = [{"completed_at": _iso(2)}, {"completed_at": _iso(4)}]
+    for record in records:
+        record["started_at"] = _iso(0)
+
+    result = compute_duration_stats(records)
+
+    assert result["median_cycle_duration"] == 3 * 3600
+    assert result["mean_cycle_duration"] == 3 * 3600
