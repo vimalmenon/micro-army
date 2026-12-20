@@ -5,6 +5,7 @@ import logging
 import math
 import os
 import resource
+import shutil
 import time
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -20,6 +21,29 @@ from service_health import get_deployment_images
 logger = logging.getLogger(__name__)
 
 _START_TIME = time.monotonic()
+ROOT_DISK_USAGE_ALERT_THRESHOLD = 80.0
+ROOT_DISK_THRESHOLD_PERCENT = ROOT_DISK_USAGE_ALERT_THRESHOLD
+DISK_USAGE_ALERT_THRESHOLD = ROOT_DISK_USAGE_ALERT_THRESHOLD
+
+
+
+def check_root_disk_usage(
+    path: str = "/", threshold_percent: float = ROOT_DISK_USAGE_ALERT_THRESHOLD
+) -> dict[str, float | bool]:
+    """Return root-disk usage percent and whether it meets the 80% alert threshold."""
+    usage = shutil.disk_usage(path)
+    percent_used = (usage.used / usage.total * 100.0) if usage.total else 0.0
+    percent_used = round(percent_used, 2)
+    return {
+        "usage": percent_used,
+        "alert": percent_used >= threshold_percent,
+        "threshold_percent": threshold_percent,
+    }
+
+
+get_root_disk_usage = check_root_disk_usage
+root_disk_usage_check = check_root_disk_usage
+disk_usage_check = check_root_disk_usage
 
 
 def get_process_health() -> dict:
