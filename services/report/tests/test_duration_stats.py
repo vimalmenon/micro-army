@@ -171,7 +171,7 @@ def test_unrelated_transitions_leave_grooming_timestamps_unchanged(
 
 
 # Terminal transition parent started_at derivation tests.
-from unittest.mock import MagicMock, patch  # noqa: E402
+from unittest.mock import AsyncMock, MagicMock, Mock, patch  # noqa: E402
 
 _MNEMOSYNE_SRC = Path(__file__).resolve().parents[2] / "mnemosyne" / "src"
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -259,3 +259,35 @@ def test_terminal_transition_blank_or_missing_timestamps_are_ignored(value):
     asyncio.run(_run_derive(conn, children))
 
     assert updates == [("2026-12-18T10:00:00+00:00", "COM-1")]
+
+@pytest.mark.parametrize("new_state", ["In Progress", "In Review"])
+def test_child_transition_sets_parent_started_at(monkeypatch, new_state):
+    old_path = list(sys.path)
+    sys.path.insert(0, str(_REPO_ROOT))
+    sys.path.insert(0, str(_MNEMOSYNE_SRC))
+    try:
+        import sqlite3
+        from contextlib import closing
+
+        db_module = importlib.import_module("db")
+    finally:
+        sys.path[:] = old_path
+    monkeypatch.setattr(mnemosyne_service.settings, "store_backend", "sqlite")
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.executescript(db_module.SCHEMA)
+        connection = Mock(wraps=conn, close=Mock())
+        with patch.object(mnemosyne_service, "get_connection", return_value=connection):
+            parent_id = mnemosyne_service.create_issue("Parent")["identifier"]
+            child_id = mnemosyne_service.create_issue("Child", parent_id=parent_id)[
+                "identifier"
+            ]
+            query = "SELECT id, started_at FROM issues"
+            assert dict(conn.execute(query))[parent_id] is None
+
+            transition = AsyncMock(side_effect=mnemosyne_service.update_state)
+            asyncio.run(transition(child_id, new_state))
+
+            started_at = dict(conn.execute(query))
+            assert started_at[parent_id] is not None
+            assert started_at[parent_id] == started_at[child_id]
