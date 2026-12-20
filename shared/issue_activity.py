@@ -1,6 +1,43 @@
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
+
+
+def extract_verbatim_bullets(body: str) -> dict[str, list[str]]:
+    """Extract retro bullets without changing their text or continuation lines."""
+    result: dict[str, list[str]] = {"went_well": [], "went_wrong": []}
+    section = None
+    in_bullet = False
+    for line in body.split("\n"):
+        heading = re.match(
+            r"^\s*##\s+(What went well|What did not go well|What went wrong)\s*$",
+            line,
+            re.IGNORECASE,
+        )
+        if heading:
+            section = (
+                "went_well" if heading[1].lower() == "what went well" else "went_wrong"
+            )
+            in_bullet = False
+        elif re.match(r"^\s*#{1,6}(?:\s|$)", line):
+            section = None
+            in_bullet = False
+        elif section is not None:
+            bullets = result[section]
+            marker = re.match(r"^\s*-(?: |$)", line)
+            if marker:
+                bullets.append(line[marker.end() :])
+                in_bullet = True
+            elif in_bullet and line and line[0].isspace():
+                bullets[-1] += "\n" + line
+            else:
+                in_bullet = False
+    return result
+
+
+extract_went_well_and_wrong_bullets = extract_verbatim_bullets
+extract_retro_bullets = extract_verbatim_bullets
 
 
 def parse_iso(value: str | None) -> datetime:
