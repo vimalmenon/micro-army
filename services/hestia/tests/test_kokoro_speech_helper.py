@@ -47,6 +47,7 @@ def test_kokoro_speech_success(kokoro_client, caplog):
             "voice": "af_heart",
             "response_format": "mp3",
         },
+        headers={},
     )
 
 

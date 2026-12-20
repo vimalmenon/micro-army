@@ -39,6 +39,7 @@ def test_kokoro_helper_success_with_asyncmock(kokoro_http, caplog):
             "voice": "af_heart",
             "response_format": "mp3",
         },
+        headers={},
     )
     assert "Kokoro speech synthesized: 10 bytes" in caplog.text
     assert inspect.iscoroutinefunction(main.synthesize_kokoro_speech)

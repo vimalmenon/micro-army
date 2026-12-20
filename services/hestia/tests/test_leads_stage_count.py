@@ -58,10 +58,10 @@ def test_stage_count_proxies_to_pythia_for_admin(client, admin_headers, upstream
 
     assert response.status_code == 200
     assert response.json() == upstream_response.json.return_value
-    get.assert_awaited_once_with(
-        f"{settings.pythia_svc_url.rstrip('/')}{STAGE_COUNT_PATH}",
-        params={"limit": 1000},
-    )
+    get.assert_awaited_once()
+    assert get.await_args.args[0] == f"{settings.pythia_svc_url.rstrip('/')}{STAGE_COUNT_PATH}"
+    assert get.await_args.kwargs["params"] == {"limit": 1000}
+    assert get.await_args.kwargs["headers"]["X-Correlation-ID"]
     upstream_response.json.assert_called_once_with()
 
 
@@ -70,10 +70,10 @@ def test_stage_count_forwards_custom_limit(client, admin_headers, upstream):
     response = client.get(f"{STAGE_COUNT_PATH}?limit=25", headers=admin_headers)
 
     assert response.status_code == 200
-    get.assert_awaited_once_with(
-        f"{settings.pythia_svc_url.rstrip('/')}{STAGE_COUNT_PATH}",
-        params={"limit": 25},
-    )
+    get.assert_awaited_once()
+    assert get.await_args.args[0] == f"{settings.pythia_svc_url.rstrip('/')}{STAGE_COUNT_PATH}"
+    assert get.await_args.kwargs["params"] == {"limit": 25}
+    assert get.await_args.kwargs["headers"]["X-Correlation-ID"]
 
 
 def test_stage_count_preserves_upstream_error_status(client, admin_headers, upstream):

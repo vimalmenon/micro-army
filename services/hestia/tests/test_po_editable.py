@@ -132,9 +132,9 @@ def test_patch_lead_stage_update_persists_to_clio_and_records_transition_history
     ):
         response = asyncio.run(main.update_lead_state("lead-1", {"stage": "qualified"}))
 
-    client.get.assert_awaited_once_with("http://pythia.test/leads/lead-1")
+    client.get.assert_awaited_once_with("http://pythia.test/leads/lead-1", headers={})
     client.patch.assert_awaited_once_with(
-        "http://pythia.test/leads/lead-1", json={"stage": "qualified"}
+        "http://pythia.test/leads/lead-1", json={"stage": "qualified"}, headers={}
     )
     assert clio_put.await_count == 2
     for call in clio_put.await_args_list:

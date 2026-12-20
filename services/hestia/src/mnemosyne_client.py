@@ -6,6 +6,7 @@ import logging
 import httpx
 from athena_client import UpstreamError
 from config import settings
+from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -15,10 +16,12 @@ class IssueNotFoundError(UpstreamError):
 
 
 def _headers() -> dict[str, str]:
-    return {
-        "X-API-Key": settings.mnemosyne_api_key,
-        "Content-Type": "application/json",
-    }
+    return correlation_headers(
+        {
+            "X-API-Key": settings.mnemosyne_api_key,
+            "Content-Type": "application/json",
+        }
+    )
 
 
 def _url(path: str) -> str:

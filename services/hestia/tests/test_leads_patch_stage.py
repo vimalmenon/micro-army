@@ -44,8 +44,10 @@ def test_patch_lead_with_new_stage_calls_persistence_helper(upstream):
     request = {"stage": "qualified", "priority": "high"}
     response = asyncio.run(main.update_lead_state("lead-1", request))
 
-    client.get.assert_awaited_once_with("http://pythia.test/leads/lead-1")
-    client.patch.assert_awaited_once_with("http://pythia.test/leads/lead-1", json=request)
+    client.get.assert_awaited_once_with("http://pythia.test/leads/lead-1", headers={})
+    client.patch.assert_awaited_once_with(
+        "http://pythia.test/leads/lead-1", json=request, headers={}
+    )
     helper.assert_awaited_once()
     lead, new_stage = helper.await_args.args
     assert lead["id"] == "lead-1"

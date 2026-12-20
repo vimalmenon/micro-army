@@ -328,7 +328,7 @@ from upstreams import load_upstreams
 from ux_story_generator import run_ux_story_generation
 from ux_story_generator_models import UxStoryGeneratorResponse
 
-from shared.correlation import CorrelationIdMiddleware
+from shared.correlation import CorrelationIdMiddleware, correlation_headers
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
 from shared.qa_evidence import (
@@ -384,7 +384,7 @@ async def synthesize_kokoro_speech(
     }
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(url, json=payload)
+            resp = await client.post(url, json=payload, headers=correlation_headers())
         if resp.status_code != 200:
             logger.error(
                 "Kokoro speech returned %s: %s",
@@ -1237,7 +1237,9 @@ async def send_weight_check_reminder() -> dict:
     url = f"{settings.hermes_svc_url.rstrip('/')}/send-html"
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(url, json={"text": WEIGHT_CHECK_REMINDER_TEXT})
+            response = await client.post(
+                url, json={"text": WEIGHT_CHECK_REMINDER_TEXT}, headers=correlation_headers()
+            )
     except Exception as exc:
         logger.error("weight check reminder failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -3402,6 +3404,7 @@ async def list_messages(limit: int = 50):
                 "expression_attr_names": {"#app": "app"},
                 "limit": limit,
             },
+            headers=correlation_headers(),
         )
 
     if resp.status_code != 200:
@@ -3438,6 +3441,7 @@ async def get_message(message_id: str):
         resp = await client.get(
             f"{dynamo_svc_url}/vimal/item/{encoded_app}",
             params={"id": message_id},
+            headers=correlation_headers(),
         )
 
     if resp.status_code == 404:
@@ -3475,6 +3479,7 @@ async def mark_read(message_id: str):
                 "expression_attr_values": {":read": True, ":now": now},
                 "expression_attr_names": {"#read": "read"},
             },
+            headers=correlation_headers(),
         )
 
     if resp.status_code == 404:
@@ -3506,6 +3511,7 @@ async def delete_message(message_id: str):
         resp = await client.delete(
             f"{dynamo_svc_url}/vimal/item/{encoded_app}",
             params={"id": message_id},
+            headers=correlation_headers(),
         )
 
     if resp.status_code == 404:
@@ -3531,7 +3537,9 @@ async def list_leads(limit: int = 100):
     """List all leads — proxies to Pythia."""
     pythia_url = settings.pythia_svc_url.rstrip("/")
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.get(f"{pythia_url}/leads", params={"limit": limit})
+        resp = await client.get(
+            f"{pythia_url}/leads", params={"limit": limit}, headers=correlation_headers()
+        )
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
 
 
@@ -3545,7 +3553,9 @@ async def lead_stage_counts(limit: int = 1000):
     pythia_url = settings.pythia_svc_url.rstrip("/")
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.get(
-            f"{pythia_url}/leads/stage-count", params={"limit": limit}
+            f"{pythia_url}/leads/stage-count",
+            params={"limit": limit},
+            headers=correlation_headers(),
         )
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
 
@@ -3555,7 +3565,9 @@ async def get_lead(lead_id: str):
     """Get a single lead by ID — proxies to Pythia."""
     pythia_url = settings.pythia_svc_url.rstrip("/")
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.get(f"{pythia_url}/leads/{lead_id}")
+        resp = await client.get(
+            f"{pythia_url}/leads/{lead_id}", headers=correlation_headers()
+        )
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
 
 
@@ -3566,7 +3578,9 @@ async def get_lead_score(lead_id: str):
     """Get a lead's score and factor breakdown — proxies to Pythia."""
     pythia_url = settings.pythia_svc_url.rstrip("/")
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.get(f"{pythia_url}/leads/{lead_id}/score")
+        resp = await client.get(
+            f"{pythia_url}/leads/{lead_id}/score", headers=correlation_headers()
+        )
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
 
 
@@ -3579,7 +3593,9 @@ async def update_lead_state(lead_id: str, body: dict):
     if new_stage:
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
-                current_resp = await client.get(f"{pythia_url}/leads/{lead_id}")
+                current_resp = await client.get(
+                    f"{pythia_url}/leads/{lead_id}", headers=correlation_headers()
+                )
             if current_resp.status_code == 200:
                 snapshot = current_resp.json()
                 if isinstance(snapshot, dict):
@@ -3590,7 +3606,9 @@ async def update_lead_state(lead_id: str, body: dict):
             )
 
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.patch(f"{pythia_url}/leads/{lead_id}", json=body)
+        resp = await client.patch(
+            f"{pythia_url}/leads/{lead_id}", json=body, headers=correlation_headers()
+        )
 
     content = resp.json()
     current_stage = current.get("stage") or current.get("state")
