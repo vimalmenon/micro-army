@@ -265,3 +265,124 @@ lane_throughput = build_lane_throughput
 lane_throughput_counts = build_lane_throughput
 throughput_by_lane = build_lane_throughput
 compute_lane_throughput = build_lane_throughput
+
+
+def _rework_story_id(record: Mapping[str, Any]) -> str | None:
+    """Return a record's non-empty story id, or None when unresolvable."""
+    for key in ("story_id", "identifier", "issue_id", "id"):
+        value = record.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+    return None
+
+
+def _flag_is_set(value: Any) -> bool:
+    """Return True for explicit truthy flag values such as True, 1, or 'true'."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+    return False
+
+
+def _qa_cycle_count(record: Mapping[str, Any]) -> int:
+    """Return the number of QA cycles recorded on a story record."""
+    for key in (
+        "qa_cycles",
+        "qa_cycle",
+        "qa_verdicts",
+        "qa_reviews",
+        "qa_rounds",
+        "qa_results",
+        "qa_history",
+    ):
+        value = record.get(key)
+        if value is None or isinstance(value, bool):
+            continue
+        if isinstance(value, int):
+            return max(value, 0)
+        if isinstance(value, (list, tuple, set, Mapping)):
+            return len(value)
+    for key in (
+        "qa_cycle_count",
+        "qa_cycles_count",
+        "qa_round_count",
+        "qa_review_count",
+        "qa_reviews_count",
+        "qa_verdict_count",
+    ):
+        value = record.get(key)
+        if value is None or isinstance(value, bool):
+            continue
+        if isinstance(value, int):
+            return max(value, 0)
+        if isinstance(value, (list, tuple, set, Mapping)):
+            return len(value)
+    passes = record.get("qa_pass")
+    fails = record.get("qa_fail")
+    pass_count = (
+        passes
+        if isinstance(passes, int) and not isinstance(passes, bool) and passes > 0
+        else 0
+    )
+    fail_count = (
+        fails
+        if isinstance(fails, int) and not isinstance(fails, bool) and fails > 0
+        else 0
+    )
+    return pass_count + fail_count
+
+
+def build_rework_count(records: Iterable[Any] = ()) -> int:
+    """Count distinct stories that were reworked, deduplicated by story id.
+
+    A story counts once when its reopened flag is set (``reopened`` /
+    ``is_reopened`` / ``reopened_flag`` truthy, or a non-empty ``reopen_count``
+    / ``reopens``) or it has more than one QA cycle (``qa_cycles`` /
+    ``qa_cycle`` / ``qa_verdicts`` / ``qa_reviews`` / ``qa_rounds`` /
+    ``qa_results`` / ``qa_history`` sequence length > 1, numeric
+    ``qa_cycle_count`` etc. > 1, or ``qa_pass`` + ``qa_fail`` > 1). Stories
+    meeting both conditions, repeated records, and aliases all count once;
+    stories meeting neither condition and records without a resolvable
+    non-empty story id are not counted. Empty input returns 0.
+    """
+    if isinstance(records, Mapping):
+        items: Iterable[Any] = [records]
+    else:
+        items = records or ()
+    reworked_ids: set[str] = set()
+    for record in items:
+        if not isinstance(record, Mapping):
+            continue
+        story_id = _rework_story_id(record)
+        if story_id is None:
+            continue
+        reopened = any(
+            _flag_is_set(record.get(key))
+            for key in ("reopened", "is_reopened", "reopened_flag")
+        )
+        if not reopened:
+            reopen_count = record.get("reopen_count")
+            reopens = record.get("reopens")
+            reopened = (
+                (
+                    isinstance(reopen_count, int)
+                    and not isinstance(reopen_count, bool)
+                    and reopen_count > 0
+                )
+                or isinstance(reopens, (list, tuple, set, Mapping))
+                and len(reopens) > 0
+            )
+        if reopened or _qa_cycle_count(record) > 1:
+            reworked_ids.add(story_id)
+    return len(reworked_ids)
+
+
+rework_count = build_rework_count
+compute_rework_count = build_rework_count
+count_rework = build_rework_count
+reworked_story_count = build_rework_count
