@@ -70,3 +70,24 @@ def test_po_burndown_route_preserves_upstream_error_handling(client, admin_heade
         response = client.get("/po/burndown", headers=admin_headers)
     assert response.status_code == 502
     assert response.json() == {"detail": "Clio unavailable"}
+
+
+def test_po_burndown_route_forwards_start(client, admin_headers):
+    payload = BURNDOWN_WITH_ETA
+    with patch("sophia_routes.burn_down", new=AsyncMock(return_value=payload)) as burn:
+        response = client.get("/po/burndown?start=2026-12-18", headers=admin_headers)
+    assert response.status_code == 200
+    assert response.json() == payload
+    burn.assert_awaited_once_with(start="2026-12-18")
+
+
+def test_po_burndown_route_rejects_invalid_start(client, admin_headers):
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
+        patch("po.list_story_specs", new=AsyncMock(return_value=[])),
+    ):
+        response = client.get("/po/burndown?start=not-a-date", headers=admin_headers)
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "invalid start date: expected ISO date YYYY-MM-DD"
+    }

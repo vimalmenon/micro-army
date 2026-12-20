@@ -2374,7 +2374,9 @@ def _prioritize_started_main_children(
     )
 
 
-def _prioritize_nearly_done_epics(active: list[dict], backlog: list[dict]) -> list[dict]:
+def _prioritize_nearly_done_epics(
+    active: list[dict], backlog: list[dict]
+) -> list[dict]:
     """Keep started children first, then favor epics with less work left."""
     children_by_parent: dict[str, list[dict]] = {}
     for child in backlog:
@@ -2741,17 +2743,49 @@ def compute_burndown_rate(points: list[dict] | None) -> tuple[float, str]:
     return finished / len(window), basis
 
 
-async def burn_down() -> dict:
+def _parse_burndown_date(
+    value: str | date | None, field: str, today: date
+) -> date | None:
+    if value is None:
+        return None
+    invalid_format = f"invalid {field} date: expected ISO date YYYY-MM-DD"
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            value = date.fromisoformat(text)
+        except ValueError as exc:
+            raise ValueError(invalid_format) from exc
+        if value.isoformat() != text:
+            raise ValueError(invalid_format)
+    if not isinstance(value, date) or isinstance(value, datetime):
+        raise ValueError(invalid_format)
+    if value > today:
+        raise ValueError(f"invalid {field} date: cannot be in the future")
+    return value
+
+
+async def burn_down(
+    start: str | date | None = None, end: str | date | None = None
+) -> dict:
     """Compute the sprint burn-down from story start + completion dates.
 
     Scope = non-epic stories that are either active (not Done/Canceled/Archived/
     Duplicate) or Done with a recorded completion date. Each scope story has a
     start date (specs.started_at, else Linear created_at) and an optional
-    completion date (specs.completed_at). The window runs from the earliest
-    start date (clamped to at most 30 days back) to today; each day reports the
-    remaining count, the ideal (linear) count, and daily creation and completion
-    counts.
+    completion date (specs.completed_at). By default the window starts at the
+    earliest story start (at most 30 days back), or 14 days back if none parse.
+    An explicit start can go back up to 90 days; older dates are clamped.
+    The window always ends today, even if an earlier end is supplied.
+    Each day reports the remaining count, linear ideal, and daily creation
+    and completion counts.
     """
+    today = None
+    requested_start = None
+    if start is not None or end is not None:
+        today = date.today()
+        requested_start = _parse_burndown_date(start, "start", today)
+        _parse_burndown_date(end, "end", today)
+
     backlog = await get_backlog()
     specs = {spec["identifier"]: spec for spec in await list_story_specs()}
     parent_ids = {item.get("parent") for item in backlog if item.get("parent")}
@@ -2790,7 +2824,8 @@ async def burn_down() -> dict:
             "rate_basis": "full_window",
         }
 
-    today = date.today()
+    today = today or date.today()
+    end = today
 
     def to_date(iso):
         if not iso:
@@ -2800,11 +2835,13 @@ async def burn_down() -> dict:
         except (ValueError, TypeError):
             return None
 
-    start_dates = [to_date(item["start"]) for item in scope]
-    start_dates = [value for value in start_dates if value is not None]
-    start = min(start_dates) if start_dates else today - timedelta(days=14)
-    start = max(start, today - timedelta(days=30))
-    end = today
+    if requested_start is None:
+        start_dates = [to_date(item["start"]) for item in scope]
+        start_dates = [value for value in start_dates if value is not None]
+        start = min(start_dates) if start_dates else today - timedelta(days=14)
+        start = max(start, today - timedelta(days=30))
+    else:
+        start = max(requested_start, today - timedelta(days=90))
 
     total = len(scope)
     completed = sum(
@@ -2815,7 +2852,10 @@ async def burn_down() -> dict:
     )
     remaining = total - completed
 
-    total_days = (end - start).days or 1
+    total_days = (end - start).days
+    if requested_start is None and total_days == 0:
+        total_days = 1  # Preserve the legacy two-point default for a same-day start.
+    ideal_days = max(total_days, 1)
     points: list[dict] = []
 
     for i in range(total_days + 1):
@@ -2832,7 +2872,7 @@ async def burn_down() -> dict:
             {
                 "date": day.isoformat(),
                 "remaining": total - done_by,
-                "ideal": round(total * (1 - i / total_days), 2),
+                "ideal": round(total * (1 - i / ideal_days), 2),
                 "created": created_by,
                 "finished": finished_by,
             }

@@ -903,13 +903,15 @@ async def po_coverage_gaps():
     tags=["product-owner"],
     dependencies=[Depends(require_admin)],
 )
-async def po_burndown():
-    """Return the sprint burn-down (remaining vs ideal per day)."""
+async def po_burndown(start: str | None = None):
+    """Return the sprint burn-down (remaining vs ideal per day) through today."""
     try:
-        result = await burn_down()
+        result = await burn_down() if start is None else await burn_down(start=start)
     except UpstreamError as exc:
         logger.error("upstream error computing burn-down: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     # The response model validates and serializes the payload, including ETA fields.
     return result
 
