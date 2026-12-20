@@ -33,6 +33,25 @@ class Settings:
     clio_svc_url: str = field(
         default_factory=lambda: os.getenv("CLIO_SVC_URL", "http://clio:8000")
     )
+    dynamo_table: str = field(
+        default_factory=lambda: os.getenv("DYNAMO_TABLE", "vimal")
+    )
+    aws_region: str = field(
+        default_factory=lambda: os.getenv("AWS_REGION", "us-east-1")
+    )
+    aws_access_key_id: str = field(
+        default_factory=lambda: os.getenv("AWS_ACCESS_KEY_ID", "")
+    )
+    aws_secret_access_key: str = field(
+        default_factory=lambda: os.getenv("AWS_SECRET_ACCESS_KEY", "")
+    )
+    dynamo_endpoint_url: str | None = field(
+        default_factory=lambda: os.getenv("DYNAMO_ENDPOINT_URL")
+    )
+
+    @property
+    def dynamo_table_name(self) -> str:
+        return self.dynamo_table
 
 
 settings = Settings()
