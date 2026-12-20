@@ -32,6 +32,7 @@ def test_function_signatures_match(name):
     extras = {
         "get_backlog": {"strict"},
         "update_issue": {
+            "parent_id",
             "invalidate_qa",
             "qa_specs_revision",
             "expected_qa_specs_revision",
@@ -393,6 +394,28 @@ def test_update_issue_noop(monkeypatch):
     assert asyncio.run(mnemosyne_client.update_issue("COM-1")) == {
         "identifier": "COM-1"
     }
+
+
+def test_update_issue_routes_parent_only_patch_to_mnemosyne(monkeypatch):
+    monkeypatch.setattr(issue_client.settings, "issue_store", "mnemosyne")
+    monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
+    result = {"identifier": "COM-1", "title": "Keep"}
+    patch_issue = AsyncMock(
+        return_value=MagicMock(status_code=200, json=lambda: result)
+    )
+    with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
+        mock_client.return_value.__aenter__.return_value.patch = patch_issue
+        assert asyncio.run(issue_client.update_issue("COM-1", parent_id="COM-2")) == result
+
+    patch_issue.assert_awaited_once()
+    assert patch_issue.await_args.args[0].endswith("/api/v1/issues/COM-1")
+    assert patch_issue.await_args.kwargs["json"] == {"parent_id": "COM-2"}
+
+
+def test_update_issue_rejects_parent_change_on_linear(monkeypatch):
+    monkeypatch.setattr(issue_client.settings, "issue_store", "linear")
+    with pytest.raises(ValueError, match="require the Mnemosyne issue backend"):
+        asyncio.run(issue_client.update_issue("COM-1", parent_id="COM-2"))
 
 
 def test_update_priority(monkeypatch):

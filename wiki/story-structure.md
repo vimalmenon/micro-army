@@ -10,7 +10,7 @@
 
 The pure validator `validate_story_structure` in `services/hestia/src/story_structure.py` checks a story and its immediate child links without resolving IDs or writing data.
 
-Hestia's admin-authenticated `GET /po/story-structure/compliance` endpoint (alias: `GET /po/story-structure`) performs no writes. It returns JSON in the shape `{"total": <int>, "missing_acceptance_criteria": <int>, "unparented": <int>}` and returns HTTP 502 on upstream errors. The admin dashboard reads the endpoint fail-soft: a failed compliance fetch does not block the rest of the dashboard.
+Hestia's admin-authenticated `GET /po/story-structure/compliance` endpoint (alias: `GET /po/story-structure`) performs no writes. Counts come from the Mnemosyne backlog and Clio KV records keyed by `app="po"` and `id="specs:<identifier>"`, not the empty, unused `app="story"` partition. The endpoint returns `{"total": <int>, "missing_acceptance_criteria": <int>, "unparented": <int>}` and returns HTTP 502 on upstream errors. The admin dashboard reads the endpoint fail-soft: a failed compliance fetch does not block the rest of the dashboard.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" \
@@ -19,23 +19,23 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 ## Backfill script
 
-The story-structure backfill (COM-1790) belongs under `services/hestia/scripts/`. The commands below require a checkout that includes `backfill_story_structure.py`; it is not present at `9eb92c6`.
+The Mnemosyne story-structure backfill (COM-4660) lives at `services/hestia/scripts/backfill_story_structure.py`.
 
 ```sh
-# Dry run (read-only): prints before counts and planned changes
+# Dry run (default): prints before counts
 python3 services/hestia/scripts/backfill_story_structure.py
 
-# Apply: adds missing acceptance-criteria placeholders to main stories and groups orphan stories under a main-story wrapper
-python3 services/hestia/scripts/backfill_story_structure.py --apply
+# Apply and record before/after counts in the wiki
+python3 services/hestia/scripts/backfill_story_structure.py --apply --update-wiki
 ```
 
-Dry run is the default and makes no writes. Apply mode is idempotent: running it twice produces the same result. It writes via Clio KV `put_item` with `app` + `id` keys and ISO-formatted `created_at` and `updated_at` timestamps. It fails soft on Clio errors, logging them with `logger.error` without corrupting records.
+Dry run performs no Mnemosyne or Clio writes. Apply creates or reuses a main-story wrapper, links orphans via a Mnemosyne `parent_id` PATCH, and writes placeholders for the remaining missing acceptance criteria only to Clio `po` specs. It never rewrites existing Mnemosyne descriptions or resets QA. Per-story failures are logged without stopping the rest of the backfill. With `--update-wiki`, dry run records the before counts and apply records both before and after counts.
 
 ## Sign-off
 
-Backfill apply mode requires a recorded PO and Oracle sign-off entry in this
-section before `--apply` will run. Replace each `_pending_` placeholder with
-the approver and approval date after reviewing the dry-run output.
+Backfill apply mode requires recorded PO and Oracle sign-off. After reviewing the
+dry-run output, replace each `_pending_` entry with the approver and approval date
+or provide sign-off entries in `BACKFILL_SIGNOFF` separated by `;` or `|`.
 
 - PO: _pending_ — owner approval required before `--apply`
 - Oracle: _pending_ — Oracle approval required before `--apply`

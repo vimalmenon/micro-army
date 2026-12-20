@@ -2665,8 +2665,8 @@ async def backlog_readiness() -> dict:
     }
 
 
-async def story_structure_compliance() -> dict:
-    """Count story-structure violations across the entire backlog."""
+async def story_structure_violations() -> dict:
+    """Return backlog items and the items with story-structure violations."""
     backlog = await get_backlog()
     specs_by_id = {
         spec["identifier"]: spec for spec in await list_story_specs(strict=True)
@@ -2678,7 +2678,8 @@ async def story_structure_compliance() -> dict:
         if parent and parent != identifier:
             children_by_parent.setdefault(parent, []).append(item)
 
-    total = missing_acceptance_criteria = unparented = 0
+    missing_acceptance_criteria = []
+    unparented = []
     for item in backlog:
         story = StoryStructure.model_validate(item)
         identifier = story.identifier.strip()
@@ -2688,14 +2689,26 @@ async def story_structure_compliance() -> dict:
             story, sub_stories=children, acceptance_criteria=criteria
         )
         codes = {violation.code for violation in result.blocking_violations}
-        total += 1
-        missing_acceptance_criteria += "missing_acceptance_criteria" in codes
-        unparented += "unparented_story" in codes
+        if "missing_acceptance_criteria" in codes:
+            missing_acceptance_criteria.append(item)
+        if "unparented_story" in codes:
+            unparented.append(item)
 
     return {
-        "total": total,
+        "total": len(backlog),
+        "items": backlog,
         "missing_acceptance_criteria": missing_acceptance_criteria,
         "unparented": unparented,
+    }
+
+
+async def story_structure_compliance() -> dict:
+    """Count story-structure violations across the entire backlog."""
+    violations = await story_structure_violations()
+    return {
+        "total": violations["total"],
+        "missing_acceptance_criteria": len(violations["missing_acceptance_criteria"]),
+        "unparented": len(violations["unparented"]),
     }
 
 
