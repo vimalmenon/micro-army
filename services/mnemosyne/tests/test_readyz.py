@@ -19,10 +19,10 @@ def test_readyz_ok(client: TestClient):
     assert response.json() == {"status": "ok"}
 
 
-def test_readyz_ping_does_not_initialize_database(db_path: str):
-    assert readyz_ping(db_path) is None
+def test_readyz_ping_does_not_initialize_database(sqlite_db_path: str):
+    assert readyz_ping(sqlite_db_path) is None
 
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(sqlite3.connect(sqlite_db_path)) as conn:
         assert conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
         assert conn.execute("PRAGMA journal_mode").fetchone() == ("delete",)
 

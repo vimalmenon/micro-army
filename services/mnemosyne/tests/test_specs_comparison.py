@@ -41,8 +41,8 @@ def test_specs_not_identical_when_value_differs(left, right):
     assert service.specs_are_identical(left, right) is False
 
 
-def test_update_issue_calls_specs_helper_before_write(client, headers):
-    created = client.post(
+def test_update_issue_calls_specs_helper_before_write(sqlite_client, headers):
+    created = sqlite_client.post(
         "/api/v1/issues", json={"title": "Specs helper", "labels": ["profile:admin"]}, headers=headers
     )
     assert created.status_code == 201
@@ -50,7 +50,7 @@ def test_update_issue_calls_specs_helper_before_write(client, headers):
     with patch.object(
         service, "specs_are_identical", wraps=service.specs_are_identical
     ) as compare:
-        response = client.patch(
+        response = sqlite_client.patch(
             f"/api/v1/issues/{identifier}",
             json={"description": "Updated description"},
             headers=headers,
@@ -80,16 +80,16 @@ def _publish_specs_and_enter_review(client, headers, url):
 
 
 def test_identical_specs_publish_is_strict_noop_zero_updates_and_history(
-    client, headers, db_path
+    sqlite_client, headers, sqlite_db_path
 ):
-    created = client.post(
+    created = sqlite_client.post(
         "/api/v1/issues", json={"title": "Specs noop", "labels": ["profile:admin"]}, headers=headers
     )
     assert created.status_code == 201
     identifier = created.json()["identifier"]
     url = f"/api/v1/issues/{identifier}"
-    token = _publish_specs_and_enter_review(client, headers, url)
-    review = client.post(
+    token = _publish_specs_and_enter_review(sqlite_client, headers, url)
+    review = sqlite_client.post(
         f"{url}/qa-review",
         headers={**headers, "X-QA-API-Key": "test-qa-key"},
         json={
@@ -100,7 +100,7 @@ def test_identical_specs_publish_is_strict_noop_zero_updates_and_history(
     )
     assert review.status_code == 200
 
-    before = client.get(url, headers=headers).json()
+    before = sqlite_client.get(url, headers=headers).json()
     assert before["state"] == "Done"
     assert before["qa_verdict"] == "pass"
     assert before["qa_submission_token"] == token
@@ -115,7 +115,7 @@ def test_identical_specs_publish_is_strict_noop_zero_updates_and_history(
         return conn
 
     history_count = "SELECT COUNT(*) FROM issue_history WHERE issue_id=?"
-    with closing(sqlite3.connect(db_path)) as history:
+    with closing(sqlite3.connect(sqlite_db_path)) as history:
         history_before = history.execute(history_count, (identifier,)).fetchone()[0]
         with patch.object(service, "get_connection", side_effect=recording_connection):
             result = service.update_issue(identifier, qa_specs_revision="rev-1")
@@ -129,7 +129,7 @@ def test_identical_specs_publish_is_strict_noop_zero_updates_and_history(
         sql.lstrip().upper().startswith(("UPDATE", "INSERT", "DELETE"))
         for sql in statements
     ), statements
-    assert client.get(url, headers=headers).json() == before
+    assert sqlite_client.get(url, headers=headers).json() == before
 
 
 def test_identical_specs_publish_with_explicit_invalidate_qa_still_resets_review(

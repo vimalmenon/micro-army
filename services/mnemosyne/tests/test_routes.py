@@ -227,7 +227,18 @@ def test_list_state_filter_and_pagination(client: TestClient, headers):
     data = response.json()
     assert data["total"] == 2
     assert len(data["items"]) == 1
-    assert data["next_cursor"] == "1"
+    cursor = data["next_cursor"]
+    assert isinstance(cursor, str) and cursor
+    remaining = {"COM-1", "COM-2"} - {data["items"][0]["identifier"]}
+    assert len(remaining) == 1
+
+    response = client.get(
+        "/api/v1/issues", params={"limit": 1, "cursor": cursor}, headers=headers
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert [item["identifier"] for item in data["items"]] == list(remaining)
+    assert data["next_cursor"] is None
 
 
 def test_get_unknown_404(client: TestClient, headers):
@@ -248,22 +259,22 @@ def test_update_issue_title(client: TestClient, headers):
     assert response.json()["title"] == "Renamed"
 
 
-def test_update_issue_sets_and_changes_parent(client: TestClient, headers):
+def test_update_issue_sets_and_changes_parent(sqlite_client: TestClient, headers):
     for title in ("First parent", "Second parent", "Story"):
-        response = _create_issue(client, headers, title, description="Details", priority=2)
+        response = _create_issue(sqlite_client, headers, title, description="Details", priority=2)
         assert response.status_code == 201
 
     path = "/api/v1/issues/COM-3"
-    original = client.get(path, headers=headers).json()
+    original = sqlite_client.get(path, headers=headers).json()
     assert original["title"] == "Story"
     assert original["state"] == "Backlog"
     assert original["parent"] is None
 
     for parent in ("COM-1", "COM-2"):
-        response = client.patch(path, json={"parent": parent}, headers=headers)
+        response = sqlite_client.patch(path, json={"parent": parent}, headers=headers)
         assert response.status_code == 200
         assert response.json() == {**original, "parent": parent}
-        persisted = client.get(path, headers=headers)
+        persisted = sqlite_client.get(path, headers=headers)
         assert persisted.status_code == 200
         assert persisted.json() == response.json()
 
@@ -289,12 +300,12 @@ def test_update_issue_rejects_invalid_parent(
 
 
 def test_update_issue_normalizes_parent_and_records_changes(
-    client: TestClient, headers
+    sqlite_client: TestClient, headers
 ):
     from config import settings
 
     for title in ("Parent", "Story"):
-        response = _create_issue(client, headers, title)
+        response = _create_issue(sqlite_client, headers, title)
         assert response.status_code == 201
 
     path = "/api/v1/issues/COM-2"
@@ -305,7 +316,7 @@ def test_update_issue_normalizes_parent_and_records_changes(
         ({"parent": None}, "COM-1"),
         ({"parent": "   "}, None),
     ):
-        response = client.patch(path, json=body, headers=headers)
+        response = sqlite_client.patch(path, json=body, headers=headers)
         assert response.status_code == 200
         assert response.json()["parent"] == expected
 
@@ -396,22 +407,22 @@ def test_delete_issue(client: TestClient, headers):
     assert response.status_code == 404
 
 
-def test_history_rows(client: TestClient, headers):
+def test_history_rows(sqlite_client: TestClient, headers):
     from config import settings
     from db import get_connection
 
-    _create_issue(client, headers, "First")
-    client.post(
+    _create_issue(sqlite_client, headers, "First")
+    sqlite_client.post(
         "/api/v1/issues/COM-1/state",
         json={"state": "In Progress"},
         headers=headers,
     )
-    client.post(
+    sqlite_client.post(
         "/api/v1/issues/COM-1/priority",
         json={"priority": 3},
         headers=headers,
     )
-    client.patch(
+    sqlite_client.patch(
         "/api/v1/issues/COM-1",
         json={"title": "Renamed"},
         headers=headers,
@@ -437,7 +448,7 @@ def test_history_rows(client: TestClient, headers):
     assert all(row["actor"] and row["at"] for row in rows)
 
 
-def test_concurrent_create_no_dupes(client: TestClient, headers):
+def test_concurrent_create_no_dupes(sqlite_client: TestClient, headers):
     from service import create_issue
 
     async def create_issues():
@@ -453,7 +464,7 @@ def test_concurrent_create_no_dupes(client: TestClient, headers):
     assert numbers == list(range(1, 21))
 
 
-def test_assignee_flow(client: TestClient, headers):
+def test_assignee_flow(sqlite_client: TestClient, headers):
     from config import settings
     from db import get_connection
 
@@ -467,9 +478,9 @@ def test_assignee_flow(client: TestClient, headers):
     finally:
         conn.close()
 
-    _create_issue(client, headers, "First")
+    _create_issue(sqlite_client, headers, "First")
 
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/COM-1/assignee",
         json={"email": "alice@example.com"},
         headers=headers,
@@ -477,7 +488,7 @@ def test_assignee_flow(client: TestClient, headers):
     assert response.status_code == 200
     assert response.json()["assignee"] == "Alice"
 
-    response = client.get(
+    response = sqlite_client.get(
         "/api/v1/users/by-email",
         params={"email": "alice@example.com"},
         headers=headers,
@@ -489,7 +500,7 @@ def test_assignee_flow(client: TestClient, headers):
         "email": "alice@example.com",
     }
 
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/COM-1/assignee",
         json={"email": "unknown@example.com"},
         headers=headers,
@@ -497,7 +508,7 @@ def test_assignee_flow(client: TestClient, headers):
     assert response.status_code == 404
 
 
-def test_import_issue_full_fidelity(client: TestClient, headers):
+def test_import_issue_full_fidelity(sqlite_client: TestClient, headers):
     from config import settings
     from db import get_connection
 
@@ -522,13 +533,13 @@ def test_import_issue_full_fidelity(client: TestClient, headers):
         "labels": ["UI", "infra"],
         "comments": [comment],
     }
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/import", json={"issues": [issue]}, headers=headers
     )
     assert response.status_code == 200
     assert response.json() == {"imported": 1, "updated": 0, "total": 1}
 
-    response = client.get("/api/v1/issues/COM-99", headers=headers)
+    response = sqlite_client.get("/api/v1/issues/COM-99", headers=headers)
     assert response.status_code == 200
     body = response.json()
     assert body["title"] == "Imported issue"
@@ -551,7 +562,7 @@ def test_import_issue_full_fidelity(client: TestClient, headers):
         conn.close()
 
 
-def test_import_issues_is_idempotent(client: TestClient, headers):
+def test_import_issues_is_idempotent(sqlite_client: TestClient, headers):
     from config import settings
     from db import get_connection
 
@@ -565,8 +576,8 @@ def test_import_issues_is_idempotent(client: TestClient, headers):
             }
         ]
     }
-    first = client.post("/api/v1/issues/import", json=payload, headers=headers)
-    second = client.post("/api/v1/issues/import", json=payload, headers=headers)
+    first = sqlite_client.post("/api/v1/issues/import", json=payload, headers=headers)
+    second = sqlite_client.post("/api/v1/issues/import", json=payload, headers=headers)
     assert first.status_code == second.status_code == 200
     assert first.json() == {"imported": 1, "updated": 0, "total": 1}
     assert second.json() == {"imported": 0, "updated": 1, "total": 1}
@@ -585,13 +596,13 @@ def test_import_issues_is_idempotent(client: TestClient, headers):
         conn.close()
 
 
-def test_import_issues_preserves_states(client: TestClient, headers):
+def test_import_issues_preserves_states(sqlite_client: TestClient, headers):
     states = ["Done", "Canceled", "Duplicate", "Archived", "Custom state"]
     issues = [
         {"identifier": f"COM-{index}", "title": state, "state": state}
         for index, state in enumerate(states, start=1)
     ]
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/import", json={"issues": issues}, headers=headers
     )
     assert response.status_code == 200
@@ -602,7 +613,7 @@ def test_import_issues_preserves_states(client: TestClient, headers):
     }
 
     for issue in issues:
-        response = client.get(f"/api/v1/issues/{issue['identifier']}", headers=headers)
+        response = sqlite_client.get(f"/api/v1/issues/{issue['identifier']}", headers=headers)
         assert response.status_code == 200
         assert response.json()["state"] == issue["state"]
 
@@ -620,16 +631,16 @@ def test_import_issues_advances_sequence(client: TestClient, headers):
     assert response.json()["identifier"] == "COM-201"
 
 
-def test_add_comment(client: TestClient, headers, monkeypatch):
+def test_add_comment(sqlite_client: TestClient, headers, monkeypatch):
     import service
 
-    _create_issue(client, headers, "First")
+    _create_issue(sqlite_client, headers, "First")
     timestamp = "2025-01-03T10:00:00+00:00"
     monkeypatch.setattr(service, "_iso_now", lambda: timestamp)
     headers = {**headers, "X-Actor": "Alice"}
     path = "/api/v1/issues/COM-1/comments"
 
-    response = client.post(path, json={"body": "First comment"}, headers=headers)
+    response = sqlite_client.post(path, json={"body": "First comment"}, headers=headers)
     assert response.status_code == 200
     assert response.json() == {
         "id": f"COM-1#c{timestamp}",
@@ -639,13 +650,13 @@ def test_add_comment(client: TestClient, headers, monkeypatch):
         "created_at": timestamp,
     }
 
-    second = client.post(
+    second = sqlite_client.post(
         path, json={"body": "Second comment", "author": "Bob"}, headers=headers
     )
     assert second.status_code == 200
     assert second.json()["id"] != response.json()["id"]
     assert second.json()["author"] == "Bob"
-    assert client.get("/health").json()["counts"]["comments"] == 2
+    assert sqlite_client.get("/health").json()["counts"]["comments"] == 2
 
 
 def test_list_comments_requires_key_and_existing_issue(client: TestClient, headers):
@@ -671,7 +682,7 @@ def test_activity_requires_key_and_existing_issue(client: TestClient, headers):
 
 
 def test_activity_and_comments_order_by_utc_timestamp_then_id(
-    client: TestClient, headers, db_path
+    sqlite_client: TestClient, headers, sqlite_db_path
 ):
     comments = [
         {
@@ -698,7 +709,7 @@ def test_activity_and_comments_order_by_utc_timestamp_then_id(
             "created_at": "2025-01-02T16:59:58+08:00",
         },
     ]
-    imported = client.post(
+    imported = sqlite_client.post(
         "/api/v1/issues/import",
         json={
             "issues": [
@@ -730,14 +741,14 @@ def test_activity_and_comments_order_by_utc_timestamp_then_id(
         }
         for i, comment in enumerate(comments)
     ]
-    with closing(get_connection(db_path)) as db:
+    with closing(get_connection(sqlite_db_path)) as db:
         with db:
             db.executemany(
                 "INSERT INTO issue_history (id, issue_id, field, old_value, new_value, actor, at) "
                 "VALUES (:id, :issue_id, :field, :old_value, :new_value, :actor, :at)",
                 history,
             )
-        snapshot = client.get("/api/v1/issues/COM-1/activity", headers=headers)
+        snapshot = sqlite_client.get("/api/v1/issues/COM-1/activity", headers=headers)
         assert snapshot.status_code == 200
         activity = snapshot.json()
         assert get_activity("", {}, "COM-1", db) == activity
@@ -752,7 +763,7 @@ def test_activity_and_comments_order_by_utc_timestamp_then_id(
         "revision": activity["revision"],
     }
     assert len(activity["revision"]) == 64
-    response = client.get("/api/v1/issues/COM-1/comments", headers=headers)
+    response = sqlite_client.get("/api/v1/issues/COM-1/comments", headers=headers)
     assert response.status_code == 200
     assert response.json() == {
         "items": activity["comments"],
@@ -761,22 +772,22 @@ def test_activity_and_comments_order_by_utc_timestamp_then_id(
     }
 
 
-def test_label_flow(client: TestClient, headers):
+def test_label_flow(sqlite_client: TestClient, headers):
     from config import settings
     from db import get_connection
 
-    _create_issue(client, headers, "First")
+    _create_issue(sqlite_client, headers, "First")
     headers = {**headers, "X-Actor": "Alice"}
     path = "/api/v1/issues/COM-1/labels"
     label = "agent:macbook"
 
     for _ in range(2):
-        response = client.post(path, json={"label": label}, headers=headers)
+        response = sqlite_client.post(path, json={"label": label}, headers=headers)
         assert response.status_code == 200
         assert response.json()["labels"] == [label, "profile:admin"]
 
     for _ in range(2):
-        response = client.delete(f"{path}/{label}", headers=headers)
+        response = sqlite_client.delete(f"{path}/{label}", headers=headers)
         assert response.status_code == 200
         assert response.json()["labels"] == ["profile:admin"]
 

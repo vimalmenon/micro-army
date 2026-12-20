@@ -48,23 +48,23 @@ def test_build_backup_path_naming(tmp_path: Path) -> None:
     )
 
 
-def test_run_backup_writes_valid_snapshot(tmp_path: Path, db_path: str) -> None:
-    with closing(get_connection(db_path)) as source:
+def test_run_backup_writes_valid_snapshot(tmp_path: Path, sqlite_db_path: str) -> None:
+    with closing(get_connection(sqlite_db_path)) as source:
         _seed_db(source)
         expected = source.execute("SELECT COUNT(*) FROM issues").fetchone()[0]
-        dest = run_backup(db_path, str(tmp_path / "backups"), 14, now=NOW)
+        dest = run_backup(sqlite_db_path, str(tmp_path / "backups"), 14, now=NOW)
 
     assert Path(dest).is_file()
     with closing(sqlite3.connect(dest)) as snapshot:
         assert snapshot.execute("SELECT COUNT(*) FROM issues").fetchone() == (expected,)
 
 
-def test_run_backup_prunes_old(tmp_path: Path, db_path: str) -> None:
-    with closing(get_connection(db_path)) as source:
+def test_run_backup_prunes_old(tmp_path: Path, sqlite_db_path: str) -> None:
+    with closing(get_connection(sqlite_db_path)) as source:
         _seed_db(source)
 
     backup_dir = tmp_path / "backups"
-    fresh = Path(run_backup(db_path, str(backup_dir), 14, now=NOW))
+    fresh = Path(run_backup(sqlite_db_path, str(backup_dir), 14, now=NOW))
     old_paths = []
     for days in (15, 17, 20):
         old_ts = NOW - timedelta(days=days)
@@ -73,7 +73,7 @@ def test_run_backup_prunes_old(tmp_path: Path, db_path: str) -> None:
         _set_mtime(old, old_ts)
         old_paths.append(old)
 
-    assert run_backup(db_path, str(backup_dir), 14, now=NOW) == str(fresh)
+    assert run_backup(sqlite_db_path, str(backup_dir), 14, now=NOW) == str(fresh)
     assert all(not old.exists() for old in old_paths)
     assert fresh.is_file()
 
@@ -122,12 +122,12 @@ def test_get_backup_status_no_backups(tmp_path: Path) -> None:
     }
 
 
-def test_get_backup_status_fresh(tmp_path: Path, db_path: str) -> None:
-    with closing(get_connection(db_path)) as source:
+def test_get_backup_status_fresh(tmp_path: Path, sqlite_db_path: str) -> None:
+    with closing(get_connection(sqlite_db_path)) as source:
         _seed_db(source)
 
     backup_dir = str(tmp_path / "backups")
-    dest = run_backup(db_path, backup_dir, 14, now=NOW)
+    dest = run_backup(sqlite_db_path, backup_dir, 14, now=NOW)
     _set_mtime(Path(dest), NOW - timedelta(minutes=80))
 
     assert get_backup_status(backup_dir, max_age_hours=2, now=NOW) == {
@@ -140,11 +140,13 @@ def test_get_backup_status_fresh(tmp_path: Path, db_path: str) -> None:
     }
 
 
-def test_restore_to_scratch_verifies_counts(tmp_path: Path, db_path: str) -> None:
-    with closing(get_connection(db_path)) as source:
+def test_restore_to_scratch_verifies_counts(
+    tmp_path: Path, sqlite_db_path: str
+) -> None:
+    with closing(get_connection(sqlite_db_path)) as source:
         _seed_db(source)
 
-    dest = run_backup(db_path, str(tmp_path / "backups"), 14, now=NOW)
+    dest = run_backup(sqlite_db_path, str(tmp_path / "backups"), 14, now=NOW)
     scratch_path = str(tmp_path / "restore-check" / "restored.db")
 
     assert restore_to_scratch(dest, scratch_path) == {
@@ -205,11 +207,13 @@ def test_off_pvc_copy_success(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     urlopen.assert_called_once()
 
 
-def test_main_success(tmp_path: Path, db_path: str, monkeypatch: MonkeyPatch) -> None:
-    with closing(get_connection(db_path)) as source:
+def test_main_success(
+    tmp_path: Path, sqlite_db_path: str, monkeypatch: MonkeyPatch
+) -> None:
+    with closing(get_connection(sqlite_db_path)) as source:
         _seed_db(source)
 
-    monkeypatch.setattr(backup.settings, "db_path", db_path)
+    monkeypatch.setattr(backup.settings, "db_path", sqlite_db_path)
     monkeypatch.setattr(backup.settings, "backup_dir", str(tmp_path / "backups"))
     monkeypatch.setattr(backup.settings, "backup_keep_days", 14)
     monkeypatch.setattr(backup.settings, "off_pvc_enabled", False)
@@ -225,12 +229,14 @@ def test_main_failure(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     assert backup.main() == 1
 
 
-def test_main_restore_check_success(tmp_path: Path, db_path: str, monkeypatch: MonkeyPatch) -> None:
-    with closing(get_connection(db_path)) as source:
+def test_main_restore_check_success(
+    tmp_path: Path, sqlite_db_path: str, monkeypatch: MonkeyPatch
+) -> None:
+    with closing(get_connection(sqlite_db_path)) as source:
         _seed_db(source)
 
     backup_dir = str(tmp_path / "backups")
-    run_backup(db_path, backup_dir, 14, now=NOW)
+    run_backup(sqlite_db_path, backup_dir, 14, now=NOW)
     monkeypatch.setattr(backup.settings, "backup_dir", backup_dir)
 
     assert backup.main_restore_check() == 0

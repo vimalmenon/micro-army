@@ -418,12 +418,12 @@ def test_update_state_computes_propagation_targets_once():
     assert len(call_args_list) == 1
     assert call_args_list[0].args == (conn, "COM-2")
     assert len(history) == 1
-def test_each_propagation_target_receives_exactly_one_store_update(client, headers):
-    response = client.post(
+def test_each_propagation_target_receives_exactly_one_store_update(sqlite_client, headers):
+    response = sqlite_client.post(
         "/api/v1/issues", json={"title": "Parent", "labels": ["profile:admin"]}, headers=headers
     )
     assert response.status_code == 201
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues",
         json={"title": "Child", "parent_id": "COM-1", "labels": ["profile:admin"]},
         headers=headers,

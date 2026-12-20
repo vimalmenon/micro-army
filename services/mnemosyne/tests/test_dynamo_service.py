@@ -205,22 +205,22 @@ def test_mutations_through_rest(dynamo, client, headers):
     assert client.get("/api/v1/issues", params={"cursor": "invalid"}, headers=headers).status_code == 422
 
 
-def test_sqlite_rest_accepts_numeric_cursor_and_label_filter(client, headers):
+def test_sqlite_rest_accepts_numeric_cursor_and_label_filter(sqlite_client, headers):
     for title, labels in [("First", ["bug"]), ("Second", ["bug"]), ("Third", [])]:
-        response = client.post(
+        response = sqlite_client.post(
             "/api/v1/issues",
             json={"title": title, "labels": [*labels, "profile:admin"]},
             headers=headers,
         )
         assert response.status_code == 201
     params = {"state": "Backlog", "label": "bug", "limit": 1}
-    first = client.get("/api/v1/issues", params=params, headers=headers).json()
+    first = sqlite_client.get("/api/v1/issues", params=params, headers=headers).json()
     assert first["total"] == 2
     assert first["next_cursor"] == "1"
     assert first["items"][0]["title"] == "Second"
-    second = client.get(
+    second = sqlite_client.get(
         "/api/v1/issues", params={**params, "cursor": first["next_cursor"]}, headers=headers,
     ).json()
     assert second["items"][0]["title"] == "First"
     assert second["next_cursor"] is None
-    assert client.get("/api/v1/issues", params={"cursor": "-1"}, headers=headers).status_code == 422
+    assert sqlite_client.get("/api/v1/issues", params={"cursor": "-1"}, headers=headers).status_code == 422
