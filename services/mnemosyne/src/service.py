@@ -10,6 +10,7 @@ from auth import VALID_STATES
 from config import settings
 from db import get_connection
 from fastapi import HTTPException
+from models import compact_issue
 
 from shared.issue_activity import activity_sort_key, read_issue_activity
 from shared.profiles import (
@@ -160,11 +161,15 @@ def list_issues(
     offset: int = 0,
     cursor: str | None = None,
     label: str | None = None,
+    *,
+    compact: bool = False,
 ) -> dict:
     if _use_dynamo():
         import dynamo_service
 
-        return dynamo_service.list_issues(state, limit, offset, cursor, label)
+        return dynamo_service.list_issues(
+            state, limit, offset, cursor, label, compact=compact
+        )
 
     if cursor is not None:
         if not re.fullmatch(r"[0-9]+", cursor):
@@ -220,11 +225,12 @@ def list_issues(
                     label_row["label"]
                 )
 
+        items = [
+            build_issue_dict(conn, row, labels_by_issue.get(row["id"], []))
+            for row in rows
+        ]
         return {
-            "items": [
-                build_issue_dict(conn, row, labels_by_issue.get(row["id"], []))
-                for row in rows
-            ],
+            "items": [compact_issue(item) for item in items] if compact else items,
             "total": total,
             "next_cursor": str(offset + limit) if offset + limit < total else None,
         }

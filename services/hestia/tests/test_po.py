@@ -1,11 +1,11 @@
 """Tests for the AI Product Owner endpoints (/po/backlog, /po/wiki)."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import auth.dependencies
 from athena_client import UpstreamError
-from datetime import datetime, timezone
 from po import _prioritize_nearly_done_epics
 
 
@@ -128,6 +128,72 @@ class TestPoBacklog:
         body = resp.json()
         assert body["items"][0]["identifier"] == "COM-127"
         assert body["items"][0]["parent"] == "COM-122"
+
+    def test_backlog_response_omits_descriptions_and_keeps_list_fields(self, client):
+        fields = {
+            "title": "Backlog story",
+            "state": "Done",
+            "priority": 2,
+            "parent": "COM-600",
+            "labels": ["profile:admin"],
+            "url": "https://example.com/story",
+            "created_by": "elara",
+            "created_at": "2026-12-01T00:00:00Z",
+            "started_at": "2026-12-05T08:00:00Z",
+            "completed_at": "2026-12-10T09:30:00Z",
+            "grooming_started_at": "2026-12-02T00:00:00Z",
+            "grooming_completed_at": "2026-12-03T00:00:00Z",
+            "picked_by_agent": "homelab",
+            "finished_by_agent": "macbook",
+        }
+        items = [
+            {
+                **fields,
+                "identifier": f"COM-{i}",
+                "description": "x" * 2000,
+                "qa_findings": "Internal review",
+            }
+            for i in range(1, 501)
+        ]
+        backlog = AsyncMock(return_value=items)
+        with patch("sophia_routes.get_backlog", new=backlog):
+            resp = client.get("/po/backlog")
+
+        backlog.assert_awaited_once_with(compact=True)
+        assert resp.status_code == 200
+        assert len(resp.content) < 300_000
+        result = resp.json()["items"]
+        assert {item["identifier"] for item in result} == {
+            item["identifier"] for item in items
+        }
+        for item in result:
+            assert "description" not in item
+            assert "qa_findings" not in item
+            assert {key: item[key] for key in fields} == fields
+            assert item["deletable"] is False
+
+    def test_backlog_compact_gzip_negotiation(self, client):
+        items = [
+            {
+                "identifier": f"COM-{i}",
+                "title": f"Backlog story {i}",
+                "state": "Backlog",
+                "labels": ["profile:admin"],
+                "created_at": "2026-12-01T00:00:00Z",
+            }
+            for i in range(5860)
+        ]
+        with patch("sophia_routes.get_backlog", new=AsyncMock(return_value=items)):
+            compressed = client.get("/po/backlog", headers={"Accept-Encoding": "gzip"})
+            uncompressed = client.get(
+                "/po/backlog", headers={"Accept-Encoding": "identity"}
+            )
+
+        assert compressed.status_code == uncompressed.status_code == 200
+        assert compressed.headers["content-encoding"] == "gzip"
+        assert int(compressed.headers["content-length"]) < 250_000
+        assert "content-encoding" not in uncompressed.headers
+        assert compressed.json() == uncompressed.json()
 
     def test_backlog_exposes_epic_groupings(self, client):
         items = [

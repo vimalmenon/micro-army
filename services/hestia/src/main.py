@@ -321,6 +321,7 @@ from sophia_models import (
     UnifiedSearchRequest,
 )
 from sophia_routes import router as sophia_router
+from starlette.middleware.gzip import GZipMiddleware
 from suggest_snapshot import refresh_in_progress_snapshot, refresh_snapshots
 from telemetry import get_telemetry, record_event
 from unified_search import search_all
@@ -445,6 +446,8 @@ app.add_middleware(
     expose_headers=["X-Correlation-ID", "X-Request-ID"],
     max_age=600,
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # ─── Prometheus metrics ─────────────────────────
 app.add_middleware(MetricsMiddleware)

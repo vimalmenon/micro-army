@@ -9,8 +9,8 @@ from uuid import uuid4
 
 import boto3
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
-
 from config import settings
+from models import COMPACT_ISSUE_FIELDS, compact_issue
 
 ISSUE_APP = "mnemosyne-issue"
 STATE_APP = "mnemosyne-state"
@@ -719,8 +719,18 @@ def add_history(
     return entry
 
 
+def _compact_projection() -> tuple[str, dict[str, str]]:
+    names = {f"#p{i}": field for i, field in enumerate(COMPACT_ISSUE_FIELDS)}
+    return ", ".join(names), names
+
+
 def _query_page(
-    client, app: str, prefix: str | None, consistent: bool, **kwargs
+    client,
+    app: str,
+    prefix: str | None,
+    consistent: bool,
+    projection: tuple[str, dict[str, str]] | None = None,
+    **kwargs,
 ) -> dict:
     expression = "#app = :app"
     names, values = {"#app": "app"}, {":app": app}
@@ -728,6 +738,9 @@ def _query_page(
         expression += " AND begins_with(#id, :prefix)"
         names["#id"] = "id"
         values[":prefix"] = prefix
+    if projection is not None:
+        kwargs["ProjectionExpression"], projection_names = projection
+        names.update(projection_names)
     return client.query(
         TableName=settings.dynamo_table_name,
         KeyConditionExpression=expression,
@@ -865,6 +878,7 @@ def list_issues(
     offset: int = 0,
     cursor: str | None = None,
     *,
+    compact: bool = False,
     client=None,
 ) -> dict:
     client = client if client is not None else get_client()
@@ -886,8 +900,9 @@ def list_issues(
             len(issues) if state is not None else get_counter(f"label#{label}", client)
         )
         end = offset + limit
+        items = issues[offset:end]
         return {
-            "items": issues[offset:end],
+            "items": [compact_issue(item) for item in items] if compact else items,
             "total": total,
             "next_cursor": (
                 encode_cursor({"offset": end}) if end < len(issues) else None
@@ -909,6 +924,7 @@ def list_issues(
             raise ValueError("invalid cursor")
         offset = 0
     total = get_counter("total" if state is None else f"state#{state}", client)
+    projection = _compact_projection() if compact and state is None else None
 
     def fetch(size: int, start: dict | None) -> dict:
         return _query_page(
@@ -916,6 +932,7 @@ def list_issues(
             app,
             prefix,
             True,
+            projection=projection,
             Limit=size,
             ScanIndexForward=False,
             **({"ExclusiveStartKey": start} if start is not None else {}),
@@ -928,7 +945,13 @@ def list_issues(
             return {"items": [], "total": total, "next_cursor": None}
 
     page = fetch(limit, key)
-    items = [_issue_attrs(item) for item in page["Items"]]
+    raw_items = page["Items"]
+    key = page.get("LastEvaluatedKey") or None
+    while state is None and key is not None and len(raw_items) < limit:
+        page = fetch(limit - len(raw_items), key)
+        raw_items.extend(page["Items"])
+        key = page.get("LastEvaluatedKey") or None
+    items = [_issue_attrs(item) for item in raw_items]
     if state is not None:
         items = [
             issue
@@ -938,9 +961,9 @@ def list_issues(
             if issue["state"] == state
         ]
     return {
-        "items": items,
+        "items": [compact_issue(item) for item in items] if compact else items,
         "total": total,
-        "next_cursor": encode_cursor(page.get("LastEvaluatedKey")),
+        "next_cursor": encode_cursor(key),
     }
 
 

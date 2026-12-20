@@ -785,13 +785,14 @@ async def ask_logs(body: AskLogsRequest):
 @router.get(
     "/po/backlog",
     response_model=BacklogResponse,
+    response_model_exclude_unset=True,
     tags=["product-owner"],
     dependencies=[Depends(require_admin)],
 )
 async def po_backlog():
-    """Return the Linear COM backlog (stories + epics)."""
+    """Return the COM backlog (stories + epics), without descriptions."""
     try:
-        items = await get_backlog()
+        items = await get_backlog(compact=True)
     except UpstreamError as exc:
         logger.error("upstream error reading backlog: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -799,11 +800,13 @@ async def po_backlog():
     parent_ids = {item.get("parent") for item in items if item.get("parent")}
     grouping = group_backlog(items)
     workstream = main_story_workstream(items)
+    backlog_items = []
+    for item in items:
+        payload = {key: value for key, value in item.items() if key != "description"}
+        payload["deletable"] = is_deletable(item, parent_ids)
+        backlog_items.append(BacklogItem(**payload))
     return BacklogResponse(
-        items=[
-            BacklogItem(**{**item, "deletable": is_deletable(item, parent_ids)})
-            for item in items
-        ],
+        items=backlog_items,
         epics=grouping["epics"],
         orphans=grouping["orphans"],
         main_stories=workstream["main_stories"],

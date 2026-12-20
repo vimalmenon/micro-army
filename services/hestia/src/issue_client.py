@@ -14,7 +14,9 @@ def _selected():
     return linear_client
 
 
-async def get_backlog() -> list[dict]:
+async def get_backlog(*, compact: bool = False) -> list[dict]:
+    if settings.issue_store == "mnemosyne" and compact:
+        return await _selected().get_backlog(compact=True)
     return await _selected().get_backlog()
 
 
