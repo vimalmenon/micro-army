@@ -1,9 +1,11 @@
 import asyncio
+import inspect
 import logging
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable, MutableMapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 import auth
 import httpx
@@ -195,6 +197,92 @@ async def build_orphan_stories() -> list[dict]:
         logger.error("failed to query Clio stories for orphan detection: %s", exc)
         return []
     return find_orphan_stories(items)
+
+
+async def link_orphans_to_wrapper(
+    wrapper_id: str,
+    orphan_ids: Iterable[str] | None,
+    store: object,
+) -> int:
+    """Link orphan story records to ``wrapper_id`` in ``store``, fail-soft.
+
+    ``store`` may be a mutable mapping of story-id -> story record (records are
+    updated in place with ``wrapper_id``, ``parent``, ``linked_at`` and an ISO
+    ``updated_at`` timestamp) or a client object exposing an async/sync
+    ``put_item(record)`` writer. Each orphan whose record is already linked to
+    the same wrapper is skipped. Per-orphan store failures are logged with
+    ``logger.error`` and skipped so this helper never raises out of store
+    errors; the return value is the number of orphan links written.
+    """
+    wrapper_text = str(wrapper_id or "").strip()
+    if not wrapper_text:
+        logger.error("failed to link orphans: empty wrapper id")
+        return 0
+
+    try:
+        raw_ids = (
+            [orphan_ids] if isinstance(orphan_ids, str) else list(orphan_ids or [])
+        )
+        candidate_ids = list(
+            dict.fromkeys(
+                str(item).strip()
+                for item in raw_ids
+                if str(item).strip() and str(item).strip() != wrapper_text
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 — malformed input must fail soft
+        logger.error("failed to link orphans to wrapper %s: %s", wrapper_text, exc)
+        return 0
+
+    linked = 0
+    now = datetime.now(timezone.utc).isoformat()
+    for orphan_id in candidate_ids:
+        try:
+            if isinstance(store, MutableMapping):
+                record = store.get(orphan_id)
+                if not isinstance(record, dict):
+                    raise KeyError(f"story record {orphan_id} not found")
+                if (
+                    str(record.get("wrapper_id") or "").strip() == wrapper_text
+                    and str(record.get("parent") or "").strip() == wrapper_text
+                ):
+                    logger.debug(
+                        "orphan %s already linked to wrapper %s",
+                        orphan_id,
+                        wrapper_text,
+                    )
+                    continue
+                record["wrapper_id"] = wrapper_text
+                record["parent"] = wrapper_text
+                record["linked_at"] = now
+                record["updated_at"] = now
+            else:
+                record = {
+                    "app": STORY_APP,
+                    "id": orphan_id,
+                    "identifier": orphan_id,
+                    "parent": wrapper_text,
+                    "wrapper_id": wrapper_text,
+                    "linked_at": now,
+                    "updated_at": now,
+                }
+                put_item_writer = getattr(store, "put_item", None)
+                if not callable(put_item_writer):
+                    raise AttributeError("store does not provide put_item")
+                result = put_item_writer(record)
+                if inspect.isawaitable(result):
+                    await result
+        except Exception as exc:  # noqa: BLE001 — store failures must not raise
+            logger.error(
+                "failed to link orphan %s to wrapper %s: %s",
+                orphan_id,
+                wrapper_text,
+                exc,
+            )
+            continue
+        linked += 1
+        logger.info("linked orphan %s to wrapper %s", orphan_id, wrapper_text)
+    return linked
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
