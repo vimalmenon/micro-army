@@ -45,6 +45,37 @@ def test_cors_preflight_allows_migrated_post_routes(client):
     assert "POST" in resp.headers["access-control-allow-methods"]
 
 
+def test_cors_preflight_allows_correlation_id_header(client):
+    """The admin SPA sends X-Correlation-ID on every request.
+
+    Without it in allow_headers every preflight is rejected with 400, so the
+    browser discards the response and every admin page fails with a CORS error.
+    """
+    resp = client.options(
+        "/po/board",
+        headers={
+            "Origin": "https://admin.completeautomate.com",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": (
+                "authorization,content-type,x-correlation-id"
+            ),
+        },
+    )
+    assert resp.status_code == 200
+    allowed = resp.headers["access-control-allow-headers"].lower()
+    assert "x-correlation-id" in allowed
+
+
+def test_cors_exposes_correlation_id_header(client):
+    """The SPA reads the echoed correlation ID to show it in error states."""
+    resp = client.get(
+        "/health", headers={"Origin": "https://admin.completeautomate.com"}
+    )
+    assert "X-Correlation-ID" in resp.headers.get(
+        "access-control-expose-headers", ""
+    )
+
+
 class TestAuth:
     def test_no_token_returns_401(self, client, _cognito_configured):
         resp = client.get("/messages")
