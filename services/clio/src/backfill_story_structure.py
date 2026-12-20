@@ -26,12 +26,35 @@ STORY_APP = "story"
 WRAPPER_ID = "main-story:backfill"
 PLACEHOLDER = "Acceptance criteria to be defined."
 CLIO_URL = os.getenv("CLIO_SVC_URL", "http://clio:8000")
-SIGNOFF_PATH = Path(
-    os.getenv(
-        "STORY_STRUCTURE_WIKI",
-        str(Path(__file__).resolve().parents[3] / "wiki" / "story-structure.md"),
-    )
-)
+
+
+def _resolve_story_structure_wiki(
+    env_path: str | None = None,
+    module_file: str | Path | None = None,
+) -> Path:
+    """Resolve the story-structure wiki path for repo and container layouts.
+
+    STORY_STRUCTURE_WIKI wins when set. Otherwise use the repo root for the
+    source layout (``<repo>/services/clio/src/...``) and fall back safely to
+    the service root when the module has fewer parents (``/app/src/...`` in
+    the container image), avoiding IndexError on shallow paths.
+    """
+    if env_path is None:
+        env_path = os.getenv("STORY_STRUCTURE_WIKI")
+    if env_path:
+        return Path(env_path)
+    resolved = Path(module_file or __file__).resolve()
+    parents = resolved.parents
+    if len(parents) > 3:
+        base = parents[3]
+    elif len(parents) > 1:
+        base = parents[1]
+    else:
+        base = parents[0]
+    return base / "wiki" / "story-structure.md"
+
+
+SIGNOFF_PATH = _resolve_story_structure_wiki()
 SIGNOFF_FORBIDDEN = ("pending", "todo", "tbd", "required", "template", "awaiting")
 HESTIA_URL = os.getenv("HESTIA_URL", "http://hestia:8000")
 HESTIA_TOKEN = os.getenv("HESTIA_ADMIN_TOKEN", os.getenv("HESTIA_API_KEY", ""))

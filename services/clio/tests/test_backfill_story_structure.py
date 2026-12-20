@@ -7,6 +7,7 @@ import sys
 from copy import deepcopy
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import backfill_story_structure as backfill
@@ -913,3 +914,47 @@ def test_apply_mode_creates_no_wrapper_when_no_orphans_detected(tmp_path):
     assert result["linked_orphans"] == 0
     assert result["writes"] == 0
     put_item.assert_not_awaited()
+
+
+def test_resolve_story_structure_wiki_repo_layout_uses_repo_root():
+    path = backfill._resolve_story_structure_wiki(
+        env_path="",
+        module_file=Path("/repo/services/clio/src/backfill_story_structure.py"),
+    )
+    assert path == Path("/repo/wiki/story-structure.md")
+
+
+def test_resolve_story_structure_wiki_container_layout_has_few_parents():
+    module = Path("/app/src/backfill_story_structure.py")
+    assert len(module.parents) == 3
+    path = backfill._resolve_story_structure_wiki(env_path="", module_file=module)
+    assert path == Path("/app/wiki/story-structure.md")
+    assert path.is_file() is False
+
+
+def test_resolve_story_structure_wiki_container_layout_not_index_error():
+    path = backfill._resolve_story_structure_wiki(
+        env_path="", module_file=Path("/app/src/backfill_story_structure.py")
+    )
+    assert path.name == "story-structure.md"
+    assert path.parent.name == "wiki"
+
+
+def test_resolve_story_structure_wiki_env_override_wins(monkeypatch, tmp_path):
+    target = tmp_path / "custom-wiki.md"
+    monkeypatch.setenv("STORY_STRUCTURE_WIKI", str(target))
+    path = backfill._resolve_story_structure_wiki(
+        module_file=Path("/app/src/backfill_story_structure.py")
+    )
+    assert path == target
+
+
+def test_check_signoff_absent_default_wiki_reports_missing_roles_without_error(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("STORY_STRUCTURE_WIKI", str(tmp_path / "missing-wiki.md"))
+    path = backfill._resolve_story_structure_wiki(
+        module_file=Path("/app/src/backfill_story_structure.py")
+    )
+    assert path.is_file() is False
+    assert backfill.check_signoff(path) == ["PO", "Oracle"]
