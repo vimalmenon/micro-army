@@ -109,7 +109,7 @@ def test_apply_mode_adds_acceptance_criteria_placeholders(tmp_path):
     assert written["updated_at"].endswith("+00:00")
 
 
-def test_apply_mode_creates_main_story_wrappers_for_orphans(tmp_path):
+def test_apply_mode_creates_main_story_wrappers_for_orphans(caplog, tmp_path):
     stories = [
         {
             "app": "story",
@@ -138,6 +138,11 @@ def test_apply_mode_creates_main_story_wrappers_for_orphans(tmp_path):
     assert result["wrappers"] == 1
     assert result["linked_orphans"] == 1
     assert result["writes"] == 2
+    assert any(
+        record.levelno == logging.INFO
+        and "created main-story wrapper" in record.getMessage()
+        for record in caplog.records
+    )
     written_items = [call.args[0] for call in put_item.await_args_list]
     wrapper = next(item for item in written_items if item.get("main_story"))
     assert wrapper["app"] == "story"
@@ -876,3 +881,35 @@ def test_cli_apply_n_change_run_prints_n_changes(capsys, tmp_path, monkeypatch):
     assert "Applied 2 changes" in out
     assert "Wrote 2 items" in out
     assert put_item.await_count == 2
+
+
+def test_apply_mode_creates_no_wrapper_when_no_orphans_detected(tmp_path):
+    stories = [
+        {
+            "app": "story",
+            "id": "S-1",
+            "identifier": "S-1",
+            "title": "Properly parented story",
+            "acceptance_criteria": "Given/When/Then",
+            "parent": "MAIN-1",
+        }
+    ]
+    put_item = AsyncMock(return_value={"ok": True})
+
+    with (
+        patch.object(backfill, "fetch_stories", new=AsyncMock(return_value=stories)),
+        patch.object(backfill, "put_item", new=put_item),
+    ):
+        result = asyncio.run(
+            backfill.run_backfill(
+                apply=True,
+                signoff_path=_approved_signoff(tmp_path),
+                wiki_path=tmp_path / "wiki.md",
+            )
+        )
+
+    assert result["orphans"] == 0
+    assert result["wrappers"] == 0
+    assert result["linked_orphans"] == 0
+    assert result["writes"] == 0
+    put_item.assert_not_awaited()
