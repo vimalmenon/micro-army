@@ -1,10 +1,12 @@
 """Tests for the feature catalog."""
 
 import asyncio
+import time
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+import feature_catalog as fc
 from feature_catalog import (
     KOKORO_FEATURE_ENTRY,
     build_feature_catalog,
@@ -294,3 +296,40 @@ def test_invalidate_forces_rebuild_and_new_rollup():
 
     assert query.await_count == 2
     assert articles.await_count == 2
+
+
+def test_stale_catalog_is_served_while_it_refreshes_in_the_background():
+    stale = [{"key": "product-owner"}]
+    fresh = [{"key": "product-owner", "done": 3}]
+    fc._catalog_cache = (time.monotonic() - 1.0, stale)
+
+    async def run():
+        assemble = AsyncMock(return_value=fresh)
+        with patch("feature_catalog._assemble_feature_catalog", new=assemble):
+            served = await fc.build_feature_catalog()
+            await asyncio.sleep(0)
+            refreshed = await fc.build_feature_catalog()
+        return served, refreshed, assemble
+
+    served, refreshed, assemble = asyncio.run(run())
+    assert served is stale
+    assert refreshed is fresh
+    assert assemble.await_count == 1
+
+
+def test_failed_background_refresh_keeps_the_cached_catalog():
+    stale = [{"key": "product-owner"}]
+    fc._catalog_cache = (time.monotonic() - 1.0, stale)
+
+    async def run():
+        failing = AsyncMock(side_effect=RuntimeError("upstream down"))
+        with patch("feature_catalog._assemble_feature_catalog", new=failing):
+            served = await fc.build_feature_catalog()
+            await asyncio.sleep(0)
+            again = await fc.build_feature_catalog()
+        return served, again, failing
+
+    served, again, failing = asyncio.run(run())
+    assert served is stale
+    assert again is stale
+    assert failing.await_count == 1
