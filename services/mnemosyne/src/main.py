@@ -39,6 +39,7 @@ from models import (
     TableCounts,
     UserResponse,
     build_backlog_snapshot_item,
+    find_orphan_stories,
 )
 
 from shared.correlation import CorrelationIdMiddleware, correlation_headers
@@ -184,6 +185,16 @@ async def build_compliance_report() -> ComplianceReport:
     return ComplianceReport(
         missing_acceptance_criteria=missing, unparented_stories=unparented
     )
+
+
+async def build_orphan_stories() -> list[dict]:
+    """Return orphan stories from the story store (no parent/wrapper), or [] on error."""
+    try:
+        items = await query_items(STORY_APP)
+    except Exception as exc:  # noqa: BLE001 — Clio failures must not break callers
+        logger.error("failed to query Clio stories for orphan detection: %s", exc)
+        return []
+    return find_orphan_stories(items)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
