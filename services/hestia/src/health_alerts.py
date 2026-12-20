@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from clio_client import get_item, put_item
 from config import settings
 from push import send_notification
-from self_health import get_self_health
+from self_health import check_root_disk_usage, get_self_health
 from service_health import check_all_services
 
 APP_PARTITION = "health-alerts"
@@ -147,3 +147,27 @@ async def check_self_health_and_notify() -> dict:
     except Exception as exc:
         logger.warning("Self-health alert check failed: %s", exc, exc_info=True)
         return {"enabled": True, "error": str(exc), "checked_at": _now()}
+
+
+async def check_root_disk_and_notify() -> dict:
+    """Emit a health alert through the existing push path when root disk >= 80%."""
+    try:
+        result = check_root_disk_usage()
+        usage = result.get("usage", 0.0)
+        if not result.get("alert"):
+            return {"alert": False, "usage": usage, "pushed": 0, "checked_at": _now()}
+        pushed = 1 if await _push(
+            f"⚠️ Hestia root disk usage is {usage:.1f}%",
+            f"Root disk usage is {usage:.1f}% (threshold "
+            f"{result.get('threshold_percent', 80.0)}%). Free space on the Hestia host.",
+        ) else 0
+        return {"alert": True, "usage": usage, "pushed": pushed, "checked_at": _now()}
+    except Exception as exc:
+        logger.warning("Root disk usage alert check failed: %s", exc, exc_info=True)
+        return {"alert": False, "usage": None, "pushed": 0, "error": str(exc), "checked_at": _now()}
+
+
+check_root_disk_usage_and_notify = check_root_disk_and_notify
+check_disk_usage_and_notify = check_root_disk_and_notify
+emit_root_disk_usage_alert = check_root_disk_and_notify
+notify_root_disk_usage = check_root_disk_and_notify
