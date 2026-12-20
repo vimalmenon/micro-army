@@ -1,6 +1,8 @@
 """Feature catalog assembled from curated Clio records and live rollups."""
 
+import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 
 from athena_client import list_articles
@@ -151,44 +153,94 @@ async def seed_feature_catalog() -> int:
     return created
 
 
+CATALOG_CACHE_TTL_SECONDS = 60.0
+WIKI_INDEX_CACHE_TTL_SECONDS = 300.0
+
+_catalog_cache: tuple[float, list[dict]] | None = None
+_wiki_index_cache: tuple[float, list[dict]] | None = None
+
+
+def invalidate_feature_catalog_cache() -> None:
+    """Drop the cached catalog and wiki index."""
+    global _catalog_cache, _wiki_index_cache
+    _catalog_cache = None
+    _wiki_index_cache = None
+
+
+async def _wiki_articles() -> list[dict]:
+    """Return the Athena wiki article list, cached briefly.
+
+    The catalog only reads article ids and titles, and the list is expensive
+    (Athena returns every article body), so it is cached for longer than the
+    catalog itself.
+    """
+    global _wiki_index_cache
+    now = time.monotonic()
+    if _wiki_index_cache is not None and now < _wiki_index_cache[0]:
+        return _wiki_index_cache[1]
+
+    articles = await list_articles()
+    _wiki_index_cache = (
+        time.monotonic() + WIKI_INDEX_CACHE_TTL_SECONDS,
+        articles,
+    )
+    return articles
+
+
 async def build_feature_catalog() -> list[dict]:
-    """Return curated feature records enriched with live rollup and wiki data."""
+    """Return curated feature records enriched with live rollup and wiki data.
+
+    The assembled catalog is cached for ``CATALOG_CACHE_TTL_SECONDS``: building
+    it pages the whole Mnemosyne backlog, reads the Clio story-feature mapping
+    and lists every wiki article, which is too slow to repeat on each page load.
+    """
+    global _catalog_cache
+    now = time.monotonic()
+    if _catalog_cache is not None and now < _catalog_cache[0]:
+        return _catalog_cache[1]
+
+    entries = await _assemble_feature_catalog()
+    _catalog_cache = (time.monotonic() + CATALOG_CACHE_TTL_SECONDS, entries)
+    return entries
+
+
+async def _assemble_feature_catalog() -> list[dict]:
     await seed_feature_catalog()
 
     curated = await query_items(FEATURE_CATALOG_APP)
     curated_by_id = {item.get("id"): item for item in curated}
 
+    rollup_result, wiki_result = await asyncio.gather(
+        rollup_story_features(), _wiki_articles(), return_exceptions=True
+    )
+
     by_name: dict[str, dict] = {}
-    try:
-        rollup = await rollup_story_features()
-        by_name = {item["feature"]: item for item in rollup.get("features", [])}
-    except Exception:
+    if isinstance(rollup_result, BaseException):
         logger.warning(
             "failed to enrich feature catalog with story rollup",
-            exc_info=True,
+            exc_info=rollup_result,
         )
+    else:
+        by_name = {item["feature"]: item for item in rollup_result.get("features", [])}
 
     wiki_by_id: dict = {}
     wiki_by_title: dict[str, dict] = {}
-    try:
-        articles = await list_articles()
-        wiki_by_id = {article.get("id"): article for article in articles}
-        wiki_by_title = {
-            str(article.get("title", "")).casefold(): article for article in articles
-        }
-    except Exception:
+    if isinstance(wiki_result, BaseException):
         logger.warning(
             "failed to enrich feature catalog with wiki articles",
-            exc_info=True,
+            exc_info=wiki_result,
         )
+    else:
+        wiki_by_id = {article.get("id"): article for article in wiki_result}
+        wiki_by_title = {
+            str(article.get("title", "")).casefold(): article for article in wiki_result
+        }
 
     entries = []
     for slug, feature in FEATURE_KEYS.items():
         canonical_name = str(feature["name"])
         item = curated_by_id.get(slug, {})
-        docs_slug = str(
-            item.get("docs_slug") or FEATURE_DOC_SLUGS.get(slug, "")
-        )
+        docs_slug = str(item.get("docs_slug") or FEATURE_DOC_SLUGS.get(slug, ""))
         article = wiki_by_id.get(docs_slug) or wiki_by_title.get(
             canonical_name.casefold()
         )
@@ -199,26 +251,21 @@ async def build_feature_catalog() -> list[dict]:
                 "key": slug,
                 "name": str(item.get("name") or canonical_name),
                 "description": str(
-                    item.get("description")
-                    or FEATURE_DESCRIPTIONS.get(slug, "")
+                    item.get("description") or FEATURE_DESCRIPTIONS.get(slug, "")
                 ),
                 "status": str(item.get("status") or "live"),
                 "owning_agent": str(
-                    item.get("owning_agent")
-                    or FEATURE_OWNING_AGENTS.get(slug, "")
+                    item.get("owning_agent") or FEATURE_OWNING_AGENTS.get(slug, "")
                 ),
                 "canonical_feature_key": str(
                     item.get("canonical_feature_key") or canonical_name
                 ),
                 "aliases": item.get("aliases") or [],
                 "docs_slug": article.get("id") if article else docs_slug or None,
-                "docs_title": (
-                    str(article.get("title") or "") if article else None
-                ),
+                "docs_title": (str(article.get("title") or "") if article else None),
                 "routes": item.get("routes") or FEATURE_ROUTES.get(slug, []),
                 "api_endpoints": (
-                    item.get("api_endpoints")
-                    or FEATURE_API_ENDPOINTS.get(slug, [])
+                    item.get("api_endpoints") or FEATURE_API_ENDPOINTS.get(slug, [])
                 ),
                 "done": int(rollup.get("done", 0)),
                 "total": int(rollup.get("total", 0)),
@@ -248,9 +295,7 @@ async def build_feature_catalog() -> list[dict]:
                 "canonical_feature_key": item.get("canonical_feature_key") or None,
                 "aliases": item.get("aliases") or [],
                 "docs_slug": docs_slug,
-                "docs_title": (
-                    str(article.get("title") or "") if article else None
-                ),
+                "docs_title": (str(article.get("title") or "") if article else None),
                 "routes": item.get("routes") or [],
                 "api_endpoints": item.get("api_endpoints") or [],
                 "done": 0,

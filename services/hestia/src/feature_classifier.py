@@ -224,8 +224,7 @@ async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> d
 
 async def rollup_story_features() -> dict:
     """Return deterministic done/total progress from persisted story features."""
-    backlog = await get_backlog()
-    mapping = await list_story_features()
+    backlog, mapping = await asyncio.gather(get_backlog(), list_story_features())
     done_states = {"Done", "Canceled", "Duplicate"}
     leaves = [
         story
@@ -281,8 +280,7 @@ async def feature_stories(feature: str) -> list[dict]:
     if feature not in CANONICAL_FEATURES and feature != "unclassified":
         return []
 
-    backlog = await get_backlog()
-    mapping = await list_story_features()
+    backlog, mapping = await asyncio.gather(get_backlog(), list_story_features())
     leaves = [
         story
         for story in backlog
