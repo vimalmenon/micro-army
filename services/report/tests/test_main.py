@@ -3,7 +3,7 @@ import logging
 from unittest.mock import AsyncMock, patch
 
 import main
-from models import Report
+from models import DailyReport, Report
 
 DURATION_FIELDS = (
     "median_grooming_duration",
@@ -91,3 +91,21 @@ def test_generate_report_awaits_helper_when_mocked_with_direct_awaitable():
 
     assert helper.await_count == 1
     assert result.model_dump(include=set(STATS)) == STATS
+
+
+def test_report_and_dailyreport_model_defaults() -> None:
+    for report in (Report(), DailyReport()):
+        assert report.day is None
+        assert report.groomed == 0
+        assert report.completed == 0
+        assert report.no_data is False
+        assert report.line == ""
+        assert report.metrics == {}
+        assert report.bullets == []
+        assert report.qa_pass == 0
+        assert report.qa_fail == 0
+        assert report.qa_results == []
+        assert report.median_grooming_duration is None
+        assert report.mean_grooming_duration is None
+        assert report.median_cycle_duration is None
+        assert report.mean_cycle_duration is None
