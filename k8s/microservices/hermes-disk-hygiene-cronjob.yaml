@@ -1,5 +1,12 @@
 # Disk hygiene skeleton and follow-up: COM-2892 / COM-2894 / COM-2897.
 # Arachne precedent: services/arachne/cronjob.yaml in homelab-army (*/15 * * * *).
+# 2026-12-18 one-off cleanup (COM-2897):
+# apt 7.0GB
+# npm 2.9GB
+# uv 1.8GB
+# backup zips 2.1GB
+# old tools 1.6GB
+# Disk usage: 93% -> 66%
 apiVersion: batch/v1
 kind: CronJob
 metadata:

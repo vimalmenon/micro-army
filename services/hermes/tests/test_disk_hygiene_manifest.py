@@ -6,7 +6,15 @@ import yaml
 def test_disk_hygiene_cronjob_manifest():
     root = Path(__file__).resolve().parents[3]
     path = root / "k8s/microservices/hermes-disk-hygiene-cronjob.yaml"
-    manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw_manifest = path.read_text(encoding="utf-8")
+    manifest = yaml.safe_load(raw_manifest)
+
+    assert "apt 7.0GB" in raw_manifest
+    assert "npm 2.9GB" in raw_manifest
+    assert "uv 1.8GB" in raw_manifest
+    assert "backup zips 2.1GB" in raw_manifest
+    assert "old tools 1.6GB" in raw_manifest
+    assert "93% -> 66%" in raw_manifest
 
     assert manifest["apiVersion"] == "batch/v1"
     assert manifest["kind"] == "CronJob"
