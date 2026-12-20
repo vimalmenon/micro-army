@@ -643,6 +643,70 @@ def _propagate_parent_started_at(
         )
 
 
+def _rollup_terminal_parents(child_identifier: str, parent_id: str | None) -> None:
+    """Close eligible containers without applying ordinary story transition gates."""
+    if parent_id is None:
+        return
+
+    try:
+        conn = get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            visited: set[str] = set()
+            while parent_id is not None and parent_id not in visited:
+                visited.add(parent_id)
+                parent = conn.execute(
+                    "SELECT id, state, parent_id, grooming_completed_at "
+                    "FROM issues WHERE id=?",
+                    (parent_id,),
+                ).fetchone()
+                if parent is None or parent["state"] in _TERMINAL_STATES:
+                    break
+
+                children = conn.execute(
+                    "SELECT id, state FROM issues WHERE parent_id=? AND id<>?",
+                    (parent_id, parent_id),
+                ).fetchall()
+                if not children or any(
+                    child["state"] not in _TERMINAL_STATES for child in children
+                ):
+                    break
+
+                now = _iso_now()
+                grooming_completed_at = (
+                    now
+                    if parent["state"] == "Grooming"
+                    else parent["grooming_completed_at"]
+                )
+                conn.execute(
+                    "UPDATE issues SET state='Done', completed_at=?, "
+                    "grooming_completed_at=? WHERE id=?",
+                    (now, grooming_completed_at, parent_id),
+                )
+                _write_history(
+                    conn, parent_id, "state", parent["state"], "Done", "epic-rollup"
+                )
+                logger.info(
+                    "container rollup closed %s as Done from child %s",
+                    parent_id,
+                    child_identifier,
+                )
+                parent_id = parent["parent_id"]
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+    except Exception:
+        logger.error(
+            "container rollup failed for child %s (parent %s)",
+            child_identifier,
+            parent_id,
+            exc_info=True,
+        )
+
+
 def _set_started_at_if_null(conn, target_id: str, value: str) -> None:
     """Set a target issue's started_at to value only when it is currently NULL."""
     row = conn.execute(
@@ -791,6 +855,12 @@ def _update_state_impl(
             _write_history(conn, identifier, "state", row["state"], state, actor)
 
         conn.commit()
+        if (
+            row["state"] != state
+            and state in _TERMINAL_STATES
+            and parent_id is not None
+        ):
+            _rollup_terminal_parents(identifier, parent_id)
         if (
             row["state"] != state
             and state in {"In Progress", "In Review"}
