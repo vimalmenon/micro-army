@@ -213,3 +213,55 @@ def render_day_bullets(
 
 
 render_day = render_day_bullets
+
+
+UNASSIGNED_LANE = "unassigned"
+
+
+def _agent_lane_from_record(record: Any) -> str:
+    if isinstance(record, Mapping):
+        labels = record.get("labels")
+        if isinstance(labels, (list, tuple)):
+            for label in labels:
+                if isinstance(label, str):
+                    normalized = label.strip()
+                    if normalized.lower().startswith("agent:"):
+                        lane = normalized.split(":", 1)[1].strip()
+                        if lane:
+                            return lane
+        for key in ("agent_label", "agentLabel", "agent", "assigned_agent", "lane"):
+            if key in record and record.get(key) is not None:
+                value = record[key]
+                if isinstance(value, str):
+                    normalized = value.strip()
+                    if normalized.lower().startswith("agent:"):
+                        normalized = normalized.split(":", 1)[1].strip()
+                    if normalized:
+                        return normalized
+                elif value is not None:
+                    text = str(value).strip()
+                    if text:
+                        return text
+    elif isinstance(record, str):
+        normalized = record.strip()
+        if normalized:
+            if normalized.lower().startswith("agent:"):
+                normalized = normalized.split(":", 1)[1].strip()
+            if normalized:
+                return normalized
+    return UNASSIGNED_LANE
+
+
+def build_lane_throughput(records: Iterable[Any] = ()) -> dict[str, int]:
+    """Count records per agent lane, bucketing missing/None lanes as unassigned."""
+    counts: dict[str, int] = {}
+    for record in records or ():
+        lane = _agent_lane_from_record(record)
+        counts[lane] = counts.get(lane, 0) + 1
+    return counts
+
+
+lane_throughput = build_lane_throughput
+lane_throughput_counts = build_lane_throughput
+throughput_by_lane = build_lane_throughput
+compute_lane_throughput = build_lane_throughput
