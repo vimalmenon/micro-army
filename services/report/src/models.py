@@ -22,6 +22,9 @@ class Report(BaseModel):
     mean_grooming_duration: Optional[float] = None
     median_cycle_duration: Optional[float] = None
     mean_cycle_duration: Optional[float] = None
+    rework_count: int = 0
+    lane_throughput: dict[str, int] = Field(default_factory=dict)
+    priority_mix: dict[str, int] = Field(default_factory=dict)
 
 
 ReportModel = Report
