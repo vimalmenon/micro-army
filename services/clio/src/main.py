@@ -220,6 +220,82 @@ apply_unparented_backfill = apply_unparented_stories_backfill
 run_unparented_backfill = apply_unparented_stories_backfill
 
 
+TERMINAL_STORY_STATES = frozenset({"Done", "Canceled", "Archived", "Duplicate"})
+
+
+async def backfill_terminal_started_at(story: dict) -> dict:
+    """Backfill a terminal story's missing started_at from its started children.
+
+    When a story transitions into a terminal state with its own ``started_at``
+    missing/NULL, query the Clio story partition for child stories (records whose
+    ``parent`` matches this story's id or identifier) and set the story's
+    ``started_at`` to the minimum non-NULL child ``started_at``. Non-NULL own
+    ``started_at`` values are never overwritten. Query failures are logged with
+    ``logger.error`` and swallowed so the transition is not blocked; write
+    failures are treated the same way. Returns the (possibly mutated) story dict.
+    """
+    if not isinstance(story, dict):
+        return story
+    state = story.get("state")
+    if state is not None and state not in TERMINAL_STORY_STATES:
+        return story
+    if story.get("started_at") is not None:
+        return story
+
+    story_id = story.get("id") or story.get("identifier")
+    identifier = story.get("identifier") or story_id
+    identifiers = {value for value in (story_id, identifier) if value}
+
+    try:
+        result = dynamo.query(
+            settings.dynamo_table_name,
+            key_condition_expression="app = :app",
+            expression_attr_values={":app": STORY_PARTITION},
+        )
+        if inspect.isawaitable(result):
+            result = await result
+    except Exception as exc:
+        logger.error("failed to query child stories for %s: %s", story_id, exc)
+        return story
+
+    items = [item for item in (result or []) if isinstance(item, dict)]
+    if any("parent" in item for item in items):
+        children = [item for item in items if item.get("parent") in identifiers]
+    else:
+        children = items
+
+    starts = [
+        child["started_at"]
+        for child in children
+        if isinstance(child.get("started_at"), str) and child.get("started_at")
+    ]
+    if not starts:
+        return story
+
+    started_at = min(starts)
+    story["started_at"] = started_at
+
+    if story_id:
+        key = {"app": str(story.get("app") or STORY_PARTITION), "id": str(story_id)}
+        try:
+            update = dynamo.update_item(
+                settings.dynamo_table_name,
+                key=key,
+                update_expression="SET started_at = :started_at",
+                expression_attr_values={":started_at": started_at},
+            )
+            if inspect.isawaitable(update):
+                await update
+            logger.info(
+                "backfilled started_at for %s from child stories: %s",
+                story_id,
+                started_at,
+            )
+        except Exception as exc:
+            logger.error("failed to backfill started_at for %s: %s", story_id, exc)
+    return story
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Backfill story acceptance criteria")
     parser.add_argument("--apply", action="store_true", default=False)
