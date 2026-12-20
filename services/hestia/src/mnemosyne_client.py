@@ -34,7 +34,6 @@ def _require_api_key() -> None:
 
 
 BACKLOG_PAGE_SIZE = 250
-BACKLOG_PAGE_CONCURRENCY = 4
 # Mnemosyne answers in ~50ms but its SQLite (NFS-backed) stalls for seconds under a
 # write burst, so a 15s page timeout turned one slow page into a 502 for the whole
 # grooming pass. Retry transport failures instead of failing the pass.
@@ -43,14 +42,21 @@ PAGE_ATTEMPTS = 3
 PAGE_RETRY_DELAYS = (1.0, 3.0)
 
 
-async def _fetch_page(client: httpx.AsyncClient, offset: int) -> dict:
+async def _fetch_page(
+    client: httpx.AsyncClient, cursor: str | None = None, state: str | None = None
+) -> dict:
     """Fetch one page of the Mnemosyne backlog, retrying transport hiccups."""
+    params: dict[str, int | str] = {"limit": BACKLOG_PAGE_SIZE}
+    if cursor is not None:
+        params["cursor"] = cursor
+    if state is not None:
+        params["state"] = state
     last_exc: Exception | None = None
     for attempt in range(PAGE_ATTEMPTS):
         try:
             resp = await client.get(
                 _url("/api/v1/issues"),
-                params={"limit": BACKLOG_PAGE_SIZE, "offset": offset},
+                params=params,
                 headers=_headers(),
             )
             if not 200 <= resp.status_code < 300:
@@ -61,12 +67,12 @@ async def _fetch_page(client: httpx.AsyncClient, offset: int) -> dict:
             if attempt < PAGE_ATTEMPTS - 1:
                 await asyncio.sleep(PAGE_RETRY_DELAYS[attempt])
     raise UpstreamError(
-        f"mnemosyne page at offset {offset} failed after {PAGE_ATTEMPTS} attempts "
+        f"mnemosyne page at cursor {cursor!r} failed after {PAGE_ATTEMPTS} attempts "
         f"({type(last_exc).__name__})"
     )
 
 
-async def get_backlog(*, strict: bool = False) -> list[dict]:
+async def get_backlog(*, strict: bool = False, state: str | None = None) -> list[dict]:
     if not settings.mnemosyne_api_key:
         if strict:
             _require_api_key()
@@ -74,30 +80,11 @@ async def get_backlog(*, strict: bool = False) -> list[dict]:
         return []
 
     async with httpx.AsyncClient(timeout=BACKLOG_TIMEOUT) as client:
-        first = await _fetch_page(client, 0)
-        items: list[dict] = list(first.get("items", []))
-        next_cursor = first.get("next_cursor")
-        if next_cursor is None:
-            return items
-
-        total = first.get("total")
-        if not isinstance(total, int) or total <= BACKLOG_PAGE_SIZE:
-            # No usable total to size the fan-out: walk the cursor sequentially.
-            offset: int | str | None = next_cursor
-            while offset is not None:
-                page = await _fetch_page(client, int(offset))
-                items.extend(page.get("items", []))
-                offset = page.get("next_cursor")
-            return items
-
-        offsets = list(range(BACKLOG_PAGE_SIZE, total, BACKLOG_PAGE_SIZE))
-        for start in range(0, len(offsets), BACKLOG_PAGE_CONCURRENCY):
-            chunk = offsets[start : start + BACKLOG_PAGE_CONCURRENCY]
-            pages = await asyncio.gather(
-                *(_fetch_page(client, offset) for offset in chunk)
-            )
-            for page in pages:
-                items.extend(page.get("items", []))
+        page = await _fetch_page(client, state=state)
+        items: list[dict] = list(page.get("items", []))
+        while (cursor := page.get("next_cursor")) is not None:
+            page = await _fetch_page(client, cursor, state)
+            items.extend(page.get("items", []))
         return items
 
 

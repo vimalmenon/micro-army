@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from auth import VALID_STATES
+from config import settings
 from db import get_connection
 from fastapi import HTTPException
 
@@ -117,11 +118,45 @@ def build_issue_dict(conn, row, labels: list[str] | None = None) -> dict:
     }
 
 
-def list_issues(state: str | None = None, limit: int = 50, offset: int = 0) -> dict:
+def _use_dynamo() -> bool:
+    return settings.store_backend == "dynamo"
+
+
+def list_issues(
+    state: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    cursor: str | None = None,
+    label: str | None = None,
+) -> dict:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.list_issues(state, limit, offset, cursor, label)
+
+    if cursor is not None:
+        if not re.fullmatch(r"[0-9]+", cursor):
+            raise ValueError("invalid cursor")
+        try:
+            cursor_offset = int(cursor)
+        except ValueError as exc:
+            raise ValueError("invalid cursor") from exc
+        if cursor_offset > 2**63 - 1:
+            raise ValueError("invalid cursor")
+        if offset == 0:
+            offset = cursor_offset
     conn = get_connection()
     try:
-        where = " WHERE state = ?" if state is not None else ""
-        params = (state,) if state is not None else ()
+        clauses, params = [], []
+        if state is not None:
+            clauses.append("state = ?")
+            params.append(state)
+        if label is not None:
+            clauses.append(
+                "EXISTS (SELECT 1 FROM issue_labels WHERE issue_id=issues.id AND label=?)"
+            )
+            params.append(label)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
 
         total = conn.execute(f"SELECT COUNT(*) FROM issues{where}", params).fetchone()[
             0
@@ -173,6 +208,12 @@ def create_issue(
     actor: str = "elara",
     labels: list[str] | None = None,
 ) -> dict:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.create_issue(
+            title, description, priority, parent_id, actor, labels
+        )
     label_list = sorted(set(labels or ()))
     validate_profile_if_present(label_list)
     conn = get_connection()
@@ -230,6 +271,10 @@ def import_issues(issues: list[dict]) -> dict:
     Preserves historical states on insert; existing issues must pass the Done
     gate on state changes. Deterministically replaces labels and comments.
     """
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.import_issues(issues)
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -376,6 +421,10 @@ def _write_history(
 
 
 def get_issue(identifier: str) -> dict | None:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.get_issue(identifier)
     conn = get_connection()
     try:
         row = conn.execute(
@@ -407,6 +456,15 @@ def update_issue(
     caller: str | None = None,
     source: str | None = None,
 ) -> dict:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.update_issue(
+            identifier, title, description, parent=parent, invalidate_qa=invalidate_qa,
+            qa_specs_revision=qa_specs_revision,
+            expected_qa_specs_revision=expected_qa_specs_revision,
+            caller=caller, source=source,
+        )
     if (
         title is None
         and description is None
@@ -892,6 +950,12 @@ def update_state(
     expected_revision: str | None = None,
 ) -> dict:
     """Update issue state, ignoring nested/re-entrant calls for the same issue."""
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.update_state(
+            identifier, state, actor, expected_state, expected_revision
+        )
     if state not in VALID_STATES:
         raise HTTPException(status_code=400, detail=f"invalid state '{state}'")
     in_flight = _in_flight_state_updates.get()
@@ -920,6 +984,13 @@ def record_qa_review(
     *,
     submission_token: str,
 ) -> dict:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.record_qa_review(
+            identifier, verdict, findings, evidence, reviewer,
+            submission_token=submission_token,
+        )
     verdict = verdict.strip().lower()
     if verdict not in {"pass", "fail"}:
         raise ValueError("verdict must be 'pass' or 'fail'")
@@ -1014,6 +1085,10 @@ def record_qa_review(
 
 
 def update_priority(identifier: str, priority: int, actor: str = "elara") -> dict:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.update_priority(identifier, priority, actor)
     if not 0 <= priority <= 4:
         raise ValueError("priority must be between 0 and 4")
 
@@ -1049,6 +1124,10 @@ def update_priority(identifier: str, priority: int, actor: str = "elara") -> dic
 
 
 def delete_issue(identifier: str) -> dict:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.delete_issue(identifier)
     conn = get_connection()
     try:
         cursor = conn.execute(
@@ -1065,6 +1144,10 @@ def delete_issue(identifier: str) -> dict:
 
 
 def find_user_by_email(email: str) -> dict | None:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.find_user_by_email(email)
     conn = get_connection()
     try:
         row = conn.execute(
@@ -1089,6 +1172,10 @@ def find_user_by_email(email: str) -> dict | None:
 
 
 def update_assignee(identifier: str, email: str, actor: str = "elara") -> dict:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.update_assignee(identifier, email, actor)
     user = find_user_by_email(email)
     if not user:
         raise ValueError(f"user {email} not found")
@@ -1132,6 +1219,10 @@ def _require_issue(conn, identifier: str) -> None:
 
 
 def get_activity(identifier: str) -> dict:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.get_activity(identifier)
     conn = get_connection()
     try:
         conn.execute("BEGIN")
@@ -1149,6 +1240,10 @@ def get_activity(identifier: str) -> dict:
 
 
 def add_comment(identifier: str, body: str, author: str) -> dict:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.add_comment(identifier, body, author)
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1183,6 +1278,10 @@ def add_comment(identifier: str, body: str, author: str) -> dict:
 
 
 def add_label(identifier: str, label: str, actor: str = "elara") -> None:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.add_label(identifier, label, actor)
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1199,6 +1298,10 @@ def add_label(identifier: str, label: str, actor: str = "elara") -> None:
 
 
 def remove_label(identifier: str, label: str, actor: str = "elara") -> None:
+    if _use_dynamo():
+        import dynamo_service
+
+        return dynamo_service.remove_label(identifier, label, actor)
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
