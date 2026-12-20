@@ -71,6 +71,17 @@ def test_compliance_counts_entire_backlog(backlog_reads):
     po.list_story_specs.assert_awaited_once_with(strict=True)
 
 
+def test_violations_include_the_original_backlog_items(backlog_reads):
+    result = asyncio.run(po.story_structure_violations())
+    backlog = po.get_backlog.return_value
+    assert result == {
+        "total": len(backlog),
+        "items": backlog,
+        "missing_acceptance_criteria": [backlog[2], backlog[5]],
+        "unparented": [backlog[4], backlog[5]],
+    }
+
+
 def test_compliance_is_read_only(backlog_reads, no_story_writes):
     asyncio.run(po.story_structure_compliance())
 

@@ -75,7 +75,15 @@ async def update_issue(
     identifier: str,
     title: str | None = None,
     description: str | None = None,
+    *,
+    parent_id: str | None = None,
 ) -> dict:
+    if parent_id is not None:
+        if settings.issue_store != "mnemosyne":
+            raise ValueError("parent updates require the Mnemosyne issue backend")
+        return await _selected().update_issue(
+            identifier, title, description, parent_id=parent_id
+        )
     return await _selected().update_issue(identifier, title, description)
 
 
