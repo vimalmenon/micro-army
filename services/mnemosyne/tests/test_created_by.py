@@ -8,12 +8,12 @@ from db import get_connection, init_db
 from fastapi.testclient import TestClient
 
 
-def assert_issue_creator(client, headers, creator):
-    response = client.get("/api/v1/issues/COM-1", headers=headers)
+def assert_issue_creator(sqlite_client, headers, creator):
+    response = sqlite_client.get("/api/v1/issues/COM-1", headers=headers)
     assert response.status_code == 200
     assert response.json()["created_by"] == creator
 
-    response = client.get("/api/v1/issues", headers=headers)
+    response = sqlite_client.get("/api/v1/issues", headers=headers)
     assert response.status_code == 200
     assert response.json()["items"][0]["created_by"] == creator
 
@@ -24,8 +24,8 @@ def assert_issue_creator(client, headers, creator):
     assert [row["actor"] for row in rows] == [creator]
 
 
-def test_create_sets_created_by_from_actor_and_default(client: TestClient, headers):
-    response = client.post(
+def test_create_sets_created_by_from_actor_and_default(sqlite_client: TestClient, headers):
+    response = sqlite_client.post(
         "/api/v1/issues", json={"title": "First", "labels": ["profile:admin"]}, headers=headers
     )
     assert response.status_code == 201
@@ -34,22 +34,22 @@ def test_create_sets_created_by_from_actor_and_default(client: TestClient, heade
         "url": None,
         "created_by": "elara",
     }
-    assert_issue_creator(client, headers, "elara")
+    assert_issue_creator(sqlite_client, headers, "elara")
 
 
-def test_create_sets_created_by_from_x_actor_header(client: TestClient, headers):
-    response = client.post(
+def test_create_sets_created_by_from_x_actor_header(sqlite_client: TestClient, headers):
+    response = sqlite_client.post(
         "/api/v1/issues",
         json={"title": "First", "labels": ["profile:admin"]},
         headers={**headers, "X-Actor": "Alice"},
     )
     assert response.status_code == 201
     assert response.json()["created_by"] == "Alice"
-    assert_issue_creator(client, headers, "Alice")
+    assert_issue_creator(sqlite_client, headers, "Alice")
 
 
-def test_mutation_responses_preserve_creator(client: TestClient, headers):
-    response = client.post(
+def test_mutation_responses_preserve_creator(sqlite_client: TestClient, headers):
+    response = sqlite_client.post(
         "/api/v1/issues",
         json={"title": "First", "labels": ["profile:admin"]},
         headers={**headers, "X-Actor": "Bob"},
@@ -61,7 +61,7 @@ def test_mutation_responses_preserve_creator(client: TestClient, headers):
         ("priority", {"priority": 2}),
         ("labels", {"label": "agent:macbook"}),
     ]:
-        response = client.post(
+        response = sqlite_client.post(
             f"/api/v1/issues/COM-1/{endpoint}",
             json=body,
             headers={**headers, "X-Actor": "Alice"},
@@ -71,9 +71,9 @@ def test_mutation_responses_preserve_creator(client: TestClient, headers):
 
 
 def test_reentrant_update_state_returns_without_recursion(
-    client: TestClient, headers, monkeypatch
+    sqlite_client: TestClient, headers, monkeypatch
 ):
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues", json={"title": "Reentrant", "labels": ["profile:admin"]}, headers=headers
     )
     assert response.status_code == 201
@@ -106,8 +106,8 @@ def test_reentrant_update_state_returns_without_recursion(
     assert [tuple(row) for row in history] == [("Backlog", "In Progress")]
 
 
-def test_migration_adds_column_and_backfills_legacy_db(db_path):
-    with closing(sqlite3.connect(db_path)) as conn:
+def test_migration_adds_column_and_backfills_legacy_db(sqlite_db_path):
+    with closing(sqlite3.connect(sqlite_db_path)) as conn:
         conn.executescript("""
             CREATE TABLE issues (
                 id TEXT PRIMARY KEY, title TEXT NOT NULL,
@@ -131,9 +131,9 @@ def test_migration_adds_column_and_backfills_legacy_db(db_path):
                 ('6', 'COM-1', 'state', 'someone', '2025-01-03T00:00:00');
             """)
 
-    init_db(db_path)
+    init_db(sqlite_db_path)
 
-    with closing(sqlite3.connect(db_path)) as conn:
+    with closing(sqlite3.connect(sqlite_db_path)) as conn:
         assert "created_by" in {
             row[1] for row in conn.execute("PRAGMA table_info(issues)")
         }
@@ -142,14 +142,14 @@ def test_migration_adds_column_and_backfills_legacy_db(db_path):
         conn.execute("UPDATE issues SET created_by='manual' WHERE id='COM-1'")
         conn.commit()
 
-        init_db(db_path)
+        init_db(sqlite_db_path)
 
         assert dict(conn.execute(query)) == {"COM-1": "manual", "COM-2": None}
 
 
-def test_import_accepts_created_by_and_defaults(client: TestClient, headers):
+def test_import_accepts_created_by_and_defaults(sqlite_client: TestClient, headers):
     path = "/api/v1/issues"
-    response = client.post(
+    response = sqlite_client.post(
         f"{path}/import",
         json={
             "issues": [
@@ -161,11 +161,11 @@ def test_import_accepts_created_by_and_defaults(client: TestClient, headers):
     )
     assert response.status_code == 200
     assert (
-        client.get(f"{path}/COM-1", headers=headers).json()["created_by"] == "importer"
+        sqlite_client.get(f"{path}/COM-1", headers=headers).json()["created_by"] == "importer"
     )
-    assert client.get(f"{path}/COM-2", headers=headers).json()["created_by"] == "elara"
+    assert sqlite_client.get(f"{path}/COM-2", headers=headers).json()["created_by"] == "elara"
 
-    response = client.post(
+    response = sqlite_client.post(
         f"{path}/import",
         json={
             "issues": [{"identifier": "COM-1", "title": "A", "created_by": "updated"}]
@@ -174,16 +174,16 @@ def test_import_accepts_created_by_and_defaults(client: TestClient, headers):
     )
     assert response.status_code == 200
     assert (
-        client.get(f"{path}/COM-1", headers=headers).json()["created_by"] == "updated"
+        sqlite_client.get(f"{path}/COM-1", headers=headers).json()["created_by"] == "updated"
     )
 
 
 @pytest.mark.parametrize(
     "creator_fields", [{}, {"created_by": ""}], ids=["missing", "empty"]
 )
-def test_reimport_preserves_creator(client: TestClient, headers, creator_fields):
+def test_reimport_preserves_creator(sqlite_client: TestClient, headers, creator_fields):
     path = "/api/v1/issues"
-    created = client.post(
+    created = sqlite_client.post(
         path,
         json={"title": "Original", "labels": ["profile:admin"]},
         headers={**headers, "X-Actor": "alice"},
@@ -191,7 +191,7 @@ def test_reimport_preserves_creator(client: TestClient, headers, creator_fields)
     assert created.status_code == 201
     identifier = created.json()["identifier"]
 
-    response = client.post(
+    response = sqlite_client.post(
         f"{path}/import",
         json={
             "issues": [
@@ -206,18 +206,18 @@ def test_reimport_preserves_creator(client: TestClient, headers, creator_fields)
         headers=headers,
     )
     assert response.status_code == 200
-    issue = client.get(f"{path}/{identifier}", headers=headers).json()
+    issue = sqlite_client.get(f"{path}/{identifier}", headers=headers).json()
     assert issue["title"] == "Revised"
     assert issue["state"] == "In Progress"
     assert issue["created_by"] == "alice"
 
 
-def _create_parent_and_child(client: TestClient, headers) -> None:
-    response = client.post(
+def _create_parent_and_child(sqlite_client: TestClient, headers) -> None:
+    response = sqlite_client.post(
         "/api/v1/issues", json={"title": "Parent", "labels": ["profile:admin"]}, headers=headers
     )
     assert response.status_code == 201
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues",
         json={"title": "Child", "parent_id": "COM-1", "labels": ["profile:admin"]},
         headers=headers,
@@ -225,8 +225,8 @@ def _create_parent_and_child(client: TestClient, headers) -> None:
     assert response.status_code == 201
 
 
-def _install_started_at_audit(db_path: str) -> None:
-    with closing(get_connection(db_path)) as conn:
+def _install_started_at_audit(sqlite_db_path: str) -> None:
+    with closing(get_connection(sqlite_db_path)) as conn:
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS started_at_audit (issue_id TEXT NOT NULL, value TEXT);
             CREATE TRIGGER IF NOT EXISTS audit_started_at
@@ -239,8 +239,8 @@ def _install_started_at_audit(db_path: str) -> None:
         conn.commit()
 
 
-def _history_snapshot(db_path: str):
-    with closing(get_connection(db_path)) as conn:
+def _history_snapshot(sqlite_db_path: str):
+    with closing(get_connection(sqlite_db_path)) as conn:
         return [
             tuple(row)
             for row in conn.execute(
@@ -251,17 +251,17 @@ def _history_snapshot(db_path: str):
 
 
 def test_propagation_writes_each_target_at_most_once(
-    client: TestClient, headers, db_path
+    sqlite_client: TestClient, headers, sqlite_db_path
 ):
-    _create_parent_and_child(client, headers)
-    _install_started_at_audit(db_path)
+    _create_parent_and_child(sqlite_client, headers)
+    _install_started_at_audit(sqlite_db_path)
 
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
     )
     assert response.status_code == 200
 
-    with closing(get_connection(db_path)) as conn:
+    with closing(get_connection(sqlite_db_path)) as conn:
         rows = conn.execute(
             "SELECT issue_id, value FROM started_at_audit ORDER BY rowid"
         ).fetchall()
@@ -277,9 +277,9 @@ def test_propagation_writes_each_target_at_most_once(
 
 
 def test_propagation_does_not_call_update_state_recursively(
-    client: TestClient, headers, monkeypatch
+    sqlite_client: TestClient, headers, monkeypatch
 ):
-    _create_parent_and_child(client, headers)
+    _create_parent_and_child(sqlite_client, headers)
     calls: list[tuple[str, str]] = []
     original_update_state = service.update_state
 
@@ -292,21 +292,21 @@ def test_propagation_does_not_call_update_state_recursively(
 
     assert result == {"identifier": "COM-2", "state": "In Progress"}
     assert calls == [("COM-2", "In Progress")]
-    parent = client.get("/api/v1/issues/COM-1", headers=headers)
+    parent = sqlite_client.get("/api/v1/issues/COM-1", headers=headers)
     assert parent.status_code == 200
     assert parent.json()["started_at"] is not None
 
 
 def test_second_identical_update_state_writes_nothing_and_adds_no_history(
-    client: TestClient, headers, db_path
+    sqlite_client: TestClient, headers, sqlite_db_path
 ):
-    _create_parent_and_child(client, headers)
-    first = client.post(
+    _create_parent_and_child(sqlite_client, headers)
+    first = sqlite_client.post(
         "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
     )
     assert first.status_code == 200
-    history_before = _history_snapshot(db_path)
-    with closing(get_connection(db_path)) as conn:
+    history_before = _history_snapshot(sqlite_db_path)
+    with closing(get_connection(sqlite_db_path)) as conn:
         started_before = {
             row["id"]: row["started_at"]
             for row in conn.execute(
@@ -316,20 +316,20 @@ def test_second_identical_update_state_writes_nothing_and_adds_no_history(
     assert started_before["COM-1"] is not None
     assert started_before["COM-1"] == started_before["COM-2"]
 
-    _install_started_at_audit(db_path)
+    _install_started_at_audit(sqlite_db_path)
     service._propagate_parent_started_at(
         {"identifier": "COM-2", "parent_id": "COM-1"}, started_before["COM-1"]
     )
     service._propagate_parent_started_at(
         {"identifier": "COM-2", "parent_id": "COM-1"}, started_before["COM-1"]
     )
-    second = client.post(
+    second = sqlite_client.post(
         "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
     )
     assert second.status_code == 200
     assert second.json()["state"] == "In Progress"
 
-    with closing(get_connection(db_path)) as conn:
+    with closing(get_connection(sqlite_db_path)) as conn:
         audit_count = conn.execute("SELECT COUNT(*) FROM started_at_audit").fetchone()[
             0
         ]
@@ -340,7 +340,7 @@ def test_second_identical_update_state_writes_nothing_and_adds_no_history(
             ).fetchall()
         }
     assert audit_count == 0
-    assert _history_snapshot(db_path) == history_before
+    assert _history_snapshot(sqlite_db_path) == history_before
     assert started_after == started_before
     assert (
         sum(1 for row in history_before if row[1] == "COM-2" and row[2] == "state") == 1

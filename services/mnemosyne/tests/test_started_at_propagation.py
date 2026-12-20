@@ -207,10 +207,10 @@ def test_terminal_transition_without_children_leaves_started_at_null(client, hea
 
 
 def test_terminal_transition_logs_child_started_at_store_failure(
-    client, headers, monkeypatch, caplog
+    sqlite_client, headers, monkeypatch, caplog
 ):
     child_start = "2025-01-02T10:00:00Z"
-    _import_parent_with_child_timestamps(client, headers, None, [child_start])
+    _import_parent_with_child_timestamps(sqlite_client, headers, None, [child_start])
     writes = []
 
     def fail_write(conn, identifier, value):
@@ -222,13 +222,13 @@ def test_terminal_transition_logs_child_started_at_store_failure(
 
     monkeypatch.setattr(service, "_set_started_at_if_null", fail_write)
     with caplog.at_level(logging.ERROR, logger=service.__name__):
-        response = client.post(
+        response = sqlite_client.post(
             "/api/v1/issues/COM-100/state", json={"state": "Canceled"}, headers=headers
         )
 
     assert response.status_code == 200
     assert writes == [("COM-100", child_start, "Canceled")]
-    parent = client.get("/api/v1/issues/COM-100", headers=headers)
+    parent = sqlite_client.get("/api/v1/issues/COM-100", headers=headers)
     assert parent.status_code == 200
     assert parent.json()["state"] == "Canceled"
     assert parent.json()["started_at"] is None
@@ -240,15 +240,15 @@ def test_terminal_transition_logs_child_started_at_store_failure(
     assert "simulated store failure" in caplog.text
 
 
-def test_propagation_does_not_write_duplicate_history(client, headers, db_path):
-    _create_parent_and_child(client, headers)
+def test_propagation_does_not_write_duplicate_history(sqlite_client, headers, sqlite_db_path):
+    _create_parent_and_child(sqlite_client, headers)
 
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
     )
     assert response.status_code == 200
 
-    with closing(get_connection(db_path)) as conn:
+    with closing(get_connection(sqlite_db_path)) as conn:
         rows = conn.execute(
             "SELECT 1 FROM issue_history WHERE issue_id=? AND field='started_at'",
             ("COM-1",),
@@ -271,8 +271,10 @@ def test_child_in_review_sets_parent_started_at(client, headers):
     assert parent.json()["started_at"] == child.json()["started_at"]
 
 
-def test_helper_writes_parent_started_at_only_when_null(client, headers, db_path):
-    _create_parent_and_child(client, headers)
+def test_helper_writes_parent_started_at_only_when_null(
+    sqlite_client, headers, sqlite_db_path
+):
+    _create_parent_and_child(sqlite_client, headers)
 
     import service
 
@@ -280,12 +282,14 @@ def test_helper_writes_parent_started_at_only_when_null(client, headers, db_path
         {"identifier": "COM-2", "parent_id": "COM-1"}, "2025-02-01T00:00:00Z"
     )
 
-    with closing(get_connection(db_path)) as conn:
+    with closing(get_connection(sqlite_db_path)) as conn:
         row = conn.execute("SELECT started_at FROM issues WHERE id='COM-1'").fetchone()
     assert row["started_at"] == "2025-02-01T00:00:00Z"
 
 
-def test_helper_never_overwrites_non_null_parent_started_at(client, headers, db_path):
+def test_helper_never_overwrites_non_null_parent_started_at(
+    sqlite_client, headers, sqlite_db_path
+):
     issues = [
         {
             "identifier": "COM-100",
@@ -301,7 +305,7 @@ def test_helper_never_overwrites_non_null_parent_started_at(client, headers, db_
             "parent_id": "COM-100",
         },
     ]
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/import", json={"issues": issues}, headers=headers
     )
     assert response.status_code == 200
@@ -312,15 +316,15 @@ def test_helper_never_overwrites_non_null_parent_started_at(client, headers, db_
         {"identifier": "COM-101", "parent_id": "COM-100"}, "2025-02-01T00:00:00Z"
     )
 
-    with closing(get_connection(db_path)) as conn:
+    with closing(get_connection(sqlite_db_path)) as conn:
         row = conn.execute(
             "SELECT started_at FROM issues WHERE id='COM-100'"
         ).fetchone()
     assert row["started_at"] == "2025-01-01T00:00:00Z"
 
 
-def test_helper_does_not_call_update_state_recursively(client, headers, monkeypatch):
-    _create_parent_and_child(client, headers)
+def test_helper_does_not_call_update_state_recursively(sqlite_client, headers, monkeypatch):
+    _create_parent_and_child(sqlite_client, headers)
 
     import service
 
@@ -332,11 +336,11 @@ def test_helper_does_not_call_update_state_recursively(client, headers, monkeypa
         {"identifier": "COM-2", "parent_id": "COM-1"}, "2025-02-01T00:00:00Z"
     )
 
-    parent = client.get("/api/v1/issues/COM-1", headers=headers).json()
+    parent = sqlite_client.get("/api/v1/issues/COM-1", headers=headers).json()
     assert parent["started_at"] == "2025-02-01T00:00:00Z"
 
 
-def test_helper_logs_missing_parent_and_does_not_raise(client, caplog):
+def test_helper_logs_missing_parent_and_does_not_raise(sqlite_client, caplog):
     import service
 
     with caplog.at_level(logging.INFO, logger="service"):
@@ -347,7 +351,7 @@ def test_helper_logs_missing_parent_and_does_not_raise(client, caplog):
     assert any("COM-404" in record.getMessage() for record in caplog.records)
 
 
-def test_helper_logs_no_parent_and_does_not_raise(client, caplog):
+def test_helper_logs_no_parent_and_does_not_raise(sqlite_client, caplog):
     import service
 
     with caplog.at_level(logging.INFO, logger="service"):
@@ -359,7 +363,7 @@ def test_helper_logs_no_parent_and_does_not_raise(client, caplog):
 
 
 def test_helper_store_failure_logs_error_and_does_not_raise(
-    client, caplog, monkeypatch
+    sqlite_client, caplog, monkeypatch
 ):
     import service
 
@@ -376,10 +380,10 @@ def test_helper_store_failure_logs_error_and_does_not_raise(
 
 
 def test_update_state_persists_child_when_parent_propagation_fails_soft(
-    client, headers, db_path, caplog
+    sqlite_client, headers, sqlite_db_path, caplog
 ):
-    _create_parent_and_child(client, headers)
-    with closing(get_connection(db_path)) as conn:
+    _create_parent_and_child(sqlite_client, headers)
+    with closing(get_connection(sqlite_db_path)) as conn:
         conn.execute(
             """
             CREATE TRIGGER fail_parent_started_at
@@ -393,13 +397,13 @@ def test_update_state_persists_child_when_parent_propagation_fails_soft(
         conn.commit()
 
     with caplog.at_level(logging.ERROR, logger="service"):
-        response = client.post(
+        response = sqlite_client.post(
             "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
         )
 
     assert response.status_code == 200
-    child = client.get("/api/v1/issues/COM-2", headers=headers).json()
-    parent = client.get("/api/v1/issues/COM-1", headers=headers).json()
+    child = sqlite_client.get("/api/v1/issues/COM-2", headers=headers).json()
+    parent = sqlite_client.get("/api/v1/issues/COM-1", headers=headers).json()
     assert child["state"] == "In Progress"
     assert child["started_at"] is not None
     assert parent["started_at"] is None
@@ -407,20 +411,20 @@ def test_update_state_persists_child_when_parent_propagation_fails_soft(
 
 
 def test_set_started_at_if_null_skips_when_target_already_matches(
-    client, headers, db_path
+    sqlite_client, headers, sqlite_db_path
 ):
     started_at = "2025-01-02T10:00:00Z"
     issues = [
         {"identifier": "COM-100", "title": "Started", "started_at": started_at},
         {"identifier": "COM-101", "title": "Not started", "started_at": None},
     ]
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/import", json={"issues": issues}, headers=headers
     )
     assert response.status_code == 200
 
     statements = []
-    with closing(get_connection(db_path)) as conn:
+    with closing(get_connection(sqlite_db_path)) as conn:
         conn.set_trace_callback(statements.append)
         service._set_started_at_if_null(conn, "COM-100", started_at)
         service._set_started_at_if_null(conn, "COM-100", "2025-01-03T10:00:00Z")
@@ -439,7 +443,7 @@ def test_set_started_at_if_null_skips_when_target_already_matches(
 
 
 def test_parent_propagation_skips_started_at_write_when_parent_already_equal(
-    client, headers, recorded_statements
+    sqlite_client, headers, recorded_statements
 ):
     started_at = "2025-01-02T10:00:00Z"
     issues = [
@@ -452,55 +456,55 @@ def test_parent_propagation_skips_started_at_write_when_parent_already_equal(
             "parent_id": "COM-100",
         },
     ]
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/import", json={"issues": issues}, headers=headers
     )
     assert response.status_code == 200
     recorded_statements.clear()
 
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/COM-101/state", json={"state": "In Progress"}, headers=headers
     )
     assert response.status_code == 200
     assert not _started_at_updates(recorded_statements)
 
-    parent = client.get("/api/v1/issues/COM-100", headers=headers)
-    child = client.get("/api/v1/issues/COM-101", headers=headers)
+    parent = sqlite_client.get("/api/v1/issues/COM-100", headers=headers)
+    child = sqlite_client.get("/api/v1/issues/COM-101", headers=headers)
     assert parent.status_code == child.status_code == 200
     assert parent.json()["started_at"] == child.json()["started_at"] == started_at
     assert child.json()["state"] == "In Progress"
 
 
 def test_second_identical_update_state_call_performs_no_additional_started_at_write(
-    client, headers, db_path, recorded_statements
+    sqlite_client, headers, sqlite_db_path, recorded_statements
 ):
-    _create_parent_and_child(client, headers)
+    _create_parent_and_child(sqlite_client, headers)
     recorded_statements.clear()
 
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
     )
     assert response.status_code == 200
     assert _started_at_updates(recorded_statements)
-    parent = client.get("/api/v1/issues/COM-1", headers=headers)
-    child = client.get("/api/v1/issues/COM-2", headers=headers)
+    parent = sqlite_client.get("/api/v1/issues/COM-1", headers=headers)
+    child = sqlite_client.get("/api/v1/issues/COM-2", headers=headers)
     assert parent.status_code == child.status_code == 200
     started_at = child.json()["started_at"]
     assert started_at is not None
     assert parent.json()["started_at"] == started_at
     recorded_statements.clear()
 
-    response = client.post(
+    response = sqlite_client.post(
         "/api/v1/issues/COM-2/state", json={"state": "In Progress"}, headers=headers
     )
     assert response.status_code == 200
     assert not _started_at_updates(recorded_statements)
-    parent = client.get("/api/v1/issues/COM-1", headers=headers)
-    child = client.get("/api/v1/issues/COM-2", headers=headers)
+    parent = sqlite_client.get("/api/v1/issues/COM-1", headers=headers)
+    child = sqlite_client.get("/api/v1/issues/COM-2", headers=headers)
     assert parent.status_code == child.status_code == 200
     assert parent.json()["started_at"] == child.json()["started_at"] == started_at
 
-    with closing(get_connection(db_path)) as conn:
+    with closing(get_connection(sqlite_db_path)) as conn:
         rows = conn.execute(
             "SELECT 1 FROM issue_history WHERE issue_id IN (?, ?) AND field='started_at'",
             ("COM-1", "COM-2"),

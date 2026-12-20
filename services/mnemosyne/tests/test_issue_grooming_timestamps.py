@@ -105,9 +105,9 @@ def _assert_grooming_timestamps(issue):
 
 
 def test_service_get_issue_preserves_fields_with_null_grooming_timestamps(
-    client: TestClient, headers
+    sqlite_client: TestClient, headers
 ):
-    _create_issue(client, headers, ISSUE_SUMMARY["title"])
+    _create_issue(sqlite_client, headers, ISSUE_SUMMARY["title"])
 
     issue = service.get_issue("COM-1")
 

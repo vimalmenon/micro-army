@@ -6,9 +6,9 @@ from db import get_connection, init_db
 from fastapi.testclient import TestClient
 
 
-def test_write_history_dedupes_identical_transitions(db_path):
-    init_db(db_path)
-    with closing(get_connection(db_path)) as conn:
+def test_write_history_dedupes_identical_transitions(sqlite_db_path):
+    init_db(sqlite_db_path)
+    with closing(get_connection(sqlite_db_path)) as conn:
         conn.execute("INSERT INTO issues (id, title) VALUES ('COM-1', 'First')")
         for old_value, new_value in [
             ("Backlog", "In Progress"),
@@ -31,14 +31,14 @@ def test_write_history_dedupes_identical_transitions(db_path):
     ]
 
 
-def test_state_history_dedupes_repeated_transitions(client: TestClient, headers):
-    response = client.post(
+def test_state_history_dedupes_repeated_transitions(sqlite_client: TestClient, headers):
+    response = sqlite_client.post(
         "/api/v1/issues", json={"title": "First", "labels": ["profile:admin"]}, headers=headers
     )
     assert response.status_code == 201
 
     for state in ("In Progress", "Backlog", "In Progress"):
-        response = client.post(
+        response = sqlite_client.post(
             "/api/v1/issues/COM-1/state", json={"state": state}, headers=headers
         )
         assert response.status_code == 200

@@ -21,6 +21,15 @@ EMPTY_REVIEW = {
 
 @pytest.fixture
 def issue(client, headers):
+    _create_issue(client, headers)
+
+
+@pytest.fixture
+def sqlite_issue(sqlite_client, headers):
+    _create_issue(sqlite_client, headers)
+
+
+def _create_issue(client, headers):
     assert (
         client.post(
             ISSUES, json={"title": "QA gate", "labels": ["profile:admin"]}, headers=headers
@@ -44,8 +53,8 @@ def _review(client, headers, verdict="pass", **fields):
     )
 
 
-def _history(db_path):
-    with closing(get_connection(db_path)) as conn:
+def _history(sqlite_db_path):
+    with closing(get_connection(sqlite_db_path)) as conn:
         rows = conn.execute(
             "SELECT field, old_value, new_value, actor FROM issue_history "
             "WHERE issue_id='COM-1' ORDER BY rowid"
@@ -54,12 +63,12 @@ def _history(db_path):
 
 
 @pytest.mark.parametrize("state", ["Backlog", "In Progress", "In Review"])
-def test_direct_done_requires_qa(client, headers, issue, db_path, state):
-    assert _move(client, headers, state).status_code == 200
-    before = client.get(ISSUE, headers=headers).json()
-    history = _history(db_path)
+def test_direct_done_requires_qa(sqlite_client, headers, sqlite_issue, sqlite_db_path, state):
+    assert _move(sqlite_client, headers, state).status_code == 200
+    before = sqlite_client.get(ISSUE, headers=headers).json()
+    history = _history(sqlite_db_path)
 
-    response = _move(client, headers, "Done")
+    response = _move(sqlite_client, headers, "Done")
     assert response.status_code == 422
     assert response.json()["detail"] == (
         "QA sign-off (pass) is required before Done"
@@ -68,29 +77,29 @@ def test_direct_done_requires_qa(client, headers, issue, db_path, state):
     )
     assert before["state"] == state
     assert before["completed_at"] is None
-    assert client.get(ISSUE, headers=headers).json() == before
-    assert _history(db_path) == history
+    assert sqlite_client.get(ISSUE, headers=headers).json() == before
+    assert _history(sqlite_db_path) == history
 
 
 def test_stale_expected_state_preserves_issue_qa_and_history(
-    client, headers, issue, db_path
+    sqlite_client, headers, sqlite_issue, sqlite_db_path
 ):
-    assert _move(client, headers, "In Review").status_code == 200
-    assert _review(client, headers, evidence=[EVIDENCE]).status_code == 200
-    before = client.get(ISSUE, headers=headers).json()
-    history = _history(db_path)
+    assert _move(sqlite_client, headers, "In Review").status_code == 200
+    assert _review(sqlite_client, headers, evidence=[EVIDENCE]).status_code == 200
+    before = sqlite_client.get(ISSUE, headers=headers).json()
+    history = _history(sqlite_db_path)
     assert before["state"] == "Done"
     assert before["qa_verdict"] == "pass"
 
-    response = client.post(
+    response = sqlite_client.post(
         STATE_URL, json={"state": "Todo", "expected_state": "Blocked"}, headers=headers
     )
     assert response.status_code == 409
     assert response.json() == {
         "detail": "issue COM-1 is in state 'Done', expected 'Blocked'"
     }
-    assert client.get(ISSUE, headers=headers).json() == before
-    assert _history(db_path) == history
+    assert sqlite_client.get(ISSUE, headers=headers).json() == before
+    assert _history(sqlite_db_path) == history
 
 
 def test_matching_activity_revision_allows_state_update(client, headers, issue):
@@ -213,24 +222,26 @@ def test_qa_review_requires_key_and_existing_issue(client, headers):
     ],
 )
 def test_invalid_qa_review_leaves_issue_untouched(
-    client, headers, issue, db_path, state, payload, detail
+    sqlite_client, headers, sqlite_issue, sqlite_db_path, state, payload, detail
 ):
-    before = _move(client, headers, state).json()
-    history = _history(db_path)
-    response = _review(client, headers, **payload)
+    before = _move(sqlite_client, headers, state).json()
+    history = _history(sqlite_db_path)
+    response = _review(sqlite_client, headers, **payload)
     assert response.status_code == 422
     assert response.json()["detail"] == (
         "QA evidence must be absolute http(s) URLs" if detail == "bad URL" else detail
     )
-    assert client.get(ISSUE, headers=headers).json() == before
-    assert _history(db_path) == history
+    assert sqlite_client.get(ISSUE, headers=headers).json() == before
+    assert _history(sqlite_db_path) == history
 
 
-def test_pass_persists_review_and_completes_atomically(client, headers, issue, db_path):
+def test_pass_persists_review_and_completes_atomically(
+    sqlite_client, headers, sqlite_issue, sqlite_db_path
+):
     second_link = "http://example.com/verify"
-    review_state = _move(client, headers, "In Review").json()
+    review_state = _move(sqlite_client, headers, "In Review").json()
     response = _review(
-        client,
+        sqlite_client,
         headers,
         verdict=" PASS ",
         findings=" All criteria verified ",
@@ -249,7 +260,7 @@ def test_pass_persists_review_and_completes_atomically(client, headers, issue, d
         "reviewer": "analyst",
     }
     assert datetime.fromisoformat(result["reviewed_at"]).tzinfo is not None
-    done = client.get(ISSUE, headers=headers).json()
+    done = sqlite_client.get(ISSUE, headers=headers).json()
     assert done["state"] == "Done"
     assert done["started_at"] == review_state["started_at"]
     assert done["completed_at"] == result["reviewed_at"]
@@ -257,18 +268,18 @@ def test_pass_persists_review_and_completes_atomically(client, headers, issue, d
         done[f"qa_{field}"] == result[field]
         for field in ("verdict", "findings", "evidence", "reviewed_at", "reviewer")
     )
-    history = _history(db_path)
+    history = _history(sqlite_db_path)
     assert history[-2:] == [
         ("state", "In Review", "Done", "analyst"),
         ("qa_verdict", None, "pass", "analyst"),
     ]
-    response = _move(client, headers, "Done")
+    response = _move(sqlite_client, headers, "Done")
     assert response.status_code == 200
     assert response.json() == done
-    assert _history(db_path) == history
+    assert _history(sqlite_db_path) == history
     assert (
         _review(
-            client,
+            sqlite_client,
             headers,
             findings="All criteria verified",
             evidence=[EVIDENCE, second_link],
@@ -277,17 +288,19 @@ def test_pass_persists_review_and_completes_atomically(client, headers, issue, d
         ).json()
         == result
     )
-    assert _history(db_path) == history
+    assert _history(sqlite_db_path) == history
 
 
-def test_fail_persists_feedback_until_resubmission(client, headers, issue, db_path):
-    assert _move(client, headers, "In Review").status_code == 200
+def test_fail_persists_feedback_until_resubmission(
+    sqlite_client, headers, sqlite_issue, sqlite_db_path
+):
+    assert _move(sqlite_client, headers, "In Review").status_code == 200
     response = _review(
-        client, {**headers, "X-Actor": "qa-agent"}, "fail", findings=" Fix retries "
+        sqlite_client, {**headers, "X-Actor": "qa-agent"}, "fail", findings=" Fix retries "
     )
     assert response.status_code == 200
     assert response.json()["state"] == "In Progress"
-    failed = client.get(ISSUE, headers=headers).json()
+    failed = sqlite_client.get(ISSUE, headers=headers).json()
     assert (
         failed.items()
         >= {
@@ -300,16 +313,16 @@ def test_fail_persists_feedback_until_resubmission(client, headers, issue, db_pa
             "qa_reviewed_at": response.json()["reviewed_at"],
         }.items()
     )
-    history = _history(db_path)
+    history = _history(sqlite_db_path)
     assert history[-2:] == [
         ("state", "In Review", "In Progress", "qa-agent"),
         ("qa_verdict", None, "fail", "qa-agent"),
     ]
-    assert _move(client, headers, "Done").status_code == 422
-    assert _move(client, headers, "In Progress").json() == failed
-    assert _history(db_path) == history
-    assert _move(client, headers, "In Review").json().items() >= EMPTY_REVIEW.items()
-    assert _move(client, headers, "Done").status_code == 422
+    assert _move(sqlite_client, headers, "Done").status_code == 422
+    assert _move(sqlite_client, headers, "In Progress").json() == failed
+    assert _history(sqlite_db_path) == history
+    assert _move(sqlite_client, headers, "In Review").json().items() >= EMPTY_REVIEW.items()
+    assert _move(sqlite_client, headers, "Done").status_code == 422
 
 
 def test_reopening_done_requires_fresh_sign_off(client, headers, issue):
@@ -442,26 +455,26 @@ def test_specs_edit_revokes_authoritative_submission(
 
 
 @pytest.mark.parametrize("completed_at", ["2025-01-03T10:00:00Z", None])
-def test_imported_done_is_untouched(client, headers, db_path, completed_at):
+def test_imported_done_is_untouched(sqlite_client, headers, sqlite_db_path, completed_at):
     payload = {
         "identifier": "COM-1",
         "title": "Historical issue",
         "state": "Done",
         "completed_at": completed_at,
     }
-    response = client.post(
+    response = sqlite_client.post(
         f"{ISSUES}/import", json={"issues": [payload]}, headers=headers
     )
     assert response.status_code == 200
-    before = client.get(ISSUE, headers=headers).json()
+    before = sqlite_client.get(ISSUE, headers=headers).json()
     assert (
         before.items()
         >= {"state": "Done", "completed_at": completed_at, **EMPTY_REVIEW}.items()
     )
-    response = _move(client, headers, "Done")
+    response = _move(sqlite_client, headers, "Done")
     assert response.status_code == 200
     assert response.json() == before
-    assert _history(db_path) == []
+    assert _history(sqlite_db_path) == []
 
 
 @pytest.mark.parametrize("state", ["Done", "done", " Done "])
@@ -505,15 +518,15 @@ def test_import_changing_review_description_revokes_submission(client, headers, 
     "evidence", ["not JSON", '{"url":"https://example.com"}', "[42]"]
 )
 def test_unreadable_saved_evidence_defaults_to_empty(
-    client, headers, issue, db_path, evidence
+    sqlite_client, headers, sqlite_issue, sqlite_db_path, evidence
 ):
-    with closing(get_connection(db_path)) as conn, conn:
+    with closing(get_connection(sqlite_db_path)) as conn, conn:
         conn.execute("UPDATE issues SET qa_evidence=? WHERE id='COM-1'", (evidence,))
-    assert client.get(ISSUE, headers=headers).json()["qa_evidence"] == []
+    assert sqlite_client.get(ISSUE, headers=headers).json()["qa_evidence"] == []
 
 
-def test_init_schema_migrates_done_story_without_qa_columns(db_path):
-    with closing(get_connection(db_path)) as conn, conn:
+def test_init_schema_migrates_done_story_without_qa_columns(sqlite_db_path):
+    with closing(get_connection(sqlite_db_path)) as conn, conn:
         conn.execute(
             """
             CREATE TABLE issues (
@@ -544,14 +557,14 @@ def test_init_schema_migrates_done_story_without_qa_columns(db_path):
 
 
 def test_update_issue_explicit_invalidate_qa_resets_in_review_to_in_progress(
-    client, headers, issue, db_path
+    sqlite_client, headers, sqlite_issue, sqlite_db_path
 ):
-    review = _move(client, headers, "In Review")
+    review = _move(sqlite_client, headers, "In Review")
     assert review.status_code == 200
     token = review.json()["qa_submission_token"]
     assert token
 
-    response = client.patch(ISSUE, headers=headers, json={"invalidate_qa": True})
+    response = sqlite_client.patch(ISSUE, headers=headers, json={"invalidate_qa": True})
 
     assert response.status_code == 200
     body = response.json()
@@ -561,11 +574,11 @@ def test_update_issue_explicit_invalidate_qa_resets_in_review_to_in_progress(
     assert body.items() >= EMPTY_REVIEW.items()
     assert (
         _review(
-            client, headers, evidence=[EVIDENCE], submission_token=token
+            sqlite_client, headers, evidence=[EVIDENCE], submission_token=token
         ).status_code
         == 422
     )
-    current = client.get(ISSUE, headers=headers).json()
+    current = sqlite_client.get(ISSUE, headers=headers).json()
     assert current["state"] == "In Progress"
     assert current["qa_verdict"] is None
-    assert ("state", "In Review", "In Progress", "elara") in _history(db_path)
+    assert ("state", "In Review", "In Progress", "elara") in _history(sqlite_db_path)

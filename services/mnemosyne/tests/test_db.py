@@ -14,11 +14,11 @@ def _assert_nullable_grooming_columns(conn: sqlite3.Connection) -> None:
 
 
 class TestDatabase:
-    def test_init_db_creates_tables_and_is_idempotent(self, db_path: str):
-        init_db(db_path)
-        init_db(db_path)
+    def test_init_db_creates_tables_and_is_idempotent(self, sqlite_db_path: str):
+        init_db(sqlite_db_path)
+        init_db(sqlite_db_path)
 
-        conn = get_connection(db_path)
+        conn = get_connection(sqlite_db_path)
         try:
             tables = {
                 row["name"]
@@ -39,19 +39,21 @@ class TestDatabase:
             "users",
         }
 
-    def test_fresh_grooming_timestamp_columns_are_idempotent(self, db_path: str):
-        init_db(db_path)
+    def test_fresh_grooming_timestamp_columns_are_idempotent(self, sqlite_db_path: str):
+        init_db(sqlite_db_path)
 
-        with closing(get_connection(db_path)) as conn:
+        with closing(get_connection(sqlite_db_path)) as conn:
             _assert_nullable_grooming_columns(conn)
             columns = conn.execute("PRAGMA table_info(issues)").fetchall()
 
-            init_db(db_path)
+            init_db(sqlite_db_path)
 
             assert conn.execute("PRAGMA table_info(issues)").fetchall() == columns
 
-    def test_legacy_grooming_timestamp_migration_preserves_values(self, db_path: str):
-        with closing(get_connection(db_path)) as conn:
+    def test_legacy_grooming_timestamp_migration_preserves_values(
+        self, sqlite_db_path: str
+    ):
+        with closing(get_connection(sqlite_db_path)) as conn:
             conn.executescript("""
                 CREATE TABLE issues (
                     id TEXT PRIMARY KEY,
@@ -70,11 +72,11 @@ class TestDatabase:
                 "FROM issues WHERE id = 'COM-1'"
             )
 
-            init_db(db_path)
+            init_db(sqlite_db_path)
             _assert_nullable_grooming_columns(conn)
             assert tuple(conn.execute(select_timestamps).fetchone()) == (None, None)
 
-            init_db(db_path)
+            init_db(sqlite_db_path)
             assert tuple(conn.execute(select_timestamps).fetchone()) == (None, None)
 
             timestamps = ("2026-01-04T10:00:00Z", "2026-01-04T11:00:00Z")
@@ -85,11 +87,11 @@ class TestDatabase:
             )
             conn.commit()
 
-            init_db(db_path)
+            init_db(sqlite_db_path)
             assert tuple(conn.execute(select_timestamps).fetchone()) == timestamps
 
-    def test_get_connection_uses_wal_and_row_factory(self, db_path: str):
-        conn = get_connection(db_path)
+    def test_get_connection_uses_wal_and_row_factory(self, sqlite_db_path: str):
+        conn = get_connection(sqlite_db_path)
         try:
             init_schema(conn)
             conn.commit()
@@ -106,30 +108,30 @@ class TestDatabase:
         finally:
             conn.close()
 
-    def test_wal_is_persisted_for_later_connections(self, db_path: str):
-        init_db(db_path)
+    def test_wal_is_persisted_for_later_connections(self, sqlite_db_path: str):
+        init_db(sqlite_db_path)
 
         # get_connection only runs PRAGMA journal_mode=WAL on the first
         # connection per path; the mode itself is stored in the file header.
-        with closing(get_connection(db_path)) as conn:
+        with closing(get_connection(sqlite_db_path)) as conn:
             assert wal_mode(conn) == "wal"
 
-        raw = sqlite3.connect(db_path)
+        raw = sqlite3.connect(sqlite_db_path)
         try:
             assert raw.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         finally:
             raw.close()
 
         # a different file gets its own first connection and is switched too
-        other = db_path + ".other"
+        other = sqlite_db_path + ".other"
         with closing(get_connection(other)) as conn2:
             assert wal_mode(conn2) == "wal"
         os.remove(other)
 
-    def test_table_counts_empty(self, db_path: str):
-        init_db(db_path)
+    def test_table_counts_empty(self, sqlite_db_path: str):
+        init_db(sqlite_db_path)
 
-        conn = get_connection(db_path)
+        conn = get_connection(sqlite_db_path)
         try:
             assert table_counts(conn) == {
                 "issues": 0,
@@ -140,10 +142,10 @@ class TestDatabase:
         finally:
             conn.close()
 
-    def test_crud_round_trip(self, db_path: str):
-        init_db(db_path)
+    def test_crud_round_trip(self, sqlite_db_path: str):
+        init_db(sqlite_db_path)
 
-        conn = get_connection(db_path)
+        conn = get_connection(sqlite_db_path)
         try:
             conn.execute(
                 "INSERT INTO issues (id, title, state) VALUES (?, ?, ?)",
@@ -199,10 +201,10 @@ class TestDatabase:
         finally:
             conn.close()
 
-    def test_foreign_keys_cascade_on_issue_delete(self, db_path: str):
-        init_db(db_path)
+    def test_foreign_keys_cascade_on_issue_delete(self, sqlite_db_path: str):
+        init_db(sqlite_db_path)
 
-        conn = get_connection(db_path)
+        conn = get_connection(sqlite_db_path)
         try:
             assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
