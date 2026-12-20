@@ -54,7 +54,13 @@ def test_grooming_timestamps_are_optional(model, issue_kwargs):
 @pytest.mark.parametrize("timestamps", [{}, ISO_TIMESTAMPS], ids=["omitted", "iso"])
 def test_issue_response_serializes_grooming_timestamps(timestamps):
     dumped = IssueResponse(**ISSUE_RESPONSE, **timestamps).model_dump()
-    expected = {**ISSUE_RESPONSE, **(timestamps or NULL_TIMESTAMPS)}
+    expected = {
+        **ISSUE_RESPONSE,
+        **(timestamps or NULL_TIMESTAMPS),
+        "wrapper_id": None,
+        "linked_at": None,
+        "updated_at": None,
+    }
     assert dumped == expected
     for name, value in expected.items():
         assert type(dumped[name]) is type(value)
