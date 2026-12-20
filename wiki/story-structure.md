@@ -46,10 +46,23 @@ APPROVE WITH CONSTRAINTS — do not run the apply as designed. Sign-off is condi
 
 ## Backfill audit report
 
+Constrained backfill (Oracle dc-594645364866, PO sign-off 2026-12-21) run on hestia against the Mnemosyne board:
+open states only (Backlog, Grooming, In Progress, Blocked); Done/Archived/Canceled/Duplicate untouched.
+
 | Metric | Before (dry-run) | After (apply) |
 | --- | --- | --- |
-| Missing acceptance criteria | _not run_ | _not run_ |
-| Unparented stories | _not run_ | _not run_ |
+| Missing acceptance criteria (all states) | 152 | 94 |
+| Placeholder acceptance criteria `[STORY-STRUCTURE-PLACEHOLDER]` | 0 | 62 |
+| Unparented stories (all states) | 220 | 117 |
+
+Writes: 62 placeholder markers (open states only; Blocked excluded), 103 orphans re-parented
+(inferred epic/feature parent, else `Story structure backfill bucket: YYYY-Qn`; one bucket story created).
+Apply is idempotent — a second run reports 0 eligible open-state orphans and 0 new placeholders.
+
+Residue (excluded by the Oracle constraints, not a failure):
+- 94 missing acceptance criteria: Done 81, Archived 5, Grooming 5 (COM-2251, COM-2214, COM-1784, COM-1146, COM-1125), Backlog 2 (COM-196, COM-188), In Review 1.
+- 117 unparented: Done 116, In Review 1.
+- Placeholder-only acceptance criteria (62) still count as non-compliant in the compliance endpoint and cannot transition to In Progress/Done until real acceptance criteria are written.
 
 ## Related
 
