@@ -431,14 +431,16 @@ def import_issues(body: ImportRequest) -> ImportResponse:
 @app.get(
     "/api/v1/issues",
     response_model=IssueListResponse,
+    response_model_exclude_unset=True,
     dependencies=[Depends(auth.require_api_key)],
 )
 def list_issues(
     state: str | None = None,
-    limit: int = Query(default=50, ge=1, le=250),
+    limit: int = Query(default=50, ge=1, le=10000),
     offset: int = Query(default=0, ge=0),
     cursor: str | None = None,
     label: str | None = None,
+    compact: bool = False,
 ) -> IssueListResponse:
     filters = {
         key: value
@@ -446,7 +448,10 @@ def list_issues(
         if value is not None
     }
     try:
-        data = service.list_issues(state, limit, offset, **filters)
+        if compact:
+            data = service.list_issues(state, limit, offset, **filters, compact=True)
+        else:
+            data = service.list_issues(state, limit, offset, **filters)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return IssueListResponse(

@@ -30,7 +30,7 @@ def test_function_signatures_match(name):
     linear = inspect.signature(getattr(linear_client, name))
     mnemosyne = inspect.signature(getattr(mnemosyne_client, name))
     extras = {
-        "get_backlog": {"strict", "state", "label"},
+        "get_backlog": {"strict", "state", "label", "compact"},
         "update_issue": {
             "parent_id",
             "invalidate_qa",
@@ -50,6 +50,7 @@ def test_function_signatures_match(name):
 
 def test_get_backlog_shape_parity(monkeypatch):
     monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
+    monkeypatch.setattr(mnemosyne_client.settings, "groom_scope_label", "")
     response = MagicMock(
         status_code=200,
         json=MagicMock(
@@ -78,11 +79,11 @@ def test_get_backlog_shape_parity(monkeypatch):
     )
 
     with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
-        mock_client.return_value.__aenter__.return_value.get = AsyncMock(
-            return_value=response
-        )
+        get = AsyncMock(return_value=response)
+        mock_client.return_value.__aenter__.return_value.get = get
         items = asyncio.run(mnemosyne_client.get_backlog())
 
+    assert get.await_args.kwargs["params"] == {"limit": 10000}
     assert len(items) == 1
     assert set(items[0].keys()) == {
         "identifier",
@@ -105,6 +106,7 @@ def test_get_backlog_shape_parity(monkeypatch):
 
 def test_get_backlog_paginates(monkeypatch):
     monkeypatch.setattr(mnemosyne_client.settings, "mnemosyne_api_key", "test-key")
+    monkeypatch.setattr(mnemosyne_client.settings, "groom_scope_label", "")
     page1 = MagicMock(
         status_code=200,
         json=MagicMock(
@@ -134,8 +136,55 @@ def test_get_backlog_paginates(monkeypatch):
     assert len(items) == 2
     assert [item["identifier"] for item in items] == ["COM-1", "COM-2"]
     assert [call.kwargs["params"] for call in get.await_args_list] == [
-        {"limit": 250, "state": "In Progress"},
-        {"limit": 250, "state": "In Progress", "cursor": "opaque-cursor"},
+        {"limit": 10000, "state": "In Progress"},
+        {"limit": 10000, "state": "In Progress", "cursor": "opaque-cursor"},
+    ]
+
+
+def test_get_backlog_compact_requests_lean_pages_and_returns_one_large_page(
+    monkeypatch,
+):
+    monkeypatch.setattr(settings, "mnemosyne_api_key", "test-key")
+    monkeypatch.setattr(settings, "groom_scope_label", "")
+    epic = {
+        "identifier": "COM-6682",
+        "title": "Epic",
+        "state": "Grooming",
+        "parent": None,
+        "created_at": "2026-12-16T00:00:00+00:00",
+        "labels": ["profile:admin"],
+    }
+    page = httpx.Response(
+        200, json={"items": [epic], "total": 5860, "next_cursor": None}
+    )
+    with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
+        get = AsyncMock(return_value=page)
+        mock_client.return_value.__aenter__.return_value.get = get
+        items = asyncio.run(mnemosyne_client.get_backlog(compact=True))
+
+    assert items == [epic]
+    get.assert_awaited_once()
+    assert get.await_args.kwargs["params"] == {"limit": 10000, "compact": "true"}
+
+
+def test_get_backlog_compact_keeps_cursor_fallback_for_multi_page(monkeypatch):
+    monkeypatch.setattr(settings, "mnemosyne_api_key", "test-key")
+    monkeypatch.setattr(settings, "groom_scope_label", "")
+    issues = [{"identifier": f"COM-{i}", "title": f"Issue {i}"} for i in range(1, 4)]
+    pages = [
+        httpx.Response(200, json={"items": [issue], "next_cursor": cursor})
+        for issue, cursor in zip(issues, ("cursor1", "cursor2", None))
+    ]
+    with patch("mnemosyne_client.httpx.AsyncClient") as mock_client:
+        get = AsyncMock(side_effect=pages)
+        mock_client.return_value.__aenter__.return_value.get = get
+        items = asyncio.run(mnemosyne_client.get_backlog(compact=True))
+
+    assert items == issues
+    assert [call.kwargs["params"] for call in get.await_args_list] == [
+        {"limit": 10000, "compact": "true"},
+        {"limit": 10000, "compact": "true", "cursor": "cursor1"},
+        {"limit": 10000, "compact": "true", "cursor": "cursor2"},
     ]
 
 
@@ -163,7 +212,7 @@ def test_get_backlog_scopes_to_groom_scope_label(monkeypatch):
 
     assert [item["identifier"] for item in items] == ["COM-5326"]
     assert get.await_args_list[0].kwargs["params"] == {
-        "limit": 250,
+        "limit": 10000,
         "label": "dynamo-migration",
     }
 
@@ -621,3 +670,19 @@ def test_wrappers_delegate(monkeypatch):
         asyncio.run(issue_client.update_assignee("COM-1", "a@x.com"))
         == "update_assignee"
     )
+
+
+def test_issue_client_get_backlog_compact_only_for_mnemosyne(monkeypatch):
+    for backend in (mnemosyne_client, linear_client):
+        name = backend.__name__.removesuffix("_client")
+        monkeypatch.setattr(settings, "issue_store", name)
+        backlog = AsyncMock(return_value=[{"identifier": "COM-1"}])
+        monkeypatch.setattr(backend, "get_backlog", backlog)
+
+        assert asyncio.run(issue_client.get_backlog(compact=True)) == [
+            {"identifier": "COM-1"}
+        ]
+        if name == "mnemosyne":
+            backlog.assert_awaited_once_with(compact=True)
+        else:
+            backlog.assert_awaited_once_with()

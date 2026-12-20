@@ -196,6 +196,69 @@ def test_list_issues_handler_returns_wrapper_with_grooming_fields():
     assert untouched["grooming_completed_at"] is None
 
 
+@pytest.mark.parametrize(("limit", "status"), [(1000, 200), (10000, 200), (10001, 422)])
+def test_list_issues_validates_large_page_limits(
+    client: TestClient, headers, limit, status
+):
+    payload = {"items": [], "total": 0, "next_cursor": None}
+    with patch.object(
+        main_module.service, "list_issues", return_value=payload
+    ) as listing:
+        response = client.get(
+            "/api/v1/issues", params={"limit": limit}, headers=headers
+        )
+
+    assert response.status_code == status
+    if status == 200:
+        listing.assert_called_once_with(None, limit, 0)
+        assert response.json() == payload
+    else:
+        listing.assert_not_called()
+
+
+def test_list_issues_compact_serializes_only_present_fields(
+    client: TestClient, headers
+):
+    item = {
+        "identifier": "COM-1",
+        "title": "Epic",
+        "state": "Grooming",
+        "parent": None,
+        "labels": ["profile:admin"],
+        "created_at": "2026-12-18T09:15:00+00:00",
+    }
+    payload = {"items": [item], "total": 1, "next_cursor": None}
+    with patch.object(
+        main_module.service, "list_issues", return_value=payload
+    ) as listing:
+        response = client.get(
+            "/api/v1/issues",
+            params={"compact": "true", "limit": 10000},
+            headers=headers,
+        )
+
+    assert response.status_code == 200
+    listing.assert_called_once_with(None, 10000, 0, compact=True)
+    assert response.json() == payload
+
+
+def test_sqlite_compact_list_leaves_full_fields_available(sqlite_client, headers):
+    _create_issue(sqlite_client, headers, "Story", description="Full details")
+    full = sqlite_client.get("/api/v1/issues", headers=headers)
+    compact = sqlite_client.get("/api/v1/issues?compact=true", headers=headers)
+
+    assert full.status_code == compact.status_code == 200
+    full_item = full.json()["items"][0]
+    item = compact.json()["items"][0]
+    assert item["identifier"] == full_item["identifier"]
+    assert item["labels"] == full_item["labels"] == ["profile:admin"]
+    assert item["grooming_started_at"] is full_item["grooming_started_at"] is None
+    assert full_item["description"] == "Full details"
+    assert full_item["qa_evidence"] == []
+    assert "description" not in item
+    assert not any(field.startswith("qa_") for field in item)
+
+
 def test_list_state_filter_and_pagination(client: TestClient, headers):
     _create_issue(client, headers, "First")
     _create_issue(client, headers, "Second")

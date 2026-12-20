@@ -3,6 +3,31 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+COMPACT_ISSUE_FIELDS = (
+    "identifier",
+    "title",
+    "state",
+    "priority",
+    "parent",
+    "url",
+    "created_at",
+    "created_by",
+    "started_at",
+    "completed_at",
+    "grooming_started_at",
+    "grooming_completed_at",
+    "assignee",
+    "labels",
+    "picked_by_agent",
+    "finished_by_agent",
+    "picked_at",
+    "finished_at",
+)
+
+
+def compact_issue(issue: dict) -> dict:
+    return {field: issue[field] for field in COMPACT_ISSUE_FIELDS if field in issue}
+
 
 class TableCounts(BaseModel):
     issues: int = 0
@@ -159,17 +184,17 @@ class LabelAddRequest(BaseModel):
 class IssueResponse(BaseModel):
     identifier: str
     title: str
-    description: str
+    description: str = ""
     state: str
-    priority: int | None
-    parent: str | None
-    url: str | None
+    priority: int | None = None
+    parent: str | None = None
+    url: str | None = None
     labels: list[str] = []
-    assignee: str | None
-    created_at: str | None
+    assignee: str | None = None
+    created_at: str | None = None
     created_by: str | None = None
-    started_at: str | None
-    completed_at: str | None
+    started_at: str | None = None
+    completed_at: str | None = None
     grooming_started_at: str | None = None
     grooming_completed_at: str | None = None
     wrapper_id: str | None = None

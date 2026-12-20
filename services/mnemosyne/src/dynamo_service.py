@@ -60,10 +60,22 @@ def _qa_transition(previous: str, state: str) -> dict:
 
 
 def list_issues(
-    state: str | None = None, limit: int = 50, offset: int = 0,
-    cursor: str | None = None, label: str | None = None,
+    state: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    cursor: str | None = None,
+    label: str | None = None,
+    *,
+    compact: bool = False,
 ) -> dict:
-    return store.list_issues(state=state, label=label, limit=limit, offset=offset, cursor=cursor)
+    return store.list_issues(
+        state=state,
+        label=label,
+        limit=limit,
+        offset=offset,
+        cursor=cursor,
+        compact=compact,
+    )
 
 
 def get_issue(identifier: str) -> dict | None:

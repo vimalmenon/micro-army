@@ -1,10 +1,9 @@
-import pytest
-from moto import mock_aws
-
 import config
 import dynamo_store as store
+import pytest
 import service
 from models import ImportIssue
+from moto import mock_aws
 
 
 @pytest.fixture
@@ -55,6 +54,57 @@ def test_list_issues_pages_newest_first(dynamo, filters, expected):
     page = service.list_issues(limit=5, offset=1, **filters)
     assert [item["identifier"] for item in page["items"]] == expected[1:]
     assert service.list_issues(offset=20, **filters)["items"] == []
+
+
+def test_compact_list_projects_and_fills_dynamo_pages(dynamo, monkeypatch):
+    for i in range(1, 6):
+        service.create_issue(
+            f"Issue {i}", description=f"Details {i}", labels=["bug"], actor="tester"
+        )
+
+    query = dynamo.query
+    calls = []
+
+    def query_small_page(**kwargs):
+        calls.append(kwargs)
+        return query(**{**kwargs, "Limit": min(kwargs["Limit"], 2)})
+
+    monkeypatch.setattr(dynamo, "query", query_small_page)
+    monkeypatch.setattr(store, "get_client", lambda: dynamo)
+    page = service.list_issues(limit=3, offset=1, compact=True)
+
+    assert page["total"] == 5
+    assert [item["identifier"] for item in page["items"]] == ["COM-4", "COM-3", "COM-2"]
+    assert [call["Limit"] for call in calls] == [1, 3, 1]
+    for call in calls:
+        names = call["ExpressionAttributeNames"]
+        assert names["#app"] == "app"
+        assert (
+            tuple(names[alias] for alias in call["ProjectionExpression"].split(", "))
+            == store.COMPACT_ISSUE_FIELDS
+        )
+    for item in page["items"]:
+        assert item["title"] == f"Issue {item['identifier'][-1]}"
+        assert item["state"] == "Backlog"
+        assert item["parent"] is None
+        assert item["labels"] == ["bug"]
+        assert item["created_at"]
+        assert item["created_by"] == "tester"
+        assert "description" not in item
+        assert not any(field.startswith("qa_") for field in item)
+
+    assert page["next_cursor"] is not None
+    remaining = service.list_issues(
+        limit=10000, cursor=page["next_cursor"], compact=True
+    )
+    assert [item["identifier"] for item in remaining["items"]] == ["COM-1"]
+    assert remaining["next_cursor"] is None
+
+    full = service.list_issues(limit=10000)
+    assert len(full["items"]) == 5
+    assert full["next_cursor"] is None
+    assert full["items"][0]["description"] == "Details 5"
+    assert full["items"][0]["qa_evidence"] == []
 
 
 def test_invalid_cursor_is_rejected_for_wrong_filters(dynamo):

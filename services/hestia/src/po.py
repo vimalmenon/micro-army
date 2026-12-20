@@ -252,9 +252,13 @@ def build_state_attribution_fields(
     return {}
 
 
-async def get_backlog() -> list[dict]:
-    """Fetch the Linear backlog, enriched with agent attribution from Clio specs."""
-    items = await _store_get_backlog()
+async def get_backlog(*, compact: bool = False) -> list[dict]:
+    """Fetch the backlog, enriched with agent attribution from Clio specs."""
+    items = (
+        await _store_get_backlog(compact=True)
+        if compact
+        else await _store_get_backlog()
+    )
     if not items:
         return items
     try:

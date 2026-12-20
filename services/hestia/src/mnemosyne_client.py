@@ -34,7 +34,9 @@ def _require_api_key() -> None:
         raise UpstreamError("MNEMOSYNE_API_KEY not set")
 
 
-BACKLOG_PAGE_SIZE = 250
+# The old 24 sequential 250-item pages took ~46s. Server-side pagination
+# fills one request for today's backlog; the cursor still handles overflow.
+BACKLOG_PAGE_SIZE = 10000
 # Mnemosyne answers in ~50ms but its SQLite (NFS-backed) stalls for seconds under a
 # write burst, so a 15s page timeout turned one slow page into a 502 for the whole
 # grooming pass. Retry transport failures instead of failing the pass.
@@ -48,6 +50,7 @@ async def _fetch_page(
     cursor: str | None = None,
     state: str | None = None,
     label: str | None = None,
+    compact: bool = False,
 ) -> dict:
     """Fetch one page of the Mnemosyne backlog, retrying transport hiccups."""
     params: dict[str, int | str] = {"limit": BACKLOG_PAGE_SIZE}
@@ -57,6 +60,8 @@ async def _fetch_page(
         params["state"] = state
     if label is not None:
         params["label"] = label
+    if compact:
+        params["compact"] = "true"
     last_exc: Exception | None = None
     for attempt in range(PAGE_ATTEMPTS):
         try:
@@ -79,7 +84,11 @@ async def _fetch_page(
 
 
 async def get_backlog(
-    *, strict: bool = False, state: str | None = None, label: str | None = None
+    *,
+    strict: bool = False,
+    state: str | None = None,
+    label: str | None = None,
+    compact: bool = False,
 ) -> list[dict]:
     if not settings.mnemosyne_api_key:
         if strict:
@@ -93,10 +102,14 @@ async def get_backlog(
     scope_label = label if label is not None else (settings.groom_scope_label or None)
 
     async with httpx.AsyncClient(timeout=BACKLOG_TIMEOUT) as client:
-        page = await _fetch_page(client, state=state, label=scope_label)
+        page = await _fetch_page(
+            client, state=state, label=scope_label, compact=compact
+        )
         items: list[dict] = list(page.get("items", []))
         while (cursor := page.get("next_cursor")) is not None:
-            page = await _fetch_page(client, cursor, state, scope_label)
+            page = await _fetch_page(
+                client, cursor, state, scope_label, compact=compact
+            )
             items.extend(page.get("items", []))
         return items
 
