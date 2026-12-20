@@ -160,7 +160,11 @@ def test_list_issues_handler_returns_wrapper_with_grooming_fields():
         "started_at": timestamps["grooming_completed_at"],
         **timestamps,
     }
-    payload = {"items": [groomed_issue, untouched_issue], "total": 2, "next_cursor": None}
+    payload = {
+        "items": [groomed_issue, untouched_issue],
+        "total": 2,
+        "next_cursor": None,
+    }
 
     with patch.object(main_module.service, "list_issues") as patched:
         patched.return_value = payload
@@ -227,6 +231,83 @@ def test_update_issue_title(client: TestClient, headers):
     )
     assert response.status_code == 200
     assert response.json()["title"] == "Renamed"
+
+
+def test_update_issue_sets_and_changes_parent(client: TestClient, headers):
+    for title in ("First parent", "Second parent", "Story"):
+        response = client.post(
+            "/api/v1/issues",
+            json={"title": title, "description": "Details", "priority": 2},
+            headers=headers,
+        )
+        assert response.status_code == 201
+
+    path = "/api/v1/issues/COM-3"
+    original = client.get(path, headers=headers).json()
+    assert original["title"] == "Story"
+    assert original["state"] == "Backlog"
+    assert original["parent"] is None
+
+    for parent in ("COM-1", "COM-2"):
+        response = client.patch(path, json={"parent": parent}, headers=headers)
+        assert response.status_code == 200
+        assert response.json() == {**original, "parent": parent}
+        persisted = client.get(path, headers=headers)
+        assert persisted.status_code == 200
+        assert persisted.json() == response.json()
+
+
+@pytest.mark.parametrize(
+    "parent, status, detail",
+    [
+        ("COM-1", 422, "issue cannot be its own parent"),
+        ("COM-999", 404, "parent issue COM-999 not found"),
+    ],
+)
+def test_update_issue_rejects_invalid_parent(
+    client: TestClient, headers, parent, status, detail
+):
+    created = client.post("/api/v1/issues", json={"title": "Story"}, headers=headers)
+    assert created.status_code == 201
+    path = "/api/v1/issues/COM-1"
+
+    response = client.patch(path, json={"parent": parent}, headers=headers)
+    assert response.status_code == status
+    assert response.json()["detail"] == detail
+    assert client.get(path, headers=headers).json()["parent"] is None
+
+
+def test_update_issue_normalizes_parent_and_records_changes(
+    client: TestClient, headers
+):
+    from config import settings
+
+    for title in ("Parent", "Story"):
+        response = client.post("/api/v1/issues", json={"title": title}, headers=headers)
+        assert response.status_code == 201
+
+    path = "/api/v1/issues/COM-2"
+    for body, expected in (
+        ({"parent": " COM-1 "}, "COM-1"),
+        ({"parent": "COM-1"}, "COM-1"),
+        ({"title": "Renamed"}, "COM-1"),
+        ({"parent": None}, "COM-1"),
+        ({"parent": "   "}, None),
+    ):
+        response = client.patch(path, json=body, headers=headers)
+        assert response.status_code == 200
+        assert response.json()["parent"] == expected
+
+    with closing(get_connection(settings.db_path)) as conn:
+        rows = conn.execute(
+            "SELECT old_value, new_value, actor FROM issue_history "
+            "WHERE issue_id='COM-2' AND field='parent' ORDER BY rowid"
+        ).fetchall()
+
+    assert [tuple(row) for row in rows] == [
+        (None, "COM-1", "elara"),
+        ("COM-1", None, "elara"),
+    ]
 
 
 def test_update_state(client: TestClient, headers):

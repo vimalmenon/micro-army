@@ -390,6 +390,7 @@ def update_issue(
     title: str | None = None,
     description: str | None = None,
     *,
+    parent: str | None = None,
     invalidate_qa: bool = False,
     qa_specs_revision: str | None = None,
     expected_qa_specs_revision: str | None = None,
@@ -399,6 +400,7 @@ def update_issue(
     if (
         title is None
         and description is None
+        and parent is None
         and not invalidate_qa
         and qa_specs_revision is None
     ):
@@ -408,13 +410,27 @@ def update_issue(
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT title, description, state, qa_verdict, qa_specs_revision "
+            "SELECT title, description, state, qa_verdict, qa_specs_revision, parent_id "
             "FROM issues WHERE id=?",
             (identifier,),
         ).fetchone()
 
         if not row:
             raise ValueError(f"issue {identifier} not found")
+
+        old_parent = row["parent_id"] or None
+        new_parent = old_parent
+        if parent is not None:
+            new_parent = parent.strip() or None
+            if new_parent == identifier:
+                raise ValueError("issue cannot be its own parent")
+            if (
+                new_parent is not None
+                and not conn.execute(
+                    "SELECT 1 FROM issues WHERE id=?", (new_parent,)
+                ).fetchone()
+            ):
+                raise ValueError(f"parent issue {new_parent} not found")
 
         # Preserve Done+pass sign-off unless the PATCH explicitly invalidates QA.
         if (
@@ -457,8 +473,8 @@ def update_issue(
         new_description = row["description"] if description is None else description
 
         conn.execute(
-            "UPDATE issues SET title=?, description=? WHERE id=?",
-            (new_title, new_description, identifier),
+            "UPDATE issues SET title=?, description=?, parent_id=? WHERE id=?",
+            (new_title, new_description, new_parent, identifier),
         )
 
         if title is not None and title != row["title"]:
@@ -473,6 +489,9 @@ def update_issue(
                 description,
                 "elara",
             )
+
+        if parent is not None and new_parent != old_parent:
+            _write_history(conn, identifier, "parent", old_parent, new_parent, "elara")
 
         if begin_edit or invalidate_qa or new_description != row["description"]:
             _reset_qa_review(conn, identifier)

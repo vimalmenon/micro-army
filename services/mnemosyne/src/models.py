@@ -74,6 +74,7 @@ class ImportResponse(BaseModel):
 class IssueUpdateRequest(BaseModel):
     title: str | None = None
     description: str | None = None
+    parent: str | None = None
     invalidate_qa: bool = False
     qa_specs_revision: str | None = None
     expected_qa_specs_revision: str | None = None
