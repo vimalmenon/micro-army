@@ -35,16 +35,17 @@ spec:
             - name: dispatch
               image: curlimages/curl:8.9.1
               imagePullPolicy: IfNotPresent
-              # Internal routes need no API key; run cleanup then root-disk check.
+              # COM-2894: cleanup and root-disk check both run in this same job;
+              # internal routes need no API key.
               command:
                 - /bin/sh
                 - -c
                 - |
                   set -e
                   curl -sf --max-time 120 --retry 3 --retry-delay 3 --retry-connrefused \
-                    -X POST http://hermes.microservices.svc.cluster.local:8000/internal/disk-hygiene
-                  curl -sf --max-time 120 --retry 3 --retry-delay 3 --retry-connrefused \
-                    -X POST http://hermes.microservices.svc.cluster.local:8000/internal/root-disk-check
+                    -X POST http://hermes.microservices.svc.cluster.local:8000/disk-hygiene
+                  curl -sf --max-time 60 --retry 3 --retry-delay 3 --retry-connrefused \
+                    -X POST http://hermes.microservices.svc.cluster.local:8000/root-disk
               resources:
                 requests:
                   cpu: 10m
