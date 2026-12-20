@@ -168,3 +168,94 @@ def test_unrelated_transitions_leave_grooming_timestamps_unchanged(
 
     assert record["grooming_started_at"] == existing_start
     assert record["grooming_completed_at"] == existing_complete
+
+
+# Terminal transition parent started_at derivation tests.
+from unittest.mock import MagicMock, patch  # noqa: E402
+
+_MNEMOSYNE_SRC = Path(__file__).resolve().parents[2] / "mnemosyne" / "src"
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_saved_path = list(sys.path)
+_pre_modules = set(sys.modules)
+_pre_models = sys.modules.pop("models", None)
+sys.path.insert(0, str(_REPO_ROOT))
+sys.path.insert(0, str(_MNEMOSYNE_SRC))
+_service_spec = importlib.util.spec_from_file_location(
+    "mnemosyne_service_for_report_tests", _MNEMOSYNE_SRC / "service.py"
+)
+assert _service_spec is not None and _service_spec.loader is not None
+mnemosyne_service = importlib.util.module_from_spec(_service_spec)
+sys.modules[_service_spec.name] = mnemosyne_service
+_service_spec.loader.exec_module(mnemosyne_service)
+sys.path[:] = _saved_path
+for _name in list(sys.modules):
+    if _name not in _pre_modules and _name != _service_spec.name:
+        del sys.modules[_name]
+if _pre_models is not None:
+    sys.modules["models"] = _pre_models
+
+
+def _derive_conn(started_at):
+    updates = []
+
+    def execute(sql, params=()):
+        cursor = MagicMock()
+        if sql.startswith("SELECT started_at"):
+            cursor.fetchone.return_value = {"started_at": started_at}
+        elif sql.startswith("UPDATE issues SET started_at"):
+            updates.append(params)
+        return cursor
+
+    conn = MagicMock()
+    conn.execute = MagicMock(side_effect=execute)
+    return conn, updates
+
+
+async def _run_derive(conn, children, identifier="COM-1"):
+    mnemosyne_service._derive_started_at_from_children(conn, identifier, children)
+
+
+def test_terminal_transition_parent_started_at_is_min_child_started_at():
+    conn, updates = _derive_conn(None)
+    children = [
+        {"id": "COM-2", "started_at": "2026-12-18T09:30:00+00:00"},
+        {"id": "COM-3", "started_at": "2026-12-18T08:00:00+00:00"},
+        {"id": "COM-4", "started_at": "2026-12-18T09:00:00+00:00"},
+        {"id": "COM-5", "started_at": None},
+    ]
+
+    asyncio.run(_run_derive(conn, children))
+
+    assert updates == [("2026-12-18T08:00:00+00:00", "COM-1")]
+
+
+@pytest.mark.parametrize(
+    "invalid_started_at",
+    [123, {"bad": "value"}, ["2026-12-18T09:00:00+00:00"]],
+)
+def test_terminal_transition_invalid_child_timestamp_fails_soft(invalid_started_at):
+    conn, updates = _derive_conn(None)
+    children = [
+        {"id": "COM-2", "started_at": "2026-12-18T09:30:00+00:00"},
+        {"id": "COM-3", "started_at": invalid_started_at},
+    ]
+
+    with patch.object(mnemosyne_service.logger, "error") as error:
+        asyncio.run(_run_derive(conn, children))
+
+    assert updates == []
+    error.assert_called_once()
+    assert conn.execute.call_count == 1
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_terminal_transition_blank_or_missing_timestamps_are_ignored(value):
+    conn, updates = _derive_conn(None)
+    children = [
+        {"id": "COM-2", "started_at": value},
+        {"id": "COM-3", "started_at": "2026-12-18T10:00:00+00:00"},
+    ]
+
+    asyncio.run(_run_derive(conn, children))
+
+    assert updates == [("2026-12-18T10:00:00+00:00", "COM-1")]
