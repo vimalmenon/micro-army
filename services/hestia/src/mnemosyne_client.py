@@ -463,7 +463,7 @@ async def update_issue(
     if description is not None:
         payload["description"] = description
     if parent_id is not None:
-        payload["parent_id"] = parent_id
+        payload["parent"] = parent_id
     if invalidate_qa:
         payload["invalidate_qa"] = True
     if qa_specs_revision is not None:
