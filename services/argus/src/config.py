@@ -38,6 +38,9 @@ class Settings:
             "CAPTURE_IMAGE", "ghcr.io/vimalmenon/micro-army/capture:latest"
         )
     )
+    capture_active_deadline_seconds: int = field(
+        default_factory=lambda: int(os.getenv("CAPTURE_ACTIVE_DEADLINE_SECONDS", "600"))
+    )
     argus_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "ARGUS_SVC_URL", "http://argus.microservices.svc.cluster.local:8000"

@@ -73,7 +73,7 @@ def build_capture_job(
         },
         "spec": {
             "backoffLimit": 0,
-            "activeDeadlineSeconds": 120,
+            "activeDeadlineSeconds": settings.capture_active_deadline_seconds,
             "ttlSecondsAfterFinished": 600,
             "template": {
                 "metadata": {"labels": labels},
