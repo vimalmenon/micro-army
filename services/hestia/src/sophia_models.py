@@ -2016,9 +2016,17 @@ class CoverageGapItem(BaseModel):
     detail: str | None = None
 
 
+class CoverageEpicOption(BaseModel):
+    identifier: str
+    title: str
+    state: str | None = None
+    priority: int | None = None
+
+
 class CoverageGapsSummary(BaseModel):
     orphans: int = 0
     empty_epics: int = 0
+    stale_epics: int = 0
     epics_missing_ac: int = 0
     total: int = 0
 
@@ -2026,8 +2034,19 @@ class CoverageGapsSummary(BaseModel):
 class CoverageGapsResponse(BaseModel):
     orphans: list[CoverageGapItem] = []
     empty_epics: list[CoverageGapItem] = []
+    stale_epics: list[CoverageGapItem] = []
     epics_missing_ac: list[CoverageGapItem] = []
+    epics: list[CoverageEpicOption] = []
     summary: CoverageGapsSummary
+
+
+class AssignStoryToEpicRequest(BaseModel):
+    epic_identifier: str = Field(..., min_length=1)
+
+
+class AssignStoryToEpicResponse(BaseModel):
+    identifier: str
+    epic_identifier: str
 
 
 class BurndownPoint(BaseModel):

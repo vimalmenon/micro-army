@@ -66,6 +66,7 @@ from po import (
     QA_AGENT,
     NotReadyError,
     attach_story_order,
+    assign_story_to_epic,
     backfill_agent_attribution,
     backlog_readiness,
     build_coverage_gaps,
@@ -148,6 +149,8 @@ from sophia_models import (
     AskLogsRequest,
     AskRequest,
     AskResponse,
+    AssignStoryToEpicRequest,
+    AssignStoryToEpicResponse,
     BacklogItem,
     BacklogResponse,
     BackRequest,
@@ -911,6 +914,24 @@ async def po_coverage_gaps():
         logger.error("upstream error computing coverage gaps: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return CoverageGapsResponse(**result)
+
+
+@router.post(
+    "/po/stories/{identifier}/assign-epic",
+    response_model=AssignStoryToEpicResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_assign_story_to_epic(identifier: str, body: AssignStoryToEpicRequest):
+    """Assign an active orphan story to a recognized top-level epic."""
+    try:
+        result = await assign_story_to_epic(identifier, body.epic_identifier)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        logger.error("upstream error assigning %s to an epic: %s", identifier, exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AssignStoryToEpicResponse(**result)
 
 
 @router.get(
