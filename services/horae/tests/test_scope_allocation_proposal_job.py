@@ -50,6 +50,8 @@ def test_scope_allocation_proposal_seed() -> None:
         "site-review-vimalmenon": ("0 6 * * 1", HK),
         "suggest-next-refresh": ("15 * * * *", HK),
         "ux-story-generator": ("0 */3 * * *", HK),
+        "site-review-home": ("0 6 * * 1", HK),
+        "site-review-vimalmenon": ("0 6 * * 1", HK),
         "daily-digest": ("0 4 * * *", "UTC"),
         "health-alert-check": ("*/15 * * * *", HK),
         "story-finisher": ("*/15 * * * *", HK),

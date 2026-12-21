@@ -225,6 +225,15 @@ from secrets_routes import router as secrets_router
 from self_health import get_self_health
 from service_health import ServiceStatus, check_all_services
 from service_history import get_service_history
+from site_review import SiteFetchError, UnsupportedSiteError
+from site_suggestions import (
+    SiteSuggestionRunRequest,
+    SuggestionNotFoundError,
+    create_story_from_suggestion,
+    dismiss_suggestion,
+    list_site_suggestions,
+    run_site_review,
+)
 from sophia_models import (
     ActionRunRequest,
     ActivityEventItem,
@@ -953,6 +962,63 @@ async def suggest_screenshot_endpoint(screenshot_id: str):
 
 
 @app.get(
+    "/api/v1/site-suggestions",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_site_suggestions_endpoint(
+    site: str | None = None, agent: str | None = None, status: str | None = None
+):
+    try:
+        items = await list_site_suggestions(site=site, agent=agent, status=status)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"items": items, "total": len(items)}
+
+
+@app.post(
+    "/api/v1/site-suggestions/run",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def run_site_suggestions_endpoint(body: SiteSuggestionRunRequest):
+    try:
+        return await run_site_review(body.site)
+    except UnsupportedSiteError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (SiteFetchError, UpstreamError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/site-suggestions/{suggestion_id}/create-story",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def create_site_suggestion_story_endpoint(suggestion_id: str):
+    try:
+        return await create_story_from_suggestion(suggestion_id)
+    except SuggestionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="suggestion not found") from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/site-suggestions/{suggestion_id}/dismiss",
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def dismiss_site_suggestion_endpoint(suggestion_id: str):
+    try:
+        return await dismiss_suggestion(suggestion_id)
+    except SuggestionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="suggestion not found") from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
     "/api/v1/schedules",
     tags=["system"],
     dependencies=[Depends(require_admin)],
@@ -1278,6 +1344,33 @@ async def internal_capture_suggestions(body: CaptureSuggestionsRequest):
             "internal capture suggestions failed for %s: %s", screenshot_id, exc
         )
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+async def _internal_site_review(site: str):
+    try:
+        result = await run_site_review(site)
+    except Exception as exc:
+        logger.error("internal site review failed for %s: %s", site, exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"site": site, "created": result.get("created", 0)}
+
+
+@app.post(
+    "/api/v1/internal/site-review-home",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_site_review_home():
+    return await _internal_site_review("home.completeautomate.com")
+
+
+@app.post(
+    "/api/v1/internal/site-review-vimalmenon",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_site_review_vimalmenon():
+    return await _internal_site_review("vimalmenon.com")
 
 
 @app.post(
