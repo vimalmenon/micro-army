@@ -23,8 +23,6 @@ SERVICE_COMMAND_ENDPOINTS: dict[str, tuple[str | None, str | None]] = {
     "site_review_vimalmenon": ("POST", "/api/v1/internal/site-review-vimalmenon"),
     "suggest_next_refresh": ("POST", "/api/v1/internal/suggest-next-refresh"),
     "ux_story_generator": ("POST", "/api/v1/internal/ux-story-generator"),
-    "site_review_home": ("POST", "/api/v1/internal/site-review-home"),
-    "site_review_vimalmenon": ("POST", "/api/v1/internal/site-review-vimalmenon"),
     "daily_digest": ("POST", "/api/v1/digest/generate"),
     "health_alert_check": ("POST", "/api/v1/self-health/check"),
     "story_finisher": ("POST", "/api/v1/internal/in-progress-refresh"),
