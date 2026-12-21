@@ -46,6 +46,7 @@ These Kubernetes-only jobs are seeded as registry mirrors.
 | `mnemosyne-backup` | `0 3 * * *` | `Asia/Hong_Kong` | `none` |
 | `mnemosyne-restore-check` | `0 4 * * 0` | `Asia/Hong_Kong` | `none` |
 | `oracle-parameter-review` | `0 3 * * *` | `Asia/Hong_Kong` | `none` |
+| `scope-allocation-proposal` | `0 5 * * *` | `Asia/Hong_Kong` | `none` |
 | `suggest-next-refresh` | `15 * * * *` | `Asia/Hong_Kong` | `none` |
 | `ux-story-generator` | `0 */3 * * *` | `Asia/Hong_Kong` | `none` |
 | `daily-digest` | `0 4 * * *` | `UTC` | `none` |

@@ -10,12 +10,12 @@ def test_health(client) -> None:
 
 
 def test_list_jobs(client) -> None:
-    """The seeded registry contains sixteen jobs."""
+    """The seeded registry contains seventeen jobs."""
     response = client.get("/api/v1/jobs")
     assert response.status_code == 200
     items = response.json()["items"]
     assert isinstance(items, list)
-    assert len(items) == 16
+    assert len(items) == 17
     assert {item["name"] for item in items} == {
         "story-classifier",
         "oracle-po-sync",
@@ -25,6 +25,7 @@ def test_list_jobs(client) -> None:
         "mnemosyne-backup",
         "mnemosyne-restore-check",
         "oracle-parameter-review",
+        "scope-allocation-proposal",
         "suggest-next-refresh",
         "ux-story-generator",
         "daily-digest",
@@ -54,6 +55,13 @@ def test_k8s_only_jobs_registered_with_manifest_metadata(client) -> None:
         ("mnemosyne-backup", "0 3 * * *", hk, "mnemosyne_backup", "none"),
         ("mnemosyne-restore-check", "0 4 * * 0", hk, "mnemosyne_restore_check", "none"),
         ("oracle-parameter-review", "0 3 * * *", hk, "oracle_parameter_review", "none"),
+        (
+            "scope-allocation-proposal",
+            "0 5 * * *",
+            hk,
+            "scope_allocation_proposal",
+            "none",
+        ),
         ("suggest-next-refresh", "15 * * * *", hk, "suggest_next_refresh", "none"),
         ("ux-story-generator", "0 */3 * * *", hk, "ux_story_generator", "none"),
         ("daily-digest", "0 4 * * *", "UTC", "daily_digest", "none"),
