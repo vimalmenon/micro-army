@@ -31,6 +31,7 @@ from story_structure import (
 logger = logging.getLogger("backfill_story_structure")
 OPEN_BACKFILL_STATES = frozenset({"Backlog", "Grooming", "In Progress", "Blocked"})
 PLACEHOLDER_WRITE_STATES = OPEN_BACKFILL_STATES - {"Blocked"}
+RETRO_DAILY_LABEL = "retro:daily"
 PLACEHOLDER = PLACEHOLDER_ACCEPTANCE_CRITERIA
 BUCKET_TITLE_PREFIX = "Story structure backfill bucket: "
 BUCKET_DESCRIPTION = (
@@ -125,6 +126,14 @@ def _identifier(item: dict) -> str:
 
 def _story_state(item: dict) -> str:
     return normalize_state(item.get("state") or item.get("status"))
+
+
+def is_retro_daily_story(story: dict) -> bool:
+    """Return whether a story is a daily retro record rather than work."""
+    return any(
+        str(label).strip().casefold() == RETRO_DAILY_LABEL.casefold()
+        for label in story.get("labels") or []
+    )
 
 
 def is_epic_or_feature_candidate(item: dict, items: list[dict]) -> bool:
@@ -253,11 +262,13 @@ async def run_backfill(
         story
         for story in unparented
         if _story_state(story) in OPEN_BACKFILL_STATES
+        and not is_retro_daily_story(story)
         and (identifier := _identifier(story))
         and identifier not in bucket_ids
     ]
     eligible_missing = sum(
         _story_state(story) in PLACEHOLDER_WRITE_STATES
+        and not is_retro_daily_story(story)
         and bool(identifier := _identifier(story))
         and identifier not in bucket_ids
         for story in missing
@@ -320,6 +331,7 @@ async def run_backfill(
             not identifier
             or identifier in bucket_ids
             or _story_state(story) not in PLACEHOLDER_WRITE_STATES
+            or is_retro_daily_story(story)
         ):
             continue
         spec_id = f"specs:{identifier}"

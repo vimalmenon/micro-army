@@ -20,6 +20,7 @@ from shared.qa_evidence import QAResult, evidence_present, tally_qa_results
 logger = logging.getLogger(__name__)
 
 RETRO_LABEL = "retro:daily"
+RETRO_ARCHIVED_STATE = "Archived"
 _GROOMED_FIELDS = ("grooming_completed_at", "groomed_at", "grooming_completed")
 _COMPLETED_FIELDS = ("completed_at", "done_at", "completed")
 
@@ -660,6 +661,11 @@ async def publish_daily_retro(day: date, description: str) -> dict:
     """Create or update the per-day retro story without duplicating it."""
     issues = await mnemosyne_client.get_backlog()
     existing = find_daily_retro_story(issues, day)
+    if existing is None:
+        archived = await mnemosyne_client.get_backlog(
+            state=RETRO_ARCHIVED_STATE, label=RETRO_LABEL
+        )
+        existing = find_daily_retro_story(archived, day)
     if existing is not None:
         identifier = existing["identifier"]
         await mnemosyne_client.update_issue(identifier, description=description)
@@ -669,6 +675,7 @@ async def publish_daily_retro(day: date, description: str) -> dict:
             )
         except Exception as exc:
             logger.error("retro story comment failed for %s: %s", identifier, exc)
+        await mnemosyne_client.update_state(identifier, RETRO_ARCHIVED_STATE)
         logger.info("retro story updated for %s: %s", day.isoformat(), identifier)
         return {"action": "updated", "identifier": identifier}
 
@@ -685,5 +692,6 @@ async def publish_daily_retro(day: date, description: str) -> dict:
         )
     except Exception as exc:
         logger.error("retro story comment failed for %s: %s", identifier, exc)
+    await mnemosyne_client.update_state(identifier, RETRO_ARCHIVED_STATE)
     logger.info("retro story created for %s: %s", day.isoformat(), identifier)
     return {"action": "created", "identifier": identifier}
