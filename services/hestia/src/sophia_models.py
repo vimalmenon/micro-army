@@ -735,6 +735,9 @@ class ScreenshotRecord(BaseModel):
     viewport: str = ""
     scope: str = ""
     created_at: str
+    capture_status: str | None = None
+    capture_error: str | None = None
+    capture_job: str | None = None
 
 
 class ScreenshotListResponse(BaseModel):
