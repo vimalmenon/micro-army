@@ -100,7 +100,7 @@ def test_day_metrics_use_unique_pairs_and_filter_history_and_qa(records):
         for stat in ("median", "mean"):
             assert report[f"{prefix}_{stat}"] == report[f"{stat}_{prefix}_duration"]
             assert report[f"{prefix}_{stat}"] == report[prefix][stat]
-    assert (report["qa_pass"], report["qa_fail"]) == (1, 1)
+    assert (report["qa_pass"], report["qa_fail"]) == (1, 2)
     assert [
         (
             entry["identifier"],
@@ -112,6 +112,7 @@ def test_day_metrics_use_unique_pairs_and_filter_history_and_qa(records):
     ] == [
         ("COM-1", EVIDENCE, True, True),
         ("COM-2", "file:///tmp/log", False, False),
+        ("COM-3", None, False, False),
     ]
     assert (report["qa_reviewer_present"], report["qa_evidence_present"]) == (1, 1)
     assert report["rework"] == report["rework_count"] == 3
@@ -197,7 +198,7 @@ def test_main_report_surfaces_metrics_and_verbatim_bullets(records, monkeypatch)
         "median_cycle_duration": 21600.0,
         "mean_cycle_duration": 28800.0,
         "qa_pass": 1,
-        "qa_fail": 1,
+        "qa_fail": 2,
         "qa_reviewer_present": 1,
         "qa_evidence_present": 1,
         "rework": 3,
@@ -214,7 +215,7 @@ def test_main_report_surfaces_metrics_and_verbatim_bullets(records, monkeypatch)
         "- Groomed: 3",
         "- Completed: 3",
         "- QA pass: 1",
-        "- QA fail: 1",
+        "- QA fail: 2",
         "- Median grooming duration: 10800.0",
         "- Mean grooming duration: 14400.0",
         "- Median cycle duration: 21600.0",

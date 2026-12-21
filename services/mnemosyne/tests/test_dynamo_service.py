@@ -91,7 +91,6 @@ def test_compact_list_projects_and_fills_dynamo_pages(dynamo, monkeypatch):
         assert item["created_at"]
         assert item["created_by"] == "tester"
         assert "description" not in item
-        assert not any(field.startswith("qa_") for field in item)
 
     assert page["next_cursor"] is not None
     remaining = service.list_issues(
@@ -104,7 +103,18 @@ def test_compact_list_projects_and_fills_dynamo_pages(dynamo, monkeypatch):
     assert len(full["items"]) == 5
     assert full["next_cursor"] is None
     assert full["items"][0]["description"] == "Details 5"
-    assert full["items"][0]["qa_evidence"] == []
+    full_by_id = {item["identifier"]: item for item in full["items"]}
+    qa_defaults = {
+        "qa_verdict": None,
+        "qa_reviewer": None,
+        "qa_reviewed_at": None,
+        "qa_evidence": [],
+        "qa_findings": "",
+    }
+    for item in page["items"] + remaining["items"]:
+        full_item = full_by_id[item["identifier"]]
+        assert {field: item[field] for field in qa_defaults} == qa_defaults
+        assert {field: full_item[field] for field in qa_defaults} == qa_defaults
 
 
 def test_invalid_cursor_is_rejected_for_wrong_filters(dynamo):

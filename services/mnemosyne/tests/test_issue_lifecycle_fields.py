@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from models import extract_acceptance_criteria
+from models import compact_issue, extract_acceptance_criteria
 
 
 LIFECYCLE_DESCRIPTION = (
@@ -34,6 +34,21 @@ LIFECYCLE_DESCRIPTION = (
 )
 def test_extract_acceptance_criteria(description, expected):
     assert extract_acceptance_criteria(description) == expected
+
+
+def test_compact_issue_keeps_populated_qa_fields_without_description():
+    qa_fields = {
+        "qa_verdict": "pass",
+        "qa_reviewer": "elara",
+        "qa_reviewed_at": "2026-12-19T01:00:54Z",
+        "qa_evidence": ["https://github.com/vimalmenon/micro-army/pull/709"],
+        "qa_findings": "Verified acceptance criteria.",
+    }
+    compact = compact_issue(
+        {"identifier": "COM-2746", "description": "Details", **qa_fields}
+    )
+
+    assert compact == {"identifier": "COM-2746", **qa_fields}
 
 
 @pytest.mark.parametrize("fixture_name", ["client", "sqlite_client"])

@@ -254,9 +254,16 @@ def test_sqlite_compact_list_leaves_full_fields_available(sqlite_client, headers
     assert item["labels"] == full_item["labels"] == ["profile:admin"]
     assert item["grooming_started_at"] is full_item["grooming_started_at"] is None
     assert full_item["description"] == "Full details"
-    assert full_item["qa_evidence"] == []
     assert "description" not in item
-    assert not any(field.startswith("qa_") for field in item)
+    qa_defaults = {
+        "qa_verdict": None,
+        "qa_reviewer": None,
+        "qa_reviewed_at": None,
+        "qa_evidence": [],
+        "qa_findings": "",
+    }
+    assert {field: item[field] for field in qa_defaults} == qa_defaults
+    assert {field: full_item[field] for field in qa_defaults} == qa_defaults
 
 
 def test_list_state_filter_and_pagination(client: TestClient, headers):

@@ -467,59 +467,92 @@ def build_retro_report(
             qa_text.append((qa_identifier, text, normalized_verdict))
 
     qa_history_counts: dict[object, int] = {}
-    if target_day is not None:
-        for event in history:
-            if not isinstance(event, Mapping):
-                continue
-            field = event.get("field")
-            new_value = event.get("new_value")
-            is_groomed = field in _GROOMED_FIELDS
-            is_completed = field in _COMPLETED_FIELDS
-            event_at = next(
-                (
-                    value
-                    for name in ("at", "created_at", "timestamp")
-                    if (value := event.get(name)) not in (None, "")
-                ),
-                None,
+    for event in history:
+        if not isinstance(event, Mapping):
+            continue
+        field = event.get("field")
+        new_value = event.get("new_value")
+        is_groomed = field in _GROOMED_FIELDS
+        is_completed = field in _COMPLETED_FIELDS
+        event_at = next(
+            (
+                value
+                for name in ("at", "created_at", "timestamp")
+                if (value := event.get(name)) not in (None, "")
+            ),
+            None,
+        )
+        if event_at is None and (is_groomed or is_completed):
+            event_at = new_value
+        if target_day is not None and _iso_day(event_at) != target_day:
+            continue
+        history_id = event.get("issue_id") or event.get("identifier")
+        is_qa = field in ("qa_verdict", "qa_review", "qa_status")
+        if (
+            is_qa
+            and isinstance(new_value, str)
+            and (verdict := new_value.strip().lower())
+        ):
+            identifier = history_id or event.get("story_id")
+            qa_identifier = str(identifier) if identifier else None
+            if not qa_identifier or qa_identifier not in qa_seen_ids:
+                verdict = {"passed": "pass", "failed": "fail"}.get(verdict, verdict)
+                reviewer = (
+                    event.get("actor")
+                    or event.get("qa_reviewer")
+                    or event.get("reviewer")
+                )
+                qa_results.append(
+                    QAResult(
+                        identifier=qa_identifier,
+                        status=verdict,
+                        qa_verdict=verdict,
+                        reviewer=reviewer,
+                        qa_reviewer=reviewer,
+                        evidence_url=_qa_evidence_url(
+                            event.get("qa_evidence") or event.get("evidence")
+                        ),
+                    ).model_dump()
+                )
+                if qa_identifier:
+                    qa_seen_ids.add(qa_identifier)
+                    verdict_by_id[qa_identifier] = verdict
+
+        if target_day is None:
+            continue
+        if field == "state":
+            is_groomed = (
+                event.get("old_value") == "Grooming"
+                and isinstance(new_value, str)
+                and new_value not in ("", "Grooming")
             )
-            if event_at is None and (is_groomed or is_completed):
-                event_at = new_value
-            if _iso_day(event_at) != target_day:
-                continue
-            if field == "state":
-                is_groomed = (
-                    event.get("old_value") == "Grooming"
-                    and isinstance(new_value, str)
-                    and new_value not in ("", "Grooming")
-                )
-                is_completed = new_value == "Done"
-            key = _issue_key(event.get("issue_id") or event.get("identifier"))
-            if is_groomed:
-                groomed.add(key)
-            if is_completed:
-                completed.add(key)
-            old_value = event.get("old_value")
-            if field == "state" and (
-                old_value in ("In Review", "Done", "Canceled", "Archived", "Duplicate")
-                and new_value != old_value
-                and new_value
-                in (
-                    "Backlog",
-                    "Todo",
-                    "Pending",
-                    "Grooming",
-                    "Ready",
-                    "In Progress",
-                    "In Review",
-                    "Blocked",
-                )
-            ):
+            is_completed = new_value == "Done"
+        key = _issue_key(history_id)
+        if is_groomed:
+            groomed.add(key)
+        if is_completed:
+            completed.add(key)
+        old_value = event.get("old_value")
+        if field == "state" and (
+            old_value in ("In Review", "Done", "Canceled", "Archived", "Duplicate")
+            and new_value != old_value
+            and new_value
+            in (
+                "Backlog",
+                "Todo",
+                "Pending",
+                "Grooming",
+                "Ready",
+                "In Progress",
+                "In Review",
+                "Blocked",
+            )
+        ):
+            reworked.add(key)
+        if is_qa:
+            qa_history_counts[key] = qa_history_counts.get(key, 0) + 1
+            if qa_history_counts[key] > 1:
                 reworked.add(key)
-            if field in {"qa_verdict", "qa_review", "qa_status"}:
-                qa_history_counts[key] = qa_history_counts.get(key, 0) + 1
-                if qa_history_counts[key] > 1:
-                    reworked.add(key)
 
     bullets: dict[str, dict[str, None]] = {"went_well": {}, "went_wrong": {}}
     for comment in comments:
