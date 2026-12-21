@@ -3257,10 +3257,11 @@ async def list_oracle_scope_change_decisions(
 )
 async def list_oracle_scope_change_requests(
     status: str | None = Query(None),
+    overdue: bool | None = Query(None),
 ) -> ScopeChangeRequestListResponse:
     """List Oracle scope change requests."""
     try:
-        items = await list_change_requests(status)
+        items = await list_change_requests(status, overdue)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return ScopeChangeRequestListResponse(

@@ -2,7 +2,6 @@ from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
 from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 
 
@@ -1576,6 +1575,22 @@ class ScopeChangeRequest(BaseModel):
     review_note: str | None = None
     applied_version: int | None = None
     linked_stories: list[ScopeChangeLinkedStory] = []
+    submitted_at: str | None = None
+    review_started_at: str | None = None
+    status_changed_at: str | None = None
+    status_age_seconds: int = 0
+    status_age_hours: float = 0.0
+    time_in_state_seconds: int = 0
+    time_in_state_hours: float = 0.0
+    state_durations_seconds: dict[str, int] = Field(default_factory=dict)
+    total_cycle_seconds: int = 0
+    sla_hours: float | None = None
+    sla_due_at: str | None = None
+    sla_status: str = "not_applicable"
+    seconds_overdue: int = 0
+    overdue: bool = False
+    escalation_flag: bool = False
+    escalated: bool = False
 
 
 class ScopeChangeRequestListResponse(BaseModel):
@@ -1632,6 +1647,53 @@ class ScopeImpactConsumer(BaseModel):
     reason: str = ""
 
 
+class ScopeImpactAllocationProfile(BaseModel):
+    """Simulated PO allocation share for one profile."""
+
+    name: str = ""
+    target_pct: int = 0
+    current_count: int = 0
+    current_pct: float = 0.0
+    affected_count: int = 0
+    projected_count: int = 0
+    projected_pct: float = 0.0
+    delta_pct: float = 0.0
+    over_allocated: bool = False
+
+
+class ScopeImpactAllocation(BaseModel):
+    """Simulated effect of a scope change on PO allocation percentages."""
+
+    total_active_stories: int = 0
+    untagged_active_count: int = 0
+    projected_active_stories: int = 0
+    untagged_projected_count: int = 0
+    profiles: list[ScopeImpactAllocationProfile] = []
+
+
+class ScopeImpactActiveSprint(BaseModel):
+    """Simulated effect of a scope change on active sprint capacity."""
+
+    total_stories: int = 0
+    affected_count: int = 0
+    affected_story_ids: list[str] = []
+    remaining_capacity: int = 0
+    capacity_after_pct: float = 0.0
+    states: dict[str, int] = {}
+
+
+class ScopeImpactWarning(BaseModel):
+    """A conflict or over-allocation warning surfaced by a scope change."""
+
+    kind: str = ""
+    message: str = ""
+    feature: str | None = None
+    profile: str | None = None
+    story_ids: list[str] = []
+    target_pct: int | None = None
+    projected_pct: float | None = None
+
+
 class ScopeImpactPreview(BaseModel):
     """Read-only blast-radius preview for a proposed scope change."""
 
@@ -1640,6 +1702,9 @@ class ScopeImpactPreview(BaseModel):
     rollups: list[ScopeImpactRollup] = []
     intent_routes: list[ScopeImpactRoute] = []
     downstream_consumers: list[ScopeImpactConsumer] = []
+    allocation_impact: ScopeImpactAllocation | None = None
+    active_sprint: ScopeImpactActiveSprint | None = None
+    warnings: list[ScopeImpactWarning] = []
     computed_at: str = ""
 
 
@@ -1958,6 +2023,37 @@ class BurndownResponse(BaseModel):
     projected_days_to_finish: int | None = None
     projected_finish_date: str | None = None
     rate_basis: str | None = None
+
+
+class WipAgingItem(BaseModel):
+    identifier: str
+    title: str
+    state: str
+    priority: int | None = None
+    url: str | None = None
+    agent: str | None = None
+    state_since: str | None = None
+    state_since_source: str | None = None
+    age_hours: float | None = None
+    age_days: float | None = None
+    threshold_hours: float
+    needs_attention: bool
+
+
+class WipAgingSummary(BaseModel):
+    total: int
+    in_progress: int
+    blocked: int
+    needs_attention: int
+    oldest_age_hours: float | None = None
+
+
+class WipAgingResponse(BaseModel):
+    generated_at: str
+    thresholds: dict[str, float]
+    sort: str
+    items: list[WipAgingItem]
+    summary: WipAgingSummary
 
 
 class QAQuestion(BaseModel):

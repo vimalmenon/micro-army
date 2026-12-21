@@ -1,5 +1,6 @@
 """Governed change requests for the Business Oracle scope."""
 
+import asyncio
 import difflib
 import logging
 import uuid
@@ -9,6 +10,10 @@ import scope_validation
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from oracle_scope import SCOPE_APP, SCOPE_ID, get_scope, set_scope
+from scope_change_sla import with_sla_clock
+from scope_profiles import ALLOCATION_NAMES, DEFAULT_ALLOCATIONS, get_stored_allocations
+from story_states import IN_FLIGHT_STATES, normalize_state
+from title_prefix import parse_profile_tag
 
 CHANGE_REQUESTS_APP = "scope-change-requests"
 logger = logging.getLogger(__name__)
@@ -89,6 +94,9 @@ async def create_change_request(
         "requested_at": now,
         "created_at": now,
         "updated_at": now,
+        "status_changed_at": now,
+        "submitted_at": None,
+        "review_started_at": None,
         "note": note,
         "base_version": current["version"],
         "proposed_scope_text": proposed_scope_text,
@@ -110,11 +118,13 @@ async def create_change_request(
         "applied_version": None,
     }
     await put_item(CHANGE_REQUESTS_APP, request_id, **doc)
-    return doc
+    return with_sla_clock(doc)
 
 
-async def list_change_requests(status: str | None = None) -> list[dict]:
-    """List Oracle scope change requests, optionally filtered by status."""
+async def list_change_requests(
+    status: str | None = None, overdue: bool | None = None
+) -> list[dict]:
+    """List Oracle scope change requests, optionally filtered by status and SLA."""
     requests = [
         {
             "id": item.get("id"),
@@ -124,18 +134,25 @@ async def list_change_requests(status: str | None = None) -> list[dict]:
     ]
     if status is not None:
         requests = [request for request in requests if request.get("status") == status]
+    now = datetime.now(timezone.utc)
+    requests = [with_sla_clock(request, now) for request in requests]
+    if overdue is not None:
+        requests = [request for request in requests if request["overdue"] == overdue]
     return requests
 
 
-async def get_change_request(request_id: str) -> dict | None:
-    """Load an Oracle scope change request by ID."""
+async def get_change_request(
+    request_id: str, *, include_sla: bool = True
+) -> dict | None:
+    """Load a request by ID, without computed fields when preparing a write."""
     item = await get_item(CHANGE_REQUESTS_APP, request_id)
     if item is None:
         return None
-    return {
+    request = {
         "id": item.get("id"),
         **{key: value for key, value in item.items() if key not in {"app", "id"}},
     }
+    return with_sla_clock(request) if include_sla else request
 
 
 async def approve_change_request(
@@ -144,7 +161,7 @@ async def approve_change_request(
     note: str | None = None,
 ) -> dict:
     """Approve a pending request and apply its scope change."""
-    request = await get_change_request(request_id)
+    request = await get_change_request(request_id, include_sla=False)
     if request is None:
         raise UpstreamError("change request not found")
     if request["status"] != "pending":
@@ -159,15 +176,22 @@ async def approve_change_request(
         reason=request.get("note") or "",
     )
 
+    reviewed_at = _now()
     request.update(
         status="approved",
         reviewer=reviewer,
-        reviewed_at=_now(),
+        reviewed_at=reviewed_at,
+        status_changed_at=reviewed_at,
+        submitted_at=(
+            request.get("submitted_at")
+            or request.get("requested_at")
+            or request.get("created_at")
+        ),
         review_note=note,
         applied_version=result["version"],
     )
     await put_item(CHANGE_REQUESTS_APP, request_id, **request)
-    return request
+    return with_sla_clock(request)
 
 
 async def reject_change_request(
@@ -176,20 +200,198 @@ async def reject_change_request(
     note: str | None = None,
 ) -> dict:
     """Reject a pending Oracle scope change request."""
-    request = await get_change_request(request_id)
+    request = await get_change_request(request_id, include_sla=False)
     if request is None:
         raise UpstreamError("change request not found")
     if request["status"] != "pending":
         raise ValueError(f"change request is {request['status']}, not pending")
 
+    reviewed_at = _now()
     request.update(
         status="rejected",
         reviewer=reviewer,
-        reviewed_at=_now(),
+        reviewed_at=reviewed_at,
+        status_changed_at=reviewed_at,
+        submitted_at=(
+            request.get("submitted_at")
+            or request.get("requested_at")
+            or request.get("created_at")
+        ),
         review_note=note,
     )
     await put_item(CHANGE_REQUESTS_APP, request_id, **request)
-    return request
+    return with_sla_clock(request)
+
+
+def build_scope_impact_analysis(
+    backlog: list[dict],
+    current: dict,
+    proposed_in: list[str],
+    proposed_out: list[str],
+    allocations: dict,
+) -> dict:
+    """Simulate allocation, active-sprint, and warning impact of a scope change."""
+    removed = scope_validation.compute_removed_features(
+        current["in_scope"], proposed_in, proposed_out
+    )
+    parent_ids = {
+        story.get("parent")
+        for story in backlog
+        if isinstance(story, dict) and story.get("parent")
+    }
+    active: list[dict] = []
+    for story in backlog:
+        if not isinstance(story, dict):
+            continue
+        identifier = story.get("identifier")
+        if (
+            not isinstance(identifier, str)
+            or not identifier
+            or identifier in parent_ids
+        ):
+            continue
+        if normalize_state(story.get("state")) in IN_FLIGHT_STATES:
+            active.append(story)
+
+    counts = {name: 0 for name in ALLOCATION_NAMES}
+    untagged_count = 0
+    affected_counts = {name: 0 for name in ALLOCATION_NAMES}
+    affected_untagged = 0
+    affected_story_ids: list[str] = []
+    seen_affected: set[str] = set()
+    states: dict[str, int] = {}
+    feature_story_ids: dict[str, list[str]] = {feature: [] for feature in removed}
+
+    for story in active:
+        identifier = story.get("identifier")
+        state = normalize_state(story.get("state"))
+        states[state] = states.get(state, 0) + 1
+        profile = parse_profile_tag(story.get("title") or "")
+        if profile in counts:
+            counts[profile] += 1
+        else:
+            untagged_count += 1
+
+        matched_features = [
+            feature
+            for feature in removed
+            if scope_validation._story_matches_feature(story, feature)
+        ]
+        if not matched_features:
+            continue
+        if profile in affected_counts:
+            affected_counts[profile] += 1
+        else:
+            affected_untagged += 1
+        if identifier not in seen_affected:
+            seen_affected.add(identifier)
+            affected_story_ids.append(identifier)
+        for feature in matched_features:
+            feature_story_ids[feature].append(identifier)
+
+    total_active = len(active)
+    affected_total = len(affected_story_ids)
+    projected_total = max(0, total_active - affected_total)
+    profiles = []
+    warnings: list[dict] = []
+
+    for name in ALLOCATION_NAMES:
+        target_pct = int(allocations.get(name, 0))
+        current_count = counts[name]
+        affected_count = affected_counts[name]
+        projected_count = max(0, current_count - affected_count)
+        current_pct = (
+            round(current_count * 100 / total_active, 1) if total_active else 0.0
+        )
+        projected_pct = (
+            round(projected_count * 100 / projected_total, 1)
+            if projected_total
+            else 0.0
+        )
+        over_allocated = projected_count > 0 and projected_pct > target_pct
+        profiles.append(
+            {
+                "name": name,
+                "target_pct": target_pct,
+                "current_count": current_count,
+                "current_pct": current_pct,
+                "affected_count": affected_count,
+                "projected_count": projected_count,
+                "projected_pct": projected_pct,
+                "delta_pct": round(projected_pct - current_pct, 1),
+                "over_allocated": over_allocated,
+            }
+        )
+        if over_allocated:
+            warnings.append(
+                {
+                    "kind": "over_allocation",
+                    "profile": name,
+                    "feature": None,
+                    "story_ids": [],
+                    "target_pct": target_pct,
+                    "projected_pct": projected_pct,
+                    "message": (
+                        f"Profile '{name}' projected active share {projected_pct}% "
+                        f"exceeds its {target_pct}% PO allocation target."
+                    ),
+                }
+            )
+
+    for feature in removed:
+        story_ids = feature_story_ids.get(feature) or []
+        if not story_ids:
+            continue
+        warnings.append(
+            {
+                "kind": "active_sprint_conflict",
+                "profile": None,
+                "feature": feature,
+                "story_ids": story_ids,
+                "target_pct": None,
+                "projected_pct": None,
+                "message": (
+                    f"Removing feature '{feature}' would affect {len(story_ids)} "
+                    f"active sprint {'story' if len(story_ids) == 1 else 'stories'}: "
+                    f"{', '.join(story_ids)}."
+                ),
+            }
+        )
+
+    return {
+        "allocation_impact": {
+            "total_active_stories": total_active,
+            "untagged_active_count": untagged_count,
+            "projected_active_stories": projected_total,
+            "untagged_projected_count": max(0, untagged_count - affected_untagged),
+            "profiles": profiles,
+        },
+        "active_sprint": {
+            "total_stories": total_active,
+            "affected_count": affected_total,
+            "affected_story_ids": affected_story_ids,
+            "remaining_capacity": projected_total,
+            "capacity_after_pct": (
+                round(projected_total * 100 / total_active, 1) if total_active else 0.0
+            ),
+            "states": dict(sorted(states.items())),
+        },
+        "warnings": warnings,
+    }
+
+
+async def _load_impact_allocations() -> dict:
+    try:
+        stored = await asyncio.wait_for(get_stored_allocations(), timeout=1.0)
+    except Exception as exc:
+        logger.error("impact preview could not read PO allocations: %s", exc)
+        return dict(DEFAULT_ALLOCATIONS)
+    if not isinstance(stored, dict):
+        return dict(DEFAULT_ALLOCATIONS)
+    return {
+        name: int(stored.get(name, DEFAULT_ALLOCATIONS[name]))
+        for name in ALLOCATION_NAMES
+    }
 
 
 async def build_impact_preview(
@@ -230,11 +432,21 @@ async def build_impact_preview(
     )
     added = [feature for feature in proposed_in if feature not in current["in_scope"]]
 
+    backlog_available = True
     try:
         backlog = await get_backlog()
     except Exception as exc:
         logger.error("impact preview could not read the Linear backlog: %s", exc)
         backlog = []
+        backlog_available = False
+
+    if backlog_available:
+        allocations = await _load_impact_allocations()
+        impact = build_scope_impact_analysis(
+            backlog, current, proposed_in, proposed_out, allocations
+        )
+    else:
+        impact = {"allocation_impact": None, "active_sprint": None, "warnings": []}
 
     try:
         story_rollup = await feature_classifier.rollup_story_features()
@@ -366,6 +578,9 @@ async def build_impact_preview(
         "rollups": rollups,
         "intent_routes": routes,
         "downstream_consumers": downstream_consumers,
+        "allocation_impact": impact["allocation_impact"],
+        "active_sprint": impact["active_sprint"],
+        "warnings": impact["warnings"],
         "computed_at": _now(),
     }
 
