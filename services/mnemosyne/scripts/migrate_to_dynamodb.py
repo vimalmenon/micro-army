@@ -441,10 +441,11 @@ def verify_target(
         sampled = []
     for expected_issue in sampled:
         got = store.get_issue(expected_issue["identifier"], client=client)
-        if got != expected_issue:
+        expected_for_compare = store._with_lifecycle_fields(dict(expected_issue))
+        if got != expected_for_compare:
             errors.append(
                 f"issue {expected_issue['identifier']} field mismatch: "
-                f"expected {expected_issue!r}, got {got!r}"
+                f"expected {expected_for_compare!r}, got {got!r}"
             )
 
     want_counters = {
