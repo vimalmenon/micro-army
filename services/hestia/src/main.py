@@ -191,6 +191,7 @@ from scope_change_request import (
     reject_change_request,
 )
 from scope_drift import run_profile_drift_check, run_scope_drift_check
+from scope_profile_health import run_profile_health_check
 from scope_profile_schema import (
     SCOPE_PROFILE_SCHEMA,
     SCOPE_PROFILE_SCHEMA_VERSION,
@@ -313,6 +314,7 @@ from sophia_models import (
     ScopeProfileCreate,
     ScopeProfileDrift,
     ScopeProfileDriftResponse,
+    ScopeProfileHealthResponse,
     ScopeProfileListResponse,
     ScopeProfileSchemaResponse,
     ScopeProfileTimelineResponse,
@@ -1242,6 +1244,19 @@ async def internal_scope_drift():
     """Service-to-service scope drift check trigger (used by Horae dispatch)."""
     try:
         return await run_scope_drift_check()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/scope-profile-health",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_scope_profile_health():
+    """Service-to-service scope profile health check trigger (used by Horae dispatch)."""
+    try:
+        return await run_profile_health_check()
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -2990,6 +3005,18 @@ async def oracle_scope_profile_drift() -> ScopeProfileDriftResponse:
         total_classified_stories=result["total_classified_stories"],
         error=result.get("error"),
     )
+
+
+@app.get(
+    "/api/v1/oracle/scope/profiles/health",
+    response_model=ScopeProfileHealthResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_scope_profile_health() -> ScopeProfileHealthResponse:
+    """Return health warnings for scope profile catalog references (read-only)."""
+    result = await run_profile_health_check()
+    return ScopeProfileHealthResponse(**result)
 
 
 # ─── Oracle scope-change simulation sandbox (COM-872) ───

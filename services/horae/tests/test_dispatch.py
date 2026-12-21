@@ -51,6 +51,7 @@ def test_resolve_target_new_service_commands(monkeypatch) -> None:
     for command, path in (
         ("sync_oracle_po_report", "/api/v1/internal/oracle-po-sync"),
         ("scope_drift_report", "/api/v1/internal/scope-drift"),
+        ("scope_profile_health", "/api/v1/internal/scope-profile-health"),
         ("backlog_cleanup_report", "/api/v1/internal/backlog-cleanup"),
     ):
         assert dispatch.resolve_target("service_command", command) == (

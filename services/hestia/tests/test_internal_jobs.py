@@ -14,6 +14,7 @@ INTERNAL_PATHS = (
     "/api/v1/internal/scope-drift",
     "/api/v1/internal/backlog-cleanup",
     "/api/v1/internal/scope-allocation-proposal",
+    "/api/v1/internal/scope-profile-health",
 )
 
 
@@ -35,6 +36,7 @@ def test_internal_job_routes_registered(app):
         (INTERNAL_PATHS[1], "run_scope_drift_check"),
         (INTERNAL_PATHS[2], "run_cleanup"),
         (INTERNAL_PATHS[3], "run_allocation_proposal_job"),
+        (INTERNAL_PATHS[4], "run_profile_health_check"),
     ),
 )
 def test_internal_job_returns_result(client, headers, path, target):

@@ -91,7 +91,7 @@ def _normalize(item: dict, read_only: bool = False) -> dict:
     }
 
 
-async def get_parameters() -> list[dict]:
+async def get_parameters(*, strict: bool = False) -> list[dict]:
     """Return synthesized scope parameters followed by stored tunables."""
     scope = await get_scope()
     scope_entries = [
@@ -128,8 +128,10 @@ async def get_parameters() -> list[dict]:
     ]
 
     try:
-        stored = await query_items(PARAMETERS_APP)
+        stored = await query_items(PARAMETERS_APP, strict=strict)
     except Exception as exc:
+        if strict:
+            raise
         logger.error("oracle parameter query failed: %s", exc)
         stored = []
 

@@ -4,7 +4,7 @@ import difflib
 import logging
 from datetime import datetime, timezone
 
-from clio_client import get_item, put_item
+from clio_client import get_item, get_item_strict, put_item
 from oracle_scope import get_scope, set_scope
 from scope_audit import record_allocation_change, record_profile_change
 from scope_profile_schema import (
@@ -252,8 +252,9 @@ async def preview_profile_activation(name: str) -> dict:
     return _activation_preview_payload(collection, profile, scope)
 
 
-async def _load_collection() -> dict:
-    collection = _coerce(await get_item(PROFILES_APP, PROFILES_ID))
+async def _load_collection(*, strict: bool = False) -> dict:
+    item = await (get_item_strict if strict else get_item)(PROFILES_APP, PROFILES_ID)
+    collection = _coerce(item)
     if not collection["profiles"]:
         scope = await get_scope()
         now = _now()
@@ -293,8 +294,8 @@ async def _save_collection(
     return _coerce(persisted)
 
 
-async def list_profiles() -> list[dict]:
-    return list((await _load_collection())["profiles"].values())
+async def list_profiles(*, strict: bool = False) -> list[dict]:
+    return list((await _load_collection(strict=strict))["profiles"].values())
 
 
 async def get_active_profile() -> str:

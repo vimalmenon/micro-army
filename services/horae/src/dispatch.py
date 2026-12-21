@@ -15,6 +15,7 @@ SERVICE_COMMAND_ENDPOINTS: dict[str, tuple[str | None, str | None]] = {
     "classify_story_features": ("POST", "/api/v1/internal/story-features/classify"),
     "sync_oracle_po_report": ("POST", "/api/v1/internal/oracle-po-sync"),
     "scope_drift_report": ("POST", "/api/v1/internal/scope-drift"),
+    "scope_profile_health": ("POST", "/api/v1/internal/scope-profile-health"),
     "backlog_cleanup_report": ("POST", "/api/v1/internal/backlog-cleanup"),
     "grooming_pass": ("POST", "/internal/grooming/pass"),
     "oracle_parameter_review": ("POST", "/api/v1/internal/oracle-parameter-review"),
