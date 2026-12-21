@@ -38,5 +38,45 @@ class ScreenshotListResponse(BaseModel):
     items: list[ScreenshotRecord]
 
 
+class CaptureStatusResponse(BaseModel):
+    screenshot_id: str
+    capture_status: str | None = None
+    capture_error: str | None = None
+    capture_job: str | None = None
+    scene: str = ""
+    website: str = ""
+    viewport: str = ""
+    scope: str = ""
+    url: str | None = None
+    source_url: str | None = None
+
+
+class ScreenshotSuggestion(BaseModel):
+    title: str = ""
+    description: str = ""
+    severity: str = "medium"
+    component: str = ""
+    standard: str = ""
+
+
+class ScreenshotSuggestionsResponse(BaseModel):
+    screenshot_id: str
+    status: str = "none"  # done | failed | pending | none
+    suggestions: list[ScreenshotSuggestion] = []
+    error: str | None = None
+    warnings: list[str] = []
+    standards_article: str = "design-standards"
+    generated_at: str | None = None
+    scene: str = ""
+    website: str = ""
+    viewport: str = ""
+    scope: str = ""
+    url: str | None = None
+    source_url: str | None = None
+    capture_status: str | None = None
+    capture_error: str | None = None
+    capture_job: str | None = None
+
+
 class DeleteResponse(BaseModel):
     deleted: bool

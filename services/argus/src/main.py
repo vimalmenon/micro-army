@@ -16,15 +16,19 @@ from capture_jobs import (
 from config import settings
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from models import (
+    CaptureStatusResponse,
     DeleteResponse,
     HealthResponse,
     ScreenshotListResponse,
     ScreenshotRecord,
+    ScreenshotSuggestion,
+    ScreenshotSuggestionsResponse,
     UploadRequest,
 )
 from store import (
     delete_screenshot,
     get_screenshot,
+    get_screenshot_suggestions,
     list_screenshots,
     save_screenshot,
     update_screenshot,
@@ -123,6 +127,45 @@ async def sync_capture_status(item: dict) -> dict:
     if all(item.get(key) == value for key, value in fields.items()):
         return item
     return await _persist_capture_fields(item, fields)
+
+
+def _capture_status_response(item: dict) -> CaptureStatusResponse:
+    return CaptureStatusResponse(
+        screenshot_id=str(item.get("id") or ""),
+        capture_status=item.get("capture_status"),
+        capture_error=item.get("capture_error"),
+        capture_job=item.get("capture_job"),
+        scene=item.get("scene") or "",
+        website=item.get("website") or "",
+        viewport=item.get("viewport") or "",
+        scope=item.get("scope") or "",
+        url=item.get("url"),
+        source_url=item.get("source_url"),
+    )
+
+
+def _normalize_suggestions(items) -> list[ScreenshotSuggestion]:
+    result = []
+    for raw in items or []:
+        if not isinstance(raw, dict):
+            continue
+        title = str(raw.get("title") or "")
+        description = str(raw.get("description") or "")
+        if not (title or description):
+            continue
+        severity = raw.get("severity")
+        if severity not in ("high", "medium", "low"):
+            severity = "medium"
+        result.append(
+            ScreenshotSuggestion(
+                title=title,
+                description=description,
+                severity=severity,
+                component=str(raw.get("component") or ""),
+                standard=str(raw.get("standard") or ""),
+            )
+        )
+    return result
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])
@@ -265,6 +308,67 @@ async def screenshot(screenshot_id: str):
     if item is None:
         raise HTTPException(status_code=404, detail="screenshot not found")
     return ScreenshotRecord(**(await sync_capture_status(item)))
+
+
+@app.get(
+    "/screenshots/{screenshot_id}/capture-status",
+    response_model=CaptureStatusResponse,
+    tags=["screenshots"],
+)
+async def capture_status_endpoint(screenshot_id: str):
+    """Return current capture state and screen context for a screenshot."""
+    item = await get_screenshot(screenshot_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="screenshot not found")
+    item = await sync_capture_status(item)
+    return _capture_status_response(item)
+
+
+@app.get(
+    "/screenshots/{screenshot_id}/suggestions",
+    response_model=ScreenshotSuggestionsResponse,
+    tags=["screenshots"],
+)
+async def screenshot_suggestions_endpoint(screenshot_id: str):
+    """Return persisted UI/UX suggestions, screen context, and current capture state."""
+    item = await get_screenshot(screenshot_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="screenshot not found")
+    item = await sync_capture_status(item)
+    stored = await get_screenshot_suggestions(screenshot_id)
+    if stored is None:
+        suggestions = []
+        capture_state = item.get("capture_status")
+        status = "pending" if capture_state in {"pending", "running"} else "none"
+        error = None
+        warnings = []
+        standards_article = "design-standards"
+        generated_at = None
+    else:
+        suggestions = _normalize_suggestions(stored.get("suggestions"))
+        status = str(stored.get("status") or "done")
+        error = stored.get("error") or None
+        warnings = [str(w) for w in (stored.get("warnings") or [])]
+        standards_article = str(stored.get("standards_article") or "design-standards")
+        generated_at = stored.get("generated_at")
+    return ScreenshotSuggestionsResponse(
+        screenshot_id=screenshot_id,
+        status=status,
+        suggestions=suggestions,
+        error=error,
+        warnings=warnings,
+        standards_article=standards_article,
+        generated_at=generated_at,
+        scene=item.get("scene") or "",
+        website=item.get("website") or "",
+        viewport=item.get("viewport") or "",
+        scope=item.get("scope") or "",
+        url=item.get("url"),
+        source_url=item.get("source_url"),
+        capture_status=item.get("capture_status"),
+        capture_error=item.get("capture_error"),
+        capture_job=item.get("capture_job"),
+    )
 
 
 @app.delete(
