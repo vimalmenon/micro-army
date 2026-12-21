@@ -10,6 +10,7 @@ import scope_validation
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from oracle_scope import SCOPE_APP, SCOPE_ID, get_scope, set_scope
+from scope_change_conflicts import detect_scope_change_conflicts
 from scope_change_sla import with_sla_clock
 from scope_profiles import ALLOCATION_NAMES, DEFAULT_ALLOCATIONS, get_stored_allocations
 from story_states import IN_FLIGHT_STATES, normalize_state
@@ -62,6 +63,41 @@ def _compute_diff(
     }
 
 
+async def _detect_intake_conflicts(
+    current: dict,
+    proposed_scope_text: str,
+    proposed_in: list[str],
+    proposed_out: list[str],
+) -> dict:
+    """Load open requests and active stories for fail-soft intake detection."""
+    global get_backlog
+    if get_backlog is None:
+        from issue_client import get_backlog as loaded_get_backlog
+
+        get_backlog = loaded_get_backlog
+
+    try:
+        open_requests = await asyncio.wait_for(list_change_requests(), timeout=2.0)
+    except Exception as exc:
+        logger.error("scope request intake could not read open requests: %s", exc)
+        open_requests = []
+
+    try:
+        backlog = await asyncio.wait_for(get_backlog(), timeout=2.0)
+    except Exception as exc:
+        logger.error("scope request intake could not read active stories: %s", exc)
+        backlog = []
+
+    return detect_scope_change_conflicts(
+        proposed_scope_text,
+        proposed_in,
+        proposed_out,
+        current,
+        open_requests,
+        backlog,
+    )
+
+
 async def create_change_request(
     proposed_scope_text: str,
     in_scope: list[str] | None = None,
@@ -87,6 +123,9 @@ async def create_change_request(
     )
 
     now = _now()
+    intake = await _detect_intake_conflicts(
+        current, proposed_scope_text, proposed_in, proposed_out
+    )
     doc = {
         "id": (request_id := f"scr-{uuid.uuid4().hex[:12]}"),
         "status": "Draft",
@@ -116,6 +155,8 @@ async def create_change_request(
         "reviewed_at": None,
         "review_note": None,
         "applied_version": None,
+        "duplicate_candidates": intake["duplicate_candidates"],
+        "conflicts": intake["conflicts"],
     }
     await put_item(CHANGE_REQUESTS_APP, request_id, **doc)
     return with_sla_clock(doc)
