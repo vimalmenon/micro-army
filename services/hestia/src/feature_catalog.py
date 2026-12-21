@@ -16,13 +16,9 @@ FEATURE_CATALOG_APP = "feature-catalog"
 FEATURE_ROUTES: dict[str, list[str]] = {
     "product-owner": [
         "/product-owner/overview",
-        "/product-owner/create",
-        "/product-owner/backlog",
-        "/product-owner/readiness",
-        "/product-owner/focus",
-        "/product-owner/roadmap",
-        "/product-owner/traceability",
-        "/product-owner/coverage",
+        "/product-owner/epics",
+        "/stories/backlog",
+        "/stories/create",
     ],
     "oracle": ["/oracle"],
     "blog-writer": ["/blog-writer"],

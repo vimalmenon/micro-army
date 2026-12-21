@@ -4,13 +4,9 @@ from clio_client import put_wiki_article
 
 PRODUCT_OWNER_FRONTEND_ROUTES: list[str] = [
     "/product-owner/overview",
-    "/product-owner/create",
-    "/product-owner/backlog",
-    "/product-owner/readiness",
-    "/product-owner/focus",
-    "/product-owner/roadmap",
-    "/product-owner/traceability",
-    "/product-owner/coverage",
+    "/product-owner/epics",
+    "/stories/backlog",
+    "/stories/create",
 ]
 
 PRODUCT_OWNER_API_ENDPOINTS: list[str] = [
