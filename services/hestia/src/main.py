@@ -35,11 +35,11 @@ from auth.dependencies import (
 from backlog_cleanup import run_cleanup
 from backup_routes import router as backup_router
 from backup_status import get_backup_status
+from capture_suggestions import generate_capture_suggestions, get_capture_suggestions
 from cluster_nodes import get_cluster_nodes
 from cluster_schedules import list_cluster_cronjobs
 from config import settings
 from daily_digest import get_config, get_latest, run_digest, set_config
-from design_suggest import generate_suggestions
 from designer_agent import run_designer_review
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
@@ -234,8 +234,11 @@ from sophia_models import (
     AlertRoutingUpdateRequest,
     AllocationProposal,
     AllocationProposalListResponse,
+    CaptureSuggestionsRequest,
+    CaptureSuggestionsResponse,
     DesignerReviewRunRequest,
     DesignerReviewRunResponse,
+    DesignSuggestion,
     DesignSuggestResponse,
     DigestConfigRequest,
     DigestLatestResponse,
@@ -900,6 +903,35 @@ async def screenshot_image_endpoint(screenshot_id: str):
     return Response(content=content, media_type="image/png")
 
 
+@app.get(
+    "/api/v1/screenshots/{screenshot_id}/suggestions",
+    response_model=CaptureSuggestionsResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def screenshot_suggestions_endpoint(screenshot_id: str):
+    """Return persisted UI/UX suggestions generated for a captured screenshot."""
+    try:
+        item = await get_capture_suggestions(screenshot_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    if item is None:
+        raise HTTPException(status_code=404, detail="suggestions not found")
+    return CaptureSuggestionsResponse(
+        screenshot_id=item.get("screenshot_id") or screenshot_id,
+        status=item.get("status") or "done",
+        suggestions=[
+            DesignSuggestion(**s)
+            for s in (item.get("suggestions") or [])
+            if isinstance(s, dict)
+        ],
+        error=item.get("error"),
+        warnings=[str(w) for w in (item.get("warnings") or [])],
+        standards_article=item.get("standards_article") or "design-standards",
+        persisted=True,
+    )
+
+
 @app.post(
     "/api/v1/screenshots/{screenshot_id}/suggest",
     response_model=DesignSuggestResponse,
@@ -909,8 +941,13 @@ async def screenshot_image_endpoint(screenshot_id: str):
 async def suggest_screenshot_endpoint(screenshot_id: str):
     """Generate UI/UX suggestions for a screenshot (on-demand, grounded in design standards)."""
     try:
-        result = await generate_suggestions(screenshot_id)
-        return DesignSuggestResponse(**result)
+        result = await generate_capture_suggestions(screenshot_id)
+        return DesignSuggestResponse(
+            screenshot_id=result.get("screenshot_id", screenshot_id),
+            standards_article=result.get("standards_article", "design-standards"),
+            suggestions=result.get("suggestions", []),
+            warnings=result.get("warnings", []),
+        )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -1218,6 +1255,28 @@ async def internal_designer_review(body: DesignerReviewRunRequest | None = None)
         return DesignerReviewRunResponse(**result)
     except Exception as exc:
         logger.error("internal designer review failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/capture-suggestions",
+    response_model=CaptureSuggestionsResponse,
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_capture_suggestions(body: CaptureSuggestionsRequest):
+    """Service-to-service: generate and persist UI/UX suggestions for a capture."""
+    screenshot_id = body.screenshot_id.strip()
+    if not screenshot_id:
+        raise HTTPException(status_code=400, detail="screenshot_id is required")
+    try:
+        return CaptureSuggestionsResponse(
+            **await generate_capture_suggestions(screenshot_id)
+        )
+    except Exception as exc:
+        logger.error(
+            "internal capture suggestions failed for %s: %s", screenshot_id, exc
+        )
         raise HTTPException(status_code=502, detail=str(exc))
 
 

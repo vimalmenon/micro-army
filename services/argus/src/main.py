@@ -14,7 +14,7 @@ from capture_jobs import (
     parse_capture_job_status,
 )
 from config import settings
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from models import (
     DeleteResponse,
     HealthResponse,
@@ -29,6 +29,7 @@ from store import (
     save_screenshot,
     update_screenshot,
 )
+from suggestion_trigger import trigger_capture_suggestions
 
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
@@ -129,8 +130,24 @@ async def health():
     return HealthResponse()
 
 
+async def _queue_capture_suggestions(
+    background_tasks: BackgroundTasks | None, screenshot_id: str
+) -> None:
+    try:
+        if background_tasks is not None:
+            background_tasks.add_task(trigger_capture_suggestions, screenshot_id)
+        else:
+            await trigger_capture_suggestions(screenshot_id)
+    except Exception as exc:
+        logger.warning(
+            "could not queue capture suggestions for %s: %s", screenshot_id, exc
+        )
+
+
 @app.post("/upload", response_model=ScreenshotRecord, tags=["screenshots"])
-async def upload(body: UploadRequest, request: Request):
+async def upload(
+    body: UploadRequest, request: Request, background_tasks: BackgroundTasks = None
+):
     """Add a screenshot: upload an image (base64) or reference a URL, with scene + website tags."""
     ip = _client_ip(request)
     if _rate_limited(ip):
@@ -165,6 +182,7 @@ async def upload(body: UploadRequest, request: Request):
 
         screenshot_id = (body.screenshot_id or "").strip() or None
         capture_fields = {}
+        record = None
         if screenshot_id:
             updated = await update_screenshot(
                 screenshot_id,
@@ -177,21 +195,26 @@ async def upload(body: UploadRequest, request: Request):
             )
             # Clio can upsert a partial item when the reference was not saved.
             if updated is not None and "created_at" in updated:
-                return ScreenshotRecord(**{**updated, "capture_error": None})
-            capture_fields = {
-                "screenshot_id": screenshot_id,
-                "capture_status": "done",
-                "capture_job": capture_job_name(screenshot_id),
-            }
-        record = await save_screenshot(
-            name=name,
-            s3_key=s3_key,
-            url=link,
-            source_url=url_ref,
-            **tags,
-            **capture_fields,
-        )
-        return ScreenshotRecord(**record)
+                record = {**updated, "capture_error": None}
+            else:
+                capture_fields = {
+                    "screenshot_id": screenshot_id,
+                    "capture_status": "done",
+                    "capture_job": capture_job_name(screenshot_id),
+                }
+        if record is None:
+            record = await save_screenshot(
+                name=name,
+                s3_key=s3_key,
+                url=link,
+                source_url=url_ref,
+                **tags,
+                **capture_fields,
+            )
+        response = ScreenshotRecord(**record)
+        if screenshot_id:
+            await _queue_capture_suggestions(background_tasks, screenshot_id)
+        return response
 
     assert url_ref is not None
     screenshot_id = uuid.uuid4().hex[:12]
