@@ -2,7 +2,6 @@ from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
 from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 
 
@@ -2013,6 +2012,37 @@ class BurndownResponse(BaseModel):
     projected_days_to_finish: int | None = None
     projected_finish_date: str | None = None
     rate_basis: str | None = None
+
+
+class WipAgingItem(BaseModel):
+    identifier: str
+    title: str
+    state: str
+    priority: int | None = None
+    url: str | None = None
+    agent: str | None = None
+    state_since: str | None = None
+    state_since_source: str | None = None
+    age_hours: float | None = None
+    age_days: float | None = None
+    threshold_hours: float
+    needs_attention: bool
+
+
+class WipAgingSummary(BaseModel):
+    total: int
+    in_progress: int
+    blocked: int
+    needs_attention: int
+    oldest_age_hours: float | None = None
+
+
+class WipAgingResponse(BaseModel):
+    generated_at: str
+    thresholds: dict[str, float]
+    sort: str
+    items: list[WipAgingItem]
+    summary: WipAgingSummary
 
 
 class QAQuestion(BaseModel):
