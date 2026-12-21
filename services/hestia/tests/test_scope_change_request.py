@@ -326,3 +326,292 @@ def test_scope_text_and_list_changes_affect_consumers():
     assert text_result["intent_routes"][0]["affected"] is True
     assert list_consumers["Oracle decision prompts"]["affected"] is False
     assert list_consumers["Scope drift check"]["affected"] is True
+
+
+def test_build_scope_impact_analysis_simulates_allocations_sprint_and_warnings():
+    backlog = [
+        {
+            "identifier": "COM-EPIC",
+            "state": "In Progress",
+            "title": "[admin] Epic alpha",
+            "parent": None,
+        },
+        {
+            "identifier": "COM-1",
+            "state": "In Progress",
+            "title": "[admin] Alpha work",
+            "parent": "COM-EPIC",
+        },
+        {
+            "identifier": "COM-2",
+            "state": "Todo",
+            "title": "[completeautomate] Beta work",
+            "parent": None,
+        },
+        {
+            "identifier": "COM-3",
+            "state": "In Progress",
+            "title": "[completeautomate] Unrelated work",
+            "parent": None,
+        },
+        {
+            "identifier": "COM-4",
+            "state": "In Review",
+            "title": "[vimalmenon] Review work",
+            "parent": None,
+        },
+        {
+            "identifier": "COM-5",
+            "state": "Todo",
+            "title": "Untagged alpha work",
+            "parent": None,
+        },
+        {
+            "identifier": "COM-6",
+            "state": "Done",
+            "title": "[admin] Finished work",
+            "parent": None,
+        },
+    ]
+    result = scr.build_scope_impact_analysis(
+        backlog,
+        _scope(in_scope=["alpha", "beta"], out_of_scope=["z"]),
+        [],
+        ["z", "alpha", "beta"],
+        {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+    )
+
+    allocation = result["allocation_impact"]
+    assert allocation["total_active_stories"] == 5
+    assert allocation["untagged_active_count"] == 1
+    assert allocation["projected_active_stories"] == 2
+    by_name = {profile["name"]: profile for profile in allocation["profiles"]}
+    assert by_name["admin"] == {
+        "name": "admin",
+        "target_pct": 20,
+        "current_count": 1,
+        "current_pct": 20.0,
+        "affected_count": 1,
+        "projected_count": 0,
+        "projected_pct": 0.0,
+        "delta_pct": -20.0,
+        "over_allocated": False,
+    }
+    assert by_name["completeautomate"]["current_pct"] == 40.0
+    assert by_name["completeautomate"]["projected_pct"] == 50.0
+    assert by_name["completeautomate"]["over_allocated"] is False
+    assert by_name["vimalmenon"]["projected_pct"] == 50.0
+    assert by_name["vimalmenon"]["over_allocated"] is True
+
+    sprint = result["active_sprint"]
+    assert sprint["total_stories"] == 5
+    assert sprint["affected_count"] == 3
+    assert sprint["affected_story_ids"] == ["COM-1", "COM-2", "COM-5"]
+    assert sprint["remaining_capacity"] == 2
+    assert sprint["capacity_after_pct"] == 40.0
+    assert sprint["states"] == {"In Progress": 2, "In Review": 1, "Todo": 2}
+
+    assert [warning["kind"] for warning in result["warnings"]] == [
+        "over_allocation",
+        "active_sprint_conflict",
+        "active_sprint_conflict",
+    ]
+    assert result["warnings"][0]["profile"] == "vimalmenon"
+    assert result["warnings"][0]["target_pct"] == 30
+    assert result["warnings"][0]["projected_pct"] == 50.0
+    assert "exceeds its 30% PO allocation target" in result["warnings"][0]["message"]
+    alpha_warning = next(
+        warning for warning in result["warnings"] if warning["feature"] == "alpha"
+    )
+    assert alpha_warning["story_ids"] == ["COM-1", "COM-5"]
+    assert "2 active sprint stories" in alpha_warning["message"]
+
+
+def test_build_scope_impact_analysis_counts_story_once_for_overlapping_features():
+    backlog = [
+        {
+            "identifier": "COM-1",
+            "state": "Todo",
+            "title": "[admin] alpha beta work",
+            "parent": None,
+        },
+        {
+            "identifier": "COM-2",
+            "state": "In Progress",
+            "title": "[vimalmenon] other work",
+            "parent": None,
+        },
+    ]
+    result = scr.build_scope_impact_analysis(
+        backlog,
+        _scope(in_scope=["alpha", "beta"]),
+        [],
+        ["z", "alpha", "beta"],
+        {"admin": 100, "vimalmenon": 0, "completeautomate": 0},
+    )
+
+    assert result["active_sprint"]["affected_count"] == 1
+    assert result["active_sprint"]["affected_story_ids"] == ["COM-1"]
+    assert result["active_sprint"]["remaining_capacity"] == 1
+    assert result["active_sprint"]["capacity_after_pct"] == 50.0
+    conflicts = [
+        warning
+        for warning in result["warnings"]
+        if warning["kind"] == "active_sprint_conflict"
+    ]
+    assert [warning["feature"] for warning in conflicts] == ["alpha", "beta"]
+    assert all(warning["story_ids"] == ["COM-1"] for warning in conflicts)
+    # Projected 100% for vimalmenon exceeds its 0% target.
+    assert any(
+        warning["kind"] == "over_allocation" and warning["profile"] == "vimalmenon"
+        for warning in result["warnings"]
+    )
+
+
+def test_build_scope_impact_analysis_handles_empty_and_malformed_backlog():
+    result = scr.build_scope_impact_analysis(
+        [None, {"identifier": None, "state": "Todo"}, {"state": "Todo"}],
+        _scope(in_scope=["alpha"]),
+        [],
+        ["z", "alpha"],
+        {"admin": 20, "vimalmenon": 30, "completeautomate": 50},
+    )
+
+    assert result["allocation_impact"]["total_active_stories"] == 0
+    assert result["allocation_impact"]["projected_active_stories"] == 0
+    assert [
+        profile["current_pct"] for profile in result["allocation_impact"]["profiles"]
+    ] == [
+        0.0,
+        0.0,
+        0.0,
+    ]
+    assert result["active_sprint"] == {
+        "total_stories": 0,
+        "affected_count": 0,
+        "affected_story_ids": [],
+        "remaining_capacity": 0,
+        "capacity_after_pct": 0.0,
+        "states": {},
+    }
+    assert result["warnings"] == []
+
+
+def test_load_impact_allocations_uses_stored_and_falls_back_to_defaults():
+    stored = {"admin": 40, "vimalmenon": 30, "completeautomate": 30}
+    with patch.object(
+        scr, "get_stored_allocations", new=AsyncMock(return_value=stored)
+    ):
+        assert asyncio.run(scr._load_impact_allocations()) == stored
+
+    with patch.object(
+        scr,
+        "get_stored_allocations",
+        new=AsyncMock(side_effect=RuntimeError("clio down")),
+    ):
+        assert asyncio.run(scr._load_impact_allocations()) == {
+            "admin": 20,
+            "vimalmenon": 30,
+            "completeautomate": 50,
+        }
+
+    with patch.object(scr, "get_stored_allocations", new=AsyncMock(return_value=None)):
+        assert asyncio.run(scr._load_impact_allocations()) == {
+            "admin": 20,
+            "vimalmenon": 30,
+            "completeautomate": 50,
+        }
+
+
+def test_build_impact_preview_includes_scope_impact_sections():
+    import feature_classifier
+    import intent_router
+
+    backlog = [
+        {
+            "identifier": "ARM-1",
+            "state": "In Progress",
+            "title": "[admin] beta work",
+            "parent": None,
+        },
+        {
+            "identifier": "ARM-2",
+            "state": "Done",
+            "title": "[admin] beta done",
+            "parent": None,
+        },
+        {
+            "identifier": "ARM-3",
+            "state": "In Progress",
+            "title": "[admin] unaffected work",
+            "parent": None,
+        },
+    ]
+    with (
+        patch.object(scr, "get_backlog", new=AsyncMock(return_value=backlog)),
+        patch.object(
+            scr,
+            "get_stored_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch.object(
+            feature_classifier,
+            "rollup_story_features",
+            new=AsyncMock(return_value={"features": []}),
+        ),
+        patch.object(feature_classifier, "match_feature", return_value="beta"),
+        patch.object(scr, "feature_classifier", feature_classifier),
+        patch.object(scr, "intent_router", intent_router),
+        patch.object(intent_router, "INTENT_CATALOG", []),
+    ):
+        result = asyncio.run(
+            scr.build_impact_preview(
+                "scr-1",
+                _scope(in_scope=["alpha", "beta"]),
+                "current scope",
+                ["alpha"],
+                ["z", "beta"],
+            )
+        )
+
+    assert result["allocation_impact"]["total_active_stories"] == 2
+    assert result["allocation_impact"]["projected_active_stories"] == 1
+    assert result["active_sprint"]["affected_story_ids"] == ["ARM-1"]
+    assert [warning["kind"] for warning in result["warnings"]] == [
+        "over_allocation",
+        "active_sprint_conflict",
+    ]
+    assert result["warnings"][0]["profile"] == "admin"
+    assert result["warnings"][0]["projected_pct"] == 100.0
+    assert result["warnings"][1]["feature"] == "beta"
+    assert result["rollups"][0]["affected_story_ids"] == ["ARM-1", "ARM-2"]
+
+
+def test_build_impact_preview_omits_impact_when_backlog_unavailable():
+    import feature_classifier
+    import intent_router
+
+    with (
+        patch.object(
+            scr, "get_backlog", new=AsyncMock(side_effect=RuntimeError("backend down"))
+        ),
+        patch.object(
+            feature_classifier,
+            "rollup_story_features",
+            new=AsyncMock(return_value={"features": []}),
+        ),
+        patch.object(scr, "feature_classifier", feature_classifier),
+        patch.object(scr, "intent_router", intent_router),
+        patch.object(intent_router, "INTENT_CATALOG", []),
+    ):
+        result = asyncio.run(
+            scr.build_impact_preview(
+                "scr-1", _scope(), "current scope", ["a", "b"], ["z"]
+            )
+        )
+
+    assert result["allocation_impact"] is None
+    assert result["active_sprint"] is None
+    assert result["warnings"] == []
