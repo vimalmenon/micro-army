@@ -273,6 +273,7 @@ from sophia_models import (
     WikiArticleUpdateRequest,
     WikiWriteRequest,
     WikiWriteResponse,
+    WipAgingResponse,
     WorkflowStep,
     WorkflowStepCreateRequest,
     WorkflowStepListResponse,
@@ -280,6 +281,11 @@ from sophia_models import (
 )
 from step_store import create_step, delete_step, get_step, list_steps, update_step
 from suggest_snapshot import is_stale, load_in_progress_snapshot, load_suggest_snapshot
+from wip_aging import (
+    DEFAULT_BLOCKED_HOURS,
+    DEFAULT_IN_PROGRESS_HOURS,
+    wip_aging_report,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -924,6 +930,37 @@ async def po_burndown(start: str | None = None):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     # The response model validates and serializes the payload, including ETA fields.
     return result
+
+
+@router.get(
+    "/po/wip-aging",
+    response_model=WipAgingResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_wip_aging(
+    in_progress_hours: float | None = None,
+    blocked_hours: float | None = None,
+    sort: str = "needs_attention",
+):
+    try:
+        result = await wip_aging_report(
+            in_progress_hours=(
+                in_progress_hours
+                if in_progress_hours is not None
+                else DEFAULT_IN_PROGRESS_HOURS
+            ),
+            blocked_hours=(
+                blocked_hours if blocked_hours is not None else DEFAULT_BLOCKED_HOURS
+            ),
+            sort=sort,
+        )
+    except UpstreamError as exc:
+        logger.error("upstream error computing WIP aging report: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return WipAgingResponse(**result)
 
 
 @router.post(
