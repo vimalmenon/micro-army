@@ -1,0 +1,72 @@
+name: Build and Push argus
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: "Version bump for release tag"
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+    paths:
+      - "services/argus/**"
+      - "shared/**"
+      - ".github/workflows/build-argus.yml"
+      - ".github/actions/**"
+jobs:
+  shared-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: shared
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install boto3==1.35.0 pytest==8.3.4 fastapi prometheus-client httpx
+      - name: Run shared tests
+        run: PYTHONPATH=. python -m pytest tests/ -q
+  test:
+    needs: [shared-test]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/argus
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run tests
+        run: PYTHONPATH=src:../.. python -m pytest tests/ -q
+  build:
+    needs: [test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build and push
+        uses: ./.github/actions/service-build
+        with:
+          image_name: argus
+          dockerfile: services/argus/Dockerfile
+          build_context: .
+          release_type: ${{ github.event.inputs.release_type || 'patch' }}
+          homelab_deploy_key: ${{ secrets.HOMELAB_DEPLOY_KEY }}
