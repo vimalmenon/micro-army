@@ -2027,10 +2027,24 @@ class MarkerItem(BaseModel):
     text: str
 
 
+class MarkerRepoCounts(BaseModel):
+    real: int = 0
+    suppressed: int = 0
+
+
+class MarkerCounts(BaseModel):
+    real: int = 0
+    suppressed: int = 0
+    by_marker: dict[str, int] = {}
+    by_suppression: dict[str, int] = {}
+    by_repo: dict[str, MarkerRepoCounts] = {}
+
+
 class MarkerScanResponse(BaseModel):
     items: list[MarkerItem] = []
     count: int = 0
     suppressions: list[MarkerItem] = []
+    counts: MarkerCounts = MarkerCounts()
 
 
 class MarkerEmitResponse(BaseModel):
