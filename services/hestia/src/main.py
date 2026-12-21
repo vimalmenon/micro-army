@@ -344,6 +344,7 @@ from sophia_models import (
 )
 from sophia_routes import router as sophia_router
 from starlette.middleware.gzip import GZipMiddleware
+from story_template_routes import router as story_templates_router
 from suggest_snapshot import refresh_in_progress_snapshot, refresh_snapshots
 from telemetry import get_telemetry, record_event
 from unified_search import search_all
@@ -476,6 +477,7 @@ app.add_middleware(MetricsMiddleware)
 app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 app.include_router(sophia_router)
+app.include_router(story_templates_router)
 app.include_router(rag_proxy_router)
 app.include_router(integration_router)
 app.include_router(backup_router)

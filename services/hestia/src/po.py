@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import httpx
 import mnemosyne_client
+import story_templates
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import (
     ClioConflictError,
@@ -803,8 +804,28 @@ def _existing_titles_text(backlog: list[dict], cap: int = 120) -> str:
     return "\n".join(rows[:cap])
 
 
-async def _story_template_text() -> str:
-    """Fetch the reusable PM story template from the wiki (fail-soft)."""
+async def _load_story_template(template_id: str | None) -> dict:
+    try:
+        return (
+            await story_templates.get_template(
+                template_id or story_templates.DEFAULT_TEMPLATE_ID
+            )
+            or {}
+        )
+    except Exception as exc:  # noqa: BLE001 — generation can use the wiki instead
+        logger.warning("failed to fetch story template %r: %s", template_id, exc)
+        return {}
+
+
+async def _story_template_text(
+    template_id: str | None = None, *, template: dict | None = None
+) -> str:
+    """Use the versioned template, falling back to the wiki."""
+    if template is None:
+        template = await _load_story_template(template_id)
+    content = (template.get("content") or "").strip()
+    if content:
+        return content
     try:
         article = await get_article("pm-story-template")
         return article.get("content", "")
@@ -813,6 +834,30 @@ async def _story_template_text() -> str:
     ) as exc:  # noqa: BLE001 — story creation must work without the template
         logger.warning("failed to fetch product management story template: %s", exc)
         return ""
+
+
+async def _record_story_template_use(
+    template_id: str | None = None,
+    *,
+    source: str = "suggested_story",
+    template: dict | None = None,
+) -> dict:
+    template_id = template_id or story_templates.DEFAULT_TEMPLATE_ID
+    try:
+        await story_templates.record_template_use(template_id, source=source)
+        if template is None:
+            template = await story_templates.get_template(template_id)
+    except Exception as exc:  # noqa: BLE001 — analytics must not block generation
+        logger.warning(
+            "failed to record story template use for %r: %s", template_id, exc
+        )
+        template = None
+    used = template if template and (template.get("content") or "").strip() else {}
+    return {
+        "template_id": template_id,
+        "template_version": used.get("version"),
+        "template_version_id": used.get("version_id"),
+    }
 
 
 async def _order_focus_first(
@@ -1264,13 +1309,16 @@ async def review_and_refine_story(draft: dict) -> dict:
     return refined
 
 
-async def suggest_story(user_id: str = "default") -> dict:
+async def suggest_story(
+    user_id: str = "default", template_id: str | None = None
+) -> dict:
     """Propose a new roadmap story derived from the backlog. Propose-only."""
     backlog = await get_backlog()
     active = _active_stories(backlog)
     existing_titles = _existing_titles(backlog)
 
-    template_text = await _story_template_text()
+    template = await _load_story_template(template_id)
+    template_text = await _story_template_text(template_id, template=template)
     template_line = (
         f"\n\nFollow this reusable story template when writing the description "
         f"(include each section that applies):\n\n{template_text}\n\n"
@@ -1305,11 +1353,21 @@ async def suggest_story(user_id: str = "default") -> dict:
         description = refined.get("description") or description
     priority = data.get("priority") if isinstance(data.get("priority"), int) else 3
     duplicate = _is_duplicate_title(title, existing_titles) if title else False
+    template_metadata = (
+        await _record_story_template_use(template_id, template=template)
+        if title
+        else {
+            "template_id": template_id or story_templates.DEFAULT_TEMPLATE_ID,
+            "template_version": None,
+            "template_version_id": None,
+        }
+    )
     return {
         "title": title,
         "description": description,
         "priority": priority,
         "duplicate": duplicate,
+        **template_metadata,
     }
 
 
@@ -2111,10 +2169,13 @@ def _parse_json_object(text: str) -> dict:
         return {}
 
 
-async def create_story_from_input(input_text: str, profile: str | None = None) -> dict:
+async def create_story_from_input(
+    input_text: str, profile: str | None = None, template_id: str | None = None
+) -> dict:
     """Turn a free-form stakeholder input into a new story, via the LLM."""
     labels = [profile_label(profile or DEFAULT_STORY_PROFILE)]
-    template_text = await _story_template_text()
+    template = await _load_story_template(template_id)
+    template_text = await _story_template_text(template_id, template=template)
     template_line = (
         f"\n\nFollow this reusable story template when writing the description "
         f"(include each section that applies):\n\n{template_text}\n\n"
@@ -2140,12 +2201,16 @@ async def create_story_from_input(input_text: str, profile: str | None = None) -
 
     created = await create_issue(title, description, priority, labels=labels)
     await classify_story_on_create(created["identifier"], title, description)
+    template_metadata = await _record_story_template_use(
+        template_id, source="create_from_input", template=template
+    )
     return {
         "identifier": created.get("identifier"),
         "url": created.get("url"),
         "title": title,
         "description": description,
         "priority": priority,
+        **template_metadata,
     }
 
 
