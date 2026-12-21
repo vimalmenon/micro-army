@@ -29,7 +29,11 @@ def test_create_builds_draft_with_diff():
     put_item = AsyncMock(return_value={})
     with patch.object(
         scr, "get_scope", new=AsyncMock(return_value=_scope(text="old"))
-    ), patch.object(scr, "put_item", new=put_item):
+    ), patch.object(scr, "put_item", new=put_item), patch.object(
+        scr, "list_change_requests", new=AsyncMock(return_value=[])
+    ), patch.object(
+        scr, "get_backlog", new=AsyncMock(return_value=[])
+    ):
         result = asyncio.run(
             scr.create_change_request("new scope", in_scope=["a", "c"])
         )
@@ -55,7 +59,11 @@ def test_create_uses_current_lists_when_none():
         scr,
         "get_scope",
         new=AsyncMock(return_value=_scope(in_scope=["a"], out_of_scope=["z"])),
-    ), patch.object(scr, "put_item", new=AsyncMock(return_value={})):
+    ), patch.object(scr, "put_item", new=AsyncMock(return_value={})), patch.object(
+        scr, "list_change_requests", new=AsyncMock(return_value=[])
+    ), patch.object(
+        scr, "get_backlog", new=AsyncMock(return_value=[])
+    ):
         result = asyncio.run(scr.create_change_request("new scope", in_scope=None))
 
     assert result["proposed_in_scope"] == ["a"]
