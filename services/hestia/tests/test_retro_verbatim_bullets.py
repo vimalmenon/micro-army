@@ -1,5 +1,3 @@
-import pytest
-
 import main
 import retro
 
@@ -8,11 +6,15 @@ TITLE = "  Ship Retro — with  double  spaces  "
 FINDINGS = "  Missing evidence —  tab\tand  spaces.  "
 REVIEWER = " Analyst X "
 
-FIXTURE_WENT_WELL = [f"COM-1: QA pass by {REVIEWER} — {TITLE}"]
-FIXTURE_WENT_WRONG = [
-    f"COM-2: QA fail — {FINDINGS}",
-    "COM-3: QA fail",
-    "COM-2: reworked (back to In Progress)",
+FIXTURE_WENT_WELL = ["COM-7: shipped cleanly"]
+FIXTURE_WENT_WRONG = ["COM-8: CI flaked", f"COM-2: {FINDINGS}"]
+
+COMMENTS = [
+    {
+        "issue_id": "COM-7",
+        "body": "## What went well\n- COM-7: shipped cleanly\n"
+        "## What did not go well\n- COM-8: CI flaked",
+    }
 ]
 
 ISSUES = [
@@ -44,16 +46,15 @@ HISTORY = [
 
 
 def test_build_retro_report_bullets_match_fixture_text_verbatim():
-    report = retro.build_retro_report(ISSUES, HISTORY, day=DAY)
+    report = retro.build_retro_report(ISSUES, HISTORY, COMMENTS, day=DAY)
 
     assert report["went_well"] == FIXTURE_WENT_WELL
     assert report["went_wrong"] == FIXTURE_WENT_WRONG
-    assert report["went_well"][0] == (
-        "COM-1: QA pass by  Analyst X  —   Ship Retro — with  double  spaces  "
+    assert report["rework"] == 1
+    bullets = report["went_well"] + report["went_wrong"]
+    assert not any(
+        "QA pass by" in bullet or "reworked (" in bullet for bullet in bullets
     )
-    assert TITLE in report["went_well"][0]
-    assert FINDINGS in report["went_wrong"][0]
-    assert "\t" in report["went_wrong"][0]
 
 
 def test_build_retro_story_description_preserves_fixture_bullet_text_verbatim():
@@ -72,5 +73,4 @@ def test_build_retro_story_description_preserves_fixture_bullet_text_verbatim():
     assert f"- {FIXTURE_WENT_WELL[0]}" in lines
     assert f"- {FIXTURE_WENT_WRONG[0]}" in lines
     assert f"- {FIXTURE_WENT_WRONG[1]}" in lines
-    assert f"- {FIXTURE_WENT_WRONG[2]}" in lines
     assert description.endswith("\n")
