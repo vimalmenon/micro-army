@@ -1565,6 +1565,22 @@ class ScopeChangeRequest(BaseModel):
     reviewed_at: str | None = None
     review_note: str | None = None
     applied_version: int | None = None
+    submitted_at: str | None = None
+    review_started_at: str | None = None
+    status_changed_at: str | None = None
+    status_age_seconds: int = 0
+    status_age_hours: float = 0.0
+    time_in_state_seconds: int = 0
+    time_in_state_hours: float = 0.0
+    state_durations_seconds: dict[str, int] = Field(default_factory=dict)
+    total_cycle_seconds: int = 0
+    sla_hours: float | None = None
+    sla_due_at: str | None = None
+    sla_status: str = "not_applicable"
+    seconds_overdue: int = 0
+    overdue: bool = False
+    escalation_flag: bool = False
+    escalated: bool = False
 
 
 class ScopeChangeRequestListResponse(BaseModel):

@@ -69,19 +69,31 @@ def test_transition_submitted_and_preserves_input():
     assert put_item.await_count == 2
     assert put_item.await_args_list[0].args[0] == lifecycle.DECISIONS_APP
     assert put_item.await_args_list[1].args[0] == lifecycle.CHANGE_REQUESTS_APP
+    persisted = put_item.await_args_list[1].kwargs
+    timestamp = result["decision"]["timestamp"]
+    for field in ("status_changed_at", "submitted_at"):
+        assert persisted[field] == result["request"][field] == timestamp
+    assert result["request"]["sla_status"] == "on_track"
+    assert "sla_status" not in persisted
 
 
 def test_under_review_assigns_reviewer_but_approval_requires_persisted_reviewer():
-    request = _request(status="Submitted")
+    request = _request(status="Submitted", submitted_at="2026-01-01T00:00:00Z")
+    put_item = AsyncMock(return_value={})
     with patch.object(
         lifecycle, "get_change_request", new=AsyncMock(return_value=request)
-    ), patch.object(lifecycle, "put_item", new=AsyncMock(return_value={})):
+    ), patch.object(lifecycle, "put_item", new=put_item):
         result = asyncio.run(
             lifecycle.transition_change_request(
                 "scr-1", "Under Review", reviewer="alice@example.com"
             )
         )
     assert result["request"]["reviewer"] == "alice@example.com"
+    persisted = put_item.await_args_list[1].kwargs
+    timestamp = result["decision"]["timestamp"]
+    for field in ("status_changed_at", "review_started_at"):
+        assert persisted[field] == result["request"][field] == timestamp
+    assert persisted["submitted_at"] == request["submitted_at"]
 
     request = _request(status="Under Review")
     put_item = AsyncMock()
@@ -139,6 +151,9 @@ def test_transitions_with_assigned_reviewer(target):
             lifecycle.transition_change_request("scr-1", target, rationale="Looks good")
         )
     assert result["request"]["status"] == target
+    assert result["request"]["sla_status"] == "closed"
+    assert result["request"]["overdue"] is False
+    assert result["request"]["escalation_flag"] is False
     assert result["decision"]["reviewer"] == "rev@example.com"
     assert result["decision"]["rationale"] == "Looks good"
     assert put_item.await_args_list[0].args[0] == lifecycle.DECISIONS_APP
@@ -157,6 +172,7 @@ def test_write_failures_are_fail_soft(caplog):
     assert result["applied"] is False
     assert result["decision"] is None
     assert result["request"]["status"] == "Draft"
+    assert result["request"]["sla_status"] == "not_applicable"
     assert "scope change transition write failed" in caplog.text
 
     put_item = AsyncMock(side_effect=[None, RuntimeError("kv down")])
