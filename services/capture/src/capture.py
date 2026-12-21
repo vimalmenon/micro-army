@@ -68,6 +68,7 @@ def upload_png(
 ) -> dict:
     payload = {
         "name": f"{screenshot_id}.png",
+        "screenshot_id": screenshot_id,
         "data": base64.b64encode(png).decode("ascii"),
         "url": source_url,
         "scene": scene,

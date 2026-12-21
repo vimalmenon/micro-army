@@ -5,10 +5,10 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
-from shared.correlation import correlation_headers
-
 from atlas_client import delete_image
 from config import settings
+
+from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
@@ -22,11 +22,16 @@ async def save_screenshot(
     source_url: str | None = None,
     viewport: str = "",
     scope: str = "",
+    *,
+    screenshot_id: str | None = None,
+    capture_status: str | None = None,
+    capture_error: str | None = None,
+    capture_job: str | None = None,
 ) -> dict:
     """Persist a screenshot record. Returns the record dict (without 'app')."""
     record = {
         "app": "screenshots",
-        "id": uuid.uuid4().hex[:12],
+        "id": screenshot_id or uuid.uuid4().hex[:12],
         "name": name,
         "scene": scene,
         "website": website,
@@ -36,6 +41,9 @@ async def save_screenshot(
         "url": url,
         "source_url": source_url,
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "capture_status": capture_status,
+        "capture_error": capture_error,
+        "capture_job": capture_job,
     }
     clio = settings.clio_svc_url.rstrip("/")
     try:
@@ -44,12 +52,74 @@ async def save_screenshot(
                 f"{clio}/vimal/item", json=record, headers=correlation_headers()
             )
         if resp.status_code != 200:
-            logger.error("clio save screenshot returned %s: %s", resp.status_code, resp.text[:200])
+            logger.error(
+                "clio save screenshot returned %s: %s",
+                resp.status_code,
+                resp.text[:200],
+            )
             raise RuntimeError(f"clio returned {resp.status_code}")
-    except Exception as exc:  # noqa: BLE001 — still return the record so the caller can proceed
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 — still return the record so the caller can proceed
         logger.warning("failed to persist screenshot record: %s", exc)
 
     return {k: v for k, v in record.items() if k != "app"}
+
+
+async def update_screenshot(screenshot_id: str, fields: dict) -> dict | None:
+    """Patch capture fields, removing attributes whose values are None."""
+    if not fields:
+        return None
+
+    assignments = []
+    removals = []
+    names = {}
+    values = {}
+    for index, (field, value) in enumerate(fields.items()):
+        if value is None:
+            name = f"#r{index}"
+            removals.append(name)
+        else:
+            name = f"#f{index}"
+            placeholder = f":v{index}"
+            values[placeholder] = value
+            assignments.append(f"{name} = {placeholder}")
+        names[name] = field
+
+    clauses = []
+    if assignments:
+        clauses.append("SET " + ", ".join(assignments))
+    if removals:
+        clauses.append("REMOVE " + ", ".join(removals))
+
+    clio = settings.clio_svc_url.rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.put(
+                f"{clio}/vimal/item",
+                json={
+                    "key": {"app": "screenshots", "id": screenshot_id},
+                    "update_expression": " ".join(clauses),
+                    "expression_attr_names": names,
+                    "expression_attr_values": values,
+                },
+                headers=correlation_headers(),
+            )
+        if resp.status_code != 200:
+            logger.warning(
+                "clio update screenshot returned %s: %s",
+                resp.status_code,
+                resp.text[:200],
+            )
+            return None
+        item = resp.json().get("item") or {
+            "id": screenshot_id,
+            **{k: v for k, v in fields.items() if v is not None},
+        }
+        return {k: v for k, v in item.items() if k != "app"}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("failed to update screenshot %s: %s", screenshot_id, exc)
+        return None
 
 
 async def get_screenshot(screenshot_id: str) -> dict | None:
@@ -104,7 +174,9 @@ async def list_screenshots(
         return []
 
     if resp.status_code != 200:
-        logger.error("clio scan screenshots returned %s: %s", resp.status_code, resp.text[:200])
+        logger.error(
+            "clio scan screenshots returned %s: %s", resp.status_code, resp.text[:200]
+        )
         return []
 
     items = resp.json().get("items", [])

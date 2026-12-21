@@ -15,6 +15,7 @@ class UploadRequest(BaseModel):
     website: str = ""  # admin | vimal-menon | complete-automate
     viewport: str = ""
     scope: str = ""
+    screenshot_id: str | None = None
 
 
 class ScreenshotRecord(BaseModel):
@@ -28,6 +29,9 @@ class ScreenshotRecord(BaseModel):
     url: str | None = None
     source_url: str | None = None
     created_at: str
+    capture_status: str | None = None
+    capture_error: str | None = None
+    capture_job: str | None = None
 
 
 class ScreenshotListResponse(BaseModel):

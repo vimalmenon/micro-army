@@ -6,15 +6,33 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException, Request
-
 from atlas_client import image_url, upload_image
+from capture_jobs import (
+    capture_job_name,
+    create_capture_job,
+    get_capture_job,
+    parse_capture_job_status,
+)
 from config import settings
-from models import DeleteResponse, HealthResponse, ScreenshotListResponse, ScreenshotRecord, UploadRequest
+from fastapi import FastAPI, HTTPException, Request
+from models import (
+    DeleteResponse,
+    HealthResponse,
+    ScreenshotListResponse,
+    ScreenshotRecord,
+    UploadRequest,
+)
+from store import (
+    delete_screenshot,
+    get_screenshot,
+    list_screenshots,
+    save_screenshot,
+    update_screenshot,
+)
+
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from store import delete_screenshot, get_screenshot, list_screenshots, save_screenshot
 
 setup_logging("argus")
 logger = logging.getLogger(__name__)
@@ -59,6 +77,53 @@ def _rate_limited(ip: str) -> bool:
     return False
 
 
+async def _persist_capture_fields(item: dict, fields: dict) -> dict:
+    updated = await update_screenshot(item["id"], fields)
+    return {**item, **fields, **(updated or {})}
+
+
+async def sync_capture_status(item: dict) -> dict:
+    if item.get("capture_status") not in {"pending", "running"} or not item.get(
+        "source_url"
+    ):
+        return item
+
+    try:
+        job = await get_capture_job(item["id"])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("failed to read capture job for %s: %s", item["id"], exc)
+        return item
+
+    parsed = parse_capture_job_status(job)
+    state = parsed["state"]
+    if state == "running":
+        fields = {"capture_status": "running"}
+    elif state == "failed":
+        fields = {
+            "capture_status": "failed",
+            "capture_error": parsed.get("error") or "capture job failed",
+        }
+    elif state == "succeeded":
+        if item.get("url") and item.get("s3_key"):
+            fields = {"capture_status": "done", "capture_error": None}
+        else:
+            fields = {
+                "capture_status": "failed",
+                "capture_error": "capture job completed without uploading an image",
+            }
+    elif state == "missing":
+        fields = {
+            "capture_status": "failed",
+            "capture_error": "capture job not found",
+        }
+    else:
+        return item
+
+    if all(item.get(key) == value for key, value in fields.items()):
+        return item
+    return await _persist_capture_fields(item, fields)
+
+
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 async def health():
     return HealthResponse()
@@ -69,17 +134,26 @@ async def upload(body: UploadRequest, request: Request):
     """Add a screenshot: upload an image (base64) or reference a URL, with scene + website tags."""
     ip = _client_ip(request)
     if _rate_limited(ip):
-        raise HTTPException(status_code=429, detail="Too many uploads. Try again later.")
+        raise HTTPException(
+            status_code=429, detail="Too many uploads. Try again later."
+        )
 
-    if not body.data and not body.url:
-        raise HTTPException(status_code=400, detail="provide either data (base64 image) or url")
+    url_ref = (body.url or "").strip() or None
+    if not body.data and not url_ref:
+        raise HTTPException(
+            status_code=400, detail="provide either data (base64 image) or url"
+        )
 
     name = (body.name or "").strip() or (
         f"{uuid.uuid4().hex[:12]}.png" if body.data else uuid.uuid4().hex[:12]
     )
 
-    s3_key = None
-    link = None
+    tags = {
+        "scene": body.scene.strip(),
+        "website": body.website.strip(),
+        "viewport": body.viewport,
+        "scope": body.scope,
+    }
     if body.data:
         try:
             s3_key = await upload_image(body.data, name, key=body.key)
@@ -89,16 +163,61 @@ async def upload(body: UploadRequest, request: Request):
         except Exception:  # noqa: BLE001
             raise HTTPException(status_code=502, detail="failed to store image")
 
+        screenshot_id = (body.screenshot_id or "").strip() or None
+        capture_fields = {}
+        if screenshot_id:
+            updated = await update_screenshot(
+                screenshot_id,
+                {
+                    "s3_key": s3_key,
+                    "url": link,
+                    "capture_status": "done",
+                    "capture_error": None,
+                },
+            )
+            # Clio can upsert a partial item when the reference was not saved.
+            if updated is not None and "created_at" in updated:
+                return ScreenshotRecord(**{**updated, "capture_error": None})
+            capture_fields = {
+                "screenshot_id": screenshot_id,
+                "capture_status": "done",
+                "capture_job": capture_job_name(screenshot_id),
+            }
+        record = await save_screenshot(
+            name=name,
+            s3_key=s3_key,
+            url=link,
+            source_url=url_ref,
+            **tags,
+            **capture_fields,
+        )
+        return ScreenshotRecord(**record)
+
+    assert url_ref is not None
+    screenshot_id = uuid.uuid4().hex[:12]
     record = await save_screenshot(
         name=name,
-        scene=body.scene.strip(),
-        website=body.website.strip(),
-        s3_key=s3_key,
-        url=link,
-        source_url=(body.url or "").strip() or None,
-        viewport=body.viewport,
-        scope=body.scope,
+        s3_key=None,
+        url=None,
+        source_url=url_ref,
+        screenshot_id=screenshot_id,
+        capture_status="pending",
+        capture_job=capture_job_name(screenshot_id),
+        **tags,
     )
+    try:
+        await create_capture_job(screenshot_id, url_ref, **tags)
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "failed to create capture job for screenshot %s: %s", screenshot_id, exc
+        )
+        record = await _persist_capture_fields(
+            record,
+            {
+                "capture_status": "failed",
+                "capture_error": str(exc) or type(exc).__name__,
+            },
+        )
     return ScreenshotRecord(**record)
 
 
@@ -113,15 +232,21 @@ async def screenshots(
     return ScreenshotListResponse(items=[ScreenshotRecord(**i) for i in items])
 
 
-@app.get("/screenshots/{screenshot_id}", response_model=ScreenshotRecord, tags=["screenshots"])
+@app.get(
+    "/screenshots/{screenshot_id}",
+    response_model=ScreenshotRecord,
+    tags=["screenshots"],
+)
 async def screenshot(screenshot_id: str):
     item = await get_screenshot(screenshot_id)
     if item is None:
         raise HTTPException(status_code=404, detail="screenshot not found")
-    return ScreenshotRecord(**item)
+    return ScreenshotRecord(**(await sync_capture_status(item)))
 
 
-@app.delete("/screenshots/{screenshot_id}", response_model=DeleteResponse, tags=["screenshots"])
+@app.delete(
+    "/screenshots/{screenshot_id}", response_model=DeleteResponse, tags=["screenshots"]
+)
 async def delete_screenshot_endpoint(screenshot_id: str):
     """Delete a screenshot record (and its S3 image)."""
     deleted = await delete_screenshot(screenshot_id)

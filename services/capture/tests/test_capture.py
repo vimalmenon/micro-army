@@ -113,6 +113,7 @@ def test_upload_png():
     assert base64.b64decode(payload.pop("data")) == PNG
     assert payload == {
         "name": "s1.png",
+        "screenshot_id": "s1",
         "url": URL,
         "scene": "admin",
         "website": "complete-automate",
