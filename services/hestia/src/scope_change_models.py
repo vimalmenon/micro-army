@@ -1,6 +1,19 @@
 from pydantic import BaseModel, Field
+from sophia_models import (
+    ScopeChangeDuplicateResolution,
+    ScopeChangeDuplicateResolutionRequest,
+    ScopeChangeLinkedStory,
+    ScopeChangeRequest,
+)
 
-from sophia_models import ScopeChangeLinkedStory, ScopeChangeRequest
+
+class ScopeChangeDuplicateResolutionResponse(BaseModel):
+    """Result of dismissing or merging a duplicate flag on a scope change request."""
+
+    request: ScopeChangeRequest
+    resolution: ScopeChangeDuplicateResolution
+    audit_event_id: str = ""
+    candidate_request: ScopeChangeRequest | None = None
 
 
 class ScopeDecisionRecord(BaseModel):

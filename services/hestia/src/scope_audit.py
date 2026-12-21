@@ -1,4 +1,4 @@
-"""Audit log for applied Business Oracle scope changes."""
+"""Audit log for Business Oracle scope changes and duplicate flag decisions."""
 
 import logging
 import uuid
@@ -45,6 +45,7 @@ async def record_scope_change(
     event_id = f"audit-{uuid.uuid4().hex[:12]}"
     doc = {
         "id": event_id,
+        "event_type": "scope_change",
         "actor": actor,
         "action": action,
         "reason": reason,
@@ -61,6 +62,45 @@ async def record_scope_change(
         event_id,
         from_version,
         to_version,
+        actor,
+    )
+    return doc
+
+
+async def record_duplicate_flag_resolution(
+    *,
+    actor: str,
+    request_id: str,
+    candidate_request_id: str,
+    decision: str,
+    reason: str = "",
+    merged_into: str | None = None,
+) -> dict:
+    event_id = f"dup-{uuid.uuid4().hex[:12]}"
+    doc = {
+        "id": event_id,
+        "event_type": "duplicate_flag_resolution",
+        "action": decision,
+        "actor": actor,
+        "reason": reason,
+        "request_id": request_id,
+        "candidate_request_id": candidate_request_id,
+        "decision": decision,
+        "merged_into": merged_into,
+        "from_version": 0,
+        "to_version": 0,
+        "changed_at": _now(),
+        "scope_text_changed": False,
+        "in_scope": {"added": [], "removed": []},
+        "out_of_scope": {"added": [], "removed": []},
+    }
+    await put_item(SCOPE_AUDIT_APP, event_id, **doc)
+    logger.info(
+        "duplicate flag resolution audited: %s (%s %s/%s by %s)",
+        event_id,
+        decision,
+        request_id,
+        candidate_request_id,
         actor,
     )
     return doc

@@ -2,8 +2,11 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from athena_client import UpstreamError
+from scope_change_duplicates import (
+    DuplicateFlagConflictError,
+    DuplicateFlagNotFoundError,
+)
 from scope_change_stories import ScopeChangeNotApprovedError
 
 
@@ -37,7 +40,9 @@ def test_list_scope_change_requests_filters_overdue(client, admin_headers, monke
             headers=admin_headers,
         )
 
-    assert all_requests.status_code == overdue.status_code == on_track.status_code == 200
+    assert (
+        all_requests.status_code == overdue.status_code == on_track.status_code == 200
+    )
     assert [item["id"] for item in all_requests.json()["items"]] == [
         "late",
         "recent",
@@ -351,3 +356,117 @@ def test_create_change_request_returns_intake_detection(client, admin_headers):
     create.assert_awaited_once_with(
         "scope", ["alpha"], ["z"], "admin", "please review", None
     )
+
+
+_DUPLICATE_FLAG_PATHS = [
+    "/api/v1/oracle/scope/change-requests/scr-new/duplicate-flags/scr-old",
+    "/api/v1/scope-changes/scr-new/duplicate-flags/scr-old",
+]
+
+
+@pytest.mark.parametrize("path", _DUPLICATE_FLAG_PATHS)
+@pytest.mark.parametrize("decision", ["dismiss", "merge"])
+def test_duplicate_flag_resolution_routes(client, admin_headers, path, decision):
+    path = f"{path}/{decision}"
+    merged = decision == "merge"
+    resolution = {
+        "candidate_request_id": "scr-old",
+        "decision": "merged" if merged else "dismissed",
+        "audit_event_id": "dup-1",
+        "merged_into": "scr-old" if merged else None,
+    }
+    resolve = AsyncMock(
+        return_value={
+            "request": {
+                "id": "scr-new",
+                "status": "Withdrawn" if merged else "Draft",
+                "duplicate_resolutions": [resolution],
+                "merged_into": resolution["merged_into"],
+            },
+            "resolution": resolution,
+            "audit_event_id": "dup-1",
+            "candidate_request": (
+                {"id": "scr-old", "status": "Submitted"} if merged else None
+            ),
+        }
+    )
+    with patch("src.main.resolve_duplicate_flag", new=resolve):
+        response = client.post(
+            path, headers=admin_headers, json={"actor": "vimal", "reason": "reviewed"}
+        )
+        assert response.status_code == 200, response.text
+        resolve.assert_awaited_once_with(
+            "scr-new", "scr-old", decision, actor="vimal", reason="reviewed"
+        )
+        body = response.json()
+        assert body["audit_event_id"] == "dup-1"
+        assert body["resolution"] == body["request"]["duplicate_resolutions"][0]
+        assert all(
+            body["resolution"][key] == value for key, value in resolution.items()
+        )
+        assert body["request"]["merged_into"] == resolution["merged_into"]
+        if merged:
+            assert body["candidate_request"]["id"] == "scr-old"
+        else:
+            assert body["candidate_request"] is None
+
+        resolve.reset_mock()
+        response = client.post(path, headers=admin_headers)
+        assert response.status_code == 200
+        resolve.assert_awaited_once_with(
+            "scr-new", "scr-old", decision, actor="admin", reason=""
+        )
+
+
+@pytest.mark.parametrize("path", _DUPLICATE_FLAG_PATHS)
+@pytest.mark.parametrize("decision", ["dismiss", "merge"])
+def test_duplicate_flag_resolution_requires_admin(
+    client, non_admin_headers, path, decision
+):
+    resolve = AsyncMock()
+    with patch("src.main.resolve_duplicate_flag", new=resolve):
+        response = client.post(f"{path}/{decision}", headers=non_admin_headers)
+    assert response.status_code == 403
+    resolve.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (DuplicateFlagNotFoundError("flag not found"), 404),
+        (DuplicateFlagConflictError("flag already resolved"), 409),
+        (ValueError("cannot merge into itself"), 400),
+        (UpstreamError("change request not found"), 404),
+        (UpstreamError("audit unavailable"), 502),
+        (RuntimeError("unexpected failure"), 502),
+    ],
+)
+def test_duplicate_flag_route_errors(client, admin_headers, error, status):
+    with patch("src.main.resolve_duplicate_flag", new=AsyncMock(side_effect=error)):
+        response = client.post(
+            f"{_DUPLICATE_FLAG_PATHS[0]}/merge", headers=admin_headers
+        )
+    assert response.status_code == status
+    assert response.json()["detail"] == str(error)
+
+
+def test_scope_audit_route_returns_duplicate_resolution_fields(client, admin_headers):
+    event = {
+        "id": "dup-1",
+        "event_type": "duplicate_flag_resolution",
+        "request_id": "scr-new",
+        "candidate_request_id": "scr-old",
+        "decision": "merged",
+        "action": "merged",
+        "merged_into": "scr-old",
+    }
+    audit = AsyncMock(return_value=[event])
+    with patch("src.main.list_audit_events", new=audit):
+        response = client.get(
+            "/api/v1/oracle/scope/audit?limit=10", headers=admin_headers
+        )
+
+    audit.assert_awaited_once_with(10)
+    assert response.status_code == 200
+    [item] = response.json()["items"]
+    assert {key: item[key] for key in event} == event

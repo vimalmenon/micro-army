@@ -170,6 +170,11 @@ from scope_allocation_job import reject_proposal as reject_allocation_proposal
 from scope_allocation_job import run_proposal_job as run_allocation_proposal_job
 from scope_approval import ScopeDriftError, approve_simulation, reject_simulation
 from scope_audit import list_audit_events, record_parameter_change
+from scope_change_duplicates import (
+    DuplicateFlagConflictError,
+    DuplicateFlagNotFoundError,
+    resolve_duplicate_flag,
+)
 from scope_change_lifecycle import (
     ReviewerRequiredError,
     TransitionConflictError,
@@ -177,6 +182,8 @@ from scope_change_lifecycle import (
     transition_change_request,
 )
 from scope_change_models import (
+    ScopeChangeDuplicateResolutionRequest,
+    ScopeChangeDuplicateResolutionResponse,
     ScopeChangeStoriesCreateRequest,
     ScopeChangeStoryConversionResponse,
     ScopeChangeTransitionRequest,
@@ -1425,7 +1432,9 @@ async def send_weight_check_reminder() -> dict:
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.post(
-                url, json={"text": WEIGHT_CHECK_REMINDER_TEXT}, headers=correlation_headers()
+                url,
+                json={"text": WEIGHT_CHECK_REMINDER_TEXT},
+                headers=correlation_headers(),
             )
     except Exception as exc:
         logger.error("weight check reminder failed: %s", exc)
@@ -2894,7 +2903,7 @@ async def get_oracle_scope_versions() -> OracleScopeVersionListResponse:
 async def get_oracle_scope_audit(
     limit: int = Query(50, ge=1, le=200),
 ) -> ScopeAuditEventListResponse:
-    """Return recent applied Oracle scope changes (who/when/why + diff)."""
+    """Return recent applied Oracle scope changes and duplicate flag decisions."""
     try:
         events = await list_audit_events(limit)
         return ScopeAuditEventListResponse(
@@ -3216,6 +3225,79 @@ async def transition_oracle_scope_change_request(
         logger.error("scope transition failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return ScopeChangeTransitionResponse(**result)
+
+
+async def _resolve_duplicate_route(
+    request_id: str,
+    candidate_request_id: str,
+    decision: str,
+    body: ScopeChangeDuplicateResolutionRequest | None,
+) -> ScopeChangeDuplicateResolutionResponse:
+    try:
+        result = await resolve_duplicate_flag(
+            request_id,
+            candidate_request_id,
+            decision,
+            actor=body.actor if body else "admin",
+            reason=body.reason if body else "",
+        )
+    except DuplicateFlagNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DuplicateFlagConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        status = 404 if "not found" in str(exc).lower() else 502
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("scope change duplicate flag resolution failed")
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeChangeDuplicateResolutionResponse(**result)
+
+
+@app.post(
+    "/api/v1/oracle/scope/change-requests/{request_id}/duplicate-flags/{candidate_request_id}/dismiss",
+    response_model=ScopeChangeDuplicateResolutionResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+@app.post(
+    "/api/v1/scope-changes/{request_id}/duplicate-flags/{candidate_request_id}/dismiss",
+    response_model=ScopeChangeDuplicateResolutionResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def dismiss_oracle_scope_change_duplicate_flag(
+    request_id: str,
+    candidate_request_id: str,
+    body: ScopeChangeDuplicateResolutionRequest | None = None,
+) -> ScopeChangeDuplicateResolutionResponse:
+    return await _resolve_duplicate_route(
+        request_id, candidate_request_id, "dismiss", body
+    )
+
+
+@app.post(
+    "/api/v1/oracle/scope/change-requests/{request_id}/duplicate-flags/{candidate_request_id}/merge",
+    response_model=ScopeChangeDuplicateResolutionResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+@app.post(
+    "/api/v1/scope-changes/{request_id}/duplicate-flags/{candidate_request_id}/merge",
+    response_model=ScopeChangeDuplicateResolutionResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def merge_oracle_scope_change_duplicate_flag(
+    request_id: str,
+    candidate_request_id: str,
+    body: ScopeChangeDuplicateResolutionRequest | None = None,
+) -> ScopeChangeDuplicateResolutionResponse:
+    return await _resolve_duplicate_route(
+        request_id, candidate_request_id, "merge", body
+    )
 
 
 @app.get(
@@ -3994,7 +4076,9 @@ async def list_leads(limit: int = 100):
     pythia_url = settings.pythia_svc_url.rstrip("/")
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.get(
-            f"{pythia_url}/leads", params={"limit": limit}, headers=correlation_headers()
+            f"{pythia_url}/leads",
+            params={"limit": limit},
+            headers=correlation_headers(),
         )
     return JSONResponse(content=resp.json(), status_code=resp.status_code)
 
