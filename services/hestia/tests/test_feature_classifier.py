@@ -3,8 +3,11 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from feature_classifier import (
     CANONICAL_FEATURES,
+    FEATURE_KEYS,
     FEATURES_APP,
     classify_backlog,
     classify_story,
@@ -73,6 +76,25 @@ class TestMatchFeature:
     def test_alias_matches_within_text(self):
         assert match_feature("focus the po area") == "Product Owner"
 
+    @pytest.mark.parametrize(
+        ("text", "feature"),
+        [
+            ("seo audit of the site", "SEO"),
+            ("content strategist review", "Content Strategy"),
+            ("SEO", "SEO"),
+            ("Content Strategy", "Content Strategy"),
+            ("Content Strategy roadmap", "Content Strategy"),
+        ],
+    )
+    def test_matches_seo_and_content_strategy(self, text, feature):
+        assert match_feature(text) == feature
+
+
+def test_seo_and_content_strategy_are_canonical():
+    assert FEATURE_KEYS["seo"]["name"] == "SEO"
+    assert FEATURE_KEYS["content-strategy"]["name"] == "Content Strategy"
+    assert {"SEO", "Content Strategy"}.issubset(CANONICAL_FEATURES)
+
 
 class TestClassifyStoryOnCreate:
     def test_deterministic_match_persists(self):
@@ -132,6 +154,16 @@ class TestClassifyStoryOnCreate:
 
 
 class TestClassifyStory:
+    @pytest.mark.parametrize(
+        ("reply", "feature"),
+        [("SEO", "SEO"), ("Content Strategist", "Content Strategy")],
+    )
+    def test_classifies_seo_and_content_strategy(self, reply, feature):
+        with patch(
+            "feature_classifier.generate_text", new=AsyncMock(return_value=reply)
+        ):
+            assert asyncio.run(classify_story({"identifier": "COM-1"})) == feature
+
     def test_returns_canonical_feature(self):
         with patch(
             "feature_classifier.generate_text",

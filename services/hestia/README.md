@@ -62,3 +62,20 @@ pass resume without manual cleanup.
 
 Backlog readiness excludes headers labeled `epic` or `split-epic`. Having child
 stories alone does not exclude a main story from readiness checks.
+
+## Feature catalog
+
+| Slug | Name | Owning agent | Routes | Doc slug |
+| --- | --- | --- | --- | --- |
+| `product-owner` | Product Owner | Product Owner | `/product-owner/overview`, `/product-owner/epics`, `/stories/backlog`, `/stories/create` | `product-owner` |
+| `oracle` | Oracle | Business Oracle | `/oracle` | `oracle` |
+| `blog-writer` | Blog Writer | Blog Writer | `/blog-writer` | `blog-writer` |
+| `youtube-script` | YouTube Script | YouTube Script Writer | `/youtube-script` | `youtube-script` |
+| `code-analyst` | Code Analyst | Code Analyst (Apollo) | `/code-analyst` | `code-analyst` |
+| `wiki` | Wiki | Wiki (Athena) | `/wiki` | `wiki` |
+| `qa` | Q&A | Q&A | `/qa` | `qa` |
+| `ux-designer` | UX Designer | UX Designer (Argus) | `/screenshots` | `ux-designer` |
+| `marketing` | Marketing | Marketing | `/leads` | `marketing` |
+| `observability` | Observability | Observability | `/architecture`, `/anomalies`, `/release-notes`, `/logs`, `/activity`, `/metrics`, `/alerts` | `observability` |
+| `seo` | SEO | SEO Agent | `/seo` | `seo` |
+| `content-strategy` | Content Strategy | Content Strategist Agent | `/content-strategy` | `content-strategy` |

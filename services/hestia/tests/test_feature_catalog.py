@@ -36,9 +36,71 @@ def test_canonical_features_unchanged():
         "UX Designer",
         "Marketing",
         "Observability",
+        "SEO",
+        "Content Strategy",
     ]
     assert SLUG_BY_FEATURE["Product Owner"] == "product-owner"
-    assert len(FEATURE_KEYS) == len(CANONICAL_FEATURES)
+    assert SLUG_BY_FEATURE["SEO"] == "seo"
+    assert SLUG_BY_FEATURE["Content Strategy"] == "content-strategy"
+    assert len(FEATURE_KEYS) == len(CANONICAL_FEATURES) == 12
+
+
+def test_feature_catalog_exposes_seo_and_content_strategy_metadata():
+    with (
+        patch("feature_catalog.query_items", new=AsyncMock(return_value=[])),
+        patch("feature_catalog.put_item", new=AsyncMock()),
+        patch(
+            "feature_catalog.rollup_story_features",
+            new=AsyncMock(return_value={"features": []}),
+        ),
+        patch("feature_catalog.list_articles", new=AsyncMock(return_value=[])),
+    ):
+        catalog = asyncio.run(build_feature_catalog())
+    entries = {entry["key"]: entry for entry in catalog}
+
+    for slug, name, owning_agent, agent_query, description in [
+        (
+            "seo",
+            "SEO",
+            "SEO Agent",
+            "seo",
+            "SEO agent — reviews the sites and proposes search-visibility improvements.",
+        ),
+        (
+            "content-strategy",
+            "Content Strategy",
+            "Content Strategist Agent",
+            "content-strategist",
+            "Content Strategist — reviews the sites and proposes content improvements.",
+        ),
+    ]:
+        routes = [f"/{slug}"]
+        endpoints = [
+            f"GET /api/v1/site-suggestions?site=&agent={agent_query}&status=",
+            "POST /api/v1/site-suggestions/run",
+            "POST /api/v1/site-suggestions/{id}/create-story",
+            "POST /api/v1/site-suggestions/{id}/dismiss",
+        ]
+        assert fc.FEATURE_ROUTES[slug] == routes
+        assert fc.FEATURE_API_ENDPOINTS[slug] == endpoints
+        assert fc.FEATURE_DESCRIPTIONS[slug] == description
+        assert fc.FEATURE_OWNING_AGENTS[slug] == owning_agent
+        assert fc.FEATURE_DOC_SLUGS[slug] == slug
+        expected = {
+            "key": slug,
+            "name": name,
+            "description": description,
+            "owning_agent": owning_agent,
+            "routes": routes,
+            "api_endpoints": endpoints,
+            "docs_slug": slug,
+            "source": "auto",
+            "status": "live",
+            "canonical_feature_key": name,
+            "done": 0,
+            "total": 0,
+        }
+        assert {field: entries[slug][field] for field in expected} == expected
 
 
 def test_seed_idempotent():
@@ -48,8 +110,8 @@ def test_seed_idempotent():
         patch("feature_catalog.query_items", new=AsyncMock(return_value=[])),
         patch("feature_catalog.put_item", new=put_item),
     ):
-        assert asyncio.run(seed_feature_catalog()) == 10
-        assert put_item.await_count == 10
+        assert asyncio.run(seed_feature_catalog()) == 12
+        assert put_item.await_count == 12
 
     with (
         patch(
@@ -58,8 +120,8 @@ def test_seed_idempotent():
         ),
         patch("feature_catalog.put_item", new=put_item),
     ):
-        assert asyncio.run(seed_feature_catalog()) == 9
-        assert put_item.await_count == 19
+        assert asyncio.run(seed_feature_catalog()) == 11
+        assert put_item.await_count == 23
 
 
 def test_build_degrades_to_curated_when_rollup_and_wiki_fail():
@@ -77,7 +139,7 @@ def test_build_degrades_to_curated_when_rollup_and_wiki_fail():
     ):
         entries = asyncio.run(build_feature_catalog())
 
-    assert len(entries) == 11
+    assert len(entries) == 13
     assert entries[0]["key"] == "product-owner"
     assert entries[0]["name"] == "Product Owner"
     assert entries[0]["done"] == 0
@@ -169,8 +231,8 @@ def test_build_includes_curated_process_entries():
         entries = asyncio.run(build_feature_catalog())
 
     keys = [e["key"] for e in entries]
-    # 10 canonical + 2 extras (curated + static Kokoro)
-    assert len(entries) == 12
+    # 12 canonical + 2 extras (curated + static Kokoro)
+    assert len(entries) == 14
     assert "delivery-standards" in keys
     extra = next(e for e in entries if e["key"] == "delivery-standards")
     assert extra["source"] == "manual"
@@ -179,7 +241,7 @@ def test_build_includes_curated_process_entries():
     assert extra["docs_slug"] == "story-definition-of-ready"
     assert extra["docs_title"] == "DoR + Delivery Standards"
     # extras appended after canonical, sorted
-    assert keys.index("delivery-standards") >= 10
+    assert keys.index("delivery-standards") >= 12
     # canonical still present and unchanged
     assert "product-owner" in keys
 
@@ -204,7 +266,7 @@ def test_build_includes_static_kokoro_feature_entry():
     assert kokoro["status"] == "live"
     assert kokoro["api_endpoints"] == ["POST /v1/audio/speech"]
     assert set(kokoro) == set(canonical_entry)
-    assert [entry["key"] for entry in entries[:10]] == list(FEATURE_KEYS)
+    assert [entry["key"] for entry in entries[:12]] == list(FEATURE_KEYS)
     assert entries[-1]["key"] == "kokoro"
 
 
