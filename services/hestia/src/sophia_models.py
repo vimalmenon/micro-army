@@ -756,6 +756,21 @@ class DesignSuggestResponse(BaseModel):
     warnings: list[str] = []
 
 
+class CaptureSuggestionsRequest(BaseModel):
+    screenshot_id: str
+
+
+class CaptureSuggestionsResponse(BaseModel):
+    screenshot_id: str
+    status: str = "done"
+    suggestions: list[DesignSuggestion] = []
+    error: str | None = None
+    warnings: list[str] = []
+    standards_article: str = "design-standards"
+    persisted: bool = False
+    persist_error: str | None = None
+
+
 class DigestResponse(BaseModel):
     next: str
     improvements: str
