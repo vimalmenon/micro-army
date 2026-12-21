@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from athena_client import UpstreamError
 from clio_client import put_item, query_items
 from scope_change_request import CHANGE_REQUESTS_APP, get_change_request
+from scope_change_sla import LEGACY_STATUS_MAP, normalize_status, with_sla_clock
 
 logger = logging.getLogger(__name__)
 
@@ -31,17 +32,7 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     STATUS_REJECTED: set(),
     STATUS_WITHDRAWN: set(),
 }
-LEGACY_STATUS_MAP = {
-    "pending": STATUS_SUBMITTED,
-    "approved": STATUS_APPROVED,
-    "rejected": STATUS_REJECTED,
-}
 _KNOWN_STATUSES = set(ALLOWED_TRANSITIONS) | set(LEGACY_STATUS_MAP)
-
-
-def normalize_status(status: str) -> str:
-    value = status.strip()
-    return LEGACY_STATUS_MAP.get(value.lower(), value)
 
 
 class TransitionConflictError(ValueError):
@@ -119,7 +110,7 @@ async def transition_change_request(
     reviewer: str | None = None,
     rationale: str = "",
 ) -> dict:
-    request = await get_change_request(request_id)
+    request = await get_change_request(request_id, include_sla=False)
     if request is None:
         raise UpstreamError("change request not found")
 
@@ -157,8 +148,13 @@ async def transition_change_request(
     updated_fields.update(
         status=target,
         updated_at=timestamp,
+        status_changed_at=timestamp,
         reviewer=assigned_reviewer or request.get("reviewer"),
     )
+    if target == STATUS_SUBMITTED:
+        updated_fields["submitted_at"] = timestamp
+    if target == STATUS_UNDER_REVIEW and not request.get("review_started_at"):
+        updated_fields["review_started_at"] = timestamp
     if target in {STATUS_APPROVED, STATUS_REJECTED}:
         updated_fields["reviewed_at"] = timestamp
         updated_fields["review_note"] = rationale or request.get("review_note")
@@ -174,14 +170,14 @@ async def transition_change_request(
             exc_info=True,
         )
         return {
-            "request": dict(request),
+            "request": with_sla_clock(request),
             "decision": None,
             "applied": False,
             "error": "Could not persist transition; request state unchanged.",
         }
 
     decision = {"id": decision_id, **decision_fields}
-    updated_request = {"id": request_id, **updated_fields}
+    updated_request = with_sla_clock({"id": request_id, **updated_fields})
     logger.info("scope change transition applied: %s -> %s", request_id, target)
     return {
         "request": updated_request,

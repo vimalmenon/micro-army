@@ -37,6 +37,9 @@ def test_create_builds_draft_with_diff():
     assert result["status"] == "Draft"
     assert result["created_at"] == result["requested_at"]
     assert result["updated_at"] == result["requested_at"]
+    assert result["status_changed_at"] == result["created_at"]
+    assert result["submitted_at"] is result["review_started_at"] is None
+    assert result["sla_status"] == "not_applicable"
     assert result["base_version"] == 1
     assert result["proposed_scope_text"] == "new scope"
     assert result["diff"]["scope_text"]["changed"] is True
@@ -82,12 +85,13 @@ def test_get_request_strips_app():
     with patch.object(
         scr,
         "get_item",
-        new=AsyncMock(return_value={"app": "x", "id": "scr-1", "status": "pending"}),
+        new=AsyncMock(return_value={"app": "x", "id": "scr-1", "status": "approved"}),
     ):
         result = asyncio.run(scr.get_change_request("scr-1"))
 
     assert result["id"] == "scr-1"
     assert "app" not in result
+    assert result["sla_status"] == "closed"
 
 
 def test_approve_applies_and_records():
@@ -95,6 +99,7 @@ def test_approve_applies_and_records():
         "app": "x",
         "id": "scr-1",
         "status": "pending",
+        "requested_at": "2026-01-01T00:00:00Z",
         "base_version": 1,
         "proposed_scope_text": "new",
         "proposed_in_scope": ["a"],
@@ -107,7 +112,7 @@ def test_approve_applies_and_records():
         scr, "get_item", new=AsyncMock(return_value=request)
     ), patch.object(scr, "set_scope", new=set_scope), patch.object(
         scr, "put_item", new=AsyncMock(return_value={})
-    ):
+    ) as put_item:
         result = asyncio.run(scr.approve_change_request("scr-1", "vimal", "ok"))
 
     assert set_scope.await_args.kwargs["expected_version"] == 1
@@ -115,6 +120,11 @@ def test_approve_applies_and_records():
     assert result["reviewer"] == "vimal"
     assert result["applied_version"] == 2
     assert result["review_note"] == "ok"
+    persisted = put_item.await_args.kwargs
+    assert persisted["submitted_at"] == result["submitted_at"] == request["requested_at"]
+    assert persisted["status_changed_at"] == result["reviewed_at"]
+    assert result["sla_status"] == "closed"
+    assert "sla_status" not in persisted
 
 
 def test_approve_not_pending_raises():
@@ -170,6 +180,8 @@ def test_reject_updates_status():
     assert result["status"] == "rejected"
     assert result["reviewer"] == "vimal"
     assert result["review_note"] == "no"
+    assert result["status_changed_at"] == result["reviewed_at"]
+    assert result["sla_status"] == "closed"
     set_scope.assert_not_awaited()
 
 

@@ -10,6 +10,7 @@ import scope_validation
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from oracle_scope import SCOPE_APP, SCOPE_ID, get_scope, set_scope
+from scope_change_sla import with_sla_clock
 from scope_profiles import ALLOCATION_NAMES, DEFAULT_ALLOCATIONS, get_stored_allocations
 from story_states import IN_FLIGHT_STATES, normalize_state
 from title_prefix import parse_profile_tag
@@ -93,6 +94,9 @@ async def create_change_request(
         "requested_at": now,
         "created_at": now,
         "updated_at": now,
+        "status_changed_at": now,
+        "submitted_at": None,
+        "review_started_at": None,
         "note": note,
         "base_version": current["version"],
         "proposed_scope_text": proposed_scope_text,
@@ -114,11 +118,13 @@ async def create_change_request(
         "applied_version": None,
     }
     await put_item(CHANGE_REQUESTS_APP, request_id, **doc)
-    return doc
+    return with_sla_clock(doc)
 
 
-async def list_change_requests(status: str | None = None) -> list[dict]:
-    """List Oracle scope change requests, optionally filtered by status."""
+async def list_change_requests(
+    status: str | None = None, overdue: bool | None = None
+) -> list[dict]:
+    """List Oracle scope change requests, optionally filtered by status and SLA."""
     requests = [
         {
             "id": item.get("id"),
@@ -128,18 +134,25 @@ async def list_change_requests(status: str | None = None) -> list[dict]:
     ]
     if status is not None:
         requests = [request for request in requests if request.get("status") == status]
+    now = datetime.now(timezone.utc)
+    requests = [with_sla_clock(request, now) for request in requests]
+    if overdue is not None:
+        requests = [request for request in requests if request["overdue"] == overdue]
     return requests
 
 
-async def get_change_request(request_id: str) -> dict | None:
-    """Load an Oracle scope change request by ID."""
+async def get_change_request(
+    request_id: str, *, include_sla: bool = True
+) -> dict | None:
+    """Load a request by ID, without computed fields when preparing a write."""
     item = await get_item(CHANGE_REQUESTS_APP, request_id)
     if item is None:
         return None
-    return {
+    request = {
         "id": item.get("id"),
         **{key: value for key, value in item.items() if key not in {"app", "id"}},
     }
+    return with_sla_clock(request) if include_sla else request
 
 
 async def approve_change_request(
@@ -148,7 +161,7 @@ async def approve_change_request(
     note: str | None = None,
 ) -> dict:
     """Approve a pending request and apply its scope change."""
-    request = await get_change_request(request_id)
+    request = await get_change_request(request_id, include_sla=False)
     if request is None:
         raise UpstreamError("change request not found")
     if request["status"] != "pending":
@@ -163,15 +176,22 @@ async def approve_change_request(
         reason=request.get("note") or "",
     )
 
+    reviewed_at = _now()
     request.update(
         status="approved",
         reviewer=reviewer,
-        reviewed_at=_now(),
+        reviewed_at=reviewed_at,
+        status_changed_at=reviewed_at,
+        submitted_at=(
+            request.get("submitted_at")
+            or request.get("requested_at")
+            or request.get("created_at")
+        ),
         review_note=note,
         applied_version=result["version"],
     )
     await put_item(CHANGE_REQUESTS_APP, request_id, **request)
-    return request
+    return with_sla_clock(request)
 
 
 async def reject_change_request(
@@ -180,20 +200,27 @@ async def reject_change_request(
     note: str | None = None,
 ) -> dict:
     """Reject a pending Oracle scope change request."""
-    request = await get_change_request(request_id)
+    request = await get_change_request(request_id, include_sla=False)
     if request is None:
         raise UpstreamError("change request not found")
     if request["status"] != "pending":
         raise ValueError(f"change request is {request['status']}, not pending")
 
+    reviewed_at = _now()
     request.update(
         status="rejected",
         reviewer=reviewer,
-        reviewed_at=_now(),
+        reviewed_at=reviewed_at,
+        status_changed_at=reviewed_at,
+        submitted_at=(
+            request.get("submitted_at")
+            or request.get("requested_at")
+            or request.get("created_at")
+        ),
         review_note=note,
     )
     await put_item(CHANGE_REQUESTS_APP, request_id, **request)
-    return request
+    return with_sla_clock(request)
 
 
 def build_scope_impact_analysis(

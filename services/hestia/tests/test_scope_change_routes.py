@@ -1,6 +1,52 @@
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 from athena_client import UpstreamError
+
+
+def test_list_scope_change_requests_filters_overdue(client, admin_headers, monkeypatch):
+    monkeypatch.setenv("SCOPE_CHANGE_SLA_SUBMITTED_HOURS", "24")
+    path = "/api/v1/oracle/scope/change-requests"
+    query_items = AsyncMock(
+        return_value=[
+            {
+                "id": "late",
+                "status": "Submitted",
+                "submitted_at": "2026-01-01T00:00:00Z",
+            },
+            {
+                "id": "recent",
+                "status": "Submitted",
+                "submitted_at": "2026-01-02T00:00:00Z",
+            },
+            {"id": "draft", "status": "Draft", "created_at": "2026-01-01T00:00:00Z"},
+        ]
+    )
+    with patch("scope_change_request.query_items", new=query_items), patch(
+        "scope_change_request.datetime"
+    ) as clock:
+        clock.now.return_value = datetime(2026, 1, 2, 1, tzinfo=timezone.utc)
+        all_requests = client.get(path, headers=admin_headers)
+        overdue = client.get(path, params={"overdue": "true"}, headers=admin_headers)
+        on_track = client.get(
+            path,
+            params={"status": "Submitted", "overdue": "false"},
+            headers=admin_headers,
+        )
+
+    assert all_requests.status_code == overdue.status_code == on_track.status_code == 200
+    assert [item["id"] for item in all_requests.json()["items"]] == [
+        "late",
+        "recent",
+        "draft",
+    ]
+    [late] = overdue.json()["items"]
+    assert late["id"] == "late"
+    assert late["overdue"] is late["escalation_flag"] is True
+    assert late["sla_status"] == "overdue"
+    assert late["sla_due_at"] == "2026-01-02T00:00:00+00:00"
+    assert late["seconds_overdue"] == 3600
+    assert [item["id"] for item in on_track.json()["items"]] == ["recent"]
 
 
 def _result(status="Submitted"):
