@@ -90,7 +90,9 @@ def test_retro_module_exposes_entry_point():
         pytest.param(None, "expected-key", id="environment-key-missing"),
     ],
 )
-def test_run_retro_daily_raises_when_api_key_missing(monkeypatch, expected_key, api_key):
+def test_run_retro_daily_raises_when_api_key_missing(
+    monkeypatch, expected_key, api_key
+):
     if expected_key is not None:
         monkeypatch.setenv("HESTIA_API_KEY", expected_key)
     fetch_issues = AsyncMock()
@@ -123,7 +125,9 @@ def test_run_retro_daily_raises_when_api_key_invalid(monkeypatch, api_key):
     fetch_issues.assert_not_awaited()
 
 
-def test_run_retro_daily_with_valid_api_key_awaits_fetchers_and_returns_no_data(monkeypatch):
+def test_run_retro_daily_with_valid_api_key_awaits_fetchers_and_returns_no_data(
+    monkeypatch,
+):
     monkeypatch.setenv("HESTIA_API_KEY", "expected-key")
     fetch_issues = AsyncMock(return_value=[])
     fetch_history = AsyncMock(return_value=[])
@@ -205,7 +209,7 @@ def test_issues_changed_on_includes_only_matching_lifecycle_and_qa_dates():
     assert retro.issues_changed_on(issues, "invalid") == []
 
 
-def test_build_retro_report_includes_qa_and_rework_bullets():
+def test_build_retro_report_counts_qa_and_rework_without_synthetic_bullets():
     day = "2026-12-18"
     issues = [
         {
@@ -213,6 +217,7 @@ def test_build_retro_report_includes_qa_and_rework_bullets():
             "title": "Ship retro",
             "qa_verdict": "pass",
             "qa_reviewer": "analyst",
+            "qa_evidence": "https://example.com/qa",
             "qa_reviewed_at": day,
         },
         {
@@ -237,14 +242,18 @@ def test_build_retro_report_includes_qa_and_rework_bullets():
 
     report = retro.build_retro_report(issues, history, day=day, timestamps=timestamps)
 
-    assert report["went_well"] == [
-        "COM-1: QA pass by analyst — Ship retro",
-        "COM-5: QA pass by qa",
-    ]
-    assert report["went_wrong"] == [
-        "COM-2: QA fail — Missing evidence. " + "x" * 182,
-        "COM-3: QA fail",
-        "COM-2: reworked (back to In Progress)",
+    assert report["went_well"] == []
+    assert report["went_wrong"] == ["COM-2: Missing evidence. " + "x" * 200]
+    assert report["rework"] == 1
+    assert (report["qa_pass"], report["qa_fail"]) == (2, 2)
+    assert [
+        (entry["identifier"], entry["reviewer_present"], entry["evidence_present"])
+        for entry in report["qa_results"]
+    ] == [
+        ("COM-1", True, True),
+        ("COM-2", False, False),
+        ("COM-3", False, False),
+        ("COM-5", False, False),
     ]
 
 
@@ -267,37 +276,55 @@ def test_persist_retro_story_puts_payload_by_app_and_id_and_logs_creation(create
     }
     created = {"id": created_id, **payload}
     with (
-        patch.object(main.clio_client, "put_item", new=AsyncMock(return_value=created)) as put,
+        patch.object(
+            main.clio_client, "put_item", new=AsyncMock(return_value=created)
+        ) as put,
         patch.object(main.logger, "info") as info,
     ):
-        identifier = asyncio.run(main.persist_retro_story("retro", "retro-2026-12-18", payload))
+        identifier = asyncio.run(
+            main.persist_retro_story("retro", "retro-2026-12-18", payload)
+        )
 
     assert identifier == created_id
     put.assert_awaited_once_with("retro", "retro-2026-12-18", **payload)
-    info.assert_called_once_with("created daily retro story %s in app %s", created_id, "retro")
+    info.assert_called_once_with(
+        "created daily retro story %s in app %s", created_id, "retro"
+    )
 
 
 def test_persist_retro_story_falls_back_to_requested_id_when_response_missing_id():
     payload = {"title": "x"}
     requested_id = "retro-2026-12-18"
     with (
-        patch.object(main.clio_client, "put_item", new=AsyncMock(return_value={})) as put,
+        patch.object(
+            main.clio_client, "put_item", new=AsyncMock(return_value={})
+        ) as put,
         patch.object(main.logger, "info") as info,
     ):
-        identifier = asyncio.run(main.persist_retro_story("retro", requested_id, payload))
+        identifier = asyncio.run(
+            main.persist_retro_story("retro", requested_id, payload)
+        )
 
     assert identifier == requested_id
     put.assert_awaited_once_with("retro", requested_id, **payload)
-    info.assert_called_once_with("created daily retro story %s in app %s", requested_id, "retro")
+    info.assert_called_once_with(
+        "created daily retro story %s in app %s", requested_id, "retro"
+    )
 
 
 def test_persist_retro_story_propagates_put_item_errors():
     with (
-        patch.object(main.clio_client, "put_item", new=AsyncMock(side_effect=RuntimeError("clio down"))),
+        patch.object(
+            main.clio_client,
+            "put_item",
+            new=AsyncMock(side_effect=RuntimeError("clio down")),
+        ),
         patch.object(main.logger, "info") as info,
     ):
         with pytest.raises(RuntimeError, match="clio down"):
-            asyncio.run(main.persist_retro_story("retro", "retro-2026-12-18", {"title": "x"}))
+            asyncio.run(
+                main.persist_retro_story("retro", "retro-2026-12-18", {"title": "x"})
+            )
 
     info.assert_not_called()
 
@@ -314,12 +341,22 @@ def test_retro_daily_requires_api_key_returns_401_missing_and_invalid(
 ):
     with patch("src.main.retro.run_retro_daily", new=AsyncMock()) as run:
         assert client.post(RETRO_DAILY_PATH).status_code == 401
-        assert client.post(RETRO_DAILY_PATH, headers={"X-API-Key": "wrong"}).status_code == 401
-        assert client.post(RETRO_DAILY_PATH, headers={"HESTIA_API_KEY": "wrong"}).status_code == 401
+        assert (
+            client.post(RETRO_DAILY_PATH, headers={"X-API-Key": "wrong"}).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                RETRO_DAILY_PATH, headers={"HESTIA_API_KEY": "wrong"}
+            ).status_code
+            == 401
+        )
     run.assert_not_awaited()
 
 
-def test_require_retro_daily_auth_raises_http_exception_with_pytest_raises(retro_api_key):
+def test_require_retro_daily_auth_raises_http_exception_with_pytest_raises(
+    retro_api_key,
+):
     from src.main import require_retro_daily_auth
 
     with pytest.raises(HTTPException) as missing:
@@ -330,9 +367,12 @@ def test_require_retro_daily_auth_raises_http_exception_with_pytest_raises(retro
         asyncio.run(require_retro_daily_auth(x_api_key="wrong", hestia_api_key=None))
     assert invalid.value.status_code == 401
 
-    assert asyncio.run(
-        require_retro_daily_auth(x_api_key=retro_api_key, hestia_api_key=None)
-    ) is None
+    assert (
+        asyncio.run(
+            require_retro_daily_auth(x_api_key=retro_api_key, hestia_api_key=None)
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize("header", ["X-API-Key", "HESTIA_API_KEY"])
@@ -342,8 +382,12 @@ def test_retro_daily_valid_key_awaits_runner_and_returns_result(
     result = {"day": "2026-12-18", "line": "no data"}
     story = {"action": "created", "identifier": "COM-1"}
     with (
-        patch("src.main.retro.run_retro_daily", new=AsyncMock(return_value=result)) as run,
-        patch.object(main, "create_daily_retro_story", AsyncMock(return_value=story)) as create,
+        patch(
+            "src.main.retro.run_retro_daily", new=AsyncMock(return_value=result)
+        ) as run,
+        patch.object(
+            main, "create_daily_retro_story", AsyncMock(return_value=story)
+        ) as create,
     ):
         response = client.post(RETRO_DAILY_PATH, headers={header: retro_api_key})
     assert response.status_code == 200
@@ -353,7 +397,10 @@ def test_retro_daily_valid_key_awaits_runner_and_returns_result(
 
 
 def test_retro_daily_runner_failure_returns_502(client: TestClient, retro_api_key):
-    with patch("src.main.retro.run_retro_daily", new=AsyncMock(side_effect=RuntimeError("boom"))):
+    with patch(
+        "src.main.retro.run_retro_daily",
+        new=AsyncMock(side_effect=RuntimeError("boom")),
+    ):
         response = client.post(RETRO_DAILY_PATH, headers={"X-API-Key": retro_api_key})
     assert response.status_code == 502
     assert response.json() == {"detail": "boom"}
@@ -370,7 +417,9 @@ def test_build_clio_issue_helper_includes_clio_required_fields_and_iso_timestamp
     assert datetime.fromisoformat(issue["updated_at"]).utcoffset() is not None
     assert issue["state"] == "In Review"
     assert issue["priority"] == 1
-    assert all(key == key.lower() and "-" not in key and " " not in key for key in issue)
+    assert all(
+        key == key.lower() and "-" not in key and " " not in key for key in issue
+    )
     assert issue["labels"] == []
 
 

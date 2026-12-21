@@ -2,11 +2,31 @@ import inspect
 from datetime import date, datetime
 
 import pytest
-
 import retro
 
 DAY = "2026-12-18"
 PREVIOUS_DAY = "2026-12-17"
+EMPTY_METRICS = {
+    "grooming": {"median": None, "mean": None},
+    "cycle": {"median": None, "mean": None},
+    "grooming_median": None,
+    "grooming_mean": None,
+    "cycle_median": None,
+    "cycle_mean": None,
+    "median_grooming_duration": None,
+    "mean_grooming_duration": None,
+    "median_cycle_duration": None,
+    "mean_cycle_duration": None,
+    "qa_pass": 0,
+    "qa_fail": 0,
+    "qa_results": [],
+    "qa_reviewer_present": 0,
+    "qa_evidence_present": 0,
+    "rework": 0,
+    "rework_count": 0,
+    "lane_throughput": {},
+    "priority_mix": {},
+}
 
 
 def test_build_retro_report_is_annotated_with_docstring():
@@ -42,16 +62,19 @@ def test_counts_only_issues_from_requested_day():
         assert retro.build_retro_report(
             issues=issues, history=[], comments=[], day=day
         ) == {
+            **EMPTY_METRICS,
             "day": day,
             "groomed": 1,
             "completed": 1,
             "no_data": False,
-            "line": "",
+            "line": "no data",
             "went_well": [],
             "went_wrong": [],
+            "lane_throughput": {"homelab": 1},
         }
 
     assert retro.build_retro_report(issues=issues, day="2026-12-16") == {
+        **EMPTY_METRICS,
         "day": "2026-12-16",
         "groomed": 0,
         "completed": 0,
@@ -163,6 +186,7 @@ def test_missing_or_invalid_day_does_not_match_missing_timestamps(day):
 
 def test_empty_day_keeps_no_data_line():
     assert retro.build_retro_report([], [], [], day=DAY) == {
+        **EMPTY_METRICS,
         "day": DAY,
         "groomed": 0,
         "completed": 0,

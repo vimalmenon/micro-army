@@ -343,7 +343,6 @@ from shared.metrics import MetricsMiddleware, metrics_handler
 from shared.profiles import DEFAULT_STORY_PROFILE, profile_label, profile_labels
 from shared.qa_evidence import (
     QAResult,
-    evidence_present,
     is_http_url,
     tally_qa_results,
 )
@@ -1683,16 +1682,45 @@ async def internal_post_story_questions(id: str, body: BlockedQuestionsRequest):
 
 def build_retro_story_description(report: dict) -> str:
     """Render the retro metrics block and qualitative bullets for a story."""
+    metrics = report.get("metrics") or {}
     lines = [
         "## Metrics",
-        f"- Groomed: {report.get('groomed', 0)}",
-        f"- Completed: {report.get('completed', 0)}",
-        f"- QA pass: {report.get('qa_pass', 0)}",
-        f"- QA fail: {report.get('qa_fail', 0)}",
+        f"- Groomed: {report.get('groomed', metrics.get('groomed', 0))}",
+        f"- Completed: {report.get('completed', metrics.get('completed', 0))}",
+        f"- QA pass: {report.get('qa_pass', metrics.get('qa_pass', 0))}",
+        f"- QA fail: {report.get('qa_fail', metrics.get('qa_fail', 0))}",
     ]
     note = report.get("line")
     if note:
         lines.append(f"- Note: {note}")
+    for label, keys in (
+        ("Median grooming duration", ("median_grooming_duration", "grooming_median")),
+        ("Mean grooming duration", ("mean_grooming_duration", "grooming_mean")),
+        ("Median cycle duration", ("median_cycle_duration", "cycle_median")),
+        ("Mean cycle duration", ("mean_cycle_duration", "cycle_mean")),
+        ("Rework count", ("rework", "rework_count")),
+        ("QA reviewer present", ("qa_reviewer_present",)),
+        ("QA evidence present", ("qa_evidence_present",)),
+    ):
+        value = next(
+            (
+                value
+                for source in (report, metrics)
+                for key in keys
+                if (value := source.get(key)) is not None
+            ),
+            None,
+        )
+        if value is not None:
+            lines.append(f"- {label}: {value}")
+    for label, key in (
+        ("Lane throughput", "lane_throughput"),
+        ("Priority mix", "priority_mix"),
+    ):
+        values = report.get(key) or metrics.get(key)
+        if isinstance(values, dict) and values:
+            items = ", ".join(f"{key}={value}" for key, value in sorted(values.items()))
+            lines.append(f"- {label}: {items}")
     lines.append("")
     for heading, key in (
         ("What went well", "went_well"),
@@ -1705,7 +1733,7 @@ def build_retro_story_description(report: dict) -> str:
         else:
             lines.append("- no data")
         lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
+    return "\n".join(lines)
 
 
 async def create_daily_retro_story(
@@ -1773,8 +1801,9 @@ def _format_retro_metrics_block(report: dict[str, Any]) -> str:
                 if key not in _RETRO_NON_METRIC_KEYS
             }
         )
-    if not items or report.get("no_data"):
-        items.append(report.get("line") or "no data")
+    note = report.get("line", "no data" if report.get("no_data") else "")
+    if note or not items:
+        items.append(note or "no data")
     return "\n".join(["## Metrics", *(f"- {item}" for item in items)])
 
 
@@ -1804,19 +1833,6 @@ def _format_retro_qualitative_bullets(report: dict[str, Any]) -> str:
     return "\n\n".join(sections)
 
 
-def _qa_evidence_url(value: Any) -> str | None:
-    """Return the persisted evidence URL string from a QA evidence field."""
-    if isinstance(value, str):
-        return value or None
-    if isinstance(value, (list, tuple)):
-        candidates = [item for item in value if isinstance(item, str) and item]
-        for item in candidates:
-            if evidence_present(item):
-                return item
-        return candidates[0] if candidates else None
-    return None
-
-
 def build_qa_results(issues: list[Any] | None) -> list[dict[str, Any]]:
     """Build QA result entries with reviewer_present/evidence_present flags.
 
@@ -1832,7 +1848,9 @@ def build_qa_results(issues: list[Any] | None) -> list[dict[str, Any]]:
         if not isinstance(verdict, str) or not verdict.strip():
             continue
         reviewer = issue.get("qa_reviewer") or issue.get("reviewer")
-        evidence_url = _qa_evidence_url(issue.get("qa_evidence", issue.get("evidence")))
+        evidence_url = retro._qa_evidence_url(
+            issue.get("qa_evidence", issue.get("evidence"))
+        )
         entry = QAResult(
             identifier=issue.get("identifier"),
             status=verdict,
@@ -1931,16 +1949,22 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     bullets = _retro_bullet_items(
         base.get("bullets") or base.get("qualitative_bullets")
     )
-    lane_throughput = retro.compute_lane_throughput(
-        issues=issues,
-        history=issue_history,
-        day=report_day,
-        timestamps=timestamps,
-    )
+    lane_throughput = base.get("lane_throughput")
+    if not isinstance(lane_throughput, dict):
+        lane_throughput = retro.compute_lane_throughput(
+            issues=issues,
+            history=issue_history,
+            day=report_day,
+            timestamps=timestamps,
+        )
     if lane_throughput:
         metrics["lane_throughput"] = lane_throughput
-    qa_results = build_qa_results(issues)
+    base_qa_results = base.get("qa_results")
+    has_base_qa_results = isinstance(base_qa_results, list)
+    qa_results = base_qa_results if has_base_qa_results else build_qa_results(issues)
     qa_pass, qa_fail = tally_qa_results(qa_results)
+    if has_base_qa_results:
+        metrics.update(qa_pass=qa_pass, qa_fail=qa_fail)
     report = {
         "day": report_day,
         "metrics": metrics,
@@ -1957,6 +1981,9 @@ async def build_retro_report(day: date | str | None = None) -> dict[str, Any]:
     }
     if "priority_mix" in metrics:
         report["priority_mix"] = metrics["priority_mix"]
+    for key in ("went_well", "went_wrong", "line", "no_data"):
+        if key in base:
+            report[key] = base[key]
     return report
 
 

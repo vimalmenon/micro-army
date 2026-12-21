@@ -3,15 +3,19 @@
 import hmac
 import logging
 import os
+import re
 import statistics
 from collections.abc import Mapping
 from datetime import date, datetime, timezone
 from itertools import chain
 from typing import Any, Awaitable, Callable, Iterable
 
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 import mnemosyne_client
 from config import settings
+
+from shared.issue_activity import extract_verbatim_bullets
+from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
+from shared.qa_evidence import QAResult, evidence_present, tally_qa_results
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +294,53 @@ def compute_lane_throughput(
 lane_throughput = compute_lane_throughput
 
 
+def _qa_evidence_url(value: Any) -> str | None:
+    """Return the persisted evidence URL string from a QA evidence field."""
+    if isinstance(value, str):
+        return value or None
+    if isinstance(value, (list, tuple)):
+        candidates = [item for item in value if isinstance(item, str) and item]
+        for item in candidates:
+            if evidence_present(item):
+                return item
+        return candidates[0] if candidates else None
+    return None
+
+
+def _story_id_in(text: str) -> bool:
+    return bool(re.search(r"\b[A-Z][A-Z0-9]*-\d+\b", text))
+
+
+def _cite(identifier: Any, text: str) -> str | None:
+    if _story_id_in(text):
+        return text
+    if isinstance(identifier, str) and identifier.strip():
+        return f"{identifier}: {text}"
+    return None
+
+
+def _record_indicates_rework(record: Mapping[str, Any]) -> bool:
+    if record.get("reopened"):
+        return True
+    for field in ("reopen_count", "reopened_count"):
+        value = record.get(field)
+        if type(value) in (int, float) and value > 0:
+            return True
+    for field in (
+        "qa_cycles",
+        "qa_cycle_count",
+        "qa_review_count",
+        "qa_rounds",
+        "qa_round_count",
+    ):
+        value = record.get(field)
+        if isinstance(value, list):
+            value = len(value)
+        if type(value) in (int, float) and value > 1:
+            return True
+    return False
+
+
 def build_retro_report(
     issues: Iterable[Any] = (),
     history: Iterable[Any] = (),
@@ -300,55 +351,121 @@ def build_retro_report(
 ) -> dict[str, Any]:
     """Count unique groomed and completed issues for the given day without I/O.
 
-    Use issue timestamps and history, not comments. Emit "no data" if neither
-    count has a match.
+    Report lifecycle and QA metrics alongside verbatim comments and findings.
+    Emit "no data" when there is no citable source text.
     """
     target_day = _iso_day(day)
+    issues, timestamps, history = tuple(issues), tuple(timestamps), tuple(history)
     groomed: set[object] = set()
     completed: set[object] = set()
     reworked: set[object] = set()
+    priority_keys: set[object] = set()
     priority_mix: dict[str, int] = {}
-    went_well: list[str] = []
-    went_wrong: list[str] = []
+    grooming_pairs: dict[object, tuple[Any, Any]] = {}
+    cycle_pairs: dict[object, tuple[Any, Any]] = {}
+    qa_results: list[dict[str, Any]] = []
+    qa_seen_ids: set[str] = set()
+    verdict_by_id: dict[str, str] = {}
+    qa_text: list[tuple[str | None, str, str]] = []
     for record in chain(issues, timestamps):
         if not isinstance(record, Mapping):
             continue
-        priority = record.get("priority")
-        if (
-            isinstance(priority, int)
-            and not isinstance(priority, bool)
-            and 0 <= priority <= 4
-        ):
-            priority = f"P{priority}"
-        elif isinstance(priority, str):
-            priority = priority.strip().upper()
-        if isinstance(priority, str) and priority in {"P0", "P1", "P2", "P3", "P4"}:
-            priority_mix[priority] = priority_mix.get(priority, 0) + 1
+        record_id = record.get("identifier")
+        identifier = record_id or record.get("issue_id") or record.get("story_id")
+        count_key = _issue_key(record_id)
+        key = count_key if identifier == record_id else _issue_key(identifier)
         if target_day is not None:
-            identifier = record.get("identifier")
-            key = _issue_key(identifier)
             if any(
                 _iso_day(record.get(field)) == target_day for field in _GROOMED_FIELDS
             ):
-                groomed.add(key)
+                groomed.add(count_key)
             if any(
                 _iso_day(record.get(field)) == target_day for field in _COMPLETED_FIELDS
             ):
-                completed.add(key)
-            if _iso_day(record.get("qa_reviewed_at")) == target_day:
-                verdict = record.get("qa_verdict")
-                if verdict == "pass":
-                    reviewer = record.get("qa_reviewer") or "qa"
-                    title = record.get("title")
-                    bullet = f"{identifier}: QA pass by {reviewer}"
-                    went_well.append(f"{bullet} — {title}" if title else bullet)
-                elif verdict == "fail":
-                    findings = record.get("qa_findings")
-                    bullet = f"{identifier}: QA fail"
-                    went_wrong.append(
-                        f"{bullet} — {findings[:200]}" if findings else bullet
-                    )
+                completed.add(count_key)
+        if key not in priority_keys:
+            priority_keys.add(key)
+            priority = record.get("priority")
+            if (
+                isinstance(priority, int)
+                and not isinstance(priority, bool)
+                and 0 <= priority <= 4
+            ):
+                priority = f"P{priority}"
+            elif isinstance(priority, str):
+                priority = priority.strip().upper()
+            if isinstance(priority, str) and priority in {"P0", "P1", "P2", "P3", "P4"}:
+                priority_mix[priority] = priority_mix.get(priority, 0) + 1
+        for pairs, start_field, end_field in (
+            (grooming_pairs, "grooming_started_at", "grooming_completed_at"),
+            (cycle_pairs, "started_at", "completed_at"),
+        ):
+            start, end = record.get(start_field), record.get(end_field)
+            if (
+                key not in pairs
+                and (target_day is None or _iso_day(end) == target_day)
+                and _pair_duration_seconds(start, end) is not None
+            ):
+                pairs[key] = (start, end)
+        if _record_indicates_rework(record):
+            reworked.add(key)
 
+        reviewed_day = _iso_day(record.get("qa_reviewed_at"))
+        if target_day and reviewed_day and reviewed_day != target_day:
+            continue
+        qa_identifier = str(identifier) if identifier else None
+        verdict = record.get("qa_verdict", record.get("status"))
+        normalized_verdict = verdict.strip().lower() if isinstance(verdict, str) else ""
+        if normalized_verdict:
+            reviewer = record.get("qa_reviewer") or record.get("reviewer")
+            evidence_url = _qa_evidence_url(
+                record.get("qa_evidence", record.get("evidence"))
+            )
+            if not qa_identifier or qa_identifier not in qa_seen_ids:
+                if qa_identifier:
+                    qa_seen_ids.add(qa_identifier)
+                qa_results.append(
+                    QAResult(
+                        identifier=qa_identifier,
+                        status=verdict,
+                        qa_verdict=verdict,
+                        reviewer=reviewer,
+                        qa_reviewer=reviewer,
+                        evidence_url=evidence_url,
+                    ).model_dump()
+                )
+            if qa_identifier:
+                verdict_by_id[qa_identifier] = normalized_verdict
+        text = next(
+            (
+                value
+                for field in (
+                    "qa_findings",
+                    "qa_verdict_text",
+                    "qa_summary",
+                    "qa_note",
+                    "qa_comment",
+                )
+                if isinstance(value := record.get(field), str) and value.strip()
+            ),
+            None,
+        )
+        raw_verdict = record.get("qa_verdict")
+        if text is None and isinstance(raw_verdict, str):
+            if raw_verdict.strip().lower() not in {
+                "",
+                "pass",
+                "passed",
+                "fail",
+                "failed",
+                "pass:",
+                "fail:",
+            }:
+                text = raw_verdict
+        if text is not None:
+            qa_text.append((qa_identifier, text, normalized_verdict))
+
+    qa_history_counts: dict[object, int] = {}
     if target_day is not None:
         for event in history:
             if not isinstance(event, Mapping):
@@ -381,34 +498,112 @@ def build_retro_report(
                 groomed.add(key)
             if is_completed:
                 completed.add(key)
-            if (
-                field == "state"
-                and event.get("old_value") in {"In Review", "Done"}
-                and new_value == "In Progress"
+            old_value = event.get("old_value")
+            if field == "state" and (
+                old_value in ("In Review", "Done", "Canceled", "Archived", "Duplicate")
+                and new_value != old_value
+                and new_value
+                in (
+                    "Backlog",
+                    "Todo",
+                    "Pending",
+                    "Grooming",
+                    "Ready",
+                    "In Progress",
+                    "In Review",
+                    "Blocked",
+                )
             ):
                 reworked.add(key)
+            if field in {"qa_verdict", "qa_review", "qa_status"}:
+                qa_history_counts[key] = qa_history_counts.get(key, 0) + 1
+                if qa_history_counts[key] > 1:
+                    reworked.add(key)
 
-    went_wrong.extend(
-        f"{identifier}: reworked (back to In Progress)"
-        for identifier in sorted(
-            str(key) for key in reworked if isinstance(key, (str, int))
+    bullets: dict[str, dict[str, None]] = {"went_well": {}, "went_wrong": {}}
+    for comment in comments:
+        if not isinstance(comment, Mapping):
+            continue
+        identifier = (
+            comment.get("issue_id")
+            or comment.get("identifier")
+            or comment.get("story_id")
         )
+        body = comment.get("body") or comment.get("text") or comment.get("message")
+        if not isinstance(body, str) or not body.strip():
+            continue
+        comment_day = next(
+            (
+                value
+                for field in ("created_at", "at", "timestamp")
+                if (value := _iso_day(comment.get(field))) is not None
+            ),
+            None,
+        )
+        if target_day and comment_day and comment_day != target_day:
+            continue
+        sections = extract_verbatim_bullets(body)
+        if not any(sections.values()):
+            verdict = (
+                verdict_by_id.get(identifier, "") if isinstance(identifier, str) else ""
+            )
+            lower_body = body.lower()
+            wrong = (
+                verdict.startswith(("fail", "reject"))
+                or "went wrong" in lower_body
+                or "failed" in lower_body
+            )
+            sections["went_wrong" if wrong else "went_well"].append(body)
+        for section, items in sections.items():
+            for text in items:
+                if text.strip() and (bullet := _cite(identifier, text)) is not None:
+                    bullets[section][bullet] = None
+
+    for identifier, text, verdict in qa_text:
+        if (bullet := _cite(identifier, text)) is None:
+            continue
+        if any(word in verdict for word in ("fail", "reject")):
+            wrong = True
+        elif any(word in verdict for word in ("pass", "approve")):
+            wrong = False
+        else:
+            wrong = any(
+                word in text.lower() for word in ("fail", "error", "bug", "missing")
+            )
+        bullets["went_wrong" if wrong else "went_well"][bullet] = None
+
+    stats = compute_duration_stats(
+        grooming_pairs=grooming_pairs.values(), cycle_pairs=cycle_pairs.values()
     )
+    qa_pass, qa_fail = tally_qa_results(qa_results)
+    went_well, went_wrong = list(bullets["went_well"]), list(bullets["went_wrong"])
+    no_source_text = not went_well and not went_wrong
     no_data = not groomed and not completed
-    report = {
+    return {
         "day": target_day,
         "groomed": len(groomed),
         "completed": len(completed),
         "no_data": no_data,
-        "line": "no data" if no_data else "",
+        "line": "no data" if no_source_text else "",
         "went_well": went_well,
         "went_wrong": went_wrong,
+        **stats,
+        "median_grooming_duration": stats["grooming_median"],
+        "mean_grooming_duration": stats["grooming_mean"],
+        "median_cycle_duration": stats["cycle_median"],
+        "mean_cycle_duration": stats["cycle_mean"],
+        "qa_pass": qa_pass,
+        "qa_fail": qa_fail,
+        "qa_results": qa_results,
+        "qa_reviewer_present": sum(bool(e.get("reviewer_present")) for e in qa_results),
+        "qa_evidence_present": sum(bool(e.get("evidence_present")) for e in qa_results),
+        "rework": len(reworked),
+        "rework_count": len(reworked),
+        "lane_throughput": compute_lane_throughput(
+            issues=issues, history=history, day=target_day, timestamps=timestamps
+        ),
+        "priority_mix": priority_mix,
     }
-    if reworked:
-        report["rework"] = len(reworked)
-    if priority_mix:
-        report["priority_mix"] = priority_mix
-    return report
 
 
 async def run_retro_daily(
