@@ -19,6 +19,8 @@ SERVICE_COMMAND_ENDPOINTS: dict[str, tuple[str | None, str | None]] = {
     "grooming_pass": ("POST", "/internal/grooming/pass"),
     "oracle_parameter_review": ("POST", "/api/v1/internal/oracle-parameter-review"),
     "scope_allocation_proposal": ("POST", "/api/v1/internal/scope-allocation-proposal"),
+    "site_review_home": ("POST", "/api/v1/internal/site-review-home"),
+    "site_review_vimalmenon": ("POST", "/api/v1/internal/site-review-vimalmenon"),
     "suggest_next_refresh": ("POST", "/api/v1/internal/suggest-next-refresh"),
     "ux_story_generator": ("POST", "/api/v1/internal/ux-story-generator"),
     "daily_digest": ("POST", "/api/v1/digest/generate"),

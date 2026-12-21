@@ -72,6 +72,8 @@ def test_resolve_target_new_k8s_service_commands(monkeypatch) -> None:
             "POST",
             "/api/v1/internal/scope-allocation-proposal",
         ),
+        ("site_review_home", "POST", "/api/v1/internal/site-review-home"),
+        ("site_review_vimalmenon", "POST", "/api/v1/internal/site-review-vimalmenon"),
         ("suggest_next_refresh", "POST", "/api/v1/internal/suggest-next-refresh"),
         ("ux_story_generator", "POST", "/api/v1/internal/ux-story-generator"),
         ("daily_digest", "POST", "/api/v1/digest/generate"),
