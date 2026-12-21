@@ -97,6 +97,8 @@ async def _collect(topics: list[str]) -> dict[str, str]:
         ) or "none"
 
     if "backlog" in topics:
+        # "Todo" is the canonical story state; the vocabulary is defined in story_states.py
+        # and mirrored in the admin frontend apps/admin/src/lib/po.ts (STORY_STATE).
         backlog = [item for item in await get_backlog() if item.get("state") == "Todo"][:8]
         collected["backlog"] = ", ".join(
             f"{item.get('identifier', '')} {item.get('title', '')}" for item in backlog

@@ -103,6 +103,9 @@ def get_analysis_call_count() -> int:
     return _analysis_refresh_calls
 
 
+# Shared contract: _ACTIVE_STATES mirrors the non-terminal STORY_STATE values in
+# vimalmenon/web apps/admin/src/lib/po.ts (STORY_STATE / StoryState). Keep both
+# sides in sync when adding or renaming a story state.
 # Non-terminal workflow states a story can be transitioned between via the UI.
 _ACTIVE_STATES = set(ACTIVE_STATES)
 

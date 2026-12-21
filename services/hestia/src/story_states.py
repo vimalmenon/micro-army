@@ -5,6 +5,13 @@ The eight non-terminal states plus the four terminal states together form the
 documented status standard; every derived filter/set is defined here once and
 imported by the modules that consume it, so a new state added here propagates
 to every consumer instead of being silently dropped by one filter.
+
+Shared contract with the admin frontend: vimalmenon/web apps/admin/src/lib/po.ts
+defines STORY_STATE / STORY_STATES / StoryState (single source of truth for the
+UI). This module is the backend mirror for the same canonical vocabulary and
+derives all backend sets from it. When adding or renaming a story state, update
+both po.ts and this module together. Keep the API/DB state string values
+identical, e.g. 'In Progress', 'In Review'.
 """
 
 STORY_STATES: tuple[str, ...] = (
