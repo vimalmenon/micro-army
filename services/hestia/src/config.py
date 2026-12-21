@@ -136,7 +136,12 @@ class Settings:
         )
     )
     dashscope_vision_model: str = field(
-        default_factory=lambda: os.getenv("DASHSCOPE_VISION_MODEL", "qwen3.6-flash")
+        default_factory=lambda: os.getenv("DASHSCOPE_VISION_MODEL", "qwen-vl-max")
+    )
+    dashscope_vision_timeout_seconds: float = field(
+        default_factory=lambda: float(
+            os.getenv("DASHSCOPE_VISION_TIMEOUT_SECONDS", "30")
+        )
     )
     grafana_svc_url: str = field(
         default_factory=lambda: os.getenv(

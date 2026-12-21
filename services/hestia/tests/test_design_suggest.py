@@ -1,7 +1,11 @@
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
 
 from design_suggest import generate_suggestions
+from vision_client import VisionError
 
 
 def _run(coro):
@@ -17,10 +21,10 @@ def test_no_image_returns_warning():
     assert any("no image" in w for w in result["warnings"])
 
 
-def _mock_image():
-    fake_image = MagicMock()
-    fake_image.content = b"fakebytes"
-    return fake_image
+def _mock_image(status=200):
+    return httpx.Response(
+        status, content=b"fakebytes", request=httpx.Request("GET", "http://a/bytes")
+    )
 
 
 def test_parses_suggestions():
@@ -82,3 +86,39 @@ def test_prompt_includes_shared_component_library():
     assert "SuggestionTextarea" in captured[0]
     assert "DataTable" in captured[0]
     assert "must be one of the shared components" in captured[0]
+
+
+@pytest.mark.parametrize(
+    ("fetch_status", "fetch_error", "vision_error", "warning"),
+    [
+        (200, httpx.ConnectError("offline"), None, "could not fetch screenshot image: offline"),
+        (404, None, None, "could not fetch screenshot image: Client error '404"),
+        (
+            200,
+            None,
+            VisionError("dashscope returned malformed payload"),
+            "vision analysis failed: dashscope returned malformed payload",
+        ),
+        (200, None, httpx.ReadTimeout("timed out"), "vision analysis failed: timed out"),
+    ],
+)
+def test_image_or_vision_failure_returns_partial_result(
+    fetch_status, fetch_error, vision_error, warning, caplog
+):
+    with patch("design_suggest.get_article", new=AsyncMock(return_value={"content": "S"})), patch(
+        "design_suggest.get_screenshot", new=AsyncMock(return_value={"url": "http://a/bytes"})
+    ), patch("design_suggest.httpx.AsyncClient") as client, patch(
+        "design_suggest.analyze_image", new=AsyncMock(side_effect=vision_error)
+    ) as analyze:
+        client.return_value.__aenter__.return_value.get = AsyncMock(
+            return_value=_mock_image(fetch_status), side_effect=fetch_error
+        )
+        result = _run(generate_suggestions("x"))
+    assert result["screenshot_id"] == "x"
+    assert result["standards_article"] == "design-standards"
+    assert result["suggestions"] == []
+    assert len(result["warnings"]) == 1
+    assert result["warnings"][0].startswith(warning)
+    assert warning in caplog.text
+    if fetch_error or fetch_status != 200:
+        analyze.assert_not_awaited()

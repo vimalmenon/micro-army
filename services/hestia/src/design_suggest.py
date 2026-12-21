@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 import re
 
 import httpx
@@ -8,6 +9,7 @@ from athena_client import UpstreamError, get_article
 from screenshot_client import get_screenshot
 from vision_client import analyze_image
 
+logger = logging.getLogger(__name__)
 
 SHARED_COMPONENT_LIBRARY = """- Badge — small rounded status pill; tone: neutral | primary | info | success | warning | danger
 - Button — action button; variant: primary | outline | ghost; size: sm | md
@@ -55,8 +57,14 @@ async def generate_suggestions(screenshot_id: str) -> dict:
         result["warnings"].append("screenshot has no image (url is empty)")
         return result
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.get(rec["url"])
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.get(rec["url"])
+            response.raise_for_status()
+    except Exception as exc:
+        logger.warning("could not fetch screenshot image: %s", exc)
+        warnings.append(f"could not fetch screenshot image: {exc}")
+        return result
 
     data_url = f"data:image/png;base64,{base64.b64encode(response.content).decode()}"
 
@@ -83,7 +91,12 @@ severity must be one of "high", "medium", or "low".
 standard must name the violated standard, or be "" when none applies.
 Return no prose and no markdown fence."""
 
-    raw = await analyze_image(data_url, prompt)
+    try:
+        raw = await analyze_image(data_url, prompt)
+    except Exception as exc:
+        logger.warning("vision analysis failed: %s", exc)
+        warnings.append(f"vision analysis failed: {exc}")
+        return result
     text = raw.strip()
     text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s*```$", "", text)
