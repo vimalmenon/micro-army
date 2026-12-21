@@ -1621,6 +1621,53 @@ class ScopeImpactConsumer(BaseModel):
     reason: str = ""
 
 
+class ScopeImpactAllocationProfile(BaseModel):
+    """Simulated PO allocation share for one profile."""
+
+    name: str = ""
+    target_pct: int = 0
+    current_count: int = 0
+    current_pct: float = 0.0
+    affected_count: int = 0
+    projected_count: int = 0
+    projected_pct: float = 0.0
+    delta_pct: float = 0.0
+    over_allocated: bool = False
+
+
+class ScopeImpactAllocation(BaseModel):
+    """Simulated effect of a scope change on PO allocation percentages."""
+
+    total_active_stories: int = 0
+    untagged_active_count: int = 0
+    projected_active_stories: int = 0
+    untagged_projected_count: int = 0
+    profiles: list[ScopeImpactAllocationProfile] = []
+
+
+class ScopeImpactActiveSprint(BaseModel):
+    """Simulated effect of a scope change on active sprint capacity."""
+
+    total_stories: int = 0
+    affected_count: int = 0
+    affected_story_ids: list[str] = []
+    remaining_capacity: int = 0
+    capacity_after_pct: float = 0.0
+    states: dict[str, int] = {}
+
+
+class ScopeImpactWarning(BaseModel):
+    """A conflict or over-allocation warning surfaced by a scope change."""
+
+    kind: str = ""
+    message: str = ""
+    feature: str | None = None
+    profile: str | None = None
+    story_ids: list[str] = []
+    target_pct: int | None = None
+    projected_pct: float | None = None
+
+
 class ScopeImpactPreview(BaseModel):
     """Read-only blast-radius preview for a proposed scope change."""
 
@@ -1629,6 +1676,9 @@ class ScopeImpactPreview(BaseModel):
     rollups: list[ScopeImpactRollup] = []
     intent_routes: list[ScopeImpactRoute] = []
     downstream_consumers: list[ScopeImpactConsumer] = []
+    allocation_impact: ScopeImpactAllocation | None = None
+    active_sprint: ScopeImpactActiveSprint | None = None
+    warnings: list[ScopeImpactWarning] = []
     computed_at: str = ""
 
 
