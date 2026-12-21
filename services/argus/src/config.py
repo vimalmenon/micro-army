@@ -14,12 +14,44 @@ class Settings:
             "CLIO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
         )
     )
-    service_port: int = field(default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000")))
+    service_port: int = field(
+        default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000"))
+    )
 
     # Rate limiting (per client IP, in-memory)
     rate_max: int = field(default_factory=lambda: int(os.getenv("RATE_MAX", "30")))
     rate_window_seconds: int = field(
         default_factory=lambda: int(os.getenv("RATE_WINDOW_SECONDS", "300"))
+    )
+
+    capture_namespace: str = field(
+        default_factory=lambda: os.getenv("CAPTURE_NAMESPACE", "microservices")
+    )
+    capture_image: str = field(
+        default_factory=lambda: os.getenv(
+            "CAPTURE_IMAGE", "ghcr.io/vimalmenon/micro-army/capture:latest"
+        )
+    )
+    argus_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "ARGUS_SVC_URL", "http://argus.microservices.svc.cluster.local:8000"
+        )
+    )
+    kubernetes_api: str = field(
+        default_factory=lambda: os.getenv(
+            "KUBERNETES_API", "https://kubernetes.default.svc"
+        )
+    )
+    kubernetes_token_path: str = field(
+        default_factory=lambda: os.getenv(
+            "KUBERNETES_TOKEN_PATH",
+            "/var/run/secrets/kubernetes.io/serviceaccount/token",
+        )
+    )
+    kubernetes_ca_path: str = field(
+        default_factory=lambda: os.getenv(
+            "KUBERNETES_CA_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+        )
     )
 
 
