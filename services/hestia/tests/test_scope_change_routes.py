@@ -1,6 +1,9 @@
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from athena_client import UpstreamError
+from scope_change_stories import ScopeChangeNotApprovedError
 
 
 def _result(status="Submitted"):
@@ -159,3 +162,90 @@ def test_transition_and_decisions_require_admin(client, non_admin_headers):
     )
     assert transition.status_code == 403
     assert decisions.status_code == 403
+
+
+_REQUEST_PATH = "/api/v1/oracle/scope/change-requests/scr-1"
+_STORIES_PATH = f"{_REQUEST_PATH}/stories"
+_STORIES_ALIAS = "/api/v1/scope-changes/scr-1/stories"
+
+
+@pytest.mark.parametrize("path", [_STORIES_PATH, _STORIES_ALIAS])
+def test_story_conversion_routes(client, admin_headers, path):
+    story = {"title": "Add X", "description": "...", "priority": 2}
+    link = {
+        "identifier": "COM-101",
+        "title": "Add X",
+        "url": "https://x/COM-101",
+        "priority": 2,
+        "created_at": "2026-12-22T00:00:00+00:00",
+    }
+    request = {"id": "scr-1", "status": "Approved", "linked_stories": [link]}
+    convert = AsyncMock(return_value={"request": request, "created": [link]})
+    with patch("src.main.create_stories_for_change_request", new=convert):
+        response = client.post(path, headers=admin_headers, json={"stories": [story]})
+    assert response.status_code == 200
+    assert response.json()["request"]["id"] == "scr-1"
+    assert response.json()["request"]["linked_stories"] == [link]
+    assert response.json()["created"] == [link]
+    convert.assert_awaited_once_with(
+        "scr-1", [{**story, "acceptance_criteria": "", "parent": None}]
+    )
+
+
+@pytest.mark.parametrize("links", [None, [{"identifier": "COM-101"}]])
+def test_scope_change_detail_returns_linked_stories(client, admin_headers, links):
+    request = {"id": "scr-1", "status": "Approved"}
+    if links is not None:
+        request["linked_stories"] = links
+    with patch("src.main.get_change_request", new=AsyncMock(return_value=request)):
+        response = client.get(_REQUEST_PATH, headers=admin_headers)
+    assert response.status_code == 200
+    assert [link["identifier"] for link in response.json()["linked_stories"]] == [
+        link["identifier"] for link in (links or [])
+    ]
+
+
+@pytest.mark.parametrize("path", [_STORIES_PATH, _STORIES_ALIAS])
+def test_story_conversion_requires_admin(client, non_admin_headers, path):
+    convert = AsyncMock()
+    with patch("src.main.create_stories_for_change_request", new=convert):
+        response = client.post(
+            path, headers=non_admin_headers, json={"stories": [{"title": "Add X"}]}
+        )
+    assert response.status_code == 403
+    convert.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (ScopeChangeNotApprovedError("must be Approved"), 400),
+        (ValueError("invalid story"), 400),
+        (UpstreamError("change request not found"), 404),
+        (UpstreamError("clio down"), 502),
+        (RuntimeError("unexpected failure"), 502),
+    ],
+)
+def test_story_conversion_errors(client, admin_headers, error, status):
+    with patch(
+        "src.main.create_stories_for_change_request", new=AsyncMock(side_effect=error)
+    ):
+        response = client.post(
+            _STORIES_PATH, headers=admin_headers, json={"stories": [{"title": "Add X"}]}
+        )
+    assert response.status_code == status
+    assert response.json()["detail"] == str(error)
+
+
+@pytest.mark.parametrize(
+    "stories",
+    [[], [{"title": ""}], [{"title": " "}], [{"title": "Add X", "priority": 5}]],
+)
+def test_story_conversion_validates_body(client, admin_headers, stories):
+    convert = AsyncMock()
+    with patch("src.main.create_stories_for_change_request", new=convert):
+        response = client.post(
+            _STORIES_PATH, headers=admin_headers, json={"stories": stories}
+        )
+    assert response.status_code == 422
+    convert.assert_not_awaited()

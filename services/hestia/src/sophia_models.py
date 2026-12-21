@@ -1546,6 +1546,16 @@ class ScopeChangeDiffPart(BaseModel):
     removed: list[str] = []
 
 
+class ScopeChangeLinkedStory(BaseModel):
+    """A backlog story created from an approved scope change request."""
+
+    identifier: str
+    title: str = ""
+    url: str | None = None
+    priority: int = 3
+    created_at: str = ""
+
+
 class ScopeChangeRequest(BaseModel):
     """A governed Oracle scope change request."""
 
@@ -1565,6 +1575,7 @@ class ScopeChangeRequest(BaseModel):
     reviewed_at: str | None = None
     review_note: str | None = None
     applied_version: int | None = None
+    linked_stories: list[ScopeChangeLinkedStory] = []
 
 
 class ScopeChangeRequestListResponse(BaseModel):

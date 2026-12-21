@@ -1,5 +1,6 @@
-from pydantic import BaseModel
-from sophia_models import ScopeChangeRequest
+from pydantic import BaseModel, Field
+
+from sophia_models import ScopeChangeLinkedStory, ScopeChangeRequest
 
 
 class ScopeDecisionRecord(BaseModel):
@@ -30,3 +31,20 @@ class ScopeChangeTransitionResponse(BaseModel):
     decision: ScopeDecisionRecord | None = None
     applied: bool = True
     error: str | None = None
+
+
+class ScopeChangeStoryInput(BaseModel):
+    title: str = Field(..., min_length=1, pattern=r"\S")
+    description: str = ""
+    priority: int = Field(3, ge=1, le=4)
+    acceptance_criteria: str = ""
+    parent: str | None = None
+
+
+class ScopeChangeStoriesCreateRequest(BaseModel):
+    stories: list[ScopeChangeStoryInput] = Field(..., min_length=1)
+
+
+class ScopeChangeStoryConversionResponse(BaseModel):
+    request: ScopeChangeRequest
+    created: list[ScopeChangeLinkedStory] = []

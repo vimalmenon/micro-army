@@ -177,6 +177,8 @@ from scope_change_lifecycle import (
     transition_change_request,
 )
 from scope_change_models import (
+    ScopeChangeStoriesCreateRequest,
+    ScopeChangeStoryConversionResponse,
     ScopeChangeTransitionRequest,
     ScopeChangeTransitionResponse,
     ScopeDecisionListResponse,
@@ -189,6 +191,10 @@ from scope_change_request import (
     list_change_requests,
     preview_change_request_impact,
     reject_change_request,
+)
+from scope_change_stories import (
+    ScopeChangeNotApprovedError,
+    create_stories_for_change_request,
 )
 from scope_drift import run_profile_drift_check, run_scope_drift_check
 from scope_profile_health import run_profile_health_check
@@ -3357,6 +3363,40 @@ async def reject_oracle_scope_change_request(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ScopeChangeRequest(**result)
+
+
+@app.post(
+    "/api/v1/oracle/scope/change-requests/{request_id}/stories",
+    response_model=ScopeChangeStoryConversionResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+@app.post(
+    "/api/v1/scope-changes/{request_id}/stories",
+    response_model=ScopeChangeStoryConversionResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def create_oracle_scope_change_stories(
+    request_id: str, body: ScopeChangeStoriesCreateRequest
+) -> ScopeChangeStoryConversionResponse:
+    """Spawn backlog stories from an Approved scope change request with traceability back-references."""
+    try:
+        result = await create_stories_for_change_request(
+            request_id, [story.model_dump() for story in body.stories]
+        )
+    except ScopeChangeNotApprovedError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        if "not found" in str(exc).lower():
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("scope change story creation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeChangeStoryConversionResponse(**result)
 
 
 # ─── Oracle scope profiles (COM-819) ───
