@@ -103,7 +103,7 @@ async def generate_capture_suggestions(screenshot_id: str, *, generator=None) ->
         "error": error or None,
         "warnings": warnings,
         "standards_article": standards_article,
-        "model": getattr(settings, "dashscope_vision_model", "qwen-vl-max"),
+        "model": getattr(settings, "dashscope_vision_model", None) or "qwen3-vl-plus",
         "generated_at": now,
         "updated_at": now,
         "created_at": now,
