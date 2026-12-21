@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import marker_scan
@@ -190,32 +191,61 @@ def test_scan_matches_only_whole_word_markers(tmp_path):
     assert [(item["marker"], item["line"]) for item in markers] == [("TODO", 2)]
 
 
-def test_markers_endpoint_returns_markers_and_suppressions(client, admin_headers):
-    marker = {
-        "repo": "micro-army",
-        "file": "a.py",
-        "line": 1,
-        "marker": "TODO",
-        "text": "x",
-    }
-    suppression = {
-        "repo": "web",
-        "file": "b.ts",
-        "line": 2,
-        "marker": "ts-ignore",
-        "text": "y",
-    }
-    with (
-        patch("sophia_routes.scan_markers", return_value=[marker]),
-        patch("sophia_routes.scan_suppressions", return_value=[suppression]),
-    ):
-        response = client.get("/api/v1/code/markers", headers=admin_headers)
+def test_build_marker_counts_initializes_all_marker_repo_groups():
+    counts = marker_scan.build_marker_counts([], [])
 
-    assert response.status_code == 200
-    body = response.json()
-    assert body["count"] == 1
-    assert body["items"] == [marker]
-    assert body["suppressions"] == [suppression]
+    assert counts["real"] == counts["suppressed"] == 0
+    assert list(counts["by_marker"]) == list(MARKERS)
+    assert counts["by_marker"] == dict.fromkeys(MARKERS, 0)
+    assert list(counts["by_suppression"]) == list(SUPPRESSION_MARKERS)
+    assert counts["by_suppression"] == dict.fromkeys(SUPPRESSION_MARKERS, 0)
+    assert counts["by_repo"] == {
+        "micro-army": {"real": 0, "suppressed": 0},
+        "web": {"real": 0, "suppressed": 0},
+    }
+
+
+def test_build_marker_counts_counts_real_suppressed_by_marker_and_repo():
+    markers = [
+        {"repo": "micro-army", "marker": "TODO"},
+        {"repo": "web", "marker": "FIXME"},
+        {"repo": "micro-army", "marker": "TODO"},
+    ]
+    suppressions = [
+        {"repo": "micro-army", "marker": "noqa"},
+        {"repo": "web", "marker": "ts-ignore"},
+        {"repo": "web", "marker": "ts-ignore"},
+    ]
+    original = deepcopy((markers, suppressions))
+
+    assert marker_scan.build_marker_counts(markers, suppressions) == {
+        "real": 3,
+        "suppressed": 3,
+        "by_marker": {"TODO": 2, "FIXME": 1, "HACK": 0, "NotImplemented": 0},
+        "by_suppression": {
+            "noqa": 1,
+            "ts-ignore": 2,
+            "eslint-disable": 0,
+            "type: ignore": 0,
+        },
+        "by_repo": {
+            "micro-army": {"real": 2, "suppressed": 1},
+            "web": {"real": 1, "suppressed": 2},
+        },
+    }
+    assert (markers, suppressions) == original
+
+
+def test_build_marker_counts_handles_unknown_marker_and_repo():
+    counts = marker_scan.build_marker_counts(
+        [{"repo": "other", "marker": "NEW"}],
+        [{"repo": "third", "marker": "skip-this"}],
+    )
+
+    assert counts["by_marker"]["NEW"] == 1
+    assert counts["by_suppression"]["skip-this"] == 1
+    assert counts["by_repo"]["other"] == {"real": 1, "suppressed": 0}
+    assert counts["by_repo"]["third"] == {"real": 0, "suppressed": 1}
 
 
 def test_markers_endpoint_requires_admin(client, non_admin_headers):

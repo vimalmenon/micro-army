@@ -11,6 +11,29 @@ REPOS = ("micro-army", "web")
 MAX_MARKERS = 100
 
 
+def build_marker_counts(markers: list[dict], suppressions: list[dict]) -> dict:
+    by_marker = {marker: 0 for marker in MARKERS}
+    by_suppression = {marker: 0 for marker in SUPPRESSION_MARKERS}
+    by_repo = {repo: {"real": 0, "suppressed": 0} for repo in REPOS}
+    for marker in markers:
+        name = str(marker.get("marker", ""))
+        by_marker[name] = by_marker.get(name, 0) + 1
+        repo = str(marker.get("repo", ""))
+        by_repo.setdefault(repo, {"real": 0, "suppressed": 0})["real"] += 1
+    for suppression in suppressions:
+        name = str(suppression.get("marker", ""))
+        by_suppression[name] = by_suppression.get(name, 0) + 1
+        repo = str(suppression.get("repo", ""))
+        by_repo.setdefault(repo, {"real": 0, "suppressed": 0})["suppressed"] += 1
+    return {
+        "real": len(markers),
+        "suppressed": len(suppressions),
+        "by_marker": by_marker,
+        "by_suppression": by_suppression,
+        "by_repo": by_repo,
+    }
+
+
 def _scan_terms(
     repo_root: str | None, terms: tuple[str, ...], *, word_boundary: bool
 ) -> list[dict]:
