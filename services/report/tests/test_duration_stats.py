@@ -89,6 +89,31 @@ def test_duration_stats_singleton_and_explicit_pairs_fail_soft():
     assert result["median_cycle_duration"] is None
 
 
+def test_duration_stats_none_durations_and_empty_records_return_none():
+    expected = {
+        "median_grooming_duration": None,
+        "mean_grooming_duration": None,
+        "median_cycle_duration": None,
+        "mean_cycle_duration": None,
+    }
+
+    assert compute_duration_stats([{}]) == expected
+    assert compute_duration_stats(()) == expected
+    assert (
+        compute_duration_stats(
+            [
+                {
+                    "grooming_started_at": None,
+                    "grooming_completed_at": None,
+                    "started_at": None,
+                    "completed_at": None,
+                }
+            ]
+        )
+        == expected
+    )
+
+
 # Grooming transition timestamp tests.
 import asyncio  # noqa: E402
 import importlib.util  # noqa: E402
