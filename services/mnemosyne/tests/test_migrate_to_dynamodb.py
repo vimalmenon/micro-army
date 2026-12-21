@@ -8,6 +8,7 @@ from moto import mock_aws
 import config
 import db
 import dynamo_store as store
+from models import COMPACT_ISSUE_FIELDS, compact_issue
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrate_to_dynamodb.py"
 
@@ -206,8 +207,20 @@ def test_apply_migrates_all_namespaces_and_verifies(sqlite_db, dynamo, capsys):
     assert child["state"] == "Done"
     assert child["parent"] == "COM-1"
     assert child["labels"] == ["bug", "profile:story"]
-    assert child["qa_evidence"] == ["https://ci.example.com/run/1"]
     assert child["updated_at"] == "2026-12-20T02:00:00+00:00"
+    qa_fields = {
+        "qa_verdict": "pass",
+        "qa_findings": "looks good",
+        "qa_reviewed_at": "2026-12-20T03:00:00+00:00",
+        "qa_reviewer": "quality-analyst",
+        "qa_evidence": ["https://ci.example.com/run/1"],
+    }
+    assert qa_fields.keys() <= set(COMPACT_ISSUE_FIELDS)
+    compact = compact_issue(child)
+    assert compact == {
+        field: child[field] for field in COMPACT_ISSUE_FIELDS if field in child
+    }
+    assert {field: compact[field] for field in qa_fields} == qa_fields
 
     assert store.get_counter("total", dynamo) == 2
     assert store.get_counter("state#Done", dynamo) == 1
@@ -246,6 +259,29 @@ def test_apply_is_idempotent(sqlite_db, dynamo):
         store.COMMENT_APP: 2,
         store.HISTORY_APP: 3,
     }
+
+
+@pytest.mark.parametrize(
+    ("identifier", "field", "value"),
+    [
+        ("COM-1", "title", "Tampered"),
+        ("COM-2", "qa_verdict", "fail"),
+    ],
+)
+def test_verify_target_rejects_tampered_issue(sqlite_db, dynamo, identifier, field, value):
+    migrate.run_migration(db_path=sqlite_db, apply=True, client=dynamo)
+    item = dynamo.get_item(
+        TableName="vimal-test",
+        Key=store._key(store.ISSUE_APP, store.issue_key(identifier)),
+        ConsistentRead=True,
+    )["Item"]
+    item[field] = {"S": value}
+    dynamo.put_item(TableName="vimal-test", Item=item)
+
+    with pytest.raises(
+        migrate.MigrationVerificationError, match=f"issue {identifier} field mismatch"
+    ):
+        migrate.verify_target(migrate.read_sqlite(sqlite_db), dynamo)
 
 
 def test_apply_fails_loudly_on_count_mismatch(sqlite_db, dynamo):
