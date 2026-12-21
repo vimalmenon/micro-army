@@ -233,6 +233,51 @@ def test_apply_links_then_fills_specs_and_rerun_writes_nothing(
         mocks[name].assert_not_awaited()
 
 
+def test_is_retro_daily_story_matches_label_case_insensitively():
+    assert backfill.is_retro_daily_story(story("COM-1", labels=[" ReTrO:DaIlY "]))
+    assert not backfill.is_retro_daily_story(story("COM-2", labels=["profile:admin"]))
+
+
+def test_apply_skips_retro_daily_but_still_links_a_normal_orphan(mocks, signed, capsys):
+    retro_story = story(
+        "COM-2747",
+        "Retro — 2026-12-19",
+        labels=["ReTrO:DaIlY"],
+        created_at="2026-12-19",
+    )
+    normal = story("COM-800", "Normal orphan", created_at="2026-10-01")
+    bucket = story("BUCKET", backfill.bucket_title("2026-Q4"))
+    before = violations(
+        items=[retro_story, normal],
+        missing=[retro_story],
+        unparented=[retro_story, normal],
+    )
+    after = violations(
+        items=[retro_story, normal, bucket],
+        missing=[],
+        unparented=[retro_story],
+    )
+    mocks["story_structure_violations"].side_effect = [before, after]
+
+    summary = asyncio.run(backfill.run_backfill(apply=True, signoff_path=signed))
+
+    mocks["create_issue"].assert_awaited_once_with(
+        backfill.bucket_title("2026-Q4"),
+        backfill.BUCKET_DESCRIPTION,
+        None,
+        None,
+        ["profile:admin"],
+    )
+    mocks["update_issue"].assert_awaited_once_with("COM-800", parent_id="BUCKET")
+    assert summary["linked_orphans"] == 1
+    assert summary["buckets"] == 1
+    assert summary["writes"] == 2
+    assert summary["placeholders"] == 0
+    output = capsys.readouterr().out
+    assert "Open-state eligible missing acceptance criteria: 0" in output
+    assert "Open-state eligible unparented stories: 1" in output
+
+
 def test_inference_uses_existing_children_and_sorts_matching_titles():
     feature = story("COM-20", "Feature: Story search")
     epic = story("COM-10", "Improve story search")
