@@ -91,6 +91,15 @@ def test_generates_persists_and_retrieves(clio, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("configured", ["", None])
+def test_persists_default_model_when_unset(clio, monkeypatch, configured):
+    items, _, _ = clio
+    monkeypatch.setattr(captures.settings, "dashscope_vision_model", configured)
+    generator = AsyncMock(return_value={"suggestions": [SUGGESTION]})
+    asyncio.run(captures.generate_capture_suggestions("shot1", generator=generator))
+    assert items["shot1"]["model"] == "qwen3-vl-plus"
+
+
 @pytest.mark.parametrize(
     ("warning", "error"),
     [

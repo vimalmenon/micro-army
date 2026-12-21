@@ -136,7 +136,7 @@ class Settings:
         )
     )
     dashscope_vision_model: str = field(
-        default_factory=lambda: os.getenv("DASHSCOPE_VISION_MODEL", "qwen-vl-max")
+        default_factory=lambda: os.getenv("DASHSCOPE_VISION_MODEL", "qwen3-vl-plus")
     )
     dashscope_vision_timeout_seconds: float = field(
         default_factory=lambda: float(

@@ -4,11 +4,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
+import config
 from athena_client import UpstreamError
 from vision_client import (
     DEFAULT_VISION_PROMPT,
     MAX_TIMEOUT_SECONDS,
     VisionError,
+    _model,
     analyze_image,
     analyze_image_bytes,
     analyze_image_safe,
@@ -29,7 +31,7 @@ def dashscope(monkeypatch):
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
     monkeypatch.delenv("DASHSCOPE_VISION_TIMEOUT_SECONDS", raising=False)
     monkeypatch.setattr(settings, "dashscope_api_key", "test-key")
-    monkeypatch.setattr(settings, "dashscope_vision_model", "qwen-vl-max")
+    monkeypatch.setattr(settings, "dashscope_vision_model", "qwen3-vl-plus")
     monkeypatch.setattr(settings, "dashscope_base_url", "https://example.test/v1/")
     monkeypatch.setattr(settings, "dashscope_vision_timeout_seconds", 30.0)
     response = MagicMock(status_code=200)
@@ -40,6 +42,26 @@ def dashscope(monkeypatch):
         yield client, post, response
 
 
+def test_config_vision_model_default_and_env_override(monkeypatch):
+    monkeypatch.delenv("DASHSCOPE_VISION_MODEL", raising=False)
+    assert config.Settings().dashscope_vision_model == "qwen3-vl-plus"
+    monkeypatch.setenv("DASHSCOPE_VISION_MODEL", "custom-vision")
+    assert config.Settings().dashscope_vision_model == "custom-vision"
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("qwen3-vl-plus", "qwen3-vl-plus"),
+        ("", "qwen3-vl-plus"),
+        ("custom-vision", "custom-vision"),
+    ],
+)
+def test_model_uses_configured_value_or_default(monkeypatch, configured, expected):
+    monkeypatch.setattr(settings, "dashscope_vision_model", configured)
+    assert _model() == expected
+
+
 def test_builds_request_and_caps_explicit_timeout(dashscope, monkeypatch):
     client, post, _ = dashscope
     monkeypatch.setenv("DASHSCOPE_VISION_TIMEOUT_SECONDS", "8")
@@ -48,7 +70,7 @@ def test_builds_request_and_caps_explicit_timeout(dashscope, monkeypatch):
     post.assert_awaited_once_with(
         "https://example.test/v1/chat/completions",
         json={
-            "model": "qwen-vl-max",
+            "model": "qwen3-vl-plus",
             "messages": [
                 {
                     "role": "user",

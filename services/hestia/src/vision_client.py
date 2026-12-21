@@ -56,7 +56,7 @@ def _api_key() -> str:
 
 
 def _model() -> str:
-    return settings.dashscope_vision_model or "qwen-vl-max"
+    return settings.dashscope_vision_model or "qwen3-vl-plus"
 
 
 def _redact(text: str, key: str) -> str:
