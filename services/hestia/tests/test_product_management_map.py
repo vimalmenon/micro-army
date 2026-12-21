@@ -14,6 +14,31 @@ def test_frontend_routes_match_feature_catalog():
     )
 
 
+def test_frontend_routes_match_consolidated_po_shell():
+    assert product_management_map.PRODUCT_OWNER_FRONTEND_ROUTES == [
+        "/product-owner/overview",
+        "/product-owner/epics",
+        "/stories/backlog",
+        "/stories/create",
+    ]
+    assert (
+        "/product-owner/epics" in product_management_map.PRODUCT_OWNER_FRONTEND_ROUTES
+    )
+    for retired in (
+        "/product-owner/roadmap",
+        "/product-owner/traceability",
+        "/product-owner/readiness",
+        "/product-owner/coverage",
+        "/product-owner/focus",
+    ):
+        assert retired not in product_management_map.PRODUCT_OWNER_FRONTEND_ROUTES
+        assert retired not in feature_catalog.FEATURE_ROUTES["product-owner"]
+
+    md = product_management_map.render_product_management_map()
+    assert "/product-owner/epics" in md
+    assert "/stories/backlog" in md
+
+
 def test_api_endpoints_are_well_formed():
     endpoints = product_management_map.PRODUCT_OWNER_API_ENDPOINTS
     assert all(re.match(r"^[A-Z]+ /po/", endpoint) for endpoint in endpoints)
