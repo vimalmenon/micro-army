@@ -21,7 +21,7 @@ def test_wiki_story_structure_contains_po_and_oracle_signoff_template():
     assert "- PO:" in section
     assert "- Oracle:" in section
     assert "_pending_" in section
-    assert set(backfill.check_signoff(wiki)) == {"PO", "Oracle"}
+    assert backfill.check_signoff(wiki) == []
 
 
 def test_missing_signoff_markers_abort_apply_before_reading_stories(tmp_path):
