@@ -1,0 +1,55 @@
+name: Build and Push capture
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: "Version bump for release tag"
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+    paths:
+      - "services/capture/**"
+      - ".github/workflows/build-capture.yml"
+      - ".github/actions/**"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/capture
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run capture tests
+        run: PYTHONPATH=src python -m pytest tests/ -q
+  build:
+    needs: [test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build and push
+        uses: ./.github/actions/service-build
+        with:
+          image_name: capture
+          dockerfile: services/capture/Dockerfile
+          build_context: .
+          release_type: ${{ github.event.inputs.release_type || 'patch' }}
+          homelab_deploy_key: ${{ secrets.HOMELAB_DEPLOY_KEY }}
