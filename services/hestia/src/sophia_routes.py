@@ -4,9 +4,11 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Sequence
 
+import httpx
+from fastapi import APIRouter, Depends, HTTPException
+
 import admin_routes
 import blog_pipeline
-import httpx
 import intent_router
 import rag_client
 import script_pipeline
@@ -51,7 +53,6 @@ from design_review_store import (
     update_review,
 )
 from designer_agent import run_designer_review
-from fastapi import APIRouter, Depends, HTTPException
 from marker_scan import (
     build_marker_counts,
     emit_marker_stories,
@@ -1449,10 +1450,15 @@ async def po_suggest_improvements(
     response_model=SuggestStoryResponse,
     tags=["product-owner"],
 )
-async def po_suggest_story(claims: CognitoClaims | None = Depends(require_admin)):
+async def po_suggest_story(
+    template_id: str | None = None,
+    claims: CognitoClaims | None = Depends(require_admin),
+):
     """Propose a new roadmap story (propose-only — nothing is auto-created)."""
     try:
-        result = await suggest_story(user_id=claims.sub if claims else "default")
+        result = await suggest_story(
+            user_id=claims.sub if claims else "default", template_id=template_id
+        )
     except UpstreamError as exc:
         logger.error("upstream error suggesting story: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -1529,7 +1535,9 @@ async def po_create_story(body: CreateStoryRequest):
 async def po_create_story_from_input(body: CreateStoryFromInputRequest):
     """Create a new Linear story from free-form stakeholder input."""
     try:
-        result = await create_story_from_input(body.input, body.profile)
+        result = await create_story_from_input(
+            body.input, body.profile, body.template_id
+        )
     except UpstreamError as exc:
         logger.error("upstream error creating story from input: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))

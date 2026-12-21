@@ -576,6 +576,9 @@ class SuggestStoryResponse(BaseModel):
     title: str
     description: str = ""
     priority: int | None = None
+    template_id: str | None = None
+    template_version: int | None = None
+    template_version_id: str | None = None
 
 
 class DriftResponse(BaseModel):
@@ -624,6 +627,7 @@ class CreateStoryResponse(BaseModel):
 class CreateStoryFromInputRequest(BaseModel):
     input: str
     profile: str = DEFAULT_STORY_PROFILE
+    template_id: str | None = None
 
 
 class CreateStoryFromInputResponse(BaseModel):
@@ -632,6 +636,9 @@ class CreateStoryFromInputResponse(BaseModel):
     title: str
     description: str = ""
     priority: int | None = None
+    template_id: str | None = None
+    template_version: int | None = None
+    template_version_id: str | None = None
 
 
 class DecisionRequest(BaseModel):
