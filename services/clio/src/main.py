@@ -2,20 +2,17 @@ import argparse
 import asyncio
 import inspect
 import logging
+import re
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
-from botocore.exceptions import ClientError
-from fastapi import FastAPI, HTTPException, Path
-from shared.correlation import CorrelationIdMiddleware
-from shared.log_config import setup_logging
-from shared.metrics import MetricsMiddleware, metrics_handler
-
 from backfill_story_structure import STORY_APP
+from botocore.exceptions import ClientError
 from config import settings
 from dynamo_client import DynamoClient
+from fastapi import FastAPI, HTTPException, Path
 from models import (
     DeleteResponse,
     HealthResponse,
@@ -25,6 +22,10 @@ from models import (
     ScanRequest,
     UpdateRequest,
 )
+
+from shared.correlation import CorrelationIdMiddleware
+from shared.log_config import setup_logging
+from shared.metrics import MetricsMiddleware, metrics_handler
 
 setup_logging("clio")
 logger = logging.getLogger(__name__)
@@ -518,18 +519,50 @@ def query_items(
     return ItemListResponse(items=items, count=len(items))
 
 
+PARTITION_KEY_FILTER_RE = re.compile(
+    r"\s*(#?[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(:[A-Za-z_][A-Za-z0-9_]*)\s*"
+)
+
+
+def _partition_key_query(body: ScanRequest) -> tuple[str, dict] | None:
+    match = PARTITION_KEY_FILTER_RE.fullmatch(body.filter_expression or "")
+    if not match:
+        return None
+
+    name_token, value_token = match.groups()
+    if name_token.startswith("#"):
+        name_token = (body.expression_attr_names or {}).get(name_token)
+    values = body.expression_attr_values or {}
+    if name_token != "app" or value_token not in values:
+        return None
+    return f"app = {value_token}", {value_token: values[value_token]}
+
+
 @app.post("/{table}/scan", response_model=ItemListResponse, tags=["items"])
 def scan_items(
     table: str,
     body: ScanRequest,
 ):
-    items = dynamo.scan(
-        table,
-        filter_expression=body.filter_expression,
-        expression_attr_values=body.expression_attr_values,
-        expression_attr_names=body.expression_attr_names,
-        limit=body.limit,
-    )
+    query = _partition_key_query(body)
+    if query is not None:
+        key_condition_expression, expression_attr_values = query
+        items = dynamo.query(
+            table,
+            key_condition_expression=key_condition_expression,
+            expression_attr_values=expression_attr_values,
+            expression_attr_names=None,
+            filter_expression=None,
+            index_name=None,
+            limit=body.limit,
+        )
+    else:
+        items = dynamo.scan(
+            table,
+            filter_expression=body.filter_expression,
+            expression_attr_values=body.expression_attr_values,
+            expression_attr_names=body.expression_attr_names,
+            limit=body.limit,
+        )
     return ItemListResponse(items=items, count=len(items))
 
 

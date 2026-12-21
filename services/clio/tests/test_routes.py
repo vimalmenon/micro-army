@@ -196,10 +196,11 @@ class TestScan:
         resp = client.post("/vimal/scan", json={})
         assert resp.status_code == status.HTTP_200_OK
         assert resp.json() == {"items": items, "count": 3}
+        mock_dynamo_client.query.assert_not_called()
 
     def test_scan_with_filter(self, client, mock_dynamo_client: MagicMock):
         items = [{"app": "b"}]
-        mock_dynamo_client.scan.return_value = items
+        mock_dynamo_client.query.return_value = items
         body = {
             "filter_expression": "app = :app",
             "expression_attr_values": {":app": "b"},
@@ -207,3 +208,79 @@ class TestScan:
         resp = client.post("/vimal/scan", json=body)
         assert resp.status_code == status.HTTP_200_OK
         assert resp.json() == {"items": items, "count": 1}
+        mock_dynamo_client.query.assert_called_once_with(
+            "vimal",
+            key_condition_expression="app = :app",
+            expression_attr_values={":app": "b"},
+            expression_attr_names=None,
+            filter_expression=None,
+            index_name=None,
+            limit=None,
+        )
+        mock_dynamo_client.scan.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("expression", "names", "limit"),
+        [
+            ("#app = :app_val", {"#app": "app"}, 200),
+            ("app = :app_val", None, 5),
+        ],
+    )
+    def test_scan_queries_screenshots(
+        self, client, mock_dynamo_client: MagicMock, expression, names, limit
+    ):
+        items = [{"app": "screenshots", "id": "image"}]
+        mock_dynamo_client.query.return_value = items
+        values = {":app_val": "screenshots"}
+        resp = client.post(
+            "/vimal/scan",
+            json={
+                "filter_expression": expression,
+                "expression_attr_values": values,
+                "expression_attr_names": names,
+                "limit": limit,
+            },
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        assert resp.json() == {"items": items, "count": 1}
+        mock_dynamo_client.query.assert_called_once_with(
+            "vimal",
+            key_condition_expression="app = :app_val",
+            expression_attr_values=values,
+            expression_attr_names=None,
+            filter_expression=None,
+            index_name=None,
+            limit=limit,
+        )
+        mock_dynamo_client.scan.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("expression", "names", "values"),
+        [
+            ("#scene = :scene", {"#scene": "scene"}, {":scene": "admin"}),
+            (
+                "app = :a AND #scene = :s",
+                {"#scene": "scene"},
+                {":a": "screenshots", ":s": "admin"},
+            ),
+            ("app = :app_val", None, {":other": "screenshots"}),
+            ("#app = :app_val", None, {":app_val": "screenshots"}),
+            ("app <> :app_val", None, {":app_val": "screenshots"}),
+        ],
+    )
+    def test_scan_preserves_other_filters(
+        self, client, mock_dynamo_client: MagicMock, expression, names, values
+    ):
+        items = [{"app": "screenshots", "scene": "admin"}]
+        mock_dynamo_client.scan.return_value = items
+        body = {
+            "filter_expression": expression,
+            "expression_attr_values": values,
+            "expression_attr_names": names,
+            "limit": 5,
+        }
+        resp = client.post("/vimal/scan", json=body)
+        assert resp.status_code == status.HTTP_200_OK
+        assert resp.json() == {"items": items, "count": 1}
+        mock_dynamo_client.scan.assert_called_once_with("vimal", **body)
+        mock_dynamo_client.query.assert_not_called()
