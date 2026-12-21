@@ -295,3 +295,59 @@ def test_story_conversion_validates_body(client, admin_headers, stories):
         )
     assert response.status_code == 422
     convert.assert_not_awaited()
+
+
+def test_create_change_request_returns_intake_detection(client, admin_headers):
+    created = {
+        "id": "scr-new",
+        "status": "Draft",
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "updated_at": "2026-01-01T00:00:00+00:00",
+        "base_version": 1,
+        "proposed_scope_text": "scope",
+        "proposed_in_scope": ["alpha"],
+        "proposed_out_of_scope": ["z"],
+        "diff": {
+            "in_scope_added": [],
+            "in_scope_removed": [],
+            "out_of_scope_added": [],
+        },
+        "duplicate_candidates": [
+            {
+                "request_id": "scr-open",
+                "status": "Submitted",
+                "similarity": 1.0,
+                "reasons": ["identical_scope_lists"],
+                "shared_in_scope": ["alpha"],
+                "shared_out_of_scope": ["z"],
+            }
+        ],
+        "conflicts": [
+            {
+                "kind": "active_story_conflict",
+                "message": "Changing scope for 'beta' conflicts with 1 active story: COM-1.",
+                "feature": "beta",
+                "story_ids": ["COM-1"],
+            }
+        ],
+    }
+    create = AsyncMock(return_value=created)
+    with patch("src.main.create_change_request", new=create):
+        response = client.post(
+            "/api/v1/oracle/scope/change-requests",
+            headers=admin_headers,
+            json={
+                "proposed_scope_text": "scope",
+                "in_scope": ["alpha"],
+                "out_of_scope": ["z"],
+                "note": "please review",
+            },
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["duplicate_candidates"][0]["request_id"] == "scr-open"
+    assert body["conflicts"][0]["story_ids"] == ["COM-1"]
+    create.assert_awaited_once_with(
+        "scope", ["alpha"], ["z"], "admin", "please review", None
+    )

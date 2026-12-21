@@ -1555,6 +1555,30 @@ class ScopeChangeLinkedStory(BaseModel):
     created_at: str = ""
 
 
+class ScopeChangeDuplicateCandidate(BaseModel):
+    """An open scope change request likely duplicating a new request."""
+
+    request_id: str = ""
+    status: str = ""
+    similarity: float = 0.0
+    reasons: list[str] = []
+    shared_in_scope: list[str] = []
+    shared_out_of_scope: list[str] = []
+
+
+class ScopeChangeIntakeConflict(BaseModel):
+    """A scope conflict detected against open requests or active stories."""
+
+    kind: str = ""
+    message: str = ""
+    request_id: str | None = None
+    entry: str | None = None
+    field: str | None = None
+    other_field: str | None = None
+    feature: str | None = None
+    story_ids: list[str] = []
+
+
 class ScopeChangeRequest(BaseModel):
     """A governed Oracle scope change request."""
 
@@ -1591,6 +1615,8 @@ class ScopeChangeRequest(BaseModel):
     overdue: bool = False
     escalation_flag: bool = False
     escalated: bool = False
+    duplicate_candidates: list[ScopeChangeDuplicateCandidate] = []
+    conflicts: list[ScopeChangeIntakeConflict] = []
 
 
 class ScopeChangeRequestListResponse(BaseModel):
