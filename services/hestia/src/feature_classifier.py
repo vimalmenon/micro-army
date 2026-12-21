@@ -18,6 +18,7 @@ TERMINAL_STATES = {"Done", "Canceled", "Duplicate"}
 FEATURE_ALIASES: dict[str, str] = {
     "po": "Product Owner",
     "ux": "UX Designer",
+    "content strategist": "Content Strategy",
 }
 
 FEATURE_KEYS: dict[str, dict[str, object]] = {
@@ -31,6 +32,8 @@ FEATURE_KEYS: dict[str, dict[str, object]] = {
     "ux-designer": {"name": "UX Designer", "aliases": ["ux"]},
     "marketing": {"name": "Marketing", "aliases": []},
     "observability": {"name": "Observability", "aliases": []},
+    "seo": {"name": "SEO", "aliases": []},
+    "content-strategy": {"name": "Content Strategy", "aliases": ["content strategist"]},
 }
 
 SLUG_BY_FEATURE: dict[str, str] = {

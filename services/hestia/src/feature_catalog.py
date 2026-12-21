@@ -37,6 +37,8 @@ FEATURE_ROUTES: dict[str, list[str]] = {
         "/metrics",
         "/alerts",
     ],
+    "seo": ["/seo"],
+    "content-strategy": ["/content-strategy"],
 }
 
 FEATURE_API_ENDPOINTS: dict[str, list[str]] = {
@@ -54,6 +56,18 @@ FEATURE_API_ENDPOINTS: dict[str, list[str]] = {
         "GET /api/v1/alerts",
         "POST /api/v1/logs/query",
     ],
+    "seo": [
+        "GET /api/v1/site-suggestions?site=&agent=seo&status=",
+        "POST /api/v1/site-suggestions/run",
+        "POST /api/v1/site-suggestions/{id}/create-story",
+        "POST /api/v1/site-suggestions/{id}/dismiss",
+    ],
+    "content-strategy": [
+        "GET /api/v1/site-suggestions?site=&agent=content-strategist&status=",
+        "POST /api/v1/site-suggestions/run",
+        "POST /api/v1/site-suggestions/{id}/create-story",
+        "POST /api/v1/site-suggestions/{id}/dismiss",
+    ],
 }
 
 FEATURE_DESCRIPTIONS: dict[str, str] = {
@@ -67,6 +81,8 @@ FEATURE_DESCRIPTIONS: dict[str, str] = {
     "ux-designer": "Screenshot library with design suggestions.",
     "marketing": "Lead capture and scoring.",
     "observability": "Cluster health, alerts, metrics, logs, and release notes.",
+    "seo": "SEO agent — reviews the sites and proposes search-visibility improvements.",
+    "content-strategy": "Content Strategist — reviews the sites and proposes content improvements.",
 }
 
 FEATURE_OWNING_AGENTS: dict[str, str] = {
@@ -80,6 +96,8 @@ FEATURE_OWNING_AGENTS: dict[str, str] = {
     "ux-designer": "UX Designer (Argus)",
     "marketing": "Marketing",
     "observability": "Observability",
+    "seo": "SEO Agent",
+    "content-strategy": "Content Strategist Agent",
 }
 
 FEATURE_DOC_SLUGS: dict[str, str] = {
@@ -93,6 +111,8 @@ FEATURE_DOC_SLUGS: dict[str, str] = {
     "ux-designer": "ux-designer",
     "marketing": "marketing",
     "observability": "observability",
+    "seo": "seo",
+    "content-strategy": "content-strategy",
 }
 
 
