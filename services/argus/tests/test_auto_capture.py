@@ -12,6 +12,14 @@ KEY = "images/screenshots/abc123.png"
 LINK = "http://atlas/bytes?name=abc123.png"
 TAGS = {"scene": "admin", "website": "admin", "viewport": "desktop", "scope": "x"}
 DONE = {"s3_key": KEY, "url": LINK, "capture_status": "done", "capture_error": None}
+DEADLINE_FAILED_JOB = {
+    "status": {
+        "failed": 1,
+        "conditions": [
+            {"type": "Failed", "status": "True", "reason": "DeadlineExceeded"}
+        ],
+    }
+}
 
 
 def record(**fields):
@@ -213,6 +221,16 @@ def test_capture_result_updates_reference_or_upserts_by_id(
             },
         ),
         (
+            DEADLINE_FAILED_JOB,
+            {"capture_status": "running", "url": LINK, "s3_key": KEY},
+            {"capture_status": "done", "capture_error": None},
+        ),
+        (
+            DEADLINE_FAILED_JOB,
+            {},
+            {"capture_status": "failed", "capture_error": "DeadlineExceeded"},
+        ),
+        (
             {"status": {"succeeded": 1}},
             {},
             {
@@ -229,6 +247,11 @@ def test_capture_result_updates_reference_or_upserts_by_id(
             None,
             {},
             {"capture_status": "failed", "capture_error": "capture job not found"},
+        ),
+        (
+            None,
+            {"url": LINK, "s3_key": KEY},
+            {"capture_status": "done", "capture_error": None},
         ),
     ],
 )

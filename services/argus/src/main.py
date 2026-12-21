@@ -87,6 +87,10 @@ async def _persist_capture_fields(item: dict, fields: dict) -> dict:
     return {**item, **fields, **(updated or {})}
 
 
+def _capture_has_uploaded_image(item: dict) -> bool:
+    return bool(item.get("url") and item.get("s3_key"))
+
+
 async def sync_capture_status(item: dict) -> dict:
     if item.get("capture_status") not in {"pending", "running"} or not item.get(
         "source_url"
@@ -103,19 +107,20 @@ async def sync_capture_status(item: dict) -> dict:
     state = parsed["state"]
     if state == "running":
         fields = {"capture_status": "running"}
+    elif state in {"failed", "succeeded", "missing"} and _capture_has_uploaded_image(
+        item
+    ):
+        fields = {"capture_status": "done", "capture_error": None}
     elif state == "failed":
         fields = {
             "capture_status": "failed",
             "capture_error": parsed.get("error") or "capture job failed",
         }
     elif state == "succeeded":
-        if item.get("url") and item.get("s3_key"):
-            fields = {"capture_status": "done", "capture_error": None}
-        else:
-            fields = {
-                "capture_status": "failed",
-                "capture_error": "capture job completed without uploading an image",
-            }
+        fields = {
+            "capture_status": "failed",
+            "capture_error": "capture job completed without uploading an image",
+        }
     elif state == "missing":
         fields = {
             "capture_status": "failed",

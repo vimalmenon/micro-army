@@ -2,6 +2,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import capture_jobs
+import config
 import httpx
 import pytest
 
@@ -15,6 +16,7 @@ JOB_PATH = f"{JOBS_PATH}/capture-shot1"
 
 def test_build_capture_job(monkeypatch):
     monkeypatch.setattr(capture_jobs.settings, "capture_image", IMAGE)
+    monkeypatch.setattr(capture_jobs.settings, "capture_active_deadline_seconds", 600)
     monkeypatch.setattr(capture_jobs.settings, "capture_namespace", "microservices")
     monkeypatch.setattr(capture_jobs.settings, "argus_svc_url", ARGUS_URL)
     job = capture_jobs.build_capture_job(
@@ -35,7 +37,7 @@ def test_build_capture_job(monkeypatch):
         },
         "spec": {
             "backoffLimit": 0,
-            "activeDeadlineSeconds": 120,
+            "activeDeadlineSeconds": 600,
             "ttlSecondsAfterFinished": 600,
             "template": {
                 "metadata": {"labels": labels},
@@ -75,6 +77,22 @@ def test_build_capture_job(monkeypatch):
             },
         },
     }
+
+
+def test_capture_deadline_setting(monkeypatch):
+    monkeypatch.delenv("CAPTURE_ACTIVE_DEADLINE_SECONDS", raising=False)
+    assert config.Settings().capture_active_deadline_seconds == 600
+
+    monkeypatch.setenv("CAPTURE_ACTIVE_DEADLINE_SECONDS", "900")
+    assert config.Settings().capture_active_deadline_seconds == 900
+
+
+def test_build_capture_job_uses_configured_deadline(monkeypatch):
+    monkeypatch.setattr(capture_jobs.settings, "capture_active_deadline_seconds", 750)
+
+    job = capture_jobs.build_capture_job("shot1", SOURCE)
+
+    assert job["spec"]["activeDeadlineSeconds"] == 750
 
 
 @pytest.mark.parametrize(
