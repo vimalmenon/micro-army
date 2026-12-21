@@ -6,8 +6,13 @@ import httpx
 import pytest
 
 
-def _fake_client(response: httpx.Response):
-    transport = httpx.MockTransport(lambda req: response)
+def _fake_client(response: httpx.Response, requests: list[httpx.Request] | None = None):
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        if requests is not None:
+            requests.append(request)
+        return response
+
+    transport = httpx.MockTransport(handle_request)
     real = httpx.AsyncClient
 
     def factory(*args, **kwargs):
@@ -62,6 +67,11 @@ def test_resolve_target_new_k8s_service_commands(monkeypatch) -> None:
     for command, method, path in (
         ("grooming_pass", "POST", "/internal/grooming/pass"),
         ("oracle_parameter_review", "POST", "/api/v1/internal/oracle-parameter-review"),
+        (
+            "scope_allocation_proposal",
+            "POST",
+            "/api/v1/internal/scope-allocation-proposal",
+        ),
         ("suggest_next_refresh", "POST", "/api/v1/internal/suggest-next-refresh"),
         ("ux_story_generator", "POST", "/api/v1/internal/ux-story-generator"),
         ("daily_digest", "POST", "/api/v1/digest/generate"),
@@ -105,6 +115,33 @@ def test_run_dispatch_success() -> None:
     assert result["body"]["classified"] == 3
     assert "duration_ms" in result
     assert result["error"] is None
+
+
+def test_run_dispatch_scope_allocation_proposal_only(monkeypatch) -> None:
+    base_url = "http://hestia.example"
+    monkeypatch.setattr("dispatch.settings.hestia_svc_url", base_url)
+    job = {
+        "name": "scope-allocation-proposal",
+        "target_type": "service_command",
+        "target": "scope_allocation_proposal",
+    }
+    body = {"proposals": []}
+    requests: list[httpx.Request] = []
+    response = httpx.Response(200, json=body)
+    with patch(
+        "dispatch.httpx.AsyncClient", side_effect=_fake_client(response, requests)
+    ):
+        result = asyncio.run(dispatch.run_dispatch(job))
+
+    assert len(requests) == 1
+    (request,) = requests
+    assert request.method == "POST"
+    assert str(request.url) == f"{base_url}/api/v1/internal/scope-allocation-proposal"
+    assert "/apply" not in request.url.path
+    assert "set_allocations" not in request.url.path
+    assert request.content == b""
+    assert result["status"] == "success"
+    assert result["body"] == body
 
 
 def test_run_dispatch_http_error() -> None:
