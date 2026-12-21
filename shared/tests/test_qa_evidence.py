@@ -245,6 +245,64 @@ def test_coverage_summary_boundary_exactly_seventy_percent_passes():
     assert exact_only["below_threshold_text"] == []
 
 
+def test_coverage_summary_exact_threshold_70_point_0_boundary_passes():
+    from qa_evidence import build_coverage_summary
+
+    summary = build_coverage_summary([("exact.py", 70.0)])
+
+    assert summary["threshold"] == 70.0
+    assert isinstance(summary["threshold"], float)
+    assert summary["modules"] == [
+        {
+            "module": "exact.py",
+            "percentage": 70.0,
+            "line_coverage_percent": 70.0,
+            "passed": True,
+            "status": "PASS",
+        }
+    ]
+    assert summary["passed"] == ["exact.py"]
+    assert summary["failed"] == []
+    assert summary["pass_count"] == 1
+    assert summary["fail_count"] == 0
+    assert summary["below_threshold"] == []
+    assert summary["below_threshold_text"] == []
+    assert summary["below_threshold_modules"] == []
+    assert summary["below_threshold_count"] == 0
+    assert summary["overall_status"] == "PASS"
+    assert summary["all_passed"] is True
+
+    just_below = build_coverage_summary([("just_below.py", 69.999999)])
+
+    assert just_below["modules"][0]["status"] == "FAIL"
+    assert just_below["modules"][0]["passed"] is False
+    # The default :g precision rounds the display, not the comparison.
+    assert just_below["below_threshold_text"] == ["just_below.py: 70%"]
+    assert just_below["overall_status"] == "FAIL"
+    assert just_below["all_passed"] is False
+
+
+def test_coverage_summary_empty_module_list_reports_passing_empty_summary():
+    from qa_evidence import build_coverage_summary
+
+    for empty in ([], {}, iter(())):
+        summary = build_coverage_summary(empty)
+
+        assert summary["threshold"] == 70.0
+        assert isinstance(summary["threshold"], float)
+        assert summary["modules"] == []
+        assert summary["passed"] == []
+        assert summary["failed"] == []
+        assert summary["pass_count"] == 0
+        assert summary["fail_count"] == 0
+        assert summary["below_threshold"] == []
+        assert summary["below_threshold_text"] == []
+        assert summary["below_threshold_modules"] == []
+        assert summary["below_threshold_count"] == 0
+        assert summary["overall_status"] == "PASS"
+        assert summary["all_passed"] is True
+
+
 def test_coverage_summary_explicitly_lists_multiple_failing_modules_with_percentages():
     from qa_evidence import build_coverage_summary
 
