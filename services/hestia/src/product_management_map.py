@@ -15,6 +15,7 @@ PRODUCT_OWNER_API_ENDPOINTS: list[str] = [
     "GET /po/traceability",
     "GET /po/readiness",
     "GET /po/coverage-gaps",
+    "POST /po/stories/{identifier}/assign-epic",
     "GET /po/burndown",
     "GET /po/focus",
     "POST /po/focus",
@@ -53,6 +54,9 @@ def render_product_management_map() -> str:
         "`decide_next`, `set_focus`/`get_focus`, `build_roadmap`, "
         "`build_traceability`, `backlog_readiness`, `burn_down`, "
         "`build_coverage_gaps`).",
+        "- Epic coverage report -> `po.build_coverage_gaps` lists active orphan "
+        "stories plus empty and stale epics; `po.assign_story_to_epic` supports "
+        "one-click orphan assignment from report rows.",
         "- Product Owner decision log -> wiki article id `product-decisions`, "
         "appended by `po.record_decision`.",
         "- Roadmap snapshot -> wiki article id `product-roadmap`, written by "

@@ -2296,15 +2296,93 @@ def _gap_item(item: dict, detail: str | None = None) -> dict:
     }
 
 
-async def build_coverage_gaps() -> dict:
-    """Report epic-coverage gaps: orphaned stories, empty epics, epics missing AC."""
+STALE_EPIC_DAYS = 30
+_EPIC_LABELS = frozenset({"epic", "split-epic"})
+_EPIC_ACTIVITY_FIELDS = (
+    "updated_at",
+    "updatedAt",
+    "started_at",
+    "completed_at",
+    "picked_at",
+    "finished_at",
+    "created_at",
+    "createdAt",
+)
+
+
+def _item_labels(item: dict) -> set[str]:
+    labels = item.get("labels") or []
+    if not isinstance(labels, list):
+        return set()
+    return {
+        label.strip().lower()
+        for label in labels
+        if isinstance(label, str) and label.strip()
+    }
+
+
+def _is_epic(item: dict, parent_ids: set[str]) -> bool:
+    identifier = item.get("identifier")
+    if not isinstance(identifier, str) or not identifier:
+        return False
+    return identifier in parent_ids or bool(_item_labels(item) & _EPIC_LABELS)
+
+
+def _parse_epic_timestamp(value) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _story_latest_activity(item: dict) -> datetime | None:
+    timestamps = [
+        parsed
+        for field in _EPIC_ACTIVITY_FIELDS
+        if (parsed := _parse_epic_timestamp(item.get(field))) is not None
+    ]
+    return max(timestamps) if timestamps else None
+
+
+async def build_coverage_gaps(
+    *, now: datetime | None = None, stale_after_days: int = STALE_EPIC_DAYS
+) -> dict:
+    """Report epic coverage gaps and orphan stories with assignment targets."""
     backlog = await get_backlog()
-    parent_ids = {item.get("parent") for item in backlog if item.get("parent")}
+    parent_ids = {
+        item.get("parent")
+        for item in backlog
+        if isinstance(item, dict)
+        and isinstance(item.get("parent"), str)
+        and item.get("parent")
+    }
     epic_ids = {
         item.get("identifier")
         for item in backlog
-        if item.get("identifier") in parent_ids
+        if isinstance(item, dict)
+        and isinstance(item.get("identifier"), str)
+        and _is_epic(item, parent_ids)
     }
+    children_by_parent: dict[str, list[dict]] = {}
+    for item in backlog:
+        if not isinstance(item, dict):
+            continue
+        parent = item.get("parent")
+        if isinstance(parent, str) and parent:
+            children_by_parent.setdefault(parent, []).append(item)
+
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
+    cutoff = reference.astimezone(timezone.utc) - timedelta(days=stale_after_days)
 
     def sort_key(item: dict):
         priority = item.get("priority")
@@ -2315,19 +2393,23 @@ async def build_coverage_gaps() -> dict:
 
     orphans: list[dict] = []
     empty_epics: list[dict] = []
+    stale_epics: list[dict] = []
     epics_missing_ac: list[dict] = []
 
     for item in backlog:
+        if not isinstance(item, dict):
+            continue
         identifier = item.get("identifier")
+        if not isinstance(identifier, str) or not identifier:
+            continue
         state = item.get("state") or ""
-        if identifier in parent_ids:
+        if identifier in epic_ids:
             if state in _DONE_STATES:
                 continue
             active_children = [
                 child
-                for child in backlog
-                if child.get("parent") == identifier
-                and (child.get("state") or "") not in _DONE_STATES
+                for child in children_by_parent.get(identifier, [])
+                if (child.get("state") or "") not in _DONE_STATES
             ]
             if not active_children:
                 empty_epics.append(_gap_item(item, "no active stories"))
@@ -2336,6 +2418,20 @@ async def build_coverage_gaps() -> dict:
                 if "acceptance criteria" not in description:
                     epics_missing_ac.append(
                         _gap_item(item, "missing acceptance criteria")
+                    )
+                activity = [
+                    timestamp
+                    for child in active_children
+                    if (timestamp := _story_latest_activity(child)) is not None
+                ]
+                if activity and max(activity) < cutoff:
+                    last_activity = max(activity)
+                    stale_epics.append(
+                        _gap_item(
+                            item,
+                            "stale child stories (last activity "
+                            f"{last_activity.date().isoformat()})",
+                        )
                     )
         else:
             if state in _DONE_STATES:
@@ -2346,20 +2442,97 @@ async def build_coverage_gaps() -> dict:
 
     orphans.sort(key=sort_key)
     empty_epics.sort(key=sort_key)
+    stale_epics.sort(key=sort_key)
     epics_missing_ac.sort(key=sort_key)
+
+    epic_options = [
+        {
+            "identifier": item["identifier"],
+            "title": item.get("title") or "",
+            "state": item.get("state"),
+            "priority": item.get("priority"),
+        }
+        for item in backlog
+        if isinstance(item, dict)
+        and isinstance(item.get("identifier"), str)
+        and item["identifier"] in epic_ids
+        and not item.get("parent")
+        and (item.get("state") or "") not in _DONE_STATES
+    ]
+    epic_options.sort(key=sort_key)
 
     summary = {
         "orphans": len(orphans),
         "empty_epics": len(empty_epics),
+        "stale_epics": len(stale_epics),
         "epics_missing_ac": len(epics_missing_ac),
-        "total": len(orphans) + len(empty_epics) + len(epics_missing_ac),
+        "total": len(orphans)
+        + len(empty_epics)
+        + len(stale_epics)
+        + len(epics_missing_ac),
     }
     return {
         "orphans": orphans,
         "empty_epics": empty_epics,
+        "stale_epics": stale_epics,
         "epics_missing_ac": epics_missing_ac,
+        "epics": epic_options,
         "summary": summary,
     }
+
+
+async def assign_story_to_epic(identifier: str, epic_identifier: str) -> dict:
+    """Assign an active story to a recognized active top-level epic."""
+    story_id = str(identifier or "").strip()
+    epic_id = str(epic_identifier or "").strip()
+    if not story_id:
+        raise ValueError("story identifier is required")
+    if not epic_id:
+        raise ValueError("epic identifier is required")
+    if story_id == epic_id:
+        raise ValueError("a story cannot be assigned to itself")
+
+    backlog = await get_backlog()
+    items = [item for item in backlog if isinstance(item, dict)]
+    by_id = {
+        item.get("identifier"): item
+        for item in items
+        if isinstance(item.get("identifier"), str) and item.get("identifier")
+    }
+    parent_ids = {
+        item.get("parent")
+        for item in items
+        if isinstance(item.get("parent"), str) and item.get("parent")
+    }
+    epic_ids = {
+        item.get("identifier")
+        for item in items
+        if isinstance(item.get("identifier"), str)
+        and isinstance(item.get("identifier"), str)
+        and _is_epic(item, parent_ids)
+    }
+    story = by_id.get(story_id)
+    if story is None:
+        raise ValueError(f"unknown story: {story_id}")
+    target = by_id.get(epic_id)
+    if target is None:
+        raise ValueError(f"unknown epic: {epic_id}")
+    if story_id in epic_ids:
+        raise ValueError("epics cannot be assigned as child stories")
+    if (story.get("state") or "") in _DONE_STATES:
+        raise ValueError(f"story {story_id} is closed")
+    if epic_id not in epic_ids:
+        raise ValueError(f"target is not a recognized epic: {epic_id}")
+    if target.get("parent"):
+        raise ValueError("target epic must be top-level")
+    if (target.get("state") or "") in _DONE_STATES:
+        raise ValueError(f"epic {epic_id} is closed")
+    current_parent = story.get("parent")
+    if isinstance(current_parent, str) and current_parent in epic_ids:
+        raise ValueError(f"story {story_id} already has an epic")
+
+    await update_issue(story_id, parent_id=epic_id)
+    return {"identifier": story_id, "epic_identifier": epic_id}
 
 
 def _story_dict(item: dict) -> dict:
