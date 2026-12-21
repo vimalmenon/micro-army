@@ -1,4 +1,4 @@
-from clio_client import get_item, put_item
+from clio_client import get_item, get_item_strict, put_item
 from feature_classifier import CANONICAL_FEATURES
 
 FOCUS_AREAS_APP = "oracle-focus"
@@ -16,8 +16,10 @@ def _resolve_feature(feature: str | None) -> str | None:
     )
 
 
-async def list_focus_areas() -> dict:
-    item = await get_item(FOCUS_AREAS_APP, FOCUS_AREAS_ID)
+async def list_focus_areas(*, strict: bool = False) -> dict:
+    item = await (get_item_strict if strict else get_item)(
+        FOCUS_AREAS_APP, FOCUS_AREAS_ID
+    )
     if not item:
         return {"focuses": [], "active": None, "features": {}}
 

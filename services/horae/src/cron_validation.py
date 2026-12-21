@@ -10,6 +10,7 @@ SERVICE_COMMAND_ALLOWLIST: frozenset[str] = frozenset(
         "classify_story_features",
         "sync_oracle_po_report",
         "scope_drift_report",
+        "scope_profile_health",
         "backlog_cleanup_report",
         "grooming_pass",
         "mnemosyne_backup",

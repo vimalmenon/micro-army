@@ -1486,6 +1486,33 @@ class ScopeDriftResponse(BaseModel):
     error: str | None = None
 
 
+class ScopeProfileHealthWarning(BaseModel):
+    """A catalog reference in a scope profile that is no longer valid."""
+
+    kind: str
+    reference: str
+    field: str = ""
+    message: str = ""
+
+
+class ScopeProfileHealthProfile(BaseModel):
+    """Health findings for one scope profile."""
+
+    name: str
+    label: str = ""
+    healthy: bool = True
+    warnings: list[ScopeProfileHealthWarning] = []
+
+
+class ScopeProfileHealthResponse(BaseModel):
+    """Scope profile health check result."""
+
+    profiles: list[ScopeProfileHealthProfile] = []
+    total_warnings: int = 0
+    checked_at: str | None = None
+    error: str | None = None
+
+
 class ScopeProfileDrift(BaseModel):
     name: str
     label: str = ""
