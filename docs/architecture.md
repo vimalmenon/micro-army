@@ -69,6 +69,7 @@
 - **Connects to:** Atlas (S3 uploads), Clio (`app="screenshots"` metadata).
 - **Connected by:** the admin dashboard (via Hestia's admin-gated `/api/v1/screenshots`).
 - **How it works:** Uploads a base64 image (or reference URL) tagged with scene + website; the image goes to Atlas S3 and the record to Clio.
+  See [ADR COM-631: Argus capture and vision analysis](adr/COM-631-argus-capture-vision.md) for the capture Jobs, vision analysis and suggestion API design.
 - **Stack:** Python · FastAPI · boto3 · S3
 
 ### Athena — Ἀθηνᾶ (Goddess of Wisdom) · Wiki / knowledge base
