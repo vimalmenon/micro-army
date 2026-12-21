@@ -12,6 +12,8 @@ from shared.correlation import correlation_headers
 
 logger = logging.getLogger(__name__)
 
+SUGGESTIONS_APP = "screenshot-suggestions"
+
 
 async def save_screenshot(
     name: str,
@@ -148,6 +150,32 @@ async def get_screenshot(screenshot_id: str) -> dict | None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("failed to get screenshot: %s", exc)
         return None
+
+
+async def get_screenshot_suggestions(screenshot_id: str) -> dict | None:
+    """Read persisted UI/UX suggestions, or None if unavailable."""
+    screenshot_id = screenshot_id.strip()
+    if not screenshot_id:
+        return None
+
+    url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/{SUGGESTIONS_APP}"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                url, params={"id": screenshot_id}, headers=correlation_headers()
+            )
+    except httpx.RequestError as exc:
+        logger.warning("clio get screenshot suggestions failed: %s", exc)
+        return None
+    if resp.status_code == 404:
+        return None
+    if resp.status_code != 200:
+        logger.warning("clio get screenshot suggestions returned %s", resp.status_code)
+        return None
+    item = resp.json().get("item")
+    if not isinstance(item, dict):
+        return None
+    return {k: v for k, v in item.items() if k != "app"}
 
 
 async def list_screenshots(
