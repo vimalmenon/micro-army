@@ -10,12 +10,12 @@ def test_health(client) -> None:
 
 
 def test_list_jobs(client) -> None:
-    """The seeded registry contains seventeen jobs."""
+    """The seeded registry contains nineteen jobs."""
     response = client.get("/api/v1/jobs")
     assert response.status_code == 200
     items = response.json()["items"]
     assert isinstance(items, list)
-    assert len(items) == 17
+    assert len(items) == 19
     assert {item["name"] for item in items} == {
         "story-classifier",
         "oracle-po-sync",
@@ -28,6 +28,8 @@ def test_list_jobs(client) -> None:
         "scope-allocation-proposal",
         "suggest-next-refresh",
         "ux-story-generator",
+        "site-review-home",
+        "site-review-vimalmenon",
         "daily-digest",
         "health-alert-check",
         "story-finisher",
@@ -64,6 +66,8 @@ def test_k8s_only_jobs_registered_with_manifest_metadata(client) -> None:
         ),
         ("suggest-next-refresh", "15 * * * *", hk, "suggest_next_refresh", "none"),
         ("ux-story-generator", "0 */3 * * *", hk, "ux_story_generator", "none"),
+        ("site-review-home", "0 6 * * 1", hk, "site_review_home", "none"),
+        ("site-review-vimalmenon", "0 6 * * 1", hk, "site_review_vimalmenon", "none"),
         ("daily-digest", "0 4 * * *", "UTC", "daily_digest", "none"),
         ("health-alert-check", "*/15 * * * *", hk, "health_alert_check", "none"),
         ("story-finisher", "*/15 * * * *", hk, "story_finisher", "telegram"),

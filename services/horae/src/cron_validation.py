@@ -18,6 +18,8 @@ SERVICE_COMMAND_ALLOWLIST: frozenset[str] = frozenset(
         "scope_allocation_proposal",
         "suggest_next_refresh",
         "ux_story_generator",
+        "site_review_home",
+        "site_review_vimalmenon",
         "daily_digest",
         "health_alert_check",
         "story_finisher",
