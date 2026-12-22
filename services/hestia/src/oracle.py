@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
+import profile_guardrails
 import scope_profiles
 from agent_lessons import inject_active_lessons, inject_lessons
 from agent_outcomes import SIGNAL_CORRECT, SIGNAL_INCORRECT
@@ -391,6 +392,7 @@ async def query_oracle(question: str) -> dict:
         "created_at": _now(),
     }
     await _with_read_timeout_retry(_append_decision_to_wiki, decision)
+    await profile_guardrails.capture_agent_run("oracle", "")
     return decision
 
 
@@ -1157,6 +1159,13 @@ async def oracle_focus() -> dict:
         system = await inject_active_lessons(ORACLE_AGENT_ID, system)
         focus = await generate_text(prompt, system)
 
+    await profile_guardrails.capture_agent_run(
+        "oracle",
+        active_profile,
+        focus=active_focus,
+        focus_source="profile" if active_focus else "fallback",
+        run_id=None,
+    )
     return {
         "focus": focus,
         "top_guidelines": top_guidelines,

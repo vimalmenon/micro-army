@@ -86,6 +86,16 @@ def _stub_delivery_outcome_writes(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _stub_guardrail_run_capture(monkeypatch):
+    """Keep profile guardrail hooks offline for unrelated tests."""
+    import profile_guardrails
+
+    monkeypatch.setattr(
+        profile_guardrails, "capture_agent_run", AsyncMock(return_value=None)
+    )
+
+
 @pytest.fixture
 def app():
     """Import the app fresh for each test."""

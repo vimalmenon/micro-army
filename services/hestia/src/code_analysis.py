@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 
 import issue_client
+import profile_guardrails
 import pythia_client
 import scope_profiles
 from agent_lessons import inject_active_lessons, inject_lessons
@@ -115,7 +116,7 @@ def _grep_repos(
     hits: list[str] = []
     inspected = False
     patterns = [arg for keyword in keywords for arg in ("-e", keyword)]
-    for repo_name in (("micro-army", "web") if repos is None else repos):
+    for repo_name in ("micro-army", "web") if repos is None else repos:
         path = os.path.join(repo_root, repo_name)
         if not os.path.isdir(path):
             continue
@@ -235,6 +236,14 @@ async def analyze_story(
     text = f"{title}\n{story.get('description') or ''}"
     tagged_profile = story_profile(title, story.get("labels"))
     context = await _active_code_context()
+    await profile_guardrails.capture_agent_run(
+        "code-analyst",
+        context["profile"] if context else "",
+        focus=(context or {}).get("focus"),
+        focus_feature=(context or {}).get("focus_feature"),
+        focus_source="profile" if context and context.get("focus") else "none",
+        expected_profile=tagged_profile,
+    )
     if context and tagged_profile and tagged_profile != context["profile"]:
         return {
             "identifier": identifier,
@@ -520,6 +529,14 @@ async def review_story(draft_story: dict) -> dict:
     text = f"{title}\n{description}"
     tagged_profile = story_profile(title, draft_story.get("labels"))
     context = await _active_code_context()
+    await profile_guardrails.capture_agent_run(
+        "code-analyst",
+        context["profile"] if context else "",
+        focus=(context or {}).get("focus"),
+        focus_feature=(context or {}).get("focus_feature"),
+        focus_source="profile" if context and context.get("focus") else "none",
+        expected_profile=tagged_profile,
+    )
     if context and tagged_profile and tagged_profile != context["profile"]:
         return {
             "ui_suggestions": [],

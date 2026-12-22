@@ -69,6 +69,11 @@ from agent_skills_models import (
     SkillKillSwitchRequest,
     SkillKillSwitchResponse,
 )
+from profile_guardrail_models import (
+    AgentRunAuditListResponse,
+    ProfileGuardrailReport,
+)
+from profile_guardrails import build_guardrail_report, list_run_audits
 from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
@@ -593,6 +598,45 @@ async def list_agent_outcomes_by_agent_endpoint(
 ) -> AgentOutcomeListResponse:
     """Return the agent outcome log for one agent, newest first."""
     return await list_agent_outcomes_endpoint(agent_id, signal, limit)
+
+
+@app.get(
+    "/api/v1/profile-guardrails",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def profile_guardrails_endpoint() -> ProfileGuardrailReport:
+    """Return profile focus-inheritance and skill-scope guardrail metrics and alerts."""
+    try:
+        return ProfileGuardrailReport(**await build_guardrail_report())
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/agent-runs",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agent_runs_endpoint(
+    agent_id: str | None = Query(None),
+    profile_id: str | None = Query(None),
+    mismatch: bool | None = Query(None),
+    limit: int = Query(100, ge=1, le=200),
+) -> AgentRunAuditListResponse:
+    """Return the agent run audit trail, newest first."""
+    try:
+        items = await list_run_audits(
+            agent_id=agent_id,
+            profile_id=profile_id,
+            mismatch=mismatch,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentRunAuditListResponse(items=items)
 
 
 @app.get(
