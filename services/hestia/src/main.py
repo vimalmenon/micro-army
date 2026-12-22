@@ -33,6 +33,8 @@ from agent_lessons_models import (
     AgentLessonAddRequest,
     AgentLessonListResponse,
 )
+from agent_outcomes import DEFAULT_LIST_LIMIT, list_outcomes
+from agent_outcomes_models import AgentOutcome, AgentOutcomeListResponse
 from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
@@ -319,6 +321,7 @@ from sophia_models import (
     OracleScopeUpdateRequest,
     OracleScopeVersion,
     OracleScopeVersionListResponse,
+    ProfileProgressResponse,
     Proposal,
     ProposalListResponse,
     ScopeAllocations,
@@ -346,7 +349,6 @@ from sophia_models import (
     ScopeProfileHealthResponse,
     ScopeProfileListResponse,
     ScopeProfileSchemaResponse,
-    ProfileProgressResponse,
     ScopeProfileTimelineResponse,
     ScopeProfileUpdate,
     ScopeProfileValidationDetail,
@@ -517,6 +519,25 @@ app.include_router(integration_router)
 app.include_router(backup_router)
 app.include_router(secrets_router)
 app.include_router(admin_router)
+
+
+@app.get(
+    "/api/v1/agent-outcomes",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agent_outcomes_endpoint(
+    agent_id: str | None = None, limit: int = DEFAULT_LIST_LIMIT
+) -> AgentOutcomeListResponse:
+    try:
+        outcomes = await list_outcomes(agent_id, limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentOutcomeListResponse(
+        items=[AgentOutcome(**outcome) for outcome in outcomes], total=len(outcomes)
+    )
 
 
 @app.get(

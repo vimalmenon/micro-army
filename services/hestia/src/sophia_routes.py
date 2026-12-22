@@ -4,11 +4,9 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Sequence
 
-import httpx
-from fastapi import APIRouter, Depends, HTTPException
-
 import admin_routes
 import blog_pipeline
+import httpx
 import intent_router
 import rag_client
 import script_pipeline
@@ -53,6 +51,7 @@ from design_review_store import (
     update_review,
 )
 from designer_agent import run_designer_review
+from fastapi import APIRouter, Depends, HTTPException
 from marker_scan import (
     build_marker_counts,
     emit_marker_stories,
@@ -65,8 +64,8 @@ from phases import is_valid_phase
 from po import (
     QA_AGENT,
     NotReadyError,
-    attach_story_order,
     assign_story_to_epic,
+    attach_story_order,
     backfill_agent_attribution,
     backlog_readiness,
     build_coverage_gaps,
@@ -112,6 +111,7 @@ from po_status import (
     SuggestionNotFoundError,
     SuggestionStateError,
     create_story_from_ux_suggestion,
+    dismiss_ux_suggestion,
     list_capture_status,
     list_ux_suggestions,
 )
@@ -1663,6 +1663,26 @@ async def po_ux_suggestion_create_story(suggestion_id: str):
         logger.exception(
             "unexpected error creating a story from UX suggestion %s", suggestion_id
         )
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post(
+    "/po/ux-suggestions/{suggestion_id}/dismiss",
+    response_model=UxSuggestion,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    name="po_ux_suggestion_dismiss",
+)
+async def po_ux_suggestion_dismiss(suggestion_id: str):
+    try:
+        return await dismiss_ux_suggestion(suggestion_id)
+    except SuggestionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SuggestionStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 

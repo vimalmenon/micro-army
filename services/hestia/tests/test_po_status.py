@@ -324,14 +324,18 @@ def test_lookup_distinguishes_missing_from_clio_failure(
 
 def test_create_story_reads_real_clio_response(clio_http, story_create):
     clio_http.get = AsyncMock(
-        return_value=_Resp(200, {"item": {"title": "Clio title"}})
+        side_effect=[_Resp(200, {"item": {"title": "Clio title"}}), _Resp(404)]
     )
     clio_http.post = AsyncMock(return_value=_Resp(200, {"item": {}}))
     asyncio.run(create_story_from_ux_suggestion("s1"))
     story_create.assert_awaited_once_with("Clio title", "Suggested by UX Designer", 3)
-    written = clio_http.post.call_args.kwargs["json"]
+    suggestion_write, outcome_write = clio_http.post.await_args_list
+    written = suggestion_write.kwargs["json"]
     assert (written["app"], written["id"], written["status"]) == (
         UX_SUGGESTIONS_APP,
         "s1",
         "consumed",
     )
+    outcome_doc = outcome_write.kwargs["json"]
+    assert (outcome_doc["app"], outcome_doc["id"]) == ("agent-outcomes", "ux-designer")
+    assert outcome_doc["outcomes"][0]["source"] == "s1"

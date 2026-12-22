@@ -14,6 +14,7 @@ import issue_client
 import pythia_client
 import scope_profiles
 from agent_lessons import inject_lessons
+from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED, record_outcome
 from athena_client import UpstreamError, get_article
 from clio_client import get_item, put_item, query_items
 from code_markers import CODE_MARKERS, SUPPRESSION_MARKERS
@@ -828,31 +829,35 @@ async def accept_suggestion(suggestion_id: str) -> dict:
     if item is None:
         raise UpstreamError("suggestion not found")
 
-    description = f"{item.get('description') or ''}"
-    if item.get("planning_benefit"):
-        description += f"\n\nPlanning benefit: {item['planning_benefit']}"
-    description += "\n\nSuggested by Apollo (code analysis)"
-    from po import create_story  # lazy import — po imports code_analysis at load
+    identifier = item.get("created_identifier")
+    url = item.get("created_url") or item.get("url")
+    if not identifier or item.get("status") != "accepted":
+        fields = {key: value for key, value in item.items() if key not in {"app", "id"}}
+        if not identifier:
+            description = f"{item.get('description') or ''}"
+            if item.get("planning_benefit"):
+                description += f"\n\nPlanning benefit: {item['planning_benefit']}"
+            description += "\n\nSuggested by Apollo (code analysis)"
+            # po imports code_analysis at load.
+            from po import create_story
 
-    priority = max(1, min(4, int(item.get("priority_suggestion") or 3)))
-    created = await create_story(item["title"], description, priority)
+            priority = max(1, min(4, int(item.get("priority_suggestion") or 3)))
+            created = await create_story(item["title"], description, priority)
+            identifier, url = created.get("identifier"), created.get("url")
+            fields.update(created_identifier=identifier, created_url=url)
+        fields["status"] = "accepted"
+        await put_item(SUGGESTIONS_APP, suggestion_id, **fields)
 
-    updated = {
-        **item,
-        "status": "accepted",
-        "created_identifier": created.get("identifier"),
-    }
-    await put_item(
-        SUGGESTIONS_APP,
+    await fail_soft_call(
+        record_outcome,
+        AGENT_ID,
         suggestion_id,
-        **{key: value for key, value in updated.items() if key not in {"app", "id"}},
+        SIGNAL_ACCEPTED,
+        item.get("title") or identifier or "status: accepted",
+        message=f"could not record agent outcome for {suggestion_id}",
+        level=logging.WARNING,
     )
-
-    return {
-        "identifier": created.get("identifier"),
-        "url": created.get("url"),
-        "suggestion_id": suggestion_id,
-    }
+    return {"identifier": identifier, "url": url, "suggestion_id": suggestion_id}
 
 
 async def dismiss_suggestion(suggestion_id: str) -> dict:
@@ -860,10 +865,17 @@ async def dismiss_suggestion(suggestion_id: str) -> dict:
     if item is None:
         raise UpstreamError("suggestion not found")
 
-    updated = {**item, "status": "dismissed"}
-    await put_item(
-        SUGGESTIONS_APP,
+    if item.get("status") != "dismissed":
+        fields = {key: value for key, value in item.items() if key not in {"app", "id"}}
+        fields["status"] = "dismissed"
+        await put_item(SUGGESTIONS_APP, suggestion_id, **fields)
+    await fail_soft_call(
+        record_outcome,
+        AGENT_ID,
         suggestion_id,
-        **{key: value for key, value in updated.items() if key not in {"app", "id"}},
+        SIGNAL_REJECTED,
+        item.get("title") or "status: dismissed",
+        message=f"could not record agent outcome for {suggestion_id}",
+        level=logging.WARNING,
     )
     return {"suggestion_id": suggestion_id, "status": "dismissed"}

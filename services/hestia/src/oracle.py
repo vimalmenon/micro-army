@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import httpx
 import scope_profiles
 from agent_lessons import inject_lessons
+from agent_outcomes import SIGNAL_CORRECT, SIGNAL_INCORRECT, record_outcome
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings
@@ -468,6 +469,15 @@ async def flag_decision(
         )
 
     updated = put_response.json().get("item", stored)
+    await fail_soft_call(
+        record_outcome,
+        "oracle",
+        decision_id,
+        SIGNAL_CORRECT if correct else SIGNAL_INCORRECT,
+        note.strip() or stored.get("question") or stored.get("title") or "",
+        message=f"could not record agent outcome for {decision_id}",
+        level=logging.WARNING,
+    )
     return _without_app(updated)
 
 

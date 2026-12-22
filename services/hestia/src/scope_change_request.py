@@ -7,8 +7,10 @@ import uuid
 from datetime import datetime, timezone
 
 import scope_validation
+from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED, record_outcome
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
+from fail_soft import fail_soft_call
 from oracle_scope import SCOPE_APP, SCOPE_ID, get_scope, set_scope
 from scope_change_conflicts import detect_scope_change_conflicts
 from scope_change_sla import with_sla_clock
@@ -232,6 +234,15 @@ async def approve_change_request(
         applied_version=result["version"],
     )
     await put_item(CHANGE_REQUESTS_APP, request_id, **request)
+    await fail_soft_call(
+        record_outcome,
+        "oracle",
+        request_id,
+        SIGNAL_ACCEPTED,
+        f"{reviewer}: {note or request['proposed_scope_text']}",
+        message=f"could not record agent outcome for {request_id}",
+        level=logging.WARNING,
+    )
     return with_sla_clock(request)
 
 
@@ -261,6 +272,15 @@ async def reject_change_request(
         review_note=note,
     )
     await put_item(CHANGE_REQUESTS_APP, request_id, **request)
+    await fail_soft_call(
+        record_outcome,
+        "oracle",
+        request_id,
+        SIGNAL_REJECTED,
+        f"{reviewer}: {note}" if note else reviewer,
+        message=f"could not record agent outcome for {request_id}",
+        level=logging.WARNING,
+    )
     return with_sla_clock(request)
 
 

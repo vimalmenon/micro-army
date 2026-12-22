@@ -11,9 +11,11 @@ import httpx
 import issue_client
 import site_review
 from agent_lessons import inject_lessons
+from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED, record_outcome
 from athena_client import UpstreamError
 from clio_client import put_item
 from clio_client import query_items as _query_items
+from fail_soft import fail_soft_call
 from pydantic import BaseModel
 from pythia_client import generate_text
 from site_review import SITES, SiteFetchError, UnsupportedSiteError
@@ -229,38 +231,48 @@ async def create_story_from_suggestion(suggestion_id: str) -> dict:
     existing = await _find(suggestion_id)
     if existing is None:
         raise SuggestionNotFoundError(suggestion_id)
-    if identifier := existing.get("story_identifier"):
-        return {"identifier": identifier}
-    description = "\n\n".join(
-        part
-        for part in (
-            existing.get("detail"),
-            f"Page: {existing['page_url']}",
-            f"Agent: {existing['agent']}",
+    agent = _text(existing.get("agent")) or "seo"
+    identifier = existing.get("story_identifier")
+    if not identifier:
+        description = "\n\n".join(
+            part
+            for part in (
+                existing.get("detail"),
+                f"Page: {existing['page_url']}",
+                f"Agent: {agent}",
+            )
+            if part
         )
-        if part
-    )
-    priority = IMPACT_PRIORITIES.get(str(existing.get("impact", "")).lower(), 3)
-    profile = SITE_PROFILES.get(existing["site"])
-    try:
-        created = await issue_client.create_issue(
-            existing["title"],
-            description,
-            priority,
-            labels=[profile] if profile else [],
+        priority = IMPACT_PRIORITIES.get(str(existing.get("impact", "")).lower(), 3)
+        profile = SITE_PROFILES.get(existing["site"])
+        try:
+            created = await issue_client.create_issue(
+                existing["title"],
+                description,
+                priority,
+                labels=[profile] if profile else [],
+            )
+        except httpx.HTTPError as exc:
+            raise UpstreamError("could not create issue from site suggestion") from exc
+        identifier = created.get("identifier") if isinstance(created, dict) else None
+        if not isinstance(identifier, str) or not identifier.strip():
+            raise UpstreamError("created issue is missing an identifier")
+        await _save(
+            {
+                **existing,
+                "status": "story_created",
+                "story_identifier": identifier,
+                "updated_at": _now(),
+            }
         )
-    except httpx.HTTPError as exc:
-        raise UpstreamError("could not create issue from site suggestion") from exc
-    identifier = created.get("identifier") if isinstance(created, dict) else None
-    if not isinstance(identifier, str) or not identifier.strip():
-        raise UpstreamError("created issue is missing an identifier")
-    await _save(
-        {
-            **existing,
-            "status": "story_created",
-            "story_identifier": identifier,
-            "updated_at": _now(),
-        }
+    await fail_soft_call(
+        record_outcome,
+        agent,
+        suggestion_id,
+        SIGNAL_ACCEPTED,
+        existing.get("title") or identifier,
+        message=f"could not record agent outcome for {suggestion_id}",
+        level=logging.WARNING,
     )
     return {"identifier": identifier}
 
@@ -270,5 +282,18 @@ async def dismiss_suggestion(suggestion_id: str) -> dict:
     if existing is None:
         raise SuggestionNotFoundError(suggestion_id)
     if existing.get("status") == "dismissed":
-        return _public(existing)
-    return await _save({**existing, "status": "dismissed", "updated_at": _now()})
+        dismissed = _public(existing)
+    else:
+        dismissed = await _save(
+            {**existing, "status": "dismissed", "updated_at": _now()}
+        )
+    await fail_soft_call(
+        record_outcome,
+        _text(existing.get("agent")) or "seo",
+        suggestion_id,
+        SIGNAL_REJECTED,
+        existing.get("title") or "status: dismissed",
+        message=f"could not record agent outcome for {suggestion_id}",
+        level=logging.WARNING,
+    )
+    return dismissed
