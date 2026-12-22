@@ -14,13 +14,30 @@ import pytest
 def test_profile_mapping_and_standards_lookup_per_profile():
     assert design_profiles.profile_for_website("admin") == "admin"
     assert design_profiles.profile_for_website("admin.completeautomate.com") == "admin"
-    assert design_profiles.profile_for_website("https://vimalmenon.com/work") == "vimalmenon"
-    assert design_profiles.profile_for_website("home.completeautomate.com") == "completeautomate"
+    assert (
+        design_profiles.profile_for_website("https://vimalmenon.com/work")
+        == "vimalmenon"
+    )
+    assert (
+        design_profiles.profile_for_website("home.completeautomate.com")
+        == "completeautomate"
+    )
     assert design_profiles.profile_for_website("completeautomate") == "completeautomate"
     assert design_profiles.profile_for_website("example.org") == ""
-    assert design_profiles.profile_for_screenshot({"website": "vimalmenon"}) == "vimalmenon"
-    assert design_profiles.profile_for_screenshot({"url": "https://admin.completeautomate.com/x"}) == "admin"
-    assert design_profiles.profile_for_screenshot({"labels": ["profile:completeautomate"]}) == "completeautomate"
+    assert (
+        design_profiles.profile_for_screenshot({"website": "vimalmenon"})
+        == "vimalmenon"
+    )
+    assert (
+        design_profiles.profile_for_screenshot(
+            {"url": "https://admin.completeautomate.com/x"}
+        )
+        == "admin"
+    )
+    assert (
+        design_profiles.profile_for_screenshot({"labels": ["profile:completeautomate"]})
+        == "completeautomate"
+    )
     assert design_profiles.profile_for_screenshot({"profile": "admin"}) == "admin"
     assert design_profiles.profile_for_screenshot({}) == ""
 
@@ -49,7 +66,13 @@ def _mock_image():
 @pytest.mark.parametrize(
     ("profile", "website", "article", "standards", "other_standards"),
     [
-        ("admin", "admin", "design-standards", "ADMIN STANDARDS BODY", "VIMAL STANDARDS BODY"),
+        (
+            "admin",
+            "admin",
+            "design-standards",
+            "ADMIN STANDARDS BODY",
+            "VIMAL STANDARDS BODY",
+        ),
         (
             "completeautomate",
             "home.completeautomate.com",
@@ -81,16 +104,25 @@ def test_generate_suggestions_uses_only_the_screenshots_profile_standards(
         patch("design_suggest.get_article", new=get_article),
         patch(
             "design_suggest.get_screenshot",
-            new=AsyncMock(return_value={"id": "x", "url": "http://a/bytes", "website": website}),
+            new=AsyncMock(
+                return_value={"id": "x", "url": "http://a/bytes", "website": website}
+            ),
         ),
         patch("design_suggest.httpx.AsyncClient") as mc,
         patch(
             "design_suggest.analyze_image",
-            new=AsyncMock(side_effect=lambda data, prompt: captured.append(prompt) or raw),
+            new=AsyncMock(
+                side_effect=lambda data, prompt: captured.append(prompt) or raw
+            ),
         ),
-        patch("design_suggest.inject_active_lessons", new=AsyncMock(side_effect=lambda agent, prompt: prompt)),
+        patch(
+            "design_suggest.inject_active_lessons",
+            new=AsyncMock(side_effect=lambda agent, prompt, **kwargs: prompt),
+        ),
     ):
-        mc.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_image())
+        mc.return_value.__aenter__.return_value.get = AsyncMock(
+            return_value=_mock_image()
+        )
         result = asyncio.run(design_suggest.generate_suggestions("x"))
     assert result["profile"] == profile
     assert result["standards_article"] == article
@@ -109,15 +141,29 @@ def test_review_records_profile_and_list_filters_by_profile():
         return item
 
     with patch("design_review_store._put", new=put):
-        admin = asyncio.run(design_review_store.create_review("Admin review", profile="admin"))
-        vimal = asyncio.run(design_review_store.create_review("Vimal review", profile="vimalmenon"))
+        admin = asyncio.run(
+            design_review_store.create_review("Admin review", profile="admin")
+        )
+        vimal = asyncio.run(
+            design_review_store.create_review("Vimal review", profile="vimalmenon")
+        )
     assert admin["profile"] == "admin"
     assert vimal["profile"] == "vimalmenon"
 
     async def scan_post(url, json=None, headers=None):
-        return design_review_store.httpx.Response if False else type(
-            "_R", (), {"status_code": 200, "json": lambda self: {"items": stored}, "text": ""}
-        )()
+        return (
+            design_review_store.httpx.Response
+            if False
+            else type(
+                "_R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": lambda self: {"items": stored},
+                    "text": "",
+                },
+            )()
+        )
 
     with patch("design_review_store.httpx.AsyncClient") as cls:
         cls.return_value.__aenter__.return_value.post = AsyncMock(side_effect=scan_post)
@@ -151,16 +197,23 @@ def test_designer_review_per_profile_isolation_and_history():
         "version": 1,
         "updated_at": "2026-01-04T00:00:00Z",
     }
-    list_reviews = AsyncMock(side_effect=lambda profile=None: (
-        [vimal_existing]
-        if profile == "vimalmenon"
-        else []
-    ))
-    generate = AsyncMock(return_value={"suggestions": [], "standards_article": "design-standards-admin"})
-    create = AsyncMock(side_effect=lambda *args, **kwargs: {"id": "r-new", "version": 1})
+    list_reviews = AsyncMock(
+        side_effect=lambda profile=None: (
+            [vimal_existing] if profile == "vimalmenon" else []
+        )
+    )
+    generate = AsyncMock(
+        return_value={"suggestions": [], "standards_article": "design-standards-admin"}
+    )
+    create = AsyncMock(
+        side_effect=lambda *args, **kwargs: {"id": "r-new", "version": 1}
+    )
     with (
         patch("designer_agent.list_reviews", new=list_reviews),
-        patch("designer_agent.list_screenshots", new=AsyncMock(return_value=[admin_shot, vimal_shot])),
+        patch(
+            "designer_agent.list_screenshots",
+            new=AsyncMock(return_value=[admin_shot, vimal_shot]),
+        ),
         patch("designer_agent.generate_suggestions", new=generate),
         patch("designer_agent.create_review", new=create),
     ):
@@ -172,20 +225,32 @@ def test_designer_review_per_profile_isolation_and_history():
     generate.assert_awaited_once_with("s-admin", profile="admin")
 
     # A review for profile A is never matched to profile B's screenshot history.
-    assert designer_agent.find_review_for_screenshot([vimal_existing], "s-vimal", profile="admin") is None
-    assert designer_agent.find_review_for_screenshot([vimal_existing], "s-vimal", profile="vimalmenon") == vimal_existing
+    assert (
+        designer_agent.find_review_for_screenshot(
+            [vimal_existing], "s-vimal", profile="admin"
+        )
+        is None
+    )
+    assert (
+        designer_agent.find_review_for_screenshot(
+            [vimal_existing], "s-vimal", profile="vimalmenon"
+        )
+        == vimal_existing
+    )
 
     create.reset_mock()
     generate.reset_mock()
     with (
-        patch("designer_agent.list_reviews", new=AsyncMock(return_value=[vimal_existing])),
-        patch("designer_agent.list_screenshots", new=AsyncMock(return_value=[vimal_shot])),
+        patch(
+            "designer_agent.list_reviews", new=AsyncMock(return_value=[vimal_existing])
+        ),
+        patch(
+            "designer_agent.list_screenshots", new=AsyncMock(return_value=[vimal_shot])
+        ),
         patch("designer_agent.generate_suggestions", new=generate) as nested_generate,
         patch("designer_agent.update_review", new=AsyncMock()) as update,
     ):
-        result = asyncio.run(
-            designer_agent.run_designer_review(profile="vimalmenon")
-        )
+        result = asyncio.run(designer_agent.run_designer_review(profile="vimalmenon"))
     assert result["skipped"] == 1
     nested_generate.assert_not_awaited()
     update.assert_not_awaited()

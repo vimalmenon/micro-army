@@ -58,7 +58,10 @@ def test_generated_suggestion_prompt_includes_contract_standards_and_library():
                 side_effect=lambda data_url, prompt: captured.append(prompt) or raw
             ),
         ),
-        patch("design_suggest.inject_active_lessons", new=AsyncMock(side_effect=lambda agent, prompt: prompt)),
+        patch(
+            "design_suggest.inject_active_lessons",
+            new=AsyncMock(side_effect=lambda agent, prompt, **kwargs: prompt),
+        ),
     ):
         import httpx
 

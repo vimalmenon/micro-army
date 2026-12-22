@@ -218,7 +218,7 @@ def screenshot_review(monkeypatch):
     monkeypatch.setattr(
         design_suggest,
         "inject_active_lessons",
-        AsyncMock(side_effect=lambda _, prompt: prompt),
+        AsyncMock(side_effect=lambda _, prompt, **kwargs: prompt),
     )
     response = httpx.Response(
         200, content=b"image", request=httpx.Request("GET", screenshot["url"])

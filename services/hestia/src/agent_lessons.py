@@ -12,8 +12,12 @@ from clio_client import get_item_strict as get_item
 from clio_client import put_item
 
 AGENT_LESSONS_APP = "agent-lessons"
+LESSON_SETTINGS_APP = "lesson-settings"
+LESSON_KILL_SWITCH_ID = "kill-switch"
 DEFAULT_LIMIT = 5
 MAX_LESSONS = 20
+MAX_LESSONS_PER_SCOPE = 5
+UX_MAX_LESSONS_PER_SCOPE = MAX_LESSONS_PER_SCOPE
 MAX_LESSON_CHARS = 500
 MAX_PROMPT_CHARS = 2000
 LESSONS_HEADING = (
@@ -121,13 +125,20 @@ def _normalize_approval(
 
 def _normalize_provenance(
     source_outcome_id: object, evidence: object, provenance: object
-) -> dict[str, str]:
+) -> dict[str, str | list[str]]:
     nested = provenance if isinstance(provenance, dict) else {"evidence": provenance}
-    return {
+    normalized: dict[str, str | list[str]] = {
         "source_outcome_id": _strip(source_outcome_id)
         or _strip(nested.get("source_outcome_id")),
         "evidence": _strip(evidence) or _strip(nested.get("evidence")),
     }
+    if suggestion_id := _strip(nested.get("suggestion_id")):
+        normalized["suggestion_id"] = suggestion_id
+    if isinstance(ids := nested.get("outcome_ids"), list):
+        normalized["outcome_ids"] = list(
+            dict.fromkeys(item for value in ids if (item := _strip(value)))
+        )
+    return normalized
 
 
 def _coerce_count(value: object, default: int = 0) -> int:
@@ -225,7 +236,8 @@ def _coerce_lessons(doc: object, key: str) -> list[dict]:
                 "id": lesson_id,
                 "agent_id": agent_id,
                 "text": text,
-                **provenance,
+                "source_outcome_id": provenance["source_outcome_id"],
+                "evidence": provenance["evidence"],
                 "provenance": provenance,
                 "created_at": created_at,
                 "hit_count": _coerce_count(entry.get("hit_count")),
@@ -299,7 +311,8 @@ async def add_lesson(
         "id": uuid4().hex[:12],
         "agent_id": agent_id,
         "text": text,
-        **provenance,
+        "source_outcome_id": provenance["source_outcome_id"],
+        "evidence": provenance["evidence"],
         "provenance": provenance,
         "created_at": now,
         "hit_count": 0,
@@ -544,19 +557,162 @@ async def _active_scope_lessons(scope: str, scope_id: str) -> list[dict]:
     )
 
 
-async def lessons_precedence(agent_id: str, profile_id: str | None = None) -> dict:
+def _lesson_kill_switch(doc: object) -> dict:
+    data = doc if isinstance(doc, dict) else {}
+    nested = data.get("scopes")
+    nested = nested if isinstance(nested, dict) else {}
+    scopes = {}
+    for source in (nested, data):
+        for key, value in source.items():
+            name, _, target = key.partition(":")
+            if value is True and (
+                (name in (SCOPE_ROLE, SCOPE_PROFILE) and target) or key == SCOPE_SHARED
+            ):
+                scopes[key] = True
+    for scope, bucket in ((SCOPE_ROLE, "roles"), (SCOPE_PROFILE, "profiles")):
+        entries = data.get(bucket)
+        if isinstance(entries, list):
+            scopes.update(
+                {
+                    f"{scope}:{item}": True
+                    for value in entries
+                    if (item := _strip(value))
+                }
+            )
+    global_disabled = (
+        doc is True or data.get("global") is True or nested.get("global") is True
+    )
+    return {
+        "global": global_disabled,
+        "roles": sorted(
+            key.split(":", 1)[1] for key in scopes if key.startswith("role:")
+        ),
+        "profiles": sorted(
+            key.split(":", 1)[1] for key in scopes if key.startswith("profile:")
+        ),
+        "shared": SCOPE_SHARED in scopes,
+        "scopes": scopes,
+        "disabled": global_disabled or bool(scopes),
+        "reason": _strip(data.get("reason")),
+        "updated_at": _strip(data.get("updated_at")),
+    }
+
+
+async def get_lesson_kill_switch() -> dict:
+    return _lesson_kill_switch(
+        await get_item(LESSON_SETTINGS_APP, LESSON_KILL_SWITCH_ID)
+    )
+
+
+async def set_lesson_kill_switch(
+    scope: str,
+    scope_id: str = "",
+    disabled: bool = True,
+    *,
+    reason: str = "",
+    agent_id: str = "",
+    profile_id: str = "",
+) -> dict:
+    name, separator, inline_id = _strip(scope).partition(":")
+    scope_id, agent_id, profile_id = map(_strip, (scope_id, agent_id, profile_id))
+    ids = {value for value in (inline_id, scope_id, agent_id, profile_id) if value}
+    if name not in (*SCOPES, "global"):
+        raise ValueError(f"invalid lesson kill switch scope: {scope}")
+    if (
+        (separator and not inline_id)
+        or (agent_id and name != SCOPE_ROLE)
+        or (profile_id and name != SCOPE_PROFILE)
+        or len(ids) != int(name in (SCOPE_ROLE, SCOPE_PROFILE))
+    ):
+        raise ValueError(f"invalid scope_id for {name} kill switch")
+    if not isinstance(disabled, bool):
+        raise ValueError("disabled must be a boolean")
+    key = f"{name}:{next(iter(ids))}" if ids else name
+    current = await get_lesson_kill_switch()
+    scopes = current["scopes"]
+    if key == "global":
+        current["global"] = disabled
+    elif disabled:
+        scopes[key] = True
+    else:
+        scopes.pop(key, None)
+    config = _lesson_kill_switch(
+        {
+            "global": current["global"],
+            "scopes": scopes,
+            "reason": reason,
+            "updated_at": _now(),
+        }
+    )
+    try:
+        await put_item(
+            LESSON_SETTINGS_APP,
+            LESSON_KILL_SWITCH_ID,
+            **{
+                field: config[field]
+                for field in (
+                    "global",
+                    "roles",
+                    "profiles",
+                    "shared",
+                    "scopes",
+                    "reason",
+                    "updated_at",
+                )
+            },
+        )
+    except (httpx.HTTPError, JSONDecodeError) as exc:
+        raise UpstreamError("Clio failed to save lesson kill switch") from exc
+    return config
+
+
+async def clear_lesson_kill_switch(scope: str, scope_id: str = "", **kwargs) -> dict:
+    return await set_lesson_kill_switch(scope, scope_id, disabled=False, **kwargs)
+
+
+async def lessons_precedence(
+    agent_id: str,
+    profile_id: str | None = None,
+    *,
+    kill_switch: bool | dict | None = None,
+) -> dict:
     key = _normalize_agent_id(agent_id)
     profile_id = _strip(profile_id) or None
     targets = {SCOPE_ROLE: key, SCOPE_SHARED: ""}
     if profile_id:
         targets[SCOPE_PROFILE] = profile_id
+    try:
+        config = (
+            await get_lesson_kill_switch()
+            if kill_switch is None
+            else _lesson_kill_switch(kill_switch)
+        )
+    except UpstreamError as exc:
+        logger.warning("Could not load lesson kill switch: %s", exc)
+        config = _lesson_kill_switch(None)
+    disabled_scopes = {
+        scope if scope == SCOPE_SHARED else f"{scope}:{targets[scope]}"
+        for scope in targets
+        if config["global"]
+        or config["scopes"].get(
+            scope if scope == SCOPE_SHARED else f"{scope}:{targets[scope]}"
+        )
+    }
     scopes = [
         (rank, scope, targets[scope])
         for rank, scope in enumerate(SCOPE_PRECEDENCE)
         if scope in targets
     ]
     batches = await asyncio.gather(
-        *(_active_scope_lessons(scope, scope_id) for _, scope, scope_id in scopes)
+        *(
+            (
+                _active_scope_lessons(scope, scope_id)
+                if (scope if scope == SCOPE_SHARED else f"{scope}:{scope_id}")
+                not in disabled_scopes
+                else asyncio.sleep(0, result=[])
+            )
+            for _, scope, scope_id in scopes
+        )
     )
     groups = [
         {"scope": scope, "scope_id": scope_id, "rank": rank, "items": items}
@@ -572,17 +728,36 @@ async def lessons_precedence(agent_id: str, profile_id: str | None = None) -> di
 
 
 async def lessons_for_agent(
-    agent_id: str, limit: int | None = DEFAULT_LIMIT, *, profile_id: str | None = None
+    agent_id: str,
+    limit: int | None = None,
+    *,
+    profile_id: str | None = None,
+    max_per_scope: int | None = None,
+    kill_switch: bool | dict | None = None,
 ) -> list[dict]:
     key = _normalize_agent_id(agent_id)
     if limit is None:
-        limit = DEFAULT_LIMIT
+        limit = MAX_LESSONS if key == "ux-designer" else DEFAULT_LIMIT
     if not isinstance(limit, int) or isinstance(limit, bool):
         raise ValueError("limit must be an integer")
     if limit <= 0:
         return []
-    precedence = await lessons_precedence(key, profile_id=profile_id)
-    return _bounded_lessons(precedence["items"], min(limit, MAX_LESSONS))
+    if max_per_scope is None and key == "ux-designer":
+        max_per_scope = UX_MAX_LESSONS_PER_SCOPE
+    if max_per_scope is not None and (
+        not isinstance(max_per_scope, int)
+        or isinstance(max_per_scope, bool)
+        or max_per_scope < 0
+    ):
+        raise ValueError("max_per_scope must be a non-negative integer")
+    kwargs = {} if kill_switch is None else {"kill_switch": kill_switch}
+    precedence = await lessons_precedence(key, profile_id=profile_id, **kwargs)
+    lessons = [
+        lesson
+        for group in precedence["groups"]
+        for lesson in group["items"][:max_per_scope]
+    ]
+    return _bounded_lessons(lessons, min(limit, MAX_LESSONS))
 
 
 def format_lessons_block(lessons: list[dict]) -> str:
@@ -607,9 +782,21 @@ async def inject_lessons(
     *,
     limit: int | None = None,
     profile_id: str | None = None,
+    max_per_scope: int | None = None,
+    kill_switch: bool | dict | None = None,
 ) -> str:
     try:
-        kwargs = {} if profile_id is None else {"profile_id": profile_id}
+        kwargs = {
+            name: value
+            for name, value in (
+                ("profile_id", profile_id),
+                ("max_per_scope", max_per_scope),
+                ("kill_switch", kill_switch),
+            )
+            if value is not None
+        }
+        if limit is None and _strip(agent_id) == "ux-designer":
+            limit = MAX_LESSONS
         lessons = await asyncio.wait_for(
             lessons_for_agent(
                 agent_id, DEFAULT_LIMIT if limit is None else limit, **kwargs
@@ -628,6 +815,8 @@ async def inject_active_lessons(
     *,
     limit: int | None = None,
     profile_id: str | None = None,
+    max_per_scope: int | None = None,
+    kill_switch: bool | dict | None = None,
 ) -> str:
     """Inject lessons for the agent using the active Oracle scope profile when unset."""
     if profile_id is None:
@@ -642,8 +831,16 @@ async def inject_active_lessons(
         except Exception as exc:  # profile lookup is best-effort
             logger.warning("Could not resolve active profile for lessons: %r", exc)
             profile_id = None
+    kwargs = {
+        name: value
+        for name, value in (
+            ("max_per_scope", max_per_scope),
+            ("kill_switch", kill_switch),
+        )
+        if value is not None
+    }
     return await inject_lessons(
-        agent_id, system_prompt, limit=limit, profile_id=profile_id
+        agent_id, system_prompt, limit=limit, profile_id=profile_id, **kwargs
     )
 
 

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 import po_status
 import scope_profiles
-from agent_lessons import inject_active_lessons
+from agent_lessons import UX_MAX_LESSONS_PER_SCOPE, inject_active_lessons
 from clio_client import put_item
 from fail_soft import fail_soft_call
 from issue_client import get_backlog
@@ -96,7 +96,10 @@ def parse_candidate(text: str) -> dict | None:
 
 
 async def generate_ux_candidate(
-    recommendation: str, oracle_focus: str, backlog: list[dict]
+    recommendation: str,
+    oracle_focus: str,
+    backlog: list[dict],
+    profile: str | None = None,
 ) -> dict | None:
     existing_titles = [item.get("title", "") for item in backlog[:120]]
     prompt = f"""
@@ -120,7 +123,15 @@ If no genuinely new improvement is warranted, return:
 {{"title": "", "description": "", "priority": 3}}
 """.strip()
 
-    system = await inject_active_lessons(UX_AGENT_ID)
+    if profile is None:
+        system = await inject_active_lessons(UX_AGENT_ID)
+    else:
+        system = await inject_active_lessons(
+            UX_AGENT_ID,
+            profile_id=profile,
+            limit=UX_MAX_LESSONS_PER_SCOPE * 3,
+            max_per_scope=UX_MAX_LESSONS_PER_SCOPE,
+        )
     raw = (
         await generate_text(prompt, system=system)
         if system
@@ -171,10 +182,12 @@ async def run_ux_story_generation() -> dict:
         return await _record_decision(reason=f"PO consultation failed: {exc}")
 
     try:
+        profile = await scope_profiles.get_active_story_profile()
         candidate = await generate_ux_candidate(
             suggestion.get("recommendation", ""),
             suggestion.get("oracle_focus", ""),
             backlog,
+            profile=profile,
         )
     except Exception as exc:
         return await _record_decision(reason=f"generation failed: {exc}")
@@ -205,7 +218,7 @@ async def run_ux_story_generation() -> dict:
         stored = await po_status.create_ux_suggestion(
             candidate["title"],
             candidate["description"],
-            profile=await scope_profiles.get_active_story_profile(),
+            profile=profile,
             screen="",
             viewport="",
             severity={1: "high", 2: "high", 3: "medium", 4: "low"}.get(
