@@ -36,6 +36,7 @@ from code_analysis import (
     list_suggestions,
     suggest_improvement_stories,
 )
+from code_coverage import compute_coverage
 from code_findings import list_findings
 from config import settings
 from content_store import create_item as store_create_item
@@ -2543,6 +2544,16 @@ async def code_analyses():
     """List stored Apollo code analyses (newest first is handled by the store)."""
     items = await list_analyses()
     return CodeAnalysisListResponse(items=[CodeAnalysis(**item) for item in items])
+
+
+@router.get(
+    "/api/v1/code/coverage",
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_get_coverage():
+    """Return the deterministic file-level code coverage summary."""
+    return await compute_coverage()
 
 
 @router.get(
