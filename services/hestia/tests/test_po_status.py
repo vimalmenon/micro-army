@@ -135,11 +135,25 @@ def test_normalize_ux_suggestion_defaults_and_ignores_extra_fields():
         "id": "s1",
         "title": "Untitled UX suggestion",
         "description": "",
+        "profile": "admin",
+        "screen": "",
+        "viewport": "",
+        "severity": "medium",
+        "evidence_screenshot_ids": [],
+        "component": "",
+        "standard": "",
         "priority": 3,
         "source": "UX Designer",
         "created_at": "",
-        "status": "pending",
+        "updated_at": "",
+        "status": "open",
+        "reason": "",
         "created_identifier": None,
+        "created_url": None,
+        "accepted_by": "",
+        "accepted_at": "",
+        "dismissed_by": "",
+        "dismissed_at": "",
     }
 
 
@@ -150,7 +164,7 @@ def test_suggestion_priority_coercion(value, expected):
     assert normalize_ux_suggestion({"priority": value})["priority"] == expected
 
 
-def test_list_ux_suggestions_filters_and_orders_pending_items(clio_http):
+def test_list_ux_suggestions_filters_and_orders_open_items(clio_http):
     clio_http.post = AsyncMock(
         return_value=_Resp(
             200,
@@ -186,6 +200,7 @@ def test_list_ux_suggestions_filters_and_orders_pending_items(clio_http):
     assert clio_http.post.call_args.kwargs["json"]["expression_attr_values"] == {
         ":app_val": UX_SUGGESTIONS_APP
     }
+    assert clio_http.post.call_args.kwargs["json"]["limit"] == 200
 
 
 @pytest.mark.parametrize(
@@ -224,7 +239,7 @@ def suggestion_store():
         yield get, put
 
 
-def test_create_story_consumes_suggestion(story_create, suggestion_store):
+def test_create_story_accepts_suggestion(story_create, suggestion_store):
     get, put = suggestion_store
     assert asyncio.run(create_story_from_ux_suggestion("s1")) == {
         "identifier": "COM-777",
@@ -233,23 +248,28 @@ def test_create_story_consumes_suggestion(story_create, suggestion_store):
     }
     get.assert_awaited_once_with(UX_SUGGESTIONS_APP, "s1")
     story_create.assert_awaited_once_with(
-        "Improve the panel", "Make errors actionable.\n\nSuggested by Designer", 4
+        "Improve the panel",
+        "Make errors actionable.\n\nSuggested by Designer",
+        4,
+        profile="admin",
     )
     put.assert_awaited_once()
     assert put.call_args.args == (UX_SUGGESTIONS_APP, "s1")
     fields = dict(put.call_args.kwargs)
-    assert (
-        datetime.fromisoformat(fields.pop("consumed_at")).utcoffset().total_seconds()
-        == 0
-    )
+    accepted_at = fields.pop("accepted_at")
+    assert fields.pop("updated_at") == accepted_at
+    assert datetime.fromisoformat(accepted_at).utcoffset().total_seconds() == 0
     assert fields == {
         "title": " Improve the panel ",
         "description": " Make errors actionable. ",
         "source": " Designer ",
-        "status": "consumed",
+        "status": "accepted",
         "priority": "9",
         "extra": "preserved",
         "created_identifier": "COM-777",
+        "created_url": "https://linear.app/x",
+        "url": "https://linear.app/x",
+        "accepted_by": "admin",
     }
 
 
@@ -260,7 +280,7 @@ def test_create_story_uses_defaults_for_minimal_suggestion(
     get.return_value = {"source": " "}
     asyncio.run(create_story_from_ux_suggestion("s1"))
     story_create.assert_awaited_once_with(
-        "Untitled UX suggestion", "Suggested by UX Designer", 3
+        "Untitled UX suggestion", "Suggested by UX Designer", 3, profile="admin"
     )
     put.assert_awaited_once()
 
@@ -269,10 +289,10 @@ def test_create_story_uses_defaults_for_minimal_suggestion(
     ("item", "error", "message"),
     [
         (None, SuggestionNotFoundError, "not found"),
-        ({"status": "consumed"}, SuggestionStateError, "already consumed"),
+        ({"status": "dismissed"}, SuggestionStateError, "already dismissed"),
     ],
 )
-def test_create_story_rejects_missing_or_nonpending(
+def test_create_story_rejects_missing_or_dismissed(
     story_create, suggestion_store, item, error, message
 ):
     get, put = suggestion_store
@@ -284,7 +304,7 @@ def test_create_story_rejects_missing_or_nonpending(
 
 
 @pytest.mark.parametrize("error", [None, UpstreamError("story creation failed")])
-def test_create_story_does_not_consume_on_create_failure(
+def test_create_story_does_not_accept_on_create_failure(
     story_create, suggestion_store, error
 ):
     _, put = suggestion_store
@@ -295,7 +315,7 @@ def test_create_story_does_not_consume_on_create_failure(
     put.assert_not_awaited()
 
 
-def test_create_story_reports_failed_consumption(story_create, suggestion_store):
+def test_create_story_reports_failed_acceptance_write(story_create, suggestion_store):
     _, put = suggestion_store
     put.side_effect = UpstreamError("write failed")
     with pytest.raises(UpstreamError, match="write failed"):
@@ -329,13 +349,15 @@ def test_create_story_reads_real_clio_response(clio_http, story_create):
     )
     clio_http.post = AsyncMock(return_value=_Resp(200, {"item": {}}))
     asyncio.run(create_story_from_ux_suggestion("s1"))
-    story_create.assert_awaited_once_with("Clio title", "Suggested by UX Designer", 3)
+    story_create.assert_awaited_once_with(
+        "Clio title", "Suggested by UX Designer", 3, profile="admin"
+    )
     suggestion_write, outcome_write = clio_http.post.await_args_list
     written = suggestion_write.kwargs["json"]
     assert (written["app"], written["id"], written["status"]) == (
         UX_SUGGESTIONS_APP,
         "s1",
-        "consumed",
+        "accepted",
     )
     outcome_doc = outcome_write.kwargs["json"]
     assert (outcome_doc["app"], outcome_doc["id"]) == (

@@ -10,7 +10,7 @@ from pydantic import (
     model_validator,
 )
 
-from shared.profiles import profile_label
+from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 
 
 class ChatTurn(BaseModel):
@@ -2470,11 +2470,34 @@ class UxSuggestion(BaseModel):
     id: str
     title: str
     description: str = ""
+    profile: str = DEFAULT_STORY_PROFILE
+    screen: str = ""
+    viewport: str = ""
+    severity: Literal["high", "medium", "low"] = "medium"
+    evidence_screenshot_ids: list[str] = Field(default_factory=list)
+    component: str = ""
+    standard: str = ""
     priority: int = 3
     source: str = "UX Designer"
+    status: Literal["open", "accepted", "dismissed"] = "open"
+    reason: str = ""
     created_at: str = ""
-    status: str = "pending"
+    updated_at: str = ""
     created_identifier: str | None = None
+    created_url: str | None = None
+    accepted_by: str = ""
+    accepted_at: str = ""
+    dismissed_by: str = ""
+    dismissed_at: str = ""
+
+
+class UxSuggestionAcceptRequest(BaseModel):
+    accepted_by: str | None = None
+
+
+class UxSuggestionDismissRequest(BaseModel):
+    reason: str = ""
+    dismissed_by: str | None = None
 
 
 class UxSuggestionListResponse(BaseModel):

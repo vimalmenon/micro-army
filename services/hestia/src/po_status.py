@@ -1,6 +1,7 @@
-"""Capture status and pending UX suggestions backing the PO dashboard panel."""
+"""Capture status and UX suggestion lifecycle backing the PO dashboard panel."""
 
 import logging
+import uuid
 from datetime import datetime, timezone
 from json import JSONDecodeError
 
@@ -13,12 +14,56 @@ from config import settings
 from fail_soft import fail_soft_call
 
 from shared.correlation import correlation_headers
+from shared.profiles import DEFAULT_STORY_PROFILE, STORY_PROFILES
 
 logger = logging.getLogger(__name__)
 CAPTURE_STATUS_APP = "capture-status"
 UX_SUGGESTIONS_APP = "ux-suggestions"
 DEFAULT_SUGGESTION_LIMIT = 5
 MAX_SUGGESTION_LIMIT = 25
+STATUS_OPEN = "open"
+STATUS_ACCEPTED = "accepted"
+STATUS_DISMISSED = "dismissed"
+SEVERITY_PRIORITIES = {"high": 2, "medium": 3, "low": 4}
+_STOPWORDS = {
+    "about",
+    "after",
+    "again",
+    "also",
+    "and",
+    "are",
+    "because",
+    "before",
+    "being",
+    "between",
+    "but",
+    "can",
+    "could",
+    "from",
+    "have",
+    "into",
+    "more",
+    "only",
+    "other",
+    "that",
+    "the",
+    "their",
+    "there",
+    "these",
+    "this",
+    "those",
+    "through",
+    "under",
+    "was",
+    "were",
+    "what",
+    "when",
+    "where",
+    "which",
+    "with",
+    "would",
+    "your",
+}
 
 
 class SuggestionNotFoundError(LookupError):
@@ -26,7 +71,7 @@ class SuggestionNotFoundError(LookupError):
 
 
 class SuggestionStateError(RuntimeError):
-    """Raised when a UX suggestion is not pending."""
+    """Raised when a verdict conflicts with the stored UX suggestion status."""
 
 
 def _now() -> str:
@@ -93,10 +138,10 @@ def _nonneg_int(value: object) -> int:
     return value if type(value) is int and value >= 0 else 0
 
 
-def _priority(value: object) -> int:
+def _priority(value: object, default: int) -> int:
     if isinstance(value, str) and value.isdecimal():
         value = int(value)
-    return max(1, min(4, value)) if type(value) is int else 3
+    return max(1, min(4, value)) if type(value) is int else default
 
 
 def _capture_state(last_run: object, last_success: object, failures: int) -> str:
@@ -131,16 +176,135 @@ async def list_capture_status() -> list[dict]:
 
 
 def normalize_ux_suggestion(item: dict) -> dict:
+    profile = str(item.get("profile") or "").strip()
+    severity = str(item.get("severity") or "").strip().lower()
+    if severity not in SEVERITY_PRIORITIES:
+        severity = "medium"
+    status = str(item.get("status") or "").strip().lower()
+    status = {"pending": STATUS_OPEN, "consumed": STATUS_ACCEPTED}.get(status, status)
+    if status not in {STATUS_OPEN, STATUS_ACCEPTED, STATUS_DISMISSED}:
+        status = STATUS_OPEN
+    evidence = item.get("evidence_screenshot_ids")
+    if isinstance(evidence, str):
+        evidence = [evidence]
     return {
         "id": str(item.get("id") or "").strip(),
         "title": str(item.get("title") or "").strip() or "Untitled UX suggestion",
         "description": str(item.get("description") or ""),
-        "priority": _priority(item.get("priority")),
-        "source": str(item.get("source") or "UX Designer"),
+        "profile": profile if profile in STORY_PROFILES else DEFAULT_STORY_PROFILE,
+        "screen": str(item.get("screen") or ""),
+        "viewport": str(item.get("viewport") or ""),
+        "severity": severity,
+        "evidence_screenshot_ids": (
+            list(
+                dict.fromkeys(
+                    str(value).strip()
+                    for value in evidence
+                    if value and str(value).strip()
+                )
+            )
+            if isinstance(evidence, list)
+            else []
+        ),
+        "component": str(item.get("component") or ""),
+        "standard": str(item.get("standard") or ""),
+        "priority": _priority(item.get("priority"), SEVERITY_PRIORITIES[severity]),
+        "source": str(item.get("source") or "").strip() or "UX Designer",
+        "status": status,
+        "reason": (
+            str(item.get("reason") or item.get("dismissal_reason") or "").strip()
+            if status == STATUS_DISMISSED
+            else ""
+        ),
         "created_at": str(item.get("created_at") or ""),
-        "status": str(item.get("status") or "pending").strip().lower() or "pending",
-        "created_identifier": item.get("created_identifier") or None,
+        "updated_at": str(item.get("updated_at") or ""),
+        "created_identifier": str(item.get("created_identifier") or "").strip() or None,
+        "created_url": str(item.get("created_url") or item.get("url") or "").strip()
+        or None,
+        "accepted_by": str(item.get("accepted_by") or ""),
+        "accepted_at": str(item.get("accepted_at") or item.get("consumed_at") or ""),
+        "dismissed_by": str(item.get("dismissed_by") or ""),
+        "dismissed_at": str(item.get("dismissed_at") or ""),
     }
+
+
+def _normalize_title(title: str) -> str:
+    cleaned = "".join(char.lower() if char.isalnum() else " " for char in title)
+    return " ".join(cleaned.split())
+
+
+def is_duplicate_title(title: str, existing: list[dict]) -> bool:
+    normalized = _normalize_title(title)
+    candidate_words = {
+        word for word in normalized.split() if len(word) > 2 and word not in _STOPWORDS
+    }
+
+    for item in existing:
+        backlog_title = _normalize_title(str(item.get("title") or ""))
+        if normalized == backlog_title:
+            return True
+
+        backlog_words = {
+            word
+            for word in backlog_title.split()
+            if len(word) > 2 and word not in _STOPWORDS
+        }
+        if (
+            candidate_words
+            and len(candidate_words & backlog_words) / len(candidate_words) >= 0.6
+        ):
+            return True
+
+    return False
+
+
+async def create_ux_suggestion(
+    title: str,
+    description: str = "",
+    profile: str = DEFAULT_STORY_PROFILE,
+    screen: str = "",
+    viewport: str = "",
+    severity: str = "medium",
+    evidence_screenshot_ids: list[str] | None = None,
+    priority: int | None = None,
+    source: str = "UX Designer",
+    component: str = "",
+    standard: str = "",
+    suggestion_id: str | None = None,
+) -> dict:
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("suggestion title is required")
+    if profile not in STORY_PROFILES:
+        raise ValueError(
+            f"unknown profile '{profile}' (allowed: {', '.join(STORY_PROFILES)})"
+        )
+    now = _now()
+    suggestion = normalize_ux_suggestion(
+        {
+            "id": (suggestion_id or "").strip() or f"ux-{uuid.uuid4().hex[:12]}",
+            "title": title,
+            "description": description,
+            "profile": profile,
+            "screen": screen,
+            "viewport": viewport,
+            "severity": severity,
+            "evidence_screenshot_ids": evidence_screenshot_ids,
+            "priority": priority,
+            "source": source,
+            "component": component,
+            "standard": standard,
+            "status": STATUS_OPEN,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    await _put_suggestion(suggestion["id"], suggestion)
+    return suggestion
+
+
+async def _put_suggestion(suggestion_id: str, item: dict, **updates) -> None:
+    fields = {key: value for key, value in item.items() if key not in ("app", "id")}
+    await put_item(UX_SUGGESTIONS_APP, suggestion_id, **(fields | updates))
 
 
 def _clamp_limit(limit: int | str | None) -> int:
@@ -151,47 +315,88 @@ def _clamp_limit(limit: int | str | None) -> int:
     return max(1, min(MAX_SUGGESTION_LIMIT, value))
 
 
-async def list_ux_suggestions(
-    limit: int | str | None = DEFAULT_SUGGESTION_LIMIT,
+async def list_suggestions(
+    status: str | None = STATUS_OPEN, profile: str | None = None
 ) -> list[dict]:
     items = await _scan_app(UX_SUGGESTIONS_APP)
     normalized = (
         normalize_ux_suggestion(item) for item in items if isinstance(item, dict)
     )
-    pending = sorted(
-        (item for item in normalized if item["id"] and item["status"] == "pending"),
+    suggestions = sorted(
+        (
+            item
+            for item in normalized
+            if item["id"]
+            and (status is None or item["status"] == status)
+            and (profile is None or item["profile"] == profile)
+        ),
         key=lambda item: item["id"],
     )
-    pending.sort(key=lambda item: item["created_at"], reverse=True)
-    pending.sort(key=lambda item: item["priority"])
-    return pending[: _clamp_limit(limit)]
+    suggestions.sort(key=lambda item: item["created_at"], reverse=True)
+    suggestions.sort(key=lambda item: item["priority"])
+    return suggestions
 
 
-async def create_story_from_ux_suggestion(suggestion_id: str) -> dict:
+async def list_ux_suggestions(
+    limit: int | str | None = DEFAULT_SUGGESTION_LIMIT,
+    *,
+    status: str | None = STATUS_OPEN,
+    profile: str | None = None,
+) -> list[dict]:
+    suggestions = await list_suggestions(status=status, profile=profile)
+    return suggestions[: _clamp_limit(limit)]
+
+
+async def _get_suggestion(suggestion_id: str) -> dict:
     item = await get_item(UX_SUGGESTIONS_APP, suggestion_id)
     if item is None:
         raise SuggestionNotFoundError("UX suggestion not found")
+    return item
+
+
+async def accept_ux_suggestion(
+    suggestion_id: str, accepted_by: str = "", actor: str = ""
+) -> dict:
+    item = await _get_suggestion(suggestion_id)
     suggestion = normalize_ux_suggestion(item)
-    if suggestion["status"] != "pending":
-        raise SuggestionStateError(f"UX suggestion is already {suggestion['status']}")
+    if suggestion["status"] == STATUS_DISMISSED:
+        raise SuggestionStateError("UX suggestion is already dismissed")
+    if suggestion["status"] == STATUS_ACCEPTED and suggestion["created_identifier"]:
+        return {
+            "identifier": suggestion["created_identifier"],
+            "url": suggestion["created_url"],
+            "suggestion_id": suggestion_id,
+        }
 
     description = suggestion["description"].strip()
-    source = suggestion["source"].strip() or "UX Designer"
-    attribution = f"Suggested by {source}"
+    attribution = f"Suggested by {suggestion['source']}"
     description = f"{description}\n\n{attribution}" if description else attribution
 
     from po import create_story
 
     created = await create_story(
-        suggestion["title"], description, suggestion["priority"]
+        suggestion["title"],
+        description,
+        suggestion["priority"],
+        profile=suggestion["profile"],
     )
-    identifier = str(created.get("identifier") or "")
+    identifier = str(created.get("identifier") or "").strip()
     if not identifier:
         raise UpstreamError("story creation returned no identifier")
 
-    updated = {key: value for key, value in item.items() if key not in ("app", "id")}
-    updated.update(status="consumed", created_identifier=identifier, consumed_at=_now())
-    await put_item(UX_SUGGESTIONS_APP, suggestion_id, **updated)
+    url = created.get("url") or None
+    now = _now()
+    await _put_suggestion(
+        suggestion_id,
+        item,
+        status=STATUS_ACCEPTED,
+        accepted_by=accepted_by.strip() or actor.strip() or "admin",
+        accepted_at=now,
+        updated_at=now,
+        created_identifier=identifier,
+        created_url=url,
+        url=url,
+    )
     await fail_soft_call(
         record_outcome,
         "ux-designer",
@@ -204,26 +409,35 @@ async def create_story_from_ux_suggestion(suggestion_id: str) -> dict:
     logger.info("created story %s from UX suggestion %s", identifier, suggestion_id)
     return {
         "identifier": identifier,
-        "url": created.get("url"),
+        "url": url,
         "suggestion_id": suggestion_id,
     }
 
 
-async def dismiss_ux_suggestion(suggestion_id: str) -> dict:
-    item = await get_item(UX_SUGGESTIONS_APP, suggestion_id)
-    if item is None:
-        raise SuggestionNotFoundError("UX suggestion not found")
+async def dismiss_ux_suggestion(
+    suggestion_id: str, reason: str = "", dismissed_by: str = "", actor: str = ""
+) -> dict:
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("dismissal reason is required")
+    item = await _get_suggestion(suggestion_id)
     suggestion = normalize_ux_suggestion(item)
-    if suggestion["status"] == "pending":
-        fields = {key: value for key, value in item.items() if key not in ("app", "id")}
-        fields.update(status="dismissed", updated_at=_now())
+    if suggestion["status"] == STATUS_ACCEPTED:
+        raise SuggestionStateError("UX suggestion is already accepted")
+    if suggestion["status"] == STATUS_OPEN:
+        now = _now()
+        updates = {
+            "status": STATUS_DISMISSED,
+            "reason": reason,
+            "dismissed_by": dismissed_by.strip() or actor.strip() or "admin",
+            "dismissed_at": now,
+            "updated_at": now,
+        }
         try:
-            await put_item(UX_SUGGESTIONS_APP, suggestion_id, **fields)
+            await _put_suggestion(suggestion_id, item, **updates)
         except (httpx.HTTPError, JSONDecodeError) as exc:
             raise UpstreamError("could not dismiss UX suggestion in Clio") from exc
-        suggestion["status"] = "dismissed"
-    elif suggestion["status"] != "dismissed":
-        raise SuggestionStateError(f"UX suggestion is already {suggestion['status']}")
+        suggestion.update(updates)
 
     await fail_soft_call(
         record_outcome,
@@ -235,3 +449,9 @@ async def dismiss_ux_suggestion(suggestion_id: str) -> dict:
         level=logging.WARNING,
     )
     return suggestion
+
+
+create_suggestion = create_ux_suggestion
+create_story_from_ux_suggestion = accept_suggestion = accept_ux_suggestion
+dismiss_suggestion = dismiss_ux_suggestion
+normalize_suggestion = normalize_ux_suggestion

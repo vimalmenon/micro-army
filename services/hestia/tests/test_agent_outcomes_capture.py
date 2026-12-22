@@ -239,15 +239,19 @@ def test_ux_suggestion_verdicts(monkeypatch):
         assert (await po_status.create_story_from_ux_suggestion("accept"))[
             "identifier"
         ] == "COM-42"
-        assert items["accept"]["status"] == "consumed"
-        dismissed = await po_status.dismiss_ux_suggestion("dismiss")
+        assert items["accept"]["status"] == "accepted"
+        dismissed = await po_status.dismiss_ux_suggestion("dismiss", reason="Too broad")
         assert dismissed["status"] == items["dismiss"]["status"] == "dismissed"
+        assert items["dismiss"]["reason"] == "Too broad"
         assert items["dismiss"]["updated_at"]
-        assert await po_status.dismiss_ux_suggestion("dismiss") == dismissed
-        with pytest.raises(po_status.SuggestionStateError, match="already consumed"):
-            await po_status.dismiss_ux_suggestion("accept")
+        assert (
+            await po_status.dismiss_ux_suggestion("dismiss", reason="Another reason")
+            == dismissed
+        )
+        with pytest.raises(po_status.SuggestionStateError, match="already accepted"):
+            await po_status.dismiss_ux_suggestion("accept", reason="Too broad")
         with pytest.raises(po_status.SuggestionNotFoundError):
-            await po_status.dismiss_ux_suggestion("missing")
+            await po_status.dismiss_ux_suggestion("missing", reason="Too broad")
 
     asyncio.run(exercise())
     assert persist.await_count == 2
