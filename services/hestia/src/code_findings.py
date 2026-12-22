@@ -8,12 +8,16 @@ auto-creates tickets: approval/dismissal and the sweep are sibling stories.
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from clio_client import put_item, query_items
+from athena_client import UpstreamError
+from clio_client import get_item, put_item, query_items
 from code_findings_models import CodeFinding, CodeFindingListResponse
+
+logger = logging.getLogger(__name__)
 
 CODE_FINDINGS_APP = "code-findings"
 
@@ -268,3 +272,93 @@ async def list_findings(
     elif start:
         findings = findings[start:]
     return {"items": findings, "total": total}
+
+
+class FindingNotFoundError(Exception):
+    """Raised when a finding id does not exist in the code-findings store."""
+
+
+async def get_finding(finding_id: str) -> dict | None:
+    """Read one finding by id (query the app, with direct item lookup fallback)."""
+    if not isinstance(finding_id, str) or not finding_id.strip():
+        return None
+    items = await query_items(CODE_FINDINGS_APP)
+    for raw in items or []:
+        if isinstance(raw, dict) and raw.get("id") == finding_id:
+            return {k: v for k, v in raw.items() if k != "app"}
+    try:
+        item = await get_item(CODE_FINDINGS_APP, finding_id)
+    except Exception:  # noqa: BLE001 - item lookup is best-effort
+        item = None
+    if isinstance(item, dict) and item.get("id", finding_id) == finding_id:
+        return {k: v for k, v in item.items() if k != "app"}
+    return None
+
+
+async def approve_finding(finding_id: str) -> dict:
+    """Approve a finding: create exactly one story and persist its identifier.
+
+    Idempotent: an already-approved finding with a created_identifier returns
+    immediately without creating another story.  On story-creation failure the
+    finding is left pending (nothing is written) and UpstreamError is raised.
+    """
+    finding = await get_finding(finding_id)
+    if finding is None:
+        raise FindingNotFoundError(finding_id)
+    if finding.get("status") == "approved" and finding.get("created_identifier"):
+        return finding
+
+    title = (
+        str(finding.get("suggested_ticket_title") or "").strip()
+        or str(finding.get("title") or "").strip()
+        or f"Fix {finding.get('rule_id') or 'code finding'} in {finding.get('file') or finding.get('unit_id') or 'repo'}"
+    )
+    description = (
+        str(finding.get("suggested_ticket_description") or "").strip()
+        or str(finding.get("what_to_fix") or "").strip()
+        or str(finding.get("evidence") or "").strip()
+        or title
+    )
+    try:
+        from po import create_story
+
+        created = await create_story(title, description, profile="admin")
+    except Exception as exc:  # noqa: BLE001 - fail-soft, UI can retry
+        logger.error("code finding approve failed for %s: %s", finding_id, exc)
+        raise UpstreamError(f"could not create story for finding {finding_id}: {exc}") from exc
+
+    identifier = str((created or {}).get("identifier") or "").strip() if isinstance(created, dict) else ""
+    if not identifier:
+        logger.error("code finding approve failed for %s: create_story returned no identifier", finding_id)
+        raise UpstreamError(f"could not create story for finding {finding_id}: missing identifier")
+
+    now = _now()
+    updated = {
+        **finding,
+        "id": finding.get("id") or finding_id,
+        "status": "approved",
+        "created_identifier": identifier,
+        "updated_at": now,
+        "dismiss_reason": "",
+    }
+    fields = {k: v for k, v in updated.items() if k not in {"app"}}
+    await put_item(CODE_FINDINGS_APP, updated["id"], **fields)
+    return updated
+
+
+async def dismiss_finding(finding_id: str, reason: str = "") -> dict:
+    """Dismiss a finding with a reason; its fingerprint is suppressed by upsert."""
+    finding = await get_finding(finding_id)
+    if finding is None:
+        raise FindingNotFoundError(finding_id)
+    now = _now()
+    updated = {
+        **finding,
+        "id": finding.get("id") or finding_id,
+        "status": "dismissed",
+        "dismiss_reason": str(reason or ""),
+        "updated_at": now,
+    }
+    fields = {k: v for k, v in updated.items() if k not in {"app"}}
+    await put_item(CODE_FINDINGS_APP, updated["id"], **fields)
+    return updated
