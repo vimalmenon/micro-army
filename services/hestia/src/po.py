@@ -17,7 +17,7 @@ import httpx
 import mnemosyne_client
 import scope_profiles
 import story_templates
-from agent_lessons import inject_lessons
+from agent_lessons import inject_active_lessons, inject_lessons
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import (
     ClioConflictError,
@@ -98,7 +98,7 @@ _analysis_refresh_calls = 0
 
 
 async def _generate_text_with_lessons(prompt: str) -> str:
-    system = await inject_lessons(PO_AGENT_ID)
+    system = await inject_active_lessons(PO_AGENT_ID)
     return (
         await generate_text(prompt, system=system)
         if system

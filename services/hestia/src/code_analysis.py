@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import issue_client
 import pythia_client
 import scope_profiles
-from agent_lessons import inject_lessons
+from agent_lessons import inject_active_lessons, inject_lessons
 from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED
 from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError, get_article
@@ -304,7 +304,7 @@ async def analyze_story(
         f"{code_evidence[:8000]}\n\n"
         "Return the requested strict JSON analysis."
     )
-    system = await inject_lessons(AGENT_ID, SYSTEM_PROMPT)
+    system = await inject_active_lessons(AGENT_ID, SYSTEM_PROMPT)
     raw = await pythia_client.generate_text(prompt, system=system)
     parsed = _parse_analysis(raw)
     result = {
@@ -555,7 +555,7 @@ async def review_story(draft_story: dict) -> dict:
         f"{code_evidence[:8000]}\n\n"
         "Return the requested strict JSON review."
     )
-    system = await inject_lessons(AGENT_ID, _REVIEW_SYSTEM_PROMPT)
+    system = await inject_active_lessons(AGENT_ID, _REVIEW_SYSTEM_PROMPT)
     raw = await pythia_client.generate_text(prompt, system=system)
     result = _parse_review(raw)
     if context:
@@ -765,7 +765,7 @@ async def suggest_improvement_stories(
         "Return a STRICT JSON array using exactly the keys required by the system "
         "prompt."
     )
-    system = await inject_lessons(AGENT_ID, _SUGGEST_SYSTEM_PROMPT)
+    system = await inject_active_lessons(AGENT_ID, _SUGGEST_SYSTEM_PROMPT)
     raw = await pythia_client.generate_text(prompt, system=system)
 
     proposals: list[dict] = []

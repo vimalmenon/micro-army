@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import httpx
 import scope_profiles
-from agent_lessons import inject_lessons
+from agent_lessons import inject_active_lessons, inject_lessons
 from agent_outcomes import SIGNAL_CORRECT, SIGNAL_INCORRECT
 from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError
@@ -349,7 +349,7 @@ async def query_oracle(question: str) -> dict:
             f"{knowledge_block}"
             f"{parameters_block}"
         )
-        system = await inject_lessons(ORACLE_AGENT_ID, system)
+        system = await inject_active_lessons(ORACLE_AGENT_ID, system)
         raw_text = await _with_read_timeout_retry(generate_text, prompt, system)
         cleaned_text = raw_text.strip()
 
@@ -550,7 +550,7 @@ async def propose_improvements() -> list[dict]:
         )
     )
 
-    system = await inject_lessons(ORACLE_AGENT_ID, system)
+    system = await inject_active_lessons(ORACLE_AGENT_ID, system)
     raw_text = await generate_text(prompt, system)
     cleaned_text = raw_text.strip()
 
@@ -950,7 +950,7 @@ async def _generate_review_proposals(
         f"{knowledge_block}"
     )
 
-    system = await inject_lessons(ORACLE_AGENT_ID, system)
+    system = await inject_active_lessons(ORACLE_AGENT_ID, system)
     raw_text = await generate_text(prompt, system)
     cleaned_text = raw_text.strip()
 
@@ -1111,7 +1111,7 @@ async def oracle_focus() -> dict:
             "mention any out-of-scope topics.\n\n"
             f"{progress_ctx}{focus_line}{active_focus_line}{derived_context}"
         )
-        system = await inject_lessons(ORACLE_AGENT_ID, system)
+        system = await inject_active_lessons(ORACLE_AGENT_ID, system)
         focus = await generate_text(prompt, system)
     elif not (top_guidelines or recent_decisions or derived_focuses):
         focus = (
@@ -1154,7 +1154,7 @@ async def oracle_focus() -> dict:
             f"{derived_context}"
             f"{knowledge_block}"
         )
-        system = await inject_lessons(ORACLE_AGENT_ID, system)
+        system = await inject_active_lessons(ORACLE_AGENT_ID, system)
         focus = await generate_text(prompt, system)
 
     return {
@@ -1292,7 +1292,7 @@ async def focus_chat(message: str) -> dict:
         f"Message: {message}"
         f"{knowledge_block}"
     )
-    system = await inject_lessons(ORACLE_AGENT_ID, system)
+    system = await inject_active_lessons(ORACLE_AGENT_ID, system)
     raw_text = await generate_text(prompt, system)
     cleaned = raw_text.strip()
     if cleaned.startswith("```"):
@@ -1403,7 +1403,7 @@ async def gap_report() -> dict:
         f"Active backlog:\n{backlog_context}"
     )
 
-    system = await inject_lessons(ORACLE_AGENT_ID, system)
+    system = await inject_active_lessons(ORACLE_AGENT_ID, system)
     raw_text = await generate_text(prompt, system)
     cleaned_text = raw_text.strip()
 
@@ -1733,7 +1733,7 @@ async def digest_po_updates() -> dict:
             "stories. Do not mention out-of-scope topics.\n\n"
             + _progress_context(rollup, _recently_completed(backlog))
         )
-    system = await inject_lessons(ORACLE_AGENT_ID, system)
+    system = await inject_active_lessons(ORACLE_AGENT_ID, system)
     summary = (await generate_text(prompt, system)).strip()
     now = _now()
     await _append_knowledge(f"- [{now}] **Digest:** {summary}")
