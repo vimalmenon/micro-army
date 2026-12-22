@@ -12,6 +12,93 @@ PROFILE_LABEL_PREFIX = "profile:"
 DEFAULT_STORY_PROFILE = "admin"
 
 
+# Single source of truth linking canonical story features to the product profile
+# whose repo/content they belong to. Every canonical feature is mapped exactly
+# once; validate_profile_features() fails loudly on typos, duplicates or gaps.
+PROFILE_FEATURES: dict[str, tuple[str, ...]] = {
+    "completeautomate": ("Marketing", "SEO", "Content Strategy"),
+    "vimalmenon": ("Blog Writer", "YouTube Script"),
+    "admin": (
+        "Product Owner",
+        "Oracle",
+        "Code Analyst",
+        "UX Designer",
+        "Q&A",
+        "Wiki",
+        "Observability",
+    ),
+}
+
+
+class ProfileFeatureMapError(ValueError):
+    """PROFILE_FEATURES has an unknown, duplicate, or missing canonical feature."""
+
+
+def validate_profile_features(canonical_features: tuple[str, ...] | list[str]) -> bool:
+    """Validate PROFILE_FEATURES against the canonical feature list.
+
+    Raises ProfileFeatureMapError when a profile is unknown, a mapped feature
+    is not canonical (typo), a feature is mapped to multiple profiles, or a
+    canonical feature is not mapped at all.
+    """
+    canonical = {str(feature) for feature in canonical_features}
+    if not canonical:
+        raise ProfileFeatureMapError("canonical feature list is empty")
+    seen: dict[str, str] = {}
+    for profile, features in PROFILE_FEATURES.items():
+        if profile not in STORY_PROFILES:
+            raise ProfileFeatureMapError(f"unknown profile in PROFILE_FEATURES: {profile}")
+        if not features:
+            raise ProfileFeatureMapError(f"profile '{profile}' maps to no features")
+        for feature in features:
+            if feature not in canonical:
+                raise ProfileFeatureMapError(
+                    f"unknown feature '{feature}' mapped to profile '{profile}'"
+                )
+            if feature in seen:
+                raise ProfileFeatureMapError(
+                    f"feature '{feature}' mapped to multiple profiles: {seen[feature]}, {profile}"
+                )
+            seen[feature] = profile
+    missing = sorted(canonical - set(seen))
+    if missing:
+        raise ProfileFeatureMapError(
+            "canonical features missing from PROFILE_FEATURES: " + ", ".join(missing)
+        )
+    return True
+
+
+def feature_profile(feature: str | None) -> str | None:
+    """Return the profile mapped to ``feature`` (case-insensitive), or None."""
+    if not isinstance(feature, str):
+        return None
+    wanted = feature.strip().casefold()
+    if not wanted:
+        return None
+    for profile, features in PROFILE_FEATURES.items():
+        if any(name.casefold() == wanted for name in features):
+            return profile
+    return None
+
+
+profile_for_feature = feature_profile
+
+
+def features_for_profile(profile: str) -> tuple[str, ...]:
+    if profile not in PROFILE_FEATURES:
+        raise ProfileLabelError(
+            f"unknown profile '{profile}' (allowed: {', '.join(STORY_PROFILES)})"
+        )
+    return PROFILE_FEATURES[profile]
+
+
+FEATURE_PROFILE: dict[str, str] = {
+    feature: profile
+    for profile, features in PROFILE_FEATURES.items()
+    for feature in features
+}
+
+
 class ProfileLabelError(ValueError):
     """A story's profile labels are missing, duplicated or not on the allowlist."""
 

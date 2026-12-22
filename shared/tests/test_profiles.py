@@ -66,3 +66,50 @@ def test_validate_profile_if_present_still_rejects_bad_profile_labels():
     with pytest.raises(ProfileLabelError):
         validate_profile_if_present(["profile:mobile"])
     assert validate_profile_if_present([profile_label("admin")]) == "admin"
+
+
+def test_profile_features_lookup_and_validation():
+    from shared.profiles import (
+        PROFILE_FEATURES,
+        ProfileFeatureMapError,
+        feature_profile,
+        features_for_profile,
+        validate_profile_features,
+    )
+
+    assert feature_profile("Marketing") == "completeautomate"
+    assert feature_profile("seo") == "completeautomate"
+    assert feature_profile("Content Strategy") == "completeautomate"
+    assert feature_profile("Blog Writer") == "vimalmenon"
+    assert feature_profile("YouTube Script") == "vimalmenon"
+    assert feature_profile("Product Owner") == "admin"
+    assert feature_profile("Oracle") == "admin"
+    assert feature_profile("Code Analyst") == "admin"
+    assert feature_profile("UX Designer") == "admin"
+    assert feature_profile("Q&A") == "admin"
+    assert feature_profile("Wiki") == "admin"
+    assert feature_profile("Observability") == "admin"
+    assert feature_profile("Unknown Feature") is None
+    assert features_for_profile("completeautomate") == PROFILE_FEATURES["completeautomate"]
+    canonical = [f for features in PROFILE_FEATURES.values() for f in features]
+    assert validate_profile_features(canonical) is True
+
+    import shared.profiles as profiles
+
+    original = profiles.PROFILE_FEATURES
+    try:
+        profiles.PROFILE_FEATURES = {**original, "completeautomate": ("Markteing",)}
+        with pytest.raises(ProfileFeatureMapError, match="unknown feature 'Markteing'"):
+            validate_profile_features(canonical)
+        profiles.PROFILE_FEATURES = {**original, "completeautomate": ("Marketing", "Marketing")}
+        with pytest.raises(ProfileFeatureMapError, match="mapped to multiple profiles"):
+            validate_profile_features(canonical)
+        profiles.PROFILE_FEATURES = {
+            "completeautomate": original["completeautomate"],
+            "vimalmenon": original["vimalmenon"],
+            "admin": original["admin"][:-1],
+        }
+        with pytest.raises(ProfileFeatureMapError, match="missing from PROFILE_FEATURES"):
+            validate_profile_features(canonical)
+    finally:
+        profiles.PROFILE_FEATURES = original

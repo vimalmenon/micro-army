@@ -10,6 +10,15 @@ from clio_client import get_item, put_item, query_items
 from config import settings
 from issue_client import get_backlog
 from pythia_client import generate_text
+from shared.profiles import (
+    STORY_PROFILES,
+    ProfileFeatureMapError,
+    ProfileLabelError,
+    feature_profile,
+    profile_for_feature,
+    validate_profile_features,
+    validate_profile_if_present,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +53,9 @@ SLUG_BY_FEATURE: dict[str, str] = {
 
 CANONICAL_FEATURES: list[str] = [str(entry["name"]) for entry in FEATURE_KEYS.values()]
 
+# Fail at import time if the profile map drifts from the canonical feature list.
+validate_profile_features(CANONICAL_FEATURES)
+
 _ON_CREATE_CLASSIFY_TIMEOUT = 15.0
 
 
@@ -65,6 +77,52 @@ def match_feature(text: str | None) -> str | None:
 
     logger.info("focus text %r did not map to a canonical feature", text)
     return None
+
+
+def profile_suggestion(story: dict, feature: str | None = None) -> dict:
+    """Suggest a story profile from the feature map, honouring explicit labels.
+
+    An explicit ``profile:<name>`` label (or [profile] title tag) always wins.
+    Otherwise the story's feature (supplied or matched from title+description)
+    is looked up in shared.profiles.PROFILE_FEATURES. Unmapped features yield
+    no suggestion.
+    """
+    labels = story.get("labels") if isinstance(story, dict) else None
+    title = str((story or {}).get("title") or "")
+    explicit = None
+    try:
+        explicit = validate_profile_if_present(labels)
+    except ProfileLabelError:
+        explicit = None
+    if explicit is None:
+        normalized_title = title.lstrip()
+        for profile_name in STORY_PROFILES:
+            prefix = f"[{profile_name}]"
+            if normalized_title == prefix or normalized_title.startswith(f"{prefix} "):
+                explicit = profile_name
+                break
+    resolved_feature = feature or match_feature(
+        f"{title}\n{(story or {}).get('description') or ''}"
+    )
+    if resolved_feature not in CANONICAL_FEATURES:
+        resolved_feature = None
+    mapped = feature_profile(resolved_feature) if resolved_feature else None
+    profile = explicit or mapped
+    return {
+        "profile": profile,
+        "explicit": explicit is not None,
+        "suggested_profile": None if explicit is not None else mapped,
+        "source": "label" if explicit is not None else ("feature" if mapped else None),
+        "feature": resolved_feature,
+    }
+
+
+def suggested_profile_for_story(story: dict, feature: str | None = None) -> str | None:
+    """Return the explicit or feature-suggested profile for a story."""
+    return profile_suggestion(story, feature)["profile"]
+
+suggest_profile_for_story = suggested_profile_for_story
+profile_for_story = suggested_profile_for_story
 
 
 async def classify_story(story: dict) -> str:
@@ -97,7 +155,7 @@ async def classify_story(story: dict) -> str:
 
 
 async def classify_story_on_create(
-    identifier: str, title: str, description: str = ""
+    identifier: str, title: str, description: str = "", labels: list[str] | None = None
 ) -> str | None:
     """Classify a newly-created story synchronously and persist its feature (fail-soft, bounded).
 
@@ -120,11 +178,17 @@ async def classify_story_on_create(
                 timeout=_ON_CREATE_CLASSIFY_TIMEOUT,
             )
         if feature in CANONICAL_FEATURES:
+            suggestion = profile_suggestion(
+                {"title": title, "description": description, "labels": labels or []},
+                feature,
+            )
             await put_item(
                 FEATURES_APP,
                 identifier,
                 feature=feature,
                 title=title,
+                suggested_profile=suggestion["profile"] or "",
+                profile_source=suggestion["source"] or "",
                 updated_at=datetime.now(timezone.utc).isoformat(),
             )
             return feature
@@ -186,6 +250,7 @@ async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> d
     classified = 0
     unclassified = 0
     by_feature: dict[str, int] = {}
+    profile_suggestions: dict[str, str] = {}
 
     for story in selected:
         identifier = story.get("identifier")
@@ -202,16 +267,22 @@ async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> d
         else:
             classified += 1
             by_feature[feature] = by_feature.get(feature, 0) + 1
+            suggestion = profile_suggestion(story, feature)
+            if suggestion["suggested_profile"]:
+                profile_suggestions[identifier] = suggestion["suggested_profile"]
 
         if dry_run:
             continue
 
         try:
+            suggestion = profile_suggestion(story, feature)
             await put_item(
                 FEATURES_APP,
                 identifier,
                 feature=feature,
                 title=story.get("title") or "",
+                suggested_profile=suggestion["profile"] or "",
+                profile_source=suggestion["source"] or "",
                 updated_at=datetime.now(timezone.utc).isoformat(),
             )
         except Exception:
@@ -223,6 +294,7 @@ async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> d
         "by_feature": by_feature,
         "skipped_mapped": len(leaves) - len(unmapped),
         "batch_full": len(unmapped) > limit,
+        "profile_suggestions": profile_suggestions,
     }
 
 

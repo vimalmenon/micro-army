@@ -36,6 +36,7 @@ from feature_classifier import (
     classify_story_on_create,
     list_story_features,
     match_feature,
+    profile_suggestion,
 )
 from focus_areas import (
     get_active_focus_area,
@@ -1081,6 +1082,16 @@ async def _analysis_for_story_counted(story: dict) -> dict | None:
         return None
 
 
+def _suggested_profile_fields(story: dict, feature_map: dict[str, str]) -> dict:
+    proposal = profile_suggestion(story, feature_map.get(story.get("identifier")))
+    return {
+        "profile": proposal["profile"],
+        "suggested_profile": proposal["suggested_profile"],
+        "profile_source": proposal["source"],
+        "profile_explicit": proposal["explicit"],
+    }
+
+
 async def suggest_next(
     limit: int = ANALYSIS_TOP_N,
     user_id: str = "default",
@@ -1242,6 +1253,7 @@ async def suggest_next(
             "analysis_summary": analysis_line(analyses.get(s.get("identifier"))),
             "analysis_truncated": ranked_index >= ANALYSIS_TOP_N
             or _analysis_is_truncated(analyses.get(s.get("identifier"))),
+            **_suggested_profile_fields(s, feature_map),
             "factors": build_ranking_factors(
                 s,
                 feature_map=feature_map,
@@ -1540,6 +1552,15 @@ async def detect_drift() -> dict:
     return {"findings": findings}
 
 
+def propose_story_profile(story: dict, feature: str | None = None) -> dict:
+    """Propose a profile for a story from explicit labels/title or the feature map.
+
+    Explicit profile labels/title tags always win; the map only proposes for
+    untagged stories. Returns feature_classifier.profile_suggestion output.
+    """
+    return profile_suggestion(story, feature)
+
+
 async def create_story(
     title: str,
     description: str = "",
@@ -1550,6 +1571,11 @@ async def create_story(
     profile: str | None = None,
 ) -> dict:
     """Create a story from an approved suggestion; it carries one profile:<name> label."""
+    if not profile:
+        suggestion = propose_story_profile(
+            {"title": title, "description": description}
+        )
+        profile = suggestion.get("profile") or DEFAULT_STORY_PROFILE
     labels = [profile_label(profile or DEFAULT_STORY_PROFILE)]
     if state:
         state = normalize_state(state)
