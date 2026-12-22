@@ -101,6 +101,9 @@ def test_accepted_and_dismissed_ux_outcomes_carry_profile(monkeypatch):
     monkeypatch.setattr(po_status, "put_item", AsyncMock())
     record = AsyncMock(return_value={"id": "x"})
     monkeypatch.setattr(po_status, "record_outcome", record)
+    monkeypatch.setattr(
+        "po.create_story", AsyncMock(return_value={"identifier": "COM-1"})
+    )
     asyncio.run(po_status.accept_ux_suggestion("accept"))
     asyncio.run(po_status.dismiss_ux_suggestion("dismiss", reason="Too broad"))
     profiles = [call.kwargs["profile"] for call in record.await_args_list]
