@@ -16,6 +16,7 @@ from time import time
 from typing import Any
 from uuid import uuid4
 
+from agent_lessons import inject_lessons
 from athena_client import UpstreamError
 from clio_client import ClioConflictError, query_items, update_item_fields
 from code_analysis import analyze_story, get_analysis, list_analyses
@@ -30,11 +31,14 @@ from issue_client import add_comment, create_issue, get_backlog, update_state
 from models import ClarificationQuestion, QuestionOption
 from pythia_client import generate_text
 from readiness import readiness_checklist, story_acceptance_criteria
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label, profile_labels
 from story_states import STORY_STATES, normalize_state
 from story_structure import validate_story_structure
 
+from shared.profiles import DEFAULT_STORY_PROFILE, profile_label, profile_labels
+
 logger = logging.getLogger(__name__)
+
+GROOMING_AGENT_ID = "story-groomer"
 TODO_STATE = "Todo"
 GROOMING_STATE = "Grooming"
 BLOCKED_STATE = "Blocked"
@@ -649,7 +653,8 @@ async def plan_split(story: dict, analysis: dict | None) -> list[dict]:
             f"Apollo affected files: {analysis.get('affected_files')}\n"
             f"Apollo notes: {analysis.get('notes') or ''}"
         )
-    raw = await generate_text(prompt, system=SPLIT_SYSTEM_PROMPT)
+    system = await inject_lessons(GROOMING_AGENT_ID, SPLIT_SYSTEM_PROMPT)
+    raw = await generate_text(prompt, system=system)
     return parse_split_plan(raw)
 
 

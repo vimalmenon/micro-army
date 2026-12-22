@@ -10,6 +10,7 @@ from functools import partial
 import httpx
 import issue_client
 import site_review
+from agent_lessons import inject_lessons
 from athena_client import UpstreamError
 from clio_client import put_item
 from clio_client import query_items as _query_items
@@ -149,7 +150,10 @@ def _parse_agent_response(
 async def _run_agent(site: str, agent: str, pages: list[dict]) -> list[dict]:
     prompt = _page_prompt(site, pages)
     try:
-        raw = await generate_text(prompt, system=SYSTEM_PROMPTS[agent])
+        system = await inject_lessons(
+            f"site-suggestions:{agent}", SYSTEM_PROMPTS[agent]
+        )
+        raw = await generate_text(prompt, system=system)
     except Exception:
         logger.exception("site review agent %s failed for %s", agent, site)
         return []

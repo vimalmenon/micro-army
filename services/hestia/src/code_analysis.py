@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 import issue_client
 import pythia_client
+from agent_lessons import inject_lessons
 from athena_client import UpstreamError, get_article
 from clio_client import get_item, put_item, query_items
 from code_markers import CODE_MARKERS, SUPPRESSION_MARKERS
@@ -21,6 +22,7 @@ from oracle import _append_knowledge
 logger = logging.getLogger(__name__)
 
 CODE_ANALYSIS_APP = "code-analysis"
+AGENT_ID = "code-analyst"
 # POST /vimal/query takes ~18.7s from the Hestia pod for ~5.9k analysis items.
 # Allow 60s here without changing the 10s default for other Clio calls.
 CODE_ANALYSIS_QUERY_TIMEOUT = 60.0
@@ -228,7 +230,8 @@ async def analyze_story(
         f"{code_evidence[:8000]}\n\n"
         "Return the requested strict JSON analysis."
     )
-    raw = await pythia_client.generate_text(prompt, system=SYSTEM_PROMPT)
+    system = await inject_lessons(AGENT_ID, SYSTEM_PROMPT)
+    raw = await pythia_client.generate_text(prompt, system=system)
     parsed = _parse_analysis(raw)
     result = {
         "identifier": identifier,
@@ -450,7 +453,8 @@ async def review_story(draft_story: dict) -> dict:
         f"{code_evidence[:8000]}\n\n"
         "Return the requested strict JSON review."
     )
-    raw = await pythia_client.generate_text(prompt, system=_REVIEW_SYSTEM_PROMPT)
+    system = await inject_lessons(AGENT_ID, _REVIEW_SYSTEM_PROMPT)
+    raw = await pythia_client.generate_text(prompt, system=system)
     result = _parse_review(raw)
     result["planning_benefit_quantified"] = has_quantified_planning_benefit(text)
     if result["planning_benefit_quantified"]:
@@ -641,7 +645,8 @@ async def suggest_improvement_stories(
         "Return a STRICT JSON array using exactly the keys required by the system "
         "prompt."
     )
-    raw = await pythia_client.generate_text(prompt, system=_SUGGEST_SYSTEM_PROMPT)
+    system = await inject_lessons(AGENT_ID, _SUGGEST_SYSTEM_PROMPT)
+    raw = await pythia_client.generate_text(prompt, system=system)
 
     proposals: list[dict] = []
     for proposal in _parse_suggestions(raw):

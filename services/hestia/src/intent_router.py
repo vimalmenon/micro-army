@@ -4,10 +4,13 @@ import logging
 from collections.abc import Awaitable, Callable
 
 import pythia_client
+from agent_lessons import inject_lessons
 from athena_client import UpstreamError
 from rag_client import answer as rag_answer
 
 logger = logging.getLogger(__name__)
+
+INTENT_AGENT_ID = "intent-router"
 
 Handler = Callable[[str, list[dict] | None], Awaitable[dict]]
 
@@ -176,7 +179,12 @@ async def classify_intent(message: str) -> dict:
     )
 
     try:
-        raw = await pythia_client.generate_text(prompt)
+        system = await inject_lessons(INTENT_AGENT_ID)
+        raw = (
+            await pythia_client.generate_text(prompt, system=system)
+            if system
+            else await pythia_client.generate_text(prompt)
+        )
         return {"intent": _parse_llm_intent(raw), "method": "llm"}
     except Exception:
         return {"intent": "general", "method": "fallback"}

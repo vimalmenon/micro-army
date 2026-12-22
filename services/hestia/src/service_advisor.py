@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pythia_client
+from agent_lessons import inject_lessons
 from athena_client import get_article
 from clio_client import get_item, put_item, query_items
 from fail_soft import fail_soft, fail_soft_call
@@ -13,6 +14,7 @@ from fail_soft import fail_soft, fail_soft_call
 logger = logging.getLogger(__name__)
 
 PROPOSALS_APP = "service-proposals"
+ADVISOR_AGENT_ID = "service-advisor"
 DECOMPOSITION_APP = "decomposition-reports"
 
 K8S_CHECKLIST = (
@@ -105,13 +107,12 @@ async def propose_service_changes(service: str, focus: str = "") -> list[dict]:
         "Ground files in real paths (micro-army/services/<svc>/... for code; "
         "homelab-army/services/<svc>/... for k8s). Return only the JSON array."
     )
-    raw = await pythia_client.generate_text(
-        prompt,
-        system=(
-            "You are Apollo, a precise microservice and Kubernetes architecture "
-            "advisor. Return only strict JSON."
-        ),
+    system = await inject_lessons(
+        ADVISOR_AGENT_ID,
+        "You are Apollo, a precise microservice and Kubernetes architecture "
+        "advisor. Return only strict JSON.",
     )
+    raw = await pythia_client.generate_text(prompt, system=system)
 
     proposals = []
     for proposal in _parse_json_array(raw):
@@ -170,13 +171,12 @@ async def suggest_decomposition() -> dict:
         '"recommendation": str} ]}. '
         "Ground in the topology. Return only the JSON object."
     )
-    raw = await pythia_client.generate_text(
-        prompt,
-        system=(
-            "You are Apollo, a microservice decomposition advisor using Sam Newman "
-            "decomposition patterns and 12-factor. Return only strict JSON."
-        ),
+    system = await inject_lessons(
+        ADVISOR_AGENT_ID,
+        "You are Apollo, a microservice decomposition advisor using Sam Newman "
+        "decomposition patterns and 12-factor. Return only strict JSON.",
     )
+    raw = await pythia_client.generate_text(prompt, system=system)
     parsed = _parse_json_object(raw)
 
     candidates = []

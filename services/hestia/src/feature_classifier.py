@@ -5,6 +5,7 @@ import logging
 import re
 from datetime import datetime, timezone
 
+from agent_lessons import inject_lessons
 from clio_client import get_item, put_item, query_items
 from config import settings
 from issue_client import get_backlog
@@ -13,6 +14,7 @@ from pythia_client import generate_text
 logger = logging.getLogger(__name__)
 
 FEATURES_APP = "story-features"
+CLASSIFIER_AGENT_ID = "feature-classifier"
 TERMINAL_STATES = {"Done", "Canceled", "Duplicate"}
 
 FEATURE_ALIASES: dict[str, str] = {
@@ -77,12 +79,11 @@ async def classify_story(story: dict) -> str:
         f"Title: {story.get('title', '')}\n"
         f"Description: {story.get('description', '')}"
     )
-    reply = await generate_text(
-        prompt,
-        system=(
-            "Return only one canonical feature name or the literal " '"unclassified".'
-        ),
+    system = await inject_lessons(
+        CLASSIFIER_AGENT_ID,
+        'Return only one canonical feature name or the literal "unclassified".',
     )
+    reply = await generate_text(prompt, system=system)
     normalized = reply.strip().strip("\"'").strip()
 
     for feature in CANONICAL_FEATURES:

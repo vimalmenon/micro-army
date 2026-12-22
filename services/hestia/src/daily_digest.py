@@ -4,18 +4,20 @@ import logging
 from datetime import datetime, timezone
 
 import httpx
-from shared.correlation import correlation_headers
-
+from agent_lessons import inject_lessons
 from alert_center import get_alerts
 from config import settings
 from issue_client import get_backlog
-from pythia_client import generate_text
 from po import get_focus
+from pythia_client import generate_text
 from release_notes import get_release_notes
 from service_health import check_all_services
 
+from shared.correlation import correlation_headers
+
 logger = logging.getLogger(__name__)
 
+DIGEST_AGENT_ID = "daily-digest"
 TOPICS = ["health", "alerts", "backlog", "releases", "focus"]
 SYSTEM = "You are a concise operations assistant writing a morning digest for a homelab admin."
 
@@ -92,23 +94,37 @@ async def _collect(topics: list[str]) -> dict[str, str]:
 
     if "alerts" in topics:
         alerts = await get_alerts()
-        collected["alerts"] = ", ".join(
-            f"{alert.get('severity', 'info')} {alert.get('name', '')}" for alert in alerts
-        ) or "none"
+        collected["alerts"] = (
+            ", ".join(
+                f"{alert.get('severity', 'info')} {alert.get('name', '')}"
+                for alert in alerts
+            )
+            or "none"
+        )
 
     if "backlog" in topics:
         # "Todo" is the canonical story state; the vocabulary is defined in story_states.py
         # and mirrored in the admin frontend apps/admin/src/lib/po.ts (STORY_STATE).
-        backlog = [item for item in await get_backlog() if item.get("state") == "Todo"][:8]
-        collected["backlog"] = ", ".join(
-            f"{item.get('identifier', '')} {item.get('title', '')}" for item in backlog
-        ) or "none"
+        backlog = [item for item in await get_backlog() if item.get("state") == "Todo"][
+            :8
+        ]
+        collected["backlog"] = (
+            ", ".join(
+                f"{item.get('identifier', '')} {item.get('title', '')}"
+                for item in backlog
+            )
+            or "none"
+        )
 
     if "releases" in topics:
         releases = (await get_release_notes())[:5]
-        collected["releases"] = ", ".join(
-            f"{release.get('repo', '')}: {release.get('title', '')}" for release in releases
-        ) or "none"
+        collected["releases"] = (
+            ", ".join(
+                f"{release.get('repo', '')}: {release.get('title', '')}"
+                for release in releases
+            )
+            or "none"
+        )
 
     if "focus" in topics:
         focus = await get_focus()
@@ -129,7 +145,8 @@ async def generate_digest(topics: list[str]) -> str:
         "Do not add sections for topics not included below.\n\n"
         f"{sections}"
     )
-    return await generate_text(prompt, SYSTEM)
+    system = await inject_lessons(DIGEST_AGENT_ID, SYSTEM)
+    return await generate_text(prompt, system)
 
 
 async def store_digest(text: str) -> dict:
@@ -156,7 +173,9 @@ async def get_latest() -> dict | None:
     """Return the latest stored digest, or None when none exists."""
     url = f"{settings.clio_svc_url.rstrip('/')}/vimal/item/digest"
     async with httpx.AsyncClient(timeout=10.0) as client:
-        response = await client.get(url, params={"id": "latest"}, headers=correlation_headers())
+        response = await client.get(
+            url, params={"id": "latest"}, headers=correlation_headers()
+        )
     if response.status_code == 404:
         return None
     if response.status_code != 200:
