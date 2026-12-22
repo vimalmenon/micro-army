@@ -2,11 +2,15 @@
 
 import logging
 from datetime import datetime, timezone
+from json import JSONDecodeError
 
 import httpx
+from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED
+from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError
 from clio_client import put_item
 from config import settings
+from fail_soft import fail_soft_call
 
 from shared.correlation import correlation_headers
 
@@ -188,9 +192,46 @@ async def create_story_from_ux_suggestion(suggestion_id: str) -> dict:
     updated = {key: value for key, value in item.items() if key not in ("app", "id")}
     updated.update(status="consumed", created_identifier=identifier, consumed_at=_now())
     await put_item(UX_SUGGESTIONS_APP, suggestion_id, **updated)
+    await fail_soft_call(
+        record_outcome,
+        "ux-designer",
+        suggestion_id,
+        SIGNAL_ACCEPTED,
+        suggestion["title"],
+        message=f"could not record agent outcome for {suggestion_id}",
+        level=logging.WARNING,
+    )
     logger.info("created story %s from UX suggestion %s", identifier, suggestion_id)
     return {
         "identifier": identifier,
         "url": created.get("url"),
         "suggestion_id": suggestion_id,
     }
+
+
+async def dismiss_ux_suggestion(suggestion_id: str) -> dict:
+    item = await get_item(UX_SUGGESTIONS_APP, suggestion_id)
+    if item is None:
+        raise SuggestionNotFoundError("UX suggestion not found")
+    suggestion = normalize_ux_suggestion(item)
+    if suggestion["status"] == "pending":
+        fields = {key: value for key, value in item.items() if key not in ("app", "id")}
+        fields.update(status="dismissed", updated_at=_now())
+        try:
+            await put_item(UX_SUGGESTIONS_APP, suggestion_id, **fields)
+        except (httpx.HTTPError, JSONDecodeError) as exc:
+            raise UpstreamError("could not dismiss UX suggestion in Clio") from exc
+        suggestion["status"] = "dismissed"
+    elif suggestion["status"] != "dismissed":
+        raise SuggestionStateError(f"UX suggestion is already {suggestion['status']}")
+
+    await fail_soft_call(
+        record_outcome,
+        "ux-designer",
+        suggestion_id,
+        SIGNAL_REJECTED,
+        suggestion["title"],
+        message=f"could not record agent outcome for {suggestion_id}",
+        level=logging.WARNING,
+    )
+    return suggestion

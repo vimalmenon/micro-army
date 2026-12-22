@@ -1,5 +1,7 @@
 """Clio-backed outcome log for Hestia agents."""
 
+import asyncio
+import logging
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -9,11 +11,14 @@ from agent_outcome_models import AgentOutcome
 from athena_client import UpstreamError
 from clio_client import get_item_strict, put_item, query_items
 from pydantic import ValidationError
+
 from shared.qa_evidence import is_http_url
 
 APP = "agent-outcomes"
 AGENT_OUTCOMES_APP = APP
 OUTCOMES_APP = APP
+
+logger = logging.getLogger(__name__)
 
 
 def absolute_links(values: Iterable[object]) -> list[str]:
@@ -92,3 +97,46 @@ async def list_outcomes(
     outcomes.sort(key=lambda item: item.id)
     outcomes.sort(key=_timestamp, reverse=True)
     return outcomes[:limit]
+
+
+SIGNAL_ACCEPTED = "accepted"
+SIGNAL_REJECTED = "rejected"
+SIGNAL_CORRECT = "correct"
+SIGNAL_INCORRECT = "incorrect"
+FEEDBACK_SIGNALS = (SIGNAL_ACCEPTED, SIGNAL_REJECTED, SIGNAL_CORRECT, SIGNAL_INCORRECT)
+FEEDBACK_CAPTURE_TIMEOUT = 2.0
+
+
+async def record_feedback_outcome(
+    agent_id: str, source: str, signal: str, evidence: str = ""
+) -> dict | None:
+    """Fail-soft capture of an admin feedback verdict into the shared outcome log."""
+    if signal not in FEEDBACK_SIGNALS:
+        raise ValueError("invalid outcome signal")
+    timestamp = datetime.now(timezone.utc).isoformat()
+    short_evidence = (
+        evidence.strip()[:300]
+        if isinstance(evidence, str) and evidence.strip()
+        else "admin verdict"
+    )
+    try:
+        return await asyncio.wait_for(
+            record_outcome(
+                agent_id=agent_id.strip(),
+                source=source.strip(),
+                signal=signal,
+                timestamp=timestamp,
+                evidence=short_evidence,
+                details={"origin": "admin-feedback"},
+            ),
+            timeout=FEEDBACK_CAPTURE_TIMEOUT,
+        )
+    except Exception as exc:
+        logger.warning(
+            "could not record agent outcome %s/%s/%s: %s",
+            agent_id,
+            source,
+            signal,
+            str(exc) or type(exc).__name__,
+        )
+        return None

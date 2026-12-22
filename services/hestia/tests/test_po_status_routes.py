@@ -7,6 +7,7 @@ from po_status import SuggestionNotFoundError, SuggestionStateError
 CAPTURE_PATH = "/po/capture-status"
 SUGGESTIONS_PATH = "/po/ux-suggestions"
 CREATE_PATH = f"{SUGGESTIONS_PATH}/s1/create-story"
+DISMISS_PATH = f"{SUGGESTIONS_PATH}/s1/dismiss"
 
 
 def test_admin_capture_status(client, admin_headers):
@@ -103,12 +104,45 @@ def test_admin_create_story_error(client, admin_headers, error, status):
     assert response.json() == {"detail": str(error)}
 
 
+def test_admin_dismiss_ux_suggestion(client, admin_headers):
+    item = {
+        "id": "s1",
+        "title": "Improve the panel",
+        "priority": 2,
+        "status": "dismissed",
+    }
+    with patch(
+        "sophia_routes.dismiss_ux_suggestion", new=AsyncMock(return_value=item)
+    ) as dismiss:
+        response = client.post(DISMISS_PATH, headers=admin_headers)
+    assert response.status_code == 200
+    assert response.json()["status"] == "dismissed"
+    dismiss.assert_awaited_once_with("s1")
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (SuggestionNotFoundError("UX suggestion not found"), 404),
+        (SuggestionStateError("UX suggestion is already consumed"), 409),
+        (ValueError("invalid input"), 400),
+        (UpstreamError("Clio unavailable"), 502),
+    ],
+)
+def test_admin_dismiss_ux_suggestion_error(client, admin_headers, error, status):
+    with patch("sophia_routes.dismiss_ux_suggestion", new=AsyncMock(side_effect=error)):
+        response = client.post(DISMISS_PATH, headers=admin_headers)
+    assert response.status_code == status
+    assert response.json() == {"detail": str(error)}
+
+
 @pytest.mark.parametrize(
     ("method", "path", "handler"),
     [
         ("GET", CAPTURE_PATH, "list_capture_status"),
         ("GET", SUGGESTIONS_PATH, "list_ux_suggestions"),
         ("POST", CREATE_PATH, "create_story_from_ux_suggestion"),
+        ("POST", DISMISS_PATH, "dismiss_ux_suggestion"),
     ],
 )
 def test_po_status_requires_admin(client, non_admin_headers, method, path, handler):
