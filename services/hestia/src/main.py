@@ -71,9 +71,14 @@ from agent_self_improvement import (
     build_agent_summary,
     check_agent_self_improvement_and_notify,
 )
+from agent_skills import AgentNotFoundError as AgentSkillAgentNotFoundError
 from agent_skills import SkillNotFoundError as AgentSkillNotFoundError
 from agent_skills import add_skill as add_agent_skill
-from agent_skills import get_skill_kill_switch, list_effective_prompt_snapshots
+from agent_skills import (
+    get_agent_skill_summary,
+    get_skill_kill_switch,
+    list_effective_prompt_snapshots,
+)
 from agent_skills import list_skills as list_agent_skills
 from agent_skills import resolve_skills as resolve_agent_skills
 from agent_skills import retire_skill as retire_agent_skill
@@ -83,6 +88,8 @@ from agent_skills_models import (
     AgentSkill,
     AgentSkillAddRequest,
     AgentSkillListResponse,
+    AgentSkillSummary,
+    AgentSkillSummaryItem,
     AgentSkillUpdateRequest,
     EffectivePromptSnapshot,
     EffectivePromptSnapshotListResponse,
@@ -731,6 +738,30 @@ async def resolve_agent_skills_endpoint(
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return ResolvedSkillsResponse(**resolved)
+
+
+@app.get(
+    "/api/v1/agent-skills/{agent_id}/summary",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+    response_model=AgentSkillSummary,
+)
+async def get_agent_skill_summary_endpoint(
+    agent_id: str,
+    profile: str | None = None,
+    profile_id: str | None = None,
+) -> AgentSkillSummary:
+    try:
+        result = await get_agent_skill_summary(
+            agent_id, profile=profile if profile is not None else profile_id
+        )
+    except (AgentSkillAgentNotFoundError, UnknownScopeProfileError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentSkillSummary(**result)
 
 
 @app.get(
