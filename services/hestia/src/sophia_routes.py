@@ -37,7 +37,12 @@ from code_analysis import (
     suggest_improvement_stories,
 )
 from code_coverage import compute_coverage
-from code_findings import list_findings
+from code_findings import (
+    FindingNotFoundError,
+    approve_finding,
+    dismiss_finding,
+    list_findings,
+)
 from config import settings
 from content_store import create_item as store_create_item
 from content_store import delete_item as store_delete_item
@@ -170,6 +175,8 @@ from sophia_models import (
     CodeAnalysisResponse,
     CodeAnalyzeRequest,
     CodeFinding,
+    CodeFindingApproveResponse,
+    CodeFindingDismissRequest,
     CodeFindingListResponse,
     CodeSuggestion,
     CodeSuggestionAcceptResponse,
@@ -2599,6 +2606,43 @@ async def code_list_findings(
         )
     except UpstreamError as exc:
         logger.error("code findings listing failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post(
+    "/api/v1/code/findings/{finding_id}/approve",
+    response_model=CodeFindingApproveResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_approve_finding(finding_id: str):
+    """Approve a finding; creates exactly one story and is idempotent."""
+    try:
+        result = await approve_finding(finding_id)
+        identifier = str(result.get("created_identifier") or "")
+        return CodeFindingApproveResponse(**result, identifier=identifier)
+    except FindingNotFoundError:
+        raise HTTPException(status_code=404, detail="finding not found")
+    except UpstreamError as exc:
+        logger.error("code finding approval failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.post(
+    "/api/v1/code/findings/{finding_id}/dismiss",
+    response_model=CodeFinding,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_dismiss_finding(finding_id: str, body: CodeFindingDismissRequest):
+    """Dismiss a finding with a reason; upsert suppresses the fingerprint."""
+    try:
+        result = await dismiss_finding(finding_id, body.reason)
+        return CodeFinding(**result)
+    except FindingNotFoundError:
+        raise HTTPException(status_code=404, detail="finding not found")
+    except UpstreamError as exc:
+        logger.error("code finding dismiss failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
 
 

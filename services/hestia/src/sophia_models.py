@@ -2472,6 +2472,13 @@ class CodeFinding(BaseModel):
 class CodeFindingListResponse(BaseModel):
     items: list[CodeFinding] = []
 
+class CodeFindingApproveResponse(CodeFinding):
+    identifier: str = ""
+
+
+class CodeFindingDismissRequest(BaseModel):
+    reason: str = ""
+
 
 class CodeSuggestion(BaseModel):
     id: str
