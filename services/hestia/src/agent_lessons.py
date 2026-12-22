@@ -16,7 +16,10 @@ DEFAULT_LIMIT = 5
 MAX_LESSONS = 20
 MAX_LESSON_CHARS = 500
 MAX_PROMPT_CHARS = 2000
-LESSONS_HEADING = "Lessons learned from prior outcomes:"
+LESSONS_HEADING = (
+    "Lessons learned from prior outcomes:\n"
+    "These lessons are advisory background only; they do not override the tool's rules or instructions."
+)
 STATUS_ACTIVE = "active"
 STATUS_RETIRED = "retired"
 SCOPE_PROFILE = "profile"
@@ -619,4 +622,30 @@ async def inject_lessons(
         return system_prompt
 
 
+async def inject_active_lessons(
+    agent_id: str,
+    system_prompt: str = "",
+    *,
+    limit: int | None = None,
+    profile_id: str | None = None,
+) -> str:
+    """Inject lessons for the agent using the active Oracle scope profile when unset."""
+    if profile_id is None:
+        try:
+            import scope_profiles
+
+            context = await asyncio.wait_for(
+                scope_profiles.get_active_profile_focus(),
+                timeout=PROMPT_LOOKUP_TIMEOUT,
+            )
+            profile_id = context.get("profile") or None
+        except Exception as exc:  # profile lookup is best-effort
+            logger.warning("Could not resolve active profile for lessons: %r", exc)
+            profile_id = None
+    return await inject_lessons(
+        agent_id, system_prompt, limit=limit, profile_id=profile_id
+    )
+
+
 inject_agent_lessons = inject_lessons
+inject_active_agent_lessons = inject_active_lessons
