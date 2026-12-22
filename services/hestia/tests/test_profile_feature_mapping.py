@@ -146,6 +146,10 @@ def test_po_proposes_profile_from_map_without_overwriting_explicit():
         patch("po.create_issue", new=AsyncMock(return_value=created)) as create,
         patch("po.classify_story_on_create", new=AsyncMock()),
         patch("po._audit", new=AsyncMock()),
+        patch(
+            "scope_profiles.get_active_profile",
+            new=AsyncMock(return_value="completeautomate"),
+        ),
     ):
         asyncio.run(po.create_story("SEO landing page", "description"))
         assert create.await_args.args[4] == ["profile:completeautomate"]

@@ -16,6 +16,7 @@ from time import time
 from typing import Any
 from uuid import uuid4
 
+import scope_profiles
 from agent_lessons import inject_lessons
 from athena_client import UpstreamError
 from clio_client import ClioConflictError, query_items, update_item_fields
@@ -36,7 +37,7 @@ from scope_profiles import DEFAULT_ALLOCATIONS, get_allocations
 from story_states import STORY_STATES, normalize_state
 from story_structure import validate_story_structure
 
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label, profile_labels
+from shared.profiles import profile_label, profile_labels
 
 logger = logging.getLogger(__name__)
 
@@ -737,7 +738,8 @@ async def split_story(
     """Create small Todo children; PO groups them under the unchanged main story."""
     identifier = str(parent.get("identifier") or "")
     state = normalize_state(parent.get("state"))
-    labels = set(parent.get("labels") or [])
+    raw_labels = list(parent.get("labels") or [])
+    labels = set(raw_labels)
     if state == ARCHIVED_STATE or SPLIT_EPIC_LABEL in labels:
         return _skipped_split(identifier, "already split")
     if existing_children:
@@ -750,7 +752,7 @@ async def split_story(
         rejected_titles.append(str(title or "").strip() or "untitled")
 
     created = []
-    inherited = profile_labels(labels)
+    inherited = profile_labels(raw_labels)[:1]
     if inherited:
         child_labels = inherited
     else:
@@ -774,7 +776,9 @@ async def split_story(
             ]
         except Exception as exc:  # noqa: BLE001 — never block split creation
             logger.warning("grooming: quota profile selection failed: %s", exc)
-            child_labels = [profile_label(DEFAULT_STORY_PROFILE)]
+            child_labels = [
+                profile_label(await scope_profiles.get_active_story_profile())
+            ]
     priority = parent.get("priority")
     child_ids = dict((progress or {}).get("child_ids", {}))
     prepared = list((progress or {}).get("prepared", []))

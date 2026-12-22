@@ -4,7 +4,7 @@ import random
 from datetime import datetime, timedelta, timezone
 
 from scope_profiles import ALLOCATION_NAMES
-from story_attribution import attribute_story_profile
+from story_attribution import profile_from_labels
 from story_states import OPEN_STATES, normalize_state
 
 from shared.profiles import profile_label
@@ -41,7 +41,7 @@ def compute_quota(
     cutoff = current_time - timedelta(days=window_days)
     parent_ids = {story.get("parent") for story in backlog if story.get("parent")}
     counts = {name: 0 for name in ALLOCATION_NAMES}
-    untagged_count = 0
+    neutral_count = 0
 
     for story in backlog:
         identifier = story.get("identifier")
@@ -54,18 +54,21 @@ def compute_quota(
             or created_at < cutoff
         ):
             continue
-        profile = attribute_story_profile(story)
+        # Only an explicit canonical profile:<name> label counts toward a
+        # profile's share; untagged/neutral stories never enter the denominator.
+        profile = profile_from_labels(story.get("labels"))
         if profile in counts:
             counts[profile] += 1
         else:
-            untagged_count += 1
+            neutral_count += 1
 
-    total_stories = sum(counts.values()) + untagged_count
+    total_stories = sum(counts.values()) + neutral_count
+    profile_total = sum(counts.values())
     profiles = []
     for name in ALLOCATION_NAMES:
         actual_count = counts[name]
         actual_pct = (
-            round(actual_count * 100 / total_stories, 1) if total_stories else 0.0
+            round(actual_count * 100 / profile_total, 1) if profile_total else 0.0
         )
         target_pct = int(allocations.get(name, 0))
         delta_pct = round(actual_pct - target_pct, 1)
@@ -81,16 +84,19 @@ def compute_quota(
             }
         )
 
-    untagged_pct = (
-        round(untagged_count * 100 / total_stories, 1) if total_stories else 0.0
+    neutral_pct = (
+        round(neutral_count * 100 / total_stories, 1) if total_stories else 0.0
     )
     return {
         "window_days": window_days,
         "tolerance_pct": tolerance_pct,
         "total_stories": total_stories,
+        "profile_total": profile_total,
         "profiles": profiles,
-        "untagged_count": untagged_count,
-        "untagged_pct": untagged_pct,
+        "neutral_count": neutral_count,
+        "neutral_pct": neutral_pct,
+        "untagged_count": neutral_count,
+        "untagged_pct": neutral_pct,
     }
 
 

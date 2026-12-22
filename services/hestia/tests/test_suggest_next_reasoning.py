@@ -154,7 +154,6 @@ def test_suggest_next_profile_usage_failure_is_best_effort(caplog):
 
 def test_suggest_next_skips_usage_for_untagged_selection():
     backlog = [
-        _story("COM-1", "[admin] Do a thing", parent="MAIN"),
         _story("COM-2", "Plain story", parent="MAIN"),
     ]
     rec = AsyncMock()
@@ -163,6 +162,7 @@ def test_suggest_next_skips_usage_for_untagged_selection():
 
     assert result["backlog"][0]["identifier"] == "COM-2"
     rec.assert_not_awaited()
+    assert result["neutral_fallback"] is True
 
 
 def test_suggest_next_allocation_read_failure_falls_back_to_llm_order(caplog):

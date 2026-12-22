@@ -37,17 +37,20 @@ def test_aggregation_and_untagged_remainder():
     )
 
     assert result["total_stories"] == 4
+    assert result["profile_total"] == 3
+    assert result["neutral_count"] == 1
+    assert result["neutral_pct"] == 25.0
     assert result["untagged_count"] == 1
     assert result["untagged_pct"] == 25.0
     assert sum(item["actual_count"] for item in result["profiles"]) + 1 == 4
     assert profile(result, "admin") == {
         "name": "admin",
         "target_pct": 20,
-        "actual_pct": 25.0,
+        "actual_pct": 33.3,
         "actual_count": 1,
-        "delta_pct": 5.0,
-        "on_target": True,
-        "within_tolerance": True,
+        "delta_pct": 13.3,
+        "on_target": False,
+        "within_tolerance": False,
     }
 
 
@@ -120,9 +123,11 @@ def test_profile_label_is_canonical_and_title_prefix_is_retired():
     assert result["total_stories"] == 6
     admin = profile(result, "admin")
     assert admin["actual_count"] == 2
-    assert admin["actual_pct"] == round(2 * 100 / 6, 1)
+    assert admin["actual_pct"] == round(2 * 100 / 3, 1)
     assert profile(result, "vimalmenon")["actual_count"] == 1
     assert profile(result, "completeautomate")["actual_count"] == 0
+    assert result["neutral_count"] == 3
+    assert result["neutral_pct"] == 50.0
     assert result["untagged_count"] == 3
     assert result["untagged_pct"] == 50.0
 
@@ -142,9 +147,11 @@ def test_neutral_story_without_label_or_prefix_and_website_fallback():
         now=NOW,
     )
     assert profile(result, "admin")["actual_count"] == 1
-    assert profile(result, "vimalmenon")["actual_count"] == 1
+    assert profile(result, "vimalmenon")["actual_count"] == 0
     assert profile(result, "completeautomate")["actual_count"] == 0
-    assert result["untagged_count"] == 1
+    assert result["profile_total"] == 1
+    assert result["neutral_count"] == 2
+    assert result["untagged_count"] == 2
 
 
 def test_quota_actual_pct_moves_when_labelled_story_is_created():
@@ -165,7 +172,7 @@ def test_quota_actual_pct_moves_when_labelled_story_is_created():
     assert profile(before, "admin")["actual_count"] == 0
     assert profile(before, "admin")["actual_pct"] == 0.0
     assert profile(after, "admin")["actual_count"] == 1
-    assert profile(after, "admin")["actual_pct"] == 50.0
+    assert profile(after, "admin")["actual_pct"] == 100.0
     assert (
         profile(after, "admin")["actual_pct"] != profile(before, "admin")["actual_pct"]
     )
@@ -274,3 +281,37 @@ def test_quota_route_returns_bad_gateway_for_upstream_error(client, admin_header
             "/api/v1/oracle/scope/profiles/quota", headers=admin_headers
         )
     assert response.status_code == 502
+
+
+def test_untagged_stories_do_not_move_any_profile_actual_pct():
+    labelled = [
+        story("COM-1", "one", labels=["profile:admin"]),
+        story("COM-2", "two", labels=["profile:vimalmenon"]),
+        story("COM-3", "three", labels=["profile:completeautomate"]),
+    ]
+    with_untagged = labelled + [
+        story(f"COM-{index}", "neutral") for index in range(10, 15)
+    ]
+    before = compute_quota(labelled, ALLOCATIONS, now=NOW)
+    after = compute_quota(with_untagged, ALLOCATIONS, now=NOW)
+    for name in ALLOCATIONS:
+        assert (
+            profile(after, name)["actual_count"]
+            == profile(before, name)["actual_count"]
+        )
+        assert profile(after, name)["actual_pct"] == profile(before, name)["actual_pct"]
+        assert profile(after, name)["delta_pct"] == profile(before, name)["delta_pct"]
+    assert before["neutral_count"] == 0
+    assert after["neutral_count"] == 5
+    assert after["profile_total"] == 3
+    assert after["neutral_pct"] == round(5 * 100 / 8, 1)
+
+
+def test_only_untagged_stories_report_zero_actuals_without_error():
+    result = compute_quota([story("COM-1"), story("COM-2")], ALLOCATIONS, now=NOW)
+    assert result["profile_total"] == 0
+    assert result["neutral_count"] == 2
+    assert result["neutral_pct"] == 100.0
+    for name in ALLOCATIONS:
+        assert profile(result, name)["actual_count"] == 0
+        assert profile(result, name)["actual_pct"] == 0.0

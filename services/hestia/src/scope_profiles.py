@@ -17,6 +17,8 @@ from scope_profile_schema import (
 )
 from scope_simulation import canonical_diff_hash
 
+from shared.profiles import DEFAULT_STORY_PROFILE, STORY_PROFILES
+
 logger = logging.getLogger(__name__)
 
 PROFILES_APP = "oracle-scope-profiles"
@@ -342,6 +344,29 @@ async def list_profiles(*, strict: bool = False) -> list[dict]:
 
 async def get_active_profile() -> str:
     return (await _load_collection())["active_profile"]
+
+
+async def get_active_story_profile() -> str:
+    """Return the active scope profile for story labels, fail-soft to admin."""
+    try:
+        active = await get_active_profile()
+    except Exception as exc:
+        logger.warning(
+            "story profile: active scope profile lookup failed; falling back to %s: %s",
+            DEFAULT_STORY_PROFILE,
+            exc,
+        )
+        return DEFAULT_STORY_PROFILE
+    name = active.strip() if isinstance(active, str) else ""
+    if name not in STORY_PROFILES:
+        logger.warning(
+            "story profile: active scope profile %r is not a usable story profile; "
+            "falling back to %s",
+            active,
+            DEFAULT_STORY_PROFILE,
+        )
+        return DEFAULT_STORY_PROFILE
+    return name
 
 
 async def get_profile(name: str) -> dict | None:

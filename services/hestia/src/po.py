@@ -77,7 +77,7 @@ from story_structure import (
     validate_story_structure,
 )
 
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
+from shared.profiles import DEFAULT_STORY_PROFILE, STORY_PROFILES, profile_label
 from shared.qa_evidence import is_http_url
 
 logger = logging.getLogger(__name__)
@@ -215,7 +215,25 @@ def weighted_pick(
             neutral.append(candidate)
 
     if not any(tagged.values()):
-        return None
+        # Neutral work is never mixed into a profile's allocation share. The
+        # neutral bucket is a last-resort fallback only when the board has no
+        # profile-labelled candidate at all, and the result says so.
+        if not neutral:
+            return None
+        picked = dict(
+            rng.choices(
+                neutral,
+                weights=[_NEUTRAL_BUCKET_WEIGHT] * len(neutral),
+                k=1,
+            )[0]
+        )
+        picked.update(
+            neutral_fallback=True,
+            used_neutral_bucket=True,
+            weighted=False,
+            fallback_reason="no_profile_labelled_candidates",
+        )
+        return picked
 
     pool: list[dict] = []
     weights: list[float] = []
@@ -227,10 +245,6 @@ def weighted_pick(
                 [allocations[profile] / len(profile_candidates)]
                 * len(profile_candidates)
             )
-
-    if neutral:
-        pool.extend(neutral)
-        weights.extend([_NEUTRAL_BUCKET_WEIGHT / len(neutral)] * len(neutral))
 
     return rng.choices(pool, weights=weights, k=1)[0]
 
@@ -1271,6 +1285,9 @@ async def suggest_next(
         if allocations
         else None
     )
+    neutral_fallback = bool(weighted and weighted.get("neutral_fallback"))
+    if neutral_fallback:
+        weighted = None
     if weighted is not None:
         weighted_id = weighted.get("identifier")
         for index, story in enumerate(backlog_out):
@@ -1332,6 +1349,7 @@ async def suggest_next(
         "total_available": total_available,
         "pick_reason": pick_reason,
         "allocation_weighted": allocation_weighted,
+        "neutral_fallback": neutral_fallback,
         "ready_only": ready_only,
         "sequencing_conflict": sequencing_conflict,
     }
@@ -2502,16 +2520,19 @@ async def decide(
     description: str = "",
     priority: int | None = None,
     decision: str = "approved",
+    profile: str | None = None,
 ) -> dict:
     """Apply a decision: 'approved' also creates a Linear story; all are logged to the wiki."""
     decision = (decision or "postponed").lower()
     identifier = None
-    profile = ""
+    resolved_profile = ""
     profile_choice = None
     if decision == "approved":
-        profile, context = await _resolve_generation_profile(None, title, description)
+        resolved_profile, context = await _resolve_generation_profile(
+            profile, title, description
+        )
         profile_choice = context.get("profile_choice")
-        labels = [profile_label(profile)]
+        labels = [profile_label(resolved_profile)]
         created = await create_issue(title, description, priority, labels=labels)
         identifier = created.get("identifier")
     await record_decision(title, decision, description)
@@ -2519,7 +2540,7 @@ async def decide(
         "decision": decision,
         "title": title,
         "identifier": identifier,
-        "profile": profile,
+        "profile": resolved_profile,
         "profile_choice": profile_choice,
     }
 

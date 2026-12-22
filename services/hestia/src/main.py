@@ -286,6 +286,7 @@ from scope_profiles import (
     create_profile,
     delete_profile,
     get_active_profile,
+    get_active_story_profile,
     get_allocations,
     get_profile,
     list_profiles,
@@ -440,7 +441,7 @@ from ux_story_generator_models import UxStoryGeneratorResponse
 from shared.correlation import CorrelationIdMiddleware, correlation_headers
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label, profile_labels
+from shared.profiles import profile_label, profile_labels
 from shared.qa_evidence import (
     QAResult,
     is_http_url,
@@ -2209,7 +2210,7 @@ async def _apply_grooming_split(
         parent_labels = list((parent or {}).get("labels") or [])
         child_profile_choice = None
         if profile_labels(parent_labels):
-            child_labels = profile_labels(parent_labels)
+            child_labels = profile_labels(parent_labels)[:1]
         else:
             try:
                 allocations = dict(await get_allocations())
@@ -2225,7 +2226,7 @@ async def _apply_grooming_split(
                 logger.warning(
                     "grooming split apply quota profile selection failed: %s", exc
                 )
-                child_labels = [profile_label(DEFAULT_STORY_PROFILE)]
+                child_labels = [profile_label(await get_active_story_profile())]
         default_priority = (parent or {}).get("priority")
         seen_titles: set[str] = set()
         seen_existing: set[str] = set()

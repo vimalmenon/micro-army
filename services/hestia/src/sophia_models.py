@@ -10,7 +10,7 @@ from pydantic import (
     model_validator,
 )
 
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
+from shared.profiles import profile_label
 
 
 class ChatTurn(BaseModel):
@@ -1501,7 +1501,10 @@ class ScopeQuotaResponse(BaseModel):
     window_days: int = 30
     tolerance_pct: int = 10
     total_stories: int = 0
+    profile_total: int = 0
     profiles: list[ScopeQuotaProfile] = []
+    neutral_count: int = 0
+    neutral_pct: float = 0.0
     untagged_count: int = 0
     untagged_pct: float = 0.0
 

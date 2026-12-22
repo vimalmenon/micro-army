@@ -52,7 +52,7 @@ def test_attribution_label_primary_website_fallback_and_prefix_retired():
     )
     assert (
         saj.attribute_profile(_story("website work", "bad", labels=["vimalmenon.com"]))
-        == "vimalmenon"
+        is None
     )
     assert (
         saj.attribute_profile(
@@ -79,8 +79,9 @@ def test_compute_signals_counts_labelled_story_without_prefix():
     signals = asyncio.run(saj.compute_signals(backlog, now=now))
 
     assert signals["admin"]["open_volume"] == 1
-    assert signals["vimalmenon"]["open_volume"] == 1
-    assert signals["unattributed"] == 1
+    assert signals["vimalmenon"]["open_volume"] == 0
+    assert signals["unattributed"] == 2
+    assert signals["neutral_count"] == 2
 
 
 def test_compute_signals_uses_strict_untouched_boundary():
