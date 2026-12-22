@@ -18,7 +18,15 @@ def test_map_lookup_per_feature_is_canonical_and_complete():
     assert fc.feature_profile("Content Strategy") == "completeautomate"
     assert fc.feature_profile("Blog Writer") == "vimalmenon"
     assert fc.feature_profile("YouTube Script") == "vimalmenon"
-    for feature in ("Product Owner", "Oracle", "Code Analyst", "UX Designer", "Q&A", "Wiki", "Observability"):
+    for feature in (
+        "Product Owner",
+        "Oracle",
+        "Code Analyst",
+        "UX Designer",
+        "Q&A",
+        "Wiki",
+        "Observability",
+    ):
         assert fc.feature_profile(feature) == "admin"
 
 
@@ -38,14 +46,18 @@ def test_label_beats_feature_map_and_unmapped_yields_no_suggestion():
     assert labelled["explicit"] is True
     assert labelled["suggested_profile"] is None
     assert labelled["source"] == "label"
-    tagged_title = fc.profile_suggestion({"title": "[admin] Marketing page", "labels": []})
+    tagged_title = fc.profile_suggestion(
+        {"title": "[admin] Marketing page", "labels": []}
+    )
     assert tagged_title["profile"] == "admin"
     assert tagged_title["explicit"] is True
     unmapped = fc.profile_suggestion({"title": "random work", "labels": []})
     assert unmapped["profile"] is None
     assert unmapped["suggested_profile"] is None
     assert unmapped["source"] is None
-    unknown = fc.profile_suggestion({"title": "random", "labels": []}, feature="Not A Feature")
+    unknown = fc.profile_suggestion(
+        {"title": "random", "labels": []}, feature="Not A Feature"
+    )
     assert unknown["profile"] is None
     assert fc.suggested_profile_for_story({"title": "Oracle dashboard"}) == "admin"
 
@@ -72,9 +84,30 @@ def test_classification_persists_and_reports_suggested_profile():
 
 def test_classify_backlog_reports_profile_suggestions():
     backlog = [
-        {"identifier": "COM-1", "title": "Marketing page", "description": "", "state": "Backlog", "parent": None, "labels": []},
-        {"identifier": "COM-2", "title": "Oracle dashboard", "description": "", "state": "Backlog", "parent": None, "labels": ["profile:vimalmenon"]},
-        {"identifier": "COM-3", "title": "Unmapped thing", "description": "", "state": "Backlog", "parent": None, "labels": []},
+        {
+            "identifier": "COM-1",
+            "title": "Marketing page",
+            "description": "",
+            "state": "Backlog",
+            "parent": None,
+            "labels": [],
+        },
+        {
+            "identifier": "COM-2",
+            "title": "Oracle dashboard",
+            "description": "",
+            "state": "Backlog",
+            "parent": None,
+            "labels": ["profile:vimalmenon"],
+        },
+        {
+            "identifier": "COM-3",
+            "title": "Unmapped thing",
+            "description": "",
+            "state": "Backlog",
+            "parent": None,
+            "labels": [],
+        },
     ]
     with (
         patch("feature_classifier.get_backlog", new=AsyncMock(return_value=backlog)),
@@ -106,9 +139,15 @@ def test_po_proposes_profile_from_map_without_overwriting_explicit():
         patch("po.create_issue", new=AsyncMock(return_value=created)) as create,
         patch("po.classify_story_on_create", new=AsyncMock()),
         patch("po._audit", new=AsyncMock()),
+        patch(
+            "scope_profiles.get_active_profile",
+            new=AsyncMock(return_value="completeautomate"),
+        ),
     ):
         asyncio.run(po.create_story("SEO landing page", "description"))
         assert create.await_args.args[4] == ["profile:completeautomate"]
         create.reset_mock()
-        asyncio.run(po.create_story("SEO landing page", "description", profile="vimalmenon"))
+        asyncio.run(
+            po.create_story("SEO landing page", "description", profile="vimalmenon")
+        )
         assert create.await_args.args[4] == ["profile:vimalmenon"]

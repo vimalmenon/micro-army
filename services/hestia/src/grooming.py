@@ -16,6 +16,7 @@ from time import time
 from typing import Any
 from uuid import uuid4
 
+import scope_profiles
 from agent_lessons import inject_lessons
 from athena_client import UpstreamError
 from clio_client import ClioConflictError, query_items, update_item_fields
@@ -34,7 +35,7 @@ from readiness import readiness_checklist, story_acceptance_criteria
 from story_states import STORY_STATES, normalize_state
 from story_structure import validate_story_structure
 
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label, profile_labels
+from shared.profiles import profile_label, profile_labels
 
 logger = logging.getLogger(__name__)
 
@@ -748,7 +749,10 @@ async def split_story(
         rejected_titles.append(str(title or "").strip() or "untitled")
 
     created = []
-    child_labels = profile_labels(labels) or [profile_label(DEFAULT_STORY_PROFILE)]
+    parent_profile_labels = profile_labels(list(parent.get("labels") or []))
+    child_labels = parent_profile_labels[:1]
+    if not child_labels:
+        child_labels = [profile_label(await scope_profiles.get_active_story_profile())]
     priority = parent.get("priority")
     child_ids = dict((progress or {}).get("child_ids", {}))
     prepared = list((progress or {}).get("prepared", []))

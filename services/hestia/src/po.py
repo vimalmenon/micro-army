@@ -76,7 +76,7 @@ from story_structure import (
     validate_story_structure,
 )
 
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
+from shared.profiles import DEFAULT_STORY_PROFILE, STORY_PROFILES, profile_label
 from shared.qa_evidence import is_http_url
 
 logger = logging.getLogger(__name__)
@@ -1593,8 +1593,8 @@ async def _resolve_generation_profile(
 ) -> tuple[str, dict]:
     """Resolve per-call profile: explicit wins, else active scope profile.
 
-    Falls back to the feature map / DEFAULT_STORY_PROFILE only when no active
-    profile can be loaded (e.g. profile store unavailable in a unit test).
+    Falls back to DEFAULT_STORY_PROFILE only when the profile store cannot be
+    read (or the stored active profile is not a usable story profile).
     """
     if profile is not None:
         if not isinstance(profile, str) or not profile.strip():
@@ -1604,10 +1604,12 @@ async def _resolve_generation_profile(
         return name, {}
     context = await _active_profile_context_fail_soft()
     active = context.get("profile")
-    if context.get("exists") and active:
-        return active, context
-    suggestion = propose_story_profile({"title": title, "description": description})
-    return suggestion.get("profile") or DEFAULT_STORY_PROFILE, context
+    if context.get("exists") and isinstance(active, str):
+        name = active.strip()
+        if name in STORY_PROFILES:
+            return name, context
+    resolved = await scope_profiles.get_active_story_profile()
+    return resolved, context
 
 
 async def create_story(
@@ -2444,12 +2446,16 @@ async def decide(
     description: str = "",
     priority: int | None = None,
     decision: str = "approved",
+    profile: str | None = None,
 ) -> dict:
     """Apply a decision: 'approved' also creates a Linear story; all are logged to the wiki."""
     decision = (decision or "postponed").lower()
-    labels = [profile_label(DEFAULT_STORY_PROFILE)]
     identifier = None
     if decision == "approved":
+        resolved_profile, _context = await _resolve_generation_profile(
+            profile, title, description
+        )
+        labels = [profile_label(resolved_profile)]
         created = await create_issue(title, description, priority, labels=labels)
         identifier = created.get("identifier")
     await record_decision(title, decision, description)

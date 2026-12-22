@@ -10,7 +10,7 @@ from pydantic import (
     model_validator,
 )
 
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
+from shared.profiles import profile_label
 
 
 class ChatTurn(BaseModel):
