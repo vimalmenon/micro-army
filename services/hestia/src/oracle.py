@@ -1055,9 +1055,10 @@ async def oracle_focus() -> dict:
             if derived_focuses:
                 intent = profile.get("business_intent") or {}
                 parts = [
-                    intent.get("product"),
+                    intent.get("what") or intent.get("product"),
                     intent.get("audience"),
                     *(intent.get("goals") or []),
+                    *(intent.get("metrics") or []),
                     *(intent.get("outcomes") or []),
                 ]
                 intent_text = "; ".join(part for part in parts if part)

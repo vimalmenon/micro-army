@@ -122,10 +122,10 @@ def test_clone_profile_is_a_deep_copy():
         clone = asyncio.run(scope_profiles.clone_profile("admin", "admin-copy"))
         clone["in_scope"].append("x")
         assert clone["business_intent"] == {
-            "product": "Console",
+            "what": "Console",
             "audience": "",
             "goals": ["Ship"],
-            "outcomes": [],
+            "metrics": [],
         }
         clone["business_intent"]["goals"].append("Improve")
         source = asyncio.run(scope_profiles.get_profile("admin"))
@@ -227,6 +227,8 @@ def test_update_profile_audits_edit_for_clone():
         action="edit",
         profile=name,
         source_profile_id="admin",
+        from_version=1,
+        to_version=2,
     )
 
 
@@ -260,6 +262,8 @@ def test_update_profile_audits_non_clone():
         action="edit",
         profile=name,
         source_profile_id=None,
+        from_version=1,
+        to_version=2,
     )
 
 

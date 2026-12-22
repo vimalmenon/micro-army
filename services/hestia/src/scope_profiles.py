@@ -43,11 +43,15 @@ def _coerce_business_intent(raw) -> dict:
     if not isinstance(raw, dict):
         return copy.deepcopy(DEFAULT_BUSINESS_INTENT)
     intent = {}
-    for key in ("product", "audience"):
+    for key, alias in (("what", "product"), ("audience", "audience")):
         value = raw.get(key)
+        if value is None and alias != key:
+            value = raw.get(alias)
         intent[key] = value if isinstance(value, str) else ""
-    for key in ("goals", "outcomes"):
+    for key, alias in (("goals", "goals"), ("metrics", "outcomes")):
         value = raw.get(key)
+        if value is None and alias != key:
+            value = raw.get(alias)
         intent[key] = (
             [entry for entry in value if isinstance(entry, str)]
             if isinstance(value, list)
@@ -64,6 +68,7 @@ def _coerce(item: dict | None) -> dict:
         "active_profile": "default",
         "version": 0,
         "updated_at": None,
+        "remits_version": 0,
     }
     if not isinstance(item, dict):
         return collection
@@ -149,6 +154,7 @@ def _coerce(item: dict | None) -> dict:
 
     if isinstance(item.get("updated_at"), str) or item.get("updated_at") is None:
         collection["updated_at"] = item.get("updated_at")
+    collection["remits_version"] = _coerce_count(item.get("remits_version"))
 
     stored_allocations = item.get("allocations")
     if isinstance(stored_allocations, dict):
@@ -325,6 +331,7 @@ async def _save_collection(
         active_profile=collection["active_profile"],
         version=collection["version"],
         updated_at=collection["updated_at"],
+        remits_version=collection.get("remits_version", 0),
     )
     return _coerce(persisted)
 
@@ -529,9 +536,11 @@ async def update_profile(
     out_of_scope: list[str] | None = None,
     expected_version: int | None = None,
     business_intent: dict | None = None,
+    actor: str = "admin",
 ) -> dict:
     """Update provided fields, replacing business intent as a whole when supplied."""
     collection = await _load_collection()
+    from_version = int(collection.get("version", 0))
     profile = collection["profiles"].get(name)
     if profile is None:
         raise ValueError(f"profile {name} not found")
@@ -572,12 +581,15 @@ async def update_profile(
 
     profile["updated_at"] = _now()
     await _save_collection(collection, expected_version=expected_version)
+    to_version = int(collection.get("version", from_version + 1))
     try:
         await record_profile_change(
-            actor="admin",
+            actor=actor,
             action="edit",
             profile=name,
             source_profile_id=profile.get("source_profile_id"),
+            from_version=from_version,
+            to_version=to_version,
         )
     except Exception as exc:  # audit is best-effort; the edit already persisted
         logger.error("profile edit audit write failed: %s", exc)
@@ -649,48 +661,119 @@ async def activate_profile(
 
 DEFAULT_PROFILE_NAME = "default"
 ADMIN_PROFILE_NAME = "admin"
-DEFAULT_ADMIN_BUSINESS_INTENT = {
-    "product": "Complete Automate admin console — internal platform for the product owner",
-    "audience": "Product owner and internal operators",
-    "goals": [
-        "Improve platform operations and delivery visibility",
-        "Maintain admin workflows and observability",
-    ],
-    "outcomes": ["Faster, clearer product decisions"],
+PROFILE_REMITS_VERSION = 1
+PROFILE_REMITS_ACTOR = "migration"
+PROFILE_REMITS: dict[str, dict] = {
+    "completeautomate": {
+        "scope_text": (
+            "The Business Oracle covers the completeautomate.com marketing website "
+            "for Complete Automate's AI automation consultancy services — positioning, "
+            "service and offer descriptions, case studies, content, SEO, lead "
+            "generation and conversion paths. Out of scope: the admin console, "
+            "microservices, Kubernetes (Olympus k3s) cluster, vimalmenon.com personal "
+            "portfolio, personal matters, finance, HR/hiring."
+        ),
+        "business_intent": {
+            "what": (
+                "Marketing website for Complete Automate's AI automation consultancy "
+                "and services (completeautomate.com)"
+            ),
+            "audience": (
+                "Prospective clients and teams evaluating AI automation and "
+                "consultancy services"
+            ),
+            "goals": [
+                "Grow qualified inbound leads for AI automation consultancy services",
+                "Clarify positioning and service descriptions for AI automation offerings",
+                "Improve SEO, content and conversion paths across service and landing pages",
+            ],
+            "metrics": [
+                "Qualified enquiries and booked consultations",
+                "Organic search traffic and rankings for service pages",
+                "Landing page and service page conversion rate",
+            ],
+        },
+    },
+    "vimalmenon": {
+        "scope_text": (
+            "The Business Oracle covers the vimalmenon.com personal portfolio website "
+            "for Vimal Menon — personal brand, professional experience, project "
+            "showcases, writing, contact and hiring paths. Out of scope: the admin "
+            "console, microservices, Kubernetes (Olympus k3s) cluster, "
+            "completeautomate.com marketing site, personal matters, finance, HR/hiring."
+        ),
+        "business_intent": {
+            "what": "Personal portfolio website for Vimal Menon (vimalmenon.com)",
+            "audience": (
+                "Hiring managers, prospective clients, collaborators and professional peers"
+            ),
+            "goals": [
+                "Showcase projects, experience and technical expertise",
+                "Strengthen professional presentation and personal brand",
+                "Make contact, hiring and collaboration paths clear",
+            ],
+            "metrics": [
+                "Inbound professional opportunities and enquiries",
+                "Portfolio project engagement and views",
+                "Contact and collaboration conversion rate",
+            ],
+        },
+    },
+    "admin": {
+        "scope_text": (
+            "The Business Oracle covers the Complete Automate admin console, its "
+            "supporting microservices (including Hestia, Sophia, Clio and related "
+            "services), the Olympus k3s cluster and overall platform maturity — "
+            "reliability, observability, security, delivery automation and internal "
+            "operations. Out of scope: the completeautomate.com marketing website, "
+            "the vimalmenon.com personal portfolio site, personal matters, finance, "
+            "HR/hiring."
+        ),
+        "business_intent": {
+            "what": (
+                "Complete Automate admin console, supporting microservices and the "
+                "Olympus k3s platform"
+            ),
+            "audience": "Product owner, platform engineers and internal operators",
+            "goals": [
+                "Raise platform maturity across reliability, security and observability",
+                "Improve admin workflows and delivery visibility across microservices",
+                "Operate and evolve the Olympus k3s cluster efficiently",
+            ],
+            "metrics": [
+                "Service availability and SLO attainment",
+                "Deployment frequency and lead time for platform changes",
+                "Incident count and mean time to recovery",
+            ],
+        },
+    },
 }
+DEFAULT_ADMIN_BUSINESS_INTENT = copy.deepcopy(
+    PROFILE_REMITS["admin"]["business_intent"]
+)
 
 SEED_PROFILES: list[dict] = [
     {
         "name": "completeautomate",
         "label": "Complete Automate",
-        "business_intent": {
-            "product": "Complete Automate consultancy marketing website (completeautomate.com)",
-            "audience": "Prospective clients and teams evaluating automation and AI consultancy services",
-            "goals": [
-                "Grow qualified inbound leads",
-                "Clarify service positioning and descriptions",
-                "Improve conversion paths",
-            ],
-            "outcomes": ["More booked consultations and qualified enquiries"],
-        },
-        "scope_text": (
-            "The Business Oracle covers maturing the completeautomate.com "
-            "consultancy marketing site — content, positioning, service "
-            "descriptions, and conversion paths. Out of scope: admin console, "
-            "microservices, Kubernetes (Olympus k3s) cluster, personal matters, "
-            "finance, HR."
+        "business_intent": copy.deepcopy(
+            PROFILE_REMITS["completeautomate"]["business_intent"]
         ),
+        "scope_text": PROFILE_REMITS["completeautomate"]["scope_text"],
         "in_scope": [
-            "completeautomate.com consultancy marketing site",
+            "completeautomate.com AI automation consultancy marketing site",
             "content",
             "positioning",
             "service descriptions",
+            "SEO",
+            "lead generation",
             "conversion paths",
         ],
         "out_of_scope": [
             "admin console",
             "microservices",
             "Kubernetes (Olympus k3s) cluster",
+            "vimalmenon.com personal portfolio",
             "personal matters",
             "finance",
             "HR/hiring",
@@ -699,33 +782,23 @@ SEED_PROFILES: list[dict] = [
     {
         "name": "vimalmenon",
         "label": "Vimal Menon",
-        "business_intent": {
-            "product": "Vimal Menon personal portfolio website (vimalmenon.com)",
-            "audience": "Hiring managers, prospective clients and peers",
-            "goals": [
-                "Showcase projects and professional expertise",
-                "Strengthen professional presentation",
-            ],
-            "outcomes": ["More inbound professional opportunities"],
-        },
-        "scope_text": (
-            "The Business Oracle covers maturing the vimalmenon.com personal "
-            "portfolio site — content, project showcases, and professional "
-            "presentation. Out of scope: admin console, microservices, "
-            "Kubernetes (Olympus k3s) cluster, completeautomate.com site, "
-            "personal matters, finance, HR."
+        "business_intent": copy.deepcopy(
+            PROFILE_REMITS["vimalmenon"]["business_intent"]
         ),
+        "scope_text": PROFILE_REMITS["vimalmenon"]["scope_text"],
         "in_scope": [
             "vimalmenon.com personal portfolio site",
-            "content",
+            "personal brand",
+            "professional experience",
             "project showcases",
-            "professional presentation",
+            "writing",
+            "contact and hiring paths",
         ],
         "out_of_scope": [
             "admin console",
             "microservices",
             "Kubernetes (Olympus k3s) cluster",
-            "completeautomate.com site",
+            "completeautomate.com marketing site",
             "personal matters",
             "finance",
             "HR/hiring",
@@ -755,12 +828,61 @@ async def rename_profile(old_name: str, new_name: str) -> str | None:
     return new_name
 
 
-async def seed_scope_profiles() -> dict:
-    """Seed the three named Oracle scope profiles. Idempotent.
+async def apply_profile_remits(actor: str = PROFILE_REMITS_ACTOR) -> dict:
+    """Apply canonical scope_text/business_intent remits once via versioned edits.
 
-    Renames 'default' -> 'admin' (byte-identical scope), then creates
-    'completeautomate' and 'vimalmenon' if missing and backfills empty admin
-    business intent.
+    Updates go through update_profile so each change bumps the collection version
+    and writes a profile audit/timeline entry. A remits_version marker makes the
+    migration one-time; later custom edits to the profiles are preserved.
+    """
+    collection = await _load_collection()
+    current_remits = int(collection.get("remits_version", 0))
+    if current_remits >= PROFILE_REMITS_VERSION:
+        return {
+            "applied": [],
+            "skipped": sorted(PROFILE_REMITS),
+            "version": current_remits,
+        }
+    applied: list[str] = []
+    skipped: list[str] = []
+    for name in ("completeautomate", "vimalmenon", "admin"):
+        remit = PROFILE_REMITS[name]
+        profile = collection["profiles"].get(name)
+        if profile is None:
+            skipped.append(name)
+            continue
+        current_intent = _coerce_business_intent(profile.get("business_intent"))
+        target_intent = _coerce_business_intent(remit["business_intent"])
+        if (
+            profile.get("scope_text", "").strip() == remit["scope_text"].strip()
+            and current_intent == target_intent
+        ):
+            skipped.append(name)
+            continue
+        await update_profile(
+            name,
+            scope_text=remit["scope_text"],
+            business_intent=copy.deepcopy(remit["business_intent"]),
+            actor=actor,
+        )
+        applied.append(name)
+    collection = await _load_collection()
+    if int(collection.get("remits_version", 0)) < PROFILE_REMITS_VERSION:
+        collection["remits_version"] = PROFILE_REMITS_VERSION
+        await _save_collection(collection)
+    return {
+        "applied": applied,
+        "skipped": skipped,
+        "version": PROFILE_REMITS_VERSION,
+    }
+
+
+async def seed_scope_profiles() -> dict:
+    """Seed the three named Oracle scope profiles and apply their remits. Idempotent.
+
+    Renames 'default' -> 'admin' (byte-identical scope), creates 'completeautomate'
+    and 'vimalmenon' if missing, then applies the canonical scope_text and
+    business_intent remits through update_profile (version bump + audit entry).
     """
     renamed = await rename_profile(DEFAULT_PROFILE_NAME, ADMIN_PROFILE_NAME)
     created: list[str] = []
@@ -776,12 +898,8 @@ async def seed_scope_profiles() -> dict:
             business_intent=seed["business_intent"],
         )
         created.append(seed["name"])
-    collection = await _load_collection()
-    admin = collection["profiles"].get(ADMIN_PROFILE_NAME)
-    if admin is not None and not any(admin["business_intent"].values()):
-        admin["business_intent"] = copy.deepcopy(DEFAULT_ADMIN_BUSINESS_INTENT)
-        await _save_collection(collection)
-    return {"renamed": renamed, "created": created}
+    remits = await apply_profile_remits()
+    return {"renamed": renamed, "created": created, "remitted": remits["applied"]}
 
 
 def _validate_allocations(allocations: dict, current: dict | None = None) -> dict:

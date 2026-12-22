@@ -70,16 +70,37 @@ def test_business_intent_normalizes_and_deduplicates_lists():
     )
 
     assert result["business_intent"] == {
-        "product": "Console",
+        "what": "Console",
         "audience": "",
         "goals": ["Ship faster", "Improve quality"],
-        "outcomes": ["More releases"],
+        "metrics": ["More releases"],
     }
+
+
+def test_business_intent_accepts_canonical_what_and_metrics_payload():
+    result = validate_profile_payload(
+        {
+            "name": "work",
+            "business_intent": {
+                "what": "  AI automation consultancy marketing site  ",
+                "audience": " Prospective clients ",
+                "goals": [" Grow leads ", "grow leads", "Improve SEO"],
+                "metrics": [" Booked consultations ", "booked consultations"],
+            },
+        }
+    )
+    assert result["business_intent"] == {
+        "what": "AI automation consultancy marketing site",
+        "audience": "Prospective clients",
+        "goals": ["Grow leads", "Improve SEO"],
+        "metrics": ["Booked consultations"],
+    }
+    assert set(result["business_intent"]) == {"what", "audience", "goals", "metrics"}
 
 
 def test_business_intent_empty_object_replaces_but_null_is_omitted():
     assert validate_profile_payload({"business_intent": {}}, mode="update") == {
-        "business_intent": {"product": "", "audience": "", "goals": [], "outcomes": []},
+        "business_intent": {"what": "", "audience": "", "goals": [], "metrics": []},
     }
     assert validate_profile_payload({"name": "work", "business_intent": None}) == {
         "name": "work"
@@ -797,16 +818,16 @@ def test_business_intent_create_update_list_round_trip(client, admin_headers):
 
     assert created.status_code == updated.status_code == listed.status_code == 200
     assert created.json()["business_intent"] == {
-        "product": "Console",
+        "what": "Console",
         "audience": "",
         "goals": ["Ship"],
-        "outcomes": [],
+        "metrics": [],
     }
     assert updated.json()["business_intent"] == {
-        "product": "",
+        "what": "",
         "audience": "Operators",
         "goals": [],
-        "outcomes": [],
+        "metrics": [],
     }
     profiles = {item["name"]: item for item in listed.json()["items"]}
     assert profiles["work"] == updated.json()
@@ -821,7 +842,7 @@ def test_business_intent_create_update_list_round_trip(client, admin_headers):
     [
         ([], "business_intent", "invalid_type"),
         ({"extra": True}, "business_intent.extra", "unknown_field"),
-        ({"product": "x" * 501}, "business_intent.product", "too_long"),
+        ({"what": "x" * 501}, "business_intent.what", "too_long"),
     ],
 )
 def test_post_profile_rejects_invalid_business_intent(
@@ -872,10 +893,10 @@ def test_schema_route_returns_versioned_schema(client, admin_headers):
         "required": False,
         "type": "object",
         "fields": {
-            "product": {"max_length": 500},
+            "what": {"max_length": 500},
             "audience": {"max_length": 500},
             "goals": {"max_items": 20, "item_max_length": 200},
-            "outcomes": {"max_items": 20, "item_max_length": 200},
+            "metrics": {"max_items": 20, "item_max_length": 200},
         },
     }
     assert body["cross_field"]

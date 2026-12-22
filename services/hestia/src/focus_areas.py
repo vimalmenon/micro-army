@@ -35,6 +35,7 @@ _PLATFORM_TERMS = (
     "workflow",
     "microservice",
     "kubernetes",
+    "k3s",
     "cluster",
     "infrastructure",
     "delivery visibility",
@@ -353,9 +354,16 @@ async def migrate_focus_store(
 def _intent_parts(profile: dict) -> tuple[list[str], list[str]]:
     intent = profile.get("business_intent")
     intent = intent if isinstance(intent, dict) else {}
-    headings = [_string(intent.get(key)) or "" for key in ("product", "audience")]
-    objectives = _strings(intent.get("goals")) + _strings(intent.get("outcomes"))
-    return headings, objectives
+    headings = [
+        _string(intent.get(key)) or _string(intent.get(alias)) or ""
+        for key, alias in (("what", "product"), ("audience", "audience"))
+    ]
+    objectives = (
+        _strings(intent.get("goals"))
+        + _strings(intent.get("metrics"))
+        + _strings(intent.get("outcomes"))
+    )
+    return headings, [entry for entry in objectives if entry]
 
 
 def derive_focus_areas(profile: dict) -> dict:

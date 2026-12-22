@@ -34,9 +34,11 @@ def _store(initial):
 
 def test_list_profiles_bootstraps_default():
     get_item, put_item = _store(None)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.get_scope", new=AsyncMock(return_value=_scope())
-    ), patch("scope_profiles.put_item", new=put_item):
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.get_scope", new=AsyncMock(return_value=_scope())),
+        patch("scope_profiles.put_item", new=put_item),
+    ):
         profiles = asyncio.run(scope_profiles.list_profiles())
         active = asyncio.run(scope_profiles.get_active_profile())
 
@@ -55,9 +57,11 @@ def test_create_profile_and_rejects_duplicate_or_empty_name():
         "updated_at": "t",
     }
     get_item, put_item = _store(stored)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
-    ), patch("scope_profiles.record_profile_change", new=AsyncMock()):
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.record_profile_change", new=AsyncMock()),
+    ):
         profile = asyncio.run(scope_profiles.create_profile("work", label="Work"))
         with pytest.raises(ValueError, match="profile work already exists"):
             asyncio.run(scope_profiles.create_profile("work"))
@@ -71,9 +75,11 @@ def test_create_profile_and_rejects_duplicate_or_empty_name():
 def test_create_profile_snapshots_current_scope():
     stored = {"profiles": {}, "version": 1}
     get_item, put_item = _store(stored)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.get_scope", new=AsyncMock(return_value=_scope())
-    ), patch("scope_profiles.put_item", new=put_item):
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.get_scope", new=AsyncMock(return_value=_scope())),
+        patch("scope_profiles.put_item", new=put_item),
+    ):
         profile = asyncio.run(scope_profiles.create_profile("snapshot"))
 
     assert profile["scope_text"] == "Current scope"
@@ -104,10 +110,10 @@ def test_profile_business_intent_is_preserved_when_omitted_and_replaced_when_set
         kept["business_intent"]
         == created["business_intent"]
         == {
-            "product": "Console",
+            "what": "Console",
             "audience": "",
             "goals": ["Release"],
-            "outcomes": [],
+            "metrics": [],
         }
     )
     assert (
@@ -135,18 +141,20 @@ def test_get_profile_coerces_malformed_stored_business_intent():
         profile = asyncio.run(scope_profiles.get_profile("work"))
 
     assert profile["business_intent"] == {
-        "product": "",
+        "what": "",
         "audience": "Operator",
         "goals": ["Ship"],
-        "outcomes": [],
+        "metrics": [],
     }
 
 
 def test_create_profile_with_scope_text_snapshots_lists():
     get_item, put_item = _store({"profiles": {}, "version": 1})
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.get_scope", new=AsyncMock(return_value=_scope())
-    ), patch("scope_profiles.put_item", new=put_item):
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.get_scope", new=AsyncMock(return_value=_scope())),
+        patch("scope_profiles.put_item", new=put_item),
+    ):
         profile = asyncio.run(
             scope_profiles.create_profile("custom", scope_text="Custom text")
         )
@@ -173,9 +181,11 @@ def test_update_profile_updates_fields_and_rejects_unknown():
         "version": 2,
     }
     get_item, put_item = _store(stored)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
-    ), patch("scope_profiles.record_profile_change", new=AsyncMock()):
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.record_profile_change", new=AsyncMock()),
+    ):
         profile = asyncio.run(
             scope_profiles.update_profile(
                 "work", label="New", scope_text="New scope", in_scope=["x"]
@@ -216,8 +226,9 @@ def test_delete_profile_removes_and_rejects_invalid_deletes():
         "version": 1,
     }
     get_item, put_item = _store(stored)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
     ):
         assert asyncio.run(scope_profiles.delete_profile("work")) == {"deleted": "work"}
         with pytest.raises(ValueError, match="profile missing not found"):
@@ -243,10 +254,11 @@ def test_activate_profile_switches_scope():
     }
     get_item, put_item = _store(stored)
     set_scope = AsyncMock(return_value={"version": 8})
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
-    ), patch("scope_profiles.get_scope", new=AsyncMock(return_value=_scope())), patch(
-        "scope_profiles.set_scope", new=set_scope
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.get_scope", new=AsyncMock(return_value=_scope())),
+        patch("scope_profiles.set_scope", new=set_scope),
     ):
         preview = asyncio.run(scope_profiles.preview_profile_activation("work"))
         result = asyncio.run(
@@ -335,8 +347,9 @@ def test_rename_profile_preserves_scope_byte_identically():
     }
     get_item, put_item = _store(stored)
 
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
     ):
         result = asyncio.run(scope_profiles.rename_profile("default", "admin"))
 
@@ -364,8 +377,9 @@ def test_rename_profile_idempotent_when_already_renamed():
     }
     get_item, put_item = _store(stored)
 
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
     ):
         result = asyncio.run(scope_profiles.rename_profile("default", "admin"))
 
@@ -376,9 +390,11 @@ def test_rename_profile_idempotent_when_already_renamed():
 def test_seed_scope_profiles_creates_missing_and_renames():
     get_item, put_item = _store(None)
 
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.get_scope", new=AsyncMock(return_value=_scope())
-    ), patch("scope_profiles.put_item", new=put_item):
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.get_scope", new=AsyncMock(return_value=_scope())),
+        patch("scope_profiles.put_item", new=put_item),
+    ):
         result = asyncio.run(scope_profiles.seed_scope_profiles())
         profiles = asyncio.run(scope_profiles.list_profiles())
         active = asyncio.run(scope_profiles.get_active_profile())
@@ -431,8 +447,12 @@ def test_seed_scope_profiles_idempotent_second_run():
         result = asyncio.run(scope_profiles.seed_scope_profiles())
         after = asyncio.run(scope_profiles.list_profiles())
 
-    assert first == {"renamed": None, "created": ["completeautomate", "vimalmenon"]}
-    assert result == {"renamed": None, "created": []}
+    assert first == {
+        "renamed": None,
+        "created": ["completeautomate", "vimalmenon"],
+        "remitted": ["admin"],
+    }
+    assert result == {"renamed": None, "created": [], "remitted": []}
     assert after == before
     assert (
         next(profile for profile in after if profile["name"] == "admin")[
@@ -459,9 +479,11 @@ def test_activate_profile_rejects_empty_scope_text():
     get_item, put_item = _store(stored)
     set_scope = AsyncMock()
 
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
-    ), patch("scope_profiles.set_scope", new=set_scope):
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.set_scope", new=set_scope),
+    ):
         with pytest.raises(ValueError, match="scope_text is empty"):
             asyncio.run(scope_profiles.activate_profile("work"))
 
@@ -484,9 +506,11 @@ def test_activate_profile_rejects_empty_in_scope():
     get_item, put_item = _store(stored)
     set_scope = AsyncMock()
 
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
-    ), patch("scope_profiles.set_scope", new=set_scope):
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.set_scope", new=set_scope),
+    ):
         with pytest.raises(ValueError, match="in_scope is empty"):
             asyncio.run(scope_profiles.activate_profile("work"))
 
@@ -509,10 +533,11 @@ def test_activate_profile_idempotent_when_already_active():
     set_scope = AsyncMock()
     get_scope = AsyncMock(return_value={"version": 5})
 
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
-    ), patch("scope_profiles.set_scope", new=set_scope), patch(
-        "scope_profiles.get_scope", new=get_scope
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.set_scope", new=set_scope),
+        patch("scope_profiles.get_scope", new=get_scope),
     ):
         result = asyncio.run(scope_profiles.activate_profile("work"))
 
@@ -537,8 +562,9 @@ def test_delete_profile_rejects_last_remaining():
     }
     get_item, put_item = _store(stored)
 
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
     ):
         with pytest.raises(
             ValueError, match="cannot delete the last remaining profile"
@@ -567,8 +593,9 @@ def test_get_allocations_defaults_when_absent():
     get_item, put_item = _store(
         {"profiles": {"admin": {"name": "admin"}}, "version": 1}
     )
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
     ):
         assert asyncio.run(scope_profiles.get_allocations()) == {
             "admin": 20,
@@ -586,9 +613,11 @@ def test_set_allocations_valid_persists_and_round_trips():
         }
     )
     allocations = {"admin": 25, "vimalmenon": 25, "completeautomate": 50}
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()):
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()),
+    ):
         assert asyncio.run(scope_profiles.set_allocations(allocations)) == allocations
         assert asyncio.run(scope_profiles.get_allocations()) == allocations
 
@@ -620,8 +649,9 @@ def test_set_allocations_rejects_invalid_without_persisting(bad):
     get_item, put_item = _store(
         {"profiles": {"admin": {"name": "admin"}}, "version": 1}
     )
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
     ):
         with pytest.raises(ValueError):
             asyncio.run(scope_profiles.set_allocations(bad))
@@ -643,9 +673,11 @@ def test_set_allocations_leaves_active_profile_and_scope_text_byte_identical():
             "version": 3,
         }
     )
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()):
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()),
+    ):
         asyncio.run(
             scope_profiles.set_allocations(
                 {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
@@ -819,7 +851,12 @@ def test_allocation_write_persists_only_allocations_key_on_profile_item():
     put_item.assert_awaited_once()
     kwargs = put_item.await_args.kwargs
     assert set(kwargs) == {
-        "profiles", "allocations", "active_profile", "version", "updated_at"
+        "profiles",
+        "allocations",
+        "active_profile",
+        "version",
+        "updated_at",
+        "remits_version",
     }
     assert kwargs["allocations"] == allocations
     assert kwargs["profiles"] == collection["profiles"]
@@ -841,9 +878,11 @@ def test_set_allocations_audits_on_success_only():
     get_item, put_item = _store(
         {"profiles": {"admin": {"name": "admin"}}, "version": 1}
     )
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit,
+    ):
         asyncio.run(
             scope_profiles.set_allocations(
                 {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
@@ -854,9 +893,11 @@ def test_set_allocations_audits_on_success_only():
     get_item, put_item = _store(
         {"profiles": {"admin": {"name": "admin"}}, "version": 1}
     )
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit2:
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit2,
+    ):
         with pytest.raises(ValueError):
             asyncio.run(
                 scope_profiles.set_allocations(
@@ -876,9 +917,11 @@ def test_set_allocations_audit_entry_has_old_new_and_actor():
         }
     )
     allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit,
+    ):
         asyncio.run(scope_profiles.set_allocations(allocations, actor="elara"))
 
     audit.assert_awaited_once_with(
@@ -898,9 +941,11 @@ def test_set_allocations_audit_defaults_actor_to_admin():
         }
     )
     allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit,
+    ):
         asyncio.run(scope_profiles.set_allocations(allocations))
 
     audit.assert_awaited_once_with(
@@ -935,12 +980,14 @@ def test_record_allocation_change_persists_audit_fields():
 
 
 def test_list_route_includes_allocations(client, admin_headers):
-    with patch("src.main.list_profiles", new=AsyncMock(return_value=[])), patch(
-        "src.main.get_active_profile", new=AsyncMock(return_value="admin")
-    ), patch(
-        "src.main.get_allocations",
-        new=AsyncMock(
-            return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+    with (
+        patch("src.main.list_profiles", new=AsyncMock(return_value=[])),
+        patch("src.main.get_active_profile", new=AsyncMock(return_value="admin")),
+        patch(
+            "src.main.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
         ),
     ):
         resp = client.get("/api/v1/oracle/scope/profiles", headers=admin_headers)
@@ -1005,9 +1052,11 @@ def test_put_allocations_route_validates_and_audits(client, admin_headers):
             "version": 1,
         }
     )
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit,
+    ):
         resp = client.put(
             "/api/v1/oracle/scope/profiles/allocations",
             json={"admin": 25, "vimalmenon": 30, "completeautomate": 45},
@@ -1019,7 +1068,9 @@ def test_put_allocations_route_validates_and_audits(client, admin_headers):
     audit.assert_awaited_once()
 
 
-def test_put_allocations_route_emits_exactly_one_audit_with_actor(client, admin_headers):
+def test_put_allocations_route_emits_exactly_one_audit_with_actor(
+    client, admin_headers
+):
     get_item, put_item = _store(
         {
             "profiles": {"admin": {"name": "admin"}},
@@ -1029,9 +1080,11 @@ def test_put_allocations_route_emits_exactly_one_audit_with_actor(client, admin_
         }
     )
     allocations = {"admin": 25, "vimalmenon": 30, "completeautomate": 45}
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit,
+    ):
         resp = client.put(
             "/api/v1/oracle/scope/profiles/allocations",
             json=allocations,
@@ -1051,9 +1104,11 @@ def test_put_allocations_route_422_without_audit(client, admin_headers):
     get_item, put_item = _store(
         {"profiles": {"admin": {"name": "admin"}}, "version": 1}
     )
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit,
+    ):
         resp = client.put(
             "/api/v1/oracle/scope/profiles/allocations",
             json={"admin": 20, "vimalmenon": 30, "completeautomate": 49},
@@ -1071,8 +1126,9 @@ def test_set_allocations_rejects_min_10_violation():
     get_item, put_item = _store(
         {"profiles": {"admin": {"name": "admin"}}, "version": 1}
     )
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
     ):
         with pytest.raises(ValueError, match="at least 10"):
             asyncio.run(
@@ -1093,8 +1149,9 @@ def test_set_allocations_rejects_swing_gt_10():
             "version": 1,
         }
     )
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
     ):
         with pytest.raises(ValueError, match="may not change by more than 10 points"):
             asyncio.run(
@@ -1116,9 +1173,11 @@ def test_set_allocations_allows_exactly_10_swing():
         }
     )
     allocations = {"admin": 30, "vimalmenon": 30, "completeautomate": 40}
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()):
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()),
+    ):
         result = asyncio.run(scope_profiles.set_allocations(allocations))
 
     assert result == allocations
@@ -1134,9 +1193,11 @@ def test_set_allocations_allows_exactly_10_percent():
         }
     )
     allocations = {"admin": 10, "vimalmenon": 40, "completeautomate": 50}
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()):
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()),
+    ):
         result = asyncio.run(scope_profiles.set_allocations(allocations))
 
     assert result == allocations
@@ -1151,9 +1212,11 @@ def test_set_allocations_exempts_swing_on_default_init():
         }
     )
     allocations = {"admin": 50, "vimalmenon": 20, "completeautomate": 30}
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()):
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()),
+    ):
         result = asyncio.run(scope_profiles.set_allocations(allocations))
 
     assert result == allocations
@@ -1168,9 +1231,11 @@ def test_put_allocations_route_422_on_swing_violation(client, admin_headers):
             "version": 1,
         }
     )
-    with patch("scope_profiles.get_item", get_item), patch(
-        "scope_profiles.put_item", put_item
-    ), patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit:
+    with (
+        patch("scope_profiles.get_item", get_item),
+        patch("scope_profiles.put_item", put_item),
+        patch("scope_profiles.record_allocation_change", new=AsyncMock()) as audit,
+    ):
         resp = client.put(
             "/api/v1/oracle/scope/profiles/allocations",
             json={"admin": 31, "vimalmenon": 30, "completeautomate": 39},
@@ -1191,8 +1256,9 @@ def test_record_profile_usage_increments_oracle_query_count():
         "version": 1,
     }
     get_item, put_item = _store(stored)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
     ):
         result = asyncio.run(
             scope_profiles.record_profile_usage("admin", "oracle_query")
@@ -1209,8 +1275,9 @@ def test_record_profile_usage_increments_po_pick_count():
         "version": 1,
     }
     get_item, put_item = _store(stored)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
     ):
         result = asyncio.run(scope_profiles.record_profile_usage("admin", "po_pick"))
 
@@ -1229,8 +1296,9 @@ def test_record_profile_usage_coerces_stored_string_counts():
         "version": 1,
     }
     get_item, put_item = _store(stored)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
     ):
         result = asyncio.run(
             scope_profiles.record_profile_usage("admin", "oracle_query")
@@ -1246,8 +1314,9 @@ def test_record_profile_usage_missing_profile_returns_empty():
         "version": 1,
     }
     get_item, put_item = _store(stored)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
     ):
         result = asyncio.run(
             scope_profiles.record_profile_usage("nope", "oracle_query")
@@ -1283,12 +1352,11 @@ def test_record_active_profile_usage_increments_active_profile():
         "version": 1,
     }
     get_item, put_item = _store(stored)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
     ):
-        result = asyncio.run(
-            scope_profiles.record_active_profile_usage("po_pick")
-        )
+        result = asyncio.run(scope_profiles.record_active_profile_usage("po_pick"))
 
     assert result["po_pick_count"] == 1
     assert put_item.await_args.kwargs["profiles"]["admin"]["po_pick_count"] == 0
@@ -1308,14 +1376,12 @@ def test_activate_profile_stamps_last_applied():
         "version": 1,
     }
     get_item, put_item = _store(stored)
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.put_item", new=put_item
-    ), patch(
-        "scope_profiles.get_scope", new=AsyncMock(return_value=_scope())
-    ), patch(
-        "scope_profiles.set_scope", new=AsyncMock(return_value={"version": 4})
-    ), patch(
-        "scope_profiles.requires_activation_confirmation", return_value=False
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.get_scope", new=AsyncMock(return_value=_scope())),
+        patch("scope_profiles.set_scope", new=AsyncMock(return_value={"version": 4})),
+        patch("scope_profiles.requires_activation_confirmation", return_value=False),
     ):
         result = asyncio.run(scope_profiles.activate_profile("work", actor="elara"))
 
