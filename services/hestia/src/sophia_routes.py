@@ -36,6 +36,7 @@ from code_analysis import (
     list_suggestions,
     suggest_improvement_stories,
 )
+from code_findings import list_findings
 from config import settings
 from content_store import create_item as store_create_item
 from content_store import delete_item as store_delete_item
@@ -51,7 +52,7 @@ from design_review_store import (
     update_review,
 )
 from designer_agent import run_designer_review
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from marker_scan import (
     build_marker_counts,
     emit_marker_stories,
@@ -167,6 +168,8 @@ from sophia_models import (
     CodeAnalysisListResponse,
     CodeAnalysisResponse,
     CodeAnalyzeRequest,
+    CodeFinding,
+    CodeFindingListResponse,
     CodeSuggestion,
     CodeSuggestionAcceptResponse,
     CodeSuggestionListResponse,
@@ -2554,6 +2557,38 @@ async def code_get_analysis(identifier: str):
     if result is None:
         raise HTTPException(status_code=404, detail="analysis not found")
     return CodeAnalysisResponse(**result)
+
+
+@router.get(
+    "/api/v1/code/findings",
+    response_model=CodeFindingListResponse,
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_list_findings(
+    status: str | None = None,
+    repo: str | None = None,
+    severity: str | None = None,
+    category: str | None = None,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    """List persisted code-analysis findings with status/repo/severity/category filters."""
+    try:
+        result = await list_findings(
+            status=status,
+            repo=repo,
+            severity=severity,
+            category=category,
+            limit=limit,
+            offset=offset,
+        )
+        return CodeFindingListResponse(
+            items=[CodeFinding(**item) for item in result.get("items", [])]
+        )
+    except UpstreamError as exc:
+        logger.error("code findings listing failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @router.post(
