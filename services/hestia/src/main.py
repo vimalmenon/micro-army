@@ -52,6 +52,10 @@ from agent_lessons_models import (
 )
 from agent_outcome_models import AgentOutcomeListResponse
 from agent_outcomes import list_outcomes
+from agent_self_improvement import (
+    build_agent_summary,
+    check_agent_self_improvement_and_notify,
+)
 from agent_skills import SkillNotFoundError as AgentSkillNotFoundError
 from agent_skills import add_skill as add_agent_skill
 from agent_skills import get_skill_kill_switch, list_effective_prompt_snapshots
@@ -69,11 +73,6 @@ from agent_skills_models import (
     SkillKillSwitchRequest,
     SkillKillSwitchResponse,
 )
-from profile_guardrail_models import (
-    AgentRunAuditListResponse,
-    ProfileGuardrailReport,
-)
-from profile_guardrails import build_guardrail_report, list_run_audits
 from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
@@ -215,6 +214,11 @@ from oracle_scope import (
 )
 from po import record_state_attribution
 from portfolio import get_portfolio
+from profile_guardrail_models import (
+    AgentRunAuditListResponse,
+    ProfileGuardrailReport,
+)
+from profile_guardrails import build_guardrail_report, list_run_audits
 from profile_progress import build_profile_progress
 from profile_progress_chat import (
     UnknownProfileError,
@@ -1034,6 +1038,41 @@ async def internal_agent_lessons_digest_endpoint(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/agent-self-improvement/summary",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def agent_self_improvement_summary(agents: str | None = None) -> dict:
+    names = (
+        [part.strip() for part in agents.split(",") if part.strip()] if agents else None
+    )
+    try:
+        return await build_agent_summary(names)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/agent-self-improvement/alerts/check",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def agent_self_improvement_alerts_check() -> dict:
+    return await check_agent_self_improvement_and_notify()
+
+
+@app.post(
+    "/api/v1/internal/agent-self-improvement/alerts/check",
+    tags=["system"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_agent_self_improvement_alerts_check() -> dict:
+    return await check_agent_self_improvement_and_notify()
 
 
 @app.post("/internal/kokoro/speech")

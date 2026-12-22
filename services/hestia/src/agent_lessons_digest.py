@@ -402,7 +402,7 @@ def _dry_run_message(
         )
 
 
-async def digest_lessons_for_agent(
+async def _digest_lessons_for_agent(
     agent_id: str,
     *,
     max_lessons: int = DEFAULT_DIGEST_LESSONS,
@@ -570,6 +570,35 @@ async def digest_lessons_for_agent(
     }
 
 
+async def digest_lessons_for_agent(
+    agent_id: str,
+    *,
+    max_lessons: int = DEFAULT_DIGEST_LESSONS,
+    dry_run: bool = False,
+) -> dict:
+    """Run a digest and publish metrics/digest-state (dry-run skips state)."""
+    result = await _digest_lessons_for_agent(
+        agent_id, max_lessons=max_lessons, dry_run=dry_run
+    )
+    if not dry_run and result.get("agent_id"):
+        try:
+            from agent_self_improvement import record_digest_run
+
+            await record_digest_run(
+                result["agent_id"],
+                "success" if result.get("error") is None else "failed",
+                changed=bool(result.get("changed")),
+                error=result.get("error"),
+            )
+        except Exception as exc:  # noqa: BLE001 — telemetry must never break digest
+            logger.warning(
+                "could not record digest run for %s: %s",
+                result.get("agent_id"),
+                exc,
+            )
+    return result
+
+
 async def list_lesson_sets(agent_id: str) -> dict:
     key = _normalize_agent_id(agent_id)
     doc = await get_item(LESSON_SETS_APP, key)
@@ -733,13 +762,23 @@ async def run_lessons_digests(
             recent = list(await list_outcomes(limit=MAX_DIGEST_OUTCOMES * 4))
         except Exception as exc:  # noqa: BLE001 — fail soft
             logger.warning("agent lessons digest run failed to list outcomes: %s", exc)
-            return {
+            result = {
                 "processed": 0,
                 "changed": 0,
                 "dry_run": dry_run,
                 "agents": [],
                 "error": "outcome read failed",
             }
+            if not dry_run:
+                try:
+                    from agent_self_improvement import record_digest_job_run
+
+                    await record_digest_job_run(
+                        "failed", processed=0, changed=0, error=result["error"]
+                    )
+                except Exception as record_exc:  # noqa: BLE001
+                    logger.warning("could not record digest job run: %s", record_exc)
+            return result
         names = sorted(
             {_strip(_outcome_field(outcome, "agent_id")) for outcome in recent} - {""}
         )
@@ -762,13 +801,26 @@ async def run_lessons_digests(
             logger.warning("agent lessons digest failed for %s: %s", name, exc)
             result = _error_result(name, dry_run, str(exc))
         results.append(result)
-    return {
+    result = {
         "processed": len(results),
         "changed": sum(1 for item in results if item.get("changed")),
         "dry_run": dry_run,
         "agents": results,
         "error": None,
     }
+    if not dry_run:
+        try:
+            from agent_self_improvement import record_digest_job_run
+
+            await record_digest_job_run(
+                "success" if result["error"] is None else "failed",
+                processed=result["processed"],
+                changed=result["changed"],
+                error=result["error"],
+            )
+        except Exception as exc:  # noqa: BLE001 — telemetry must never break digest
+            logger.warning("could not record digest job run: %s", exc)
+    return result
 
 
 # Compatibility aliases for callers using shorter/longer names.

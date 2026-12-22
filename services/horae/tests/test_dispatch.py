@@ -83,6 +83,11 @@ def test_resolve_target_new_k8s_service_commands(monkeypatch) -> None:
             "POST",
             "/api/v1/internal/agent-lessons/digest",
         ),
+        (
+            "agent_self_improvement_alerts",
+            "POST",
+            "/api/v1/internal/agent-self-improvement/alerts/check",
+        ),
         ("health_alert_check", "POST", "/api/v1/self-health/check"),
         ("story_finisher", "POST", "/api/v1/internal/in-progress-refresh"),
         ("ai_po_digest", "POST", "/po/digest"),

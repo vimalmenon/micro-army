@@ -16,7 +16,7 @@ HK = "Asia/Hong_Kong"
 
 def test_scope_allocation_proposal_seed() -> None:
     proposal_jobs = [job for job in registry.SEED_JOBS if job["name"] == NAME]
-    assert len(registry.SEED_JOBS) == 21
+    assert len(registry.SEED_JOBS) == 22
     assert proposal_jobs == [
         {
             "name": NAME,
@@ -53,6 +53,7 @@ def test_scope_allocation_proposal_seed() -> None:
         "ux-story-generator": ("0 */3 * * *", HK),
         "daily-digest": ("0 4 * * *", "UTC"),
         "agent-lessons-digest": ("0 5 * * *", HK),
+        "agent-self-improvement-alerts": ("30 * * * *", HK),
         "health-alert-check": ("*/15 * * * *", HK),
         "story-finisher": ("*/15 * * * *", HK),
         "ai-po-digest": ("30 8 * * *", HK),
