@@ -19,17 +19,15 @@ from sophia_models import (
 from shared.profiles import ProfileLabelError
 
 
-def _oracle_context(
-    profile="vimalmenon", scope="Vimal portfolio scope", focus="SEO growth"
-):
+def _oracle_context(profile="vimalmenon"):
     return {
         "profile": profile,
         "exists": True,
         "label": profile.title(),
-        "scope_text": scope,
+        "scope_text": "Legacy scope",
         "in_scope": ["portfolio"],
         "out_of_scope": ["admin"],
-        "focus": focus,
+        "focus": "Legacy focus",
         "focus_feature": "SEO",
     }
 
@@ -47,12 +45,18 @@ def _run_oracle(profile=None, context=None, error=None):
     get_focus = AsyncMock(return_value=context or _oracle_context())
     if error is not None:
         get_focus = AsyncMock(side_effect=error)
+    scopes = {"admin": "Admin platform scope", "vimalmenon": "Vimal portfolio scope"}
+    focuses = {"admin": "Platform reliability", "vimalmenon": "SEO growth"}
     with (
         patch(
             "oracle.list_guidelines",
             new=AsyncMock(return_value=[{"id": "g1", "title": "T", "content": "C"}]),
         ),
-        patch("oracle.get_scope_text", new=AsyncMock(return_value="Global scope")),
+        patch("oracle.get_scope_text", new=AsyncMock(side_effect=scopes.__getitem__)),
+        patch(
+            "oracle.list_focus_areas",
+            new=AsyncMock(side_effect=lambda *, profile: {"active": focuses[profile]}),
+        ),
         patch("oracle.get_knowledge_context", new=AsyncMock(return_value="")),
         patch("oracle.get_parameters", new=AsyncMock(return_value=[])),
         patch("oracle.generate_text", new=generate),
@@ -63,11 +67,7 @@ def _run_oracle(profile=None, context=None, error=None):
         patch.object(
             oracle.scope_profiles,
             "get_active_profile_focus",
-            AsyncMock(
-                return_value=_oracle_context(
-                    "admin", "Admin platform scope", "Platform reliability"
-                )
-            ),
+            AsyncMock(return_value=_oracle_context("admin")),
         ),
     ):
         result = asyncio.run(oracle.query_oracle("Should we ship?", profile=profile))

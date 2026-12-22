@@ -41,6 +41,7 @@ async def record_scope_change(
     old_out_of_scope: list[str],
     new_out_of_scope: list[str],
     action: str = "update",
+    profile: str | None = None,
 ) -> dict:
     event_id = f"audit-{uuid.uuid4().hex[:12]}"
     doc = {
@@ -56,6 +57,8 @@ async def record_scope_change(
         "in_scope": _diff_lists(old_in_scope, new_in_scope),
         "out_of_scope": _diff_lists(old_out_of_scope, new_out_of_scope),
     }
+    if profile is not None:
+        doc["profile"] = profile
     await put_item(SCOPE_AUDIT_APP, event_id, **doc)
     logger.info(
         "scope change audited: %s (v%s -> v%s by %s)",
@@ -245,7 +248,7 @@ async def record_parameter_review(
     return doc
 
 
-async def list_audit_events(limit: int = 50) -> list[dict]:
+async def list_audit_events(limit: int = 50, profile: str | None = None) -> list[dict]:
     items = await query_items(SCOPE_AUDIT_APP)
     events = [
         {
@@ -254,6 +257,13 @@ async def list_audit_events(limit: int = 50) -> list[dict]:
         }
         for item in items
     ]
+    if profile is not None:
+        wanted = profile.strip().lower()
+        events = [
+            event
+            for event in events
+            if (event.get("profile") or "").strip().lower() == wanted
+        ]
     events.sort(key=lambda item: item.get("changed_at") or "", reverse=True)
     return events[:limit]
 

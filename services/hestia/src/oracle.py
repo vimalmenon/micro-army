@@ -15,7 +15,7 @@ from clio_client import get_item, put_item, query_items
 from config import settings
 from fail_soft import fail_soft_call
 from feature_classifier import rollup_story_features
-from focus_areas import derive_focus_areas, get_active_focus_area
+from focus_areas import derive_focus_areas, get_active_focus_area, list_focus_areas
 from issue_client import get_backlog
 from oracle_parameters import (
     MAX_PARAMETERS,
@@ -310,10 +310,9 @@ async def _oracle_profile_context(profile: str | None) -> dict:
     except Exception as exc:  # noqa: BLE001 — fall back to admin when unavailable
         logger.warning("oracle: active profile context failed: %s", exc)
         context = {}
-    resolved = context.get("profile") or "admin"
     if not context.get("exists"):
         return {
-            "profile": resolved,
+            "profile": "admin",
             "exists": False,
             "label": "",
             "scope_text": "",
@@ -346,8 +345,37 @@ async def query_oracle(question: str, profile: str | None = None) -> dict:
             f"{guideline.get('content', '')}"
             for guideline in guidelines
         )
-        scope_text = (context.get("scope_text") or "").strip() or await get_scope_text()
-        focus = (context.get("focus") or "").strip()
+        scope_text = ""
+        use_profile_scope = profile is not None or context.get("exists")
+        for args in ((resolved_profile,), ()) if use_profile_scope else ((),):
+            try:
+                scope_text = (await get_scope_text(*args) or "").strip()
+            except Exception as exc:
+                logger.warning(
+                    "oracle: scope read failed for %s: %s",
+                    args[0] if args else "global",
+                    exc,
+                )
+            if scope_text:
+                break
+        scope_text = scope_text or (context.get("scope_text") or "").strip()
+
+        focus = ""
+        try:
+            catalog = await list_focus_areas(profile=resolved_profile)
+            focus = (catalog.get("active") or "").strip() or next(
+                (
+                    entry.strip()
+                    for entry in catalog.get("focuses") or []
+                    if entry.strip()
+                ),
+                "",
+            )
+        except Exception as exc:
+            logger.warning(
+                "oracle: focus read failed for %r: %s", resolved_profile, exc
+            )
+        focus = focus or (context.get("focus") or "").strip()
         focus_line = (
             f" The current Oracle focus for profile {resolved_profile} is: {focus}."
             if focus
@@ -371,6 +399,17 @@ async def query_oracle(question: str, profile: str | None = None) -> dict:
             "recommend adding a guideline."
         )
         parameters = await get_parameters()
+        if use_profile_scope:
+            # The synthesized scope parameters come from the global document.
+            parameters = [
+                (
+                    {**parameter, "value": scope_text}
+                    if parameter["key"] == "scope_text"
+                    else parameter
+                )
+                for parameter in parameters
+                if parameter["key"] not in ("in_scope", "out_of_scope")
+            ]
         parameters_block = (
             f"\n\n{render_parameters_block(parameters)}" if parameters else ""
         )
@@ -385,6 +424,7 @@ async def query_oracle(question: str, profile: str | None = None) -> dict:
             "(a specific question to disambiguate). Otherwise set "
             '"clarifying_question" to an empty string. '
             "Do not wrap the JSON in markdown.\n\n"
+            f"Profile scope ({resolved_profile}): {scope_text}\n\n"
             f"Question: {question}\n\n"
             f"Guidelines:\n{guideline_context}"
             f"{knowledge_block}"

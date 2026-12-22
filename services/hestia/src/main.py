@@ -215,6 +215,7 @@ from oracle_scope import (
     list_versions,
     patch_scope,
     rollback_scope,
+    seed_profile_scopes,
     set_scope,
 )
 from po import record_state_attribution
@@ -535,6 +536,10 @@ async def lifespan(app: FastAPI):
         await seed_scope_profiles()
     except Exception as exc:  # fail-soft: hestia must boot even if Clio is down
         logger.warning("scope profile seeding failed: %s", exc)
+    try:
+        await seed_profile_scopes()
+    except Exception as exc:
+        logger.warning("oracle profile scope seeding failed: %s", exc)
     try:
         await migrate_focus_store()
     except Exception as exc:
@@ -3560,10 +3565,14 @@ async def oracle_get_knowledge():
     tags=["oracle"],
     dependencies=[Depends(require_admin)],
 )
-async def oracle_get_scope():
+async def oracle_get_scope(profile: str | None = Query(None)):
     """Return the current (editable, versioned) Oracle scope."""
     try:
-        return OracleScope(**await get_scope())
+        return OracleScope(**await get_scope(profile))
+    except UnknownScopeProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -3574,7 +3583,9 @@ async def oracle_get_scope():
     tags=["oracle"],
     dependencies=[Depends(require_admin)],
 )
-async def oracle_update_scope(body: OracleScopeUpdateRequest):
+async def oracle_update_scope(
+    body: OracleScopeUpdateRequest, profile: str | None = Query(None)
+):
     """Update the Oracle scope (creates a new version; optional optimistic concurrency)."""
     try:
         return OracleScope(
@@ -3583,8 +3594,11 @@ async def oracle_update_scope(body: OracleScopeUpdateRequest):
                 body.in_scope,
                 body.out_of_scope,
                 expected_version=body.expected_version,
+                profile=profile,
             )
         )
+    except UnknownScopeProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ScopeVersionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except ScopeConflictError as exc:
@@ -3607,7 +3621,9 @@ async def oracle_update_scope(body: OracleScopeUpdateRequest):
     tags=["oracle"],
     dependencies=[Depends(require_admin)],
 )
-async def oracle_patch_scope(body: OracleScopePatchRequest):
+async def oracle_patch_scope(
+    body: OracleScopePatchRequest, profile: str | None = Query(None)
+):
     """Partially update the Oracle scope (merges provided fields; creates a new version)."""
     try:
         return OracleScope(
@@ -3616,8 +3632,11 @@ async def oracle_patch_scope(body: OracleScopePatchRequest):
                 body.in_scope,
                 body.out_of_scope,
                 expected_version=body.expected_version,
+                profile=profile,
             )
         )
+    except UnknownScopeProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ScopeVersionConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except ScopeConflictError as exc:
@@ -3643,13 +3662,19 @@ async def oracle_patch_scope(body: OracleScopePatchRequest):
     dependencies=[Depends(require_admin)],
     tags=["oracle"],
 )
-async def get_oracle_scope_versions() -> OracleScopeVersionListResponse:
+async def get_oracle_scope_versions(
+    profile: str | None = Query(None),
+) -> OracleScopeVersionListResponse:
     """Return the current Oracle scope and its version history."""
     try:
-        vals = await list_versions()
+        vals = await list_versions(profile)
         return OracleScopeVersionListResponse(
             items=[OracleScopeVersion(**v) for v in vals]
         )
+    except UnknownScopeProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -3662,10 +3687,15 @@ async def get_oracle_scope_versions() -> OracleScopeVersionListResponse:
 )
 async def get_oracle_scope_audit(
     limit: int = Query(50, ge=1, le=200),
+    profile: str | None = Query(None),
 ) -> ScopeAuditEventListResponse:
     """Return recent applied Oracle scope changes and duplicate flag decisions."""
     try:
-        events = await list_audit_events(limit)
+        events = (
+            await list_audit_events(limit)
+            if profile is None
+            else await list_audit_events(limit, profile=profile)
+        )
         return ScopeAuditEventListResponse(
             items=[ScopeAuditEvent(**event) for event in events]
         )
@@ -3679,16 +3709,22 @@ async def get_oracle_scope_audit(
     dependencies=[Depends(require_admin)],
     tags=["oracle"],
 )
-async def get_oracle_scope_version(version: int) -> OracleScopeVersion:
+async def get_oracle_scope_version(
+    version: int, profile: str | None = Query(None)
+) -> OracleScopeVersion:
     """Return a specific Oracle scope version."""
     try:
-        v = await get_version(version)
+        v = await get_version(version, profile)
         if v is None:
             raise HTTPException(
                 status_code=404,
                 detail=f"version {version} not found",
             )
         return OracleScopeVersion(**v)
+    except UnknownScopeProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -3702,10 +3738,11 @@ async def get_oracle_scope_version(version: int) -> OracleScopeVersion:
 async def diff_oracle_scope_versions(
     a: int = Query(...),
     b: int = Query(...),
+    profile: str | None = Query(None),
 ) -> OracleScopeDiff:
     """Return the diff between two Oracle scope versions."""
     try:
-        d = await diff_versions(a, b)
+        d = await diff_versions(a, b, profile)
         if d is None:
             raise HTTPException(
                 status_code=404,
@@ -3723,6 +3760,10 @@ async def diff_oracle_scope_versions(
                 "out_of_scope_removed": d["out_of_scope"]["removed"],
             }
         )
+    except UnknownScopeProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -3735,11 +3776,26 @@ async def diff_oracle_scope_versions(
 )
 async def rollback_oracle_scope(
     body: OracleScopeRollbackRequest,
+    profile: str | None = Query(None),
 ) -> OracleScope:
     """Rollback the Oracle scope to a previous version."""
     try:
-        result = await rollback_scope(body.version, body.updated_by)
+        result = await rollback_scope(
+            body.version, body.updated_by, body.reason, profile=profile
+        )
         return OracleScope(**result)
+    except UnknownScopeProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ScopeVersionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ScopeConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=ScopeValidationError(
+                conflicts=[ScopeConflict(**c) for c in exc.conflicts],
+                message=exc.message,
+            ).model_dump(),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except UpstreamError as exc:
