@@ -2,8 +2,11 @@
 
 from urllib.parse import quote
 
+from agent_lessons import inject_lessons
 from config import settings
 from pythia_client import generate_text
+
+ANOMALY_AGENT_ID = "anomaly-explainer"
 
 
 def grafana_explore_url(promql: str) -> str:
@@ -27,6 +30,7 @@ async def explain(
         + "\n\nGive a one-paragraph probable cause in plain English. "
         "Do not invent specifics that are not in the data."
     )
-    return await generate_text(
-        prompt, system="You are a homelab SRE diagnosing a metric anomaly."
+    system = await inject_lessons(
+        ANOMALY_AGENT_ID, "You are a homelab SRE diagnosing a metric anomaly."
     )
+    return await generate_text(prompt, system=system)

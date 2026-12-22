@@ -6,6 +6,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 
+from agent_lessons import inject_lessons
 from clio_client import put_item
 from issue_client import get_backlog
 from po import _existing_titles, _is_duplicate_title, create_story, suggest_next
@@ -15,6 +16,7 @@ from story_states import TERMINAL_STATES as _TERMINAL_STATES
 logger = logging.getLogger(__name__)
 
 MAX_OPEN_UX_STORIES = 3
+UX_AGENT_ID = "ux-designer"
 DECISION_APP = "ux-story-generator"
 DEFAULT_PRIORITY = 3
 UX_PREFIX = "UX:"
@@ -115,7 +117,13 @@ If no genuinely new improvement is warranted, return:
 {{"title": "", "description": "", "priority": 3}}
 """.strip()
 
-    candidate = parse_candidate(await generate_text(prompt))
+    system = await inject_lessons(UX_AGENT_ID)
+    raw = (
+        await generate_text(prompt, system=system)
+        if system
+        else await generate_text(prompt)
+    )
+    candidate = parse_candidate(raw)
     if candidate is not None:
         candidate["title"] = ensure_ux_prefix(candidate["title"])
     return candidate

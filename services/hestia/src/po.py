@@ -17,6 +17,7 @@ import httpx
 import mnemosyne_client
 import scope_profiles
 import story_templates
+from agent_lessons import inject_lessons
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import (
     ClioConflictError,
@@ -78,6 +79,7 @@ from shared.qa_evidence import is_http_url
 logger = logging.getLogger(__name__)
 
 LEAD_STAGE_APP = "CA#Lead"
+PO_AGENT_ID = "product-owner"
 
 # States that mean a story is no longer actionable.
 _DONE_STATES = set(TERMINAL_STATES)
@@ -92,6 +94,15 @@ _UNPICKABLE_STATES = _DONE_STATES | {"Blocked"}
 CODING_PICKUP_STATES: frozenset[str] = frozenset({"Ready"})
 ANALYSIS_TOP_N = 5
 _analysis_refresh_calls = 0
+
+
+async def _generate_text_with_lessons(prompt: str) -> str:
+    system = await inject_lessons(PO_AGENT_ID)
+    return (
+        await generate_text(prompt, system=system)
+        if system
+        else await generate_text(prompt)
+    )
 
 
 def reset_analysis_call_count() -> None:
@@ -1188,7 +1199,7 @@ async def suggest_next(
         f"{ux_line}"
         f"{main_story_line}"
     )
-    recommendation = await generate_text(prompt)
+    recommendation = await _generate_text_with_lessons(prompt)
     excluded_recommendation = False
     if active_profile:
         referenced_ids = set(re.findall(r"\bCOM-[\w-]+\b", recommendation or ""))
@@ -1332,7 +1343,7 @@ async def suggest_improvements(user_id: str = "default") -> dict:
         "Example:\n"
         '[{"title":"Add data freshness indicators","description":"Show per-widget timestamps so stale metrics are distinguishable from outages.","priority":3,"planning_benefit":"cuts triage steps from 10 to 5"}]'
     )
-    text = await generate_text(prompt)
+    text = await _generate_text_with_lessons(prompt)
     proposals = _parse_improvements(text)
     # Programmatic dedup: drop any proposal that overlaps an existing story title.
     deduped = [
@@ -1426,7 +1437,7 @@ async def suggest_story(
         '"description" (2-4 sentences including acceptance criteria), and '
         '"priority" (1=Urgent, 2=High, 3=Medium, 4=Low).'
     )
-    raw = await generate_text(prompt)
+    raw = await _generate_text_with_lessons(prompt)
     data = _parse_json_object(raw)
     title = (data.get("title") or "").strip()
     description = (data.get("description") or "").strip()
@@ -1507,7 +1518,7 @@ async def detect_drift() -> dict:
         "or connections that no longer match the backlog. List each finding as "
         "'ARTICLE — issue -> suggested fix'. If nothing looks stale, say so."
     )
-    findings = await generate_text(prompt)
+    findings = await _generate_text_with_lessons(prompt)
     return {"findings": findings}
 
 
@@ -2277,7 +2288,7 @@ async def create_story_from_input(
         '"title" (short and imperative), "description" (2-4 sentences; include acceptance '
         'criteria required on a main story), and "priority" (1=Urgent, 2=High, 3=Medium, 4=Low).'
     )
-    raw = await generate_text(prompt)
+    raw = await _generate_text_with_lessons(prompt)
     data = _parse_json_object(raw)
 
     title = (data.get("title") or input_text or "Untitled").strip()[:200]
@@ -3576,7 +3587,7 @@ async def suggest_focus() -> dict:
         '"Backup hardening" or "Admin PWA") and "reasoning" (2-3 sentences). '
         f"{_PO_SCOPE_RULE}"
     )
-    raw = await generate_text(prompt)
+    raw = await _generate_text_with_lessons(prompt)
     data = _parse_json_object(raw)
     return {
         "focus": (data.get("focus") or "").strip(),
@@ -3615,7 +3626,7 @@ async def propose_focus(user_id: str = "default") -> dict:
         '"reasoning" (2-3 sentences). '
         f"{_PO_SCOPE_RULE}"
     )
-    data = _parse_json_object(await generate_text(prompt))
+    data = _parse_json_object(await _generate_text_with_lessons(prompt))
     for field in ("focus", "reasoning"):
         value = data.get(field)
         if isinstance(value, str):

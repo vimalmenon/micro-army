@@ -22,6 +22,17 @@ import retro
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from admin_routes import router as admin_router
+from agent_lessons import (
+    AgentLessonNotFoundError,
+    add_lesson,
+    list_lessons,
+    retire_lesson,
+)
+from agent_lessons_models import (
+    AgentLesson,
+    AgentLessonAddRequest,
+    AgentLessonListResponse,
+)
 from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
@@ -506,6 +517,70 @@ app.include_router(integration_router)
 app.include_router(backup_router)
 app.include_router(secrets_router)
 app.include_router(admin_router)
+
+
+@app.get(
+    "/api/v1/agent-lessons/{agent_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agent_lessons_endpoint(
+    agent_id: str, status: str | None = None
+) -> AgentLessonListResponse:
+    try:
+        lessons = await list_lessons(agent_id, status=status)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentLessonListResponse(
+        agent_id=agent_id.strip(), items=[AgentLesson(**lesson) for lesson in lessons]
+    )
+
+
+@app.post(
+    "/api/v1/agent-lessons/{agent_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def add_agent_lesson_endpoint(
+    agent_id: str, body: AgentLessonAddRequest
+) -> AgentLesson:
+    try:
+        lesson = await add_lesson(
+            agent_id,
+            body.text,
+            source_outcome_id=body.source_outcome_id or "",
+            evidence=body.evidence or "",
+            provenance=body.provenance,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentLesson(**lesson)
+
+
+@app.delete(
+    "/api/v1/agent-lessons/{agent_id}/{lesson_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+@app.post(
+    "/api/v1/agent-lessons/{agent_id}/{lesson_id}/retire",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def retire_agent_lesson_endpoint(agent_id: str, lesson_id: str) -> AgentLesson:
+    try:
+        lesson = await retire_lesson(agent_id, lesson_id)
+    except AgentLessonNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentLesson(**lesson)
 
 
 @app.post("/internal/kokoro/speech")
