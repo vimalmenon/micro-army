@@ -55,6 +55,32 @@ def _reference(entry: str) -> tuple[str, str] | None:
     return prefix.strip().casefold(), target.strip()
 
 
+def _focus_catalog(state: dict | None, profile: str) -> tuple[set[str], dict[str, str]]:
+    catalog = state if isinstance(state, dict) else {}
+    profiles = catalog.get("profiles")
+    if isinstance(profiles, dict):
+        own = profiles.get(profile.strip().lower() or focus_areas.DEFAULT_FOCUS_PROFILE)
+        if isinstance(own, dict) and own.get("focuses"):
+            catalog = own
+    raw_focuses = catalog.get("focuses")
+    raw_features = catalog.get("features")
+    focuses = (
+        {name.casefold() for name in raw_focuses if isinstance(name, str)}
+        if isinstance(raw_focuses, list)
+        else set()
+    )
+    features = (
+        {
+            key.casefold(): value
+            for key, value in raw_features.items()
+            if isinstance(key, str) and isinstance(value, str)
+        }
+        if isinstance(raw_features, dict)
+        else {}
+    )
+    return focuses, features
+
+
 def build_profile_health(
     profiles: list[dict],
     focus_state: dict | None,
@@ -62,22 +88,6 @@ def build_profile_health(
     parameter_keys: set[str] | None,
 ) -> dict:
     """Validate profile references; ``None`` means a catalog was unavailable."""
-    focuses: set[str] = set()
-    focus_features: dict[str, str] = {}
-    if isinstance(focus_state, dict):
-        focuses = {
-            name.casefold()
-            for name in focus_state.get("focuses", [])
-            if isinstance(name, str)
-        }
-        raw_features = focus_state.get("features", {})
-        if isinstance(raw_features, dict):
-            focus_features = {
-                key.casefold(): value
-                for key, value in raw_features.items()
-                if isinstance(key, str) and isinstance(value, str)
-            }
-
     canonical_features = {feature.casefold() for feature in CANONICAL_FEATURES}
     results: list[dict] = []
 
@@ -86,6 +96,7 @@ def build_profile_health(
             continue
 
         name = profile["name"]
+        focuses, focus_features = _focus_catalog(focus_state, name)
         warnings: list[dict] = []
         seen: set[tuple[str, str, str]] = set()
 
@@ -171,7 +182,7 @@ async def run_profile_health_check() -> dict:
         }
 
     try:
-        focus_state = await focus_areas.list_focus_areas(strict=True)
+        focus_state = await focus_areas.list_all_focus_states(strict=True)
     except Exception as exc:
         logger.error("scope profile health check skipping focus catalog: %s", exc)
         focus_state = None

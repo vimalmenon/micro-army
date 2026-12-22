@@ -511,7 +511,7 @@ def test_digest_po_updates_refreshes():
     save_digest_state.assert_awaited_once()
 
 
-def test_oracle_focus_includes_active_focus():
+def test_oracle_focus_includes_active_profile_focus_and_business_intent():
     with (
         patch(
             "oracle.list_guidelines",
@@ -525,7 +525,21 @@ def test_oracle_focus_includes_active_focus():
             "oracle._get_focus_state",
             new=AsyncMock(return_value={"focused": [], "defocused": []}),
         ),
-        patch("oracle.get_active_focus_area", new=AsyncMock(return_value="Growth")),
+        patch(
+            "oracle.get_active_profile", new=AsyncMock(return_value="completeautomate")
+        ),
+        patch(
+            "scope_profiles.get_profile",
+            new=AsyncMock(
+                return_value={
+                    "business_intent": {"product": "Consultancy marketing website"},
+                    "out_of_scope": ["Admin platform"],
+                }
+            ),
+        ) as get_profile,
+        patch(
+            "oracle.get_active_focus_area", new=AsyncMock(return_value="Growth")
+        ) as get_focus,
         patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
         patch(
             "oracle.rollup_story_features",
@@ -538,10 +552,26 @@ def test_oracle_focus_includes_active_focus():
         result = _run(oracle_focus())
 
     assert result["active_focus"] == "Growth"
-    assert "Growth" in gen.await_args.args[0]
+    assert result["active_profile"] == "completeautomate"
+    assert result["derived_focus_areas"] == ["Marketing", "SEO", "Conversion"]
+    get_focus.assert_awaited_once_with(profile="completeautomate")
+    get_profile.assert_awaited_once_with("completeautomate")
+    prompt = gen.await_args.args[0]
+    assert "Growth" in prompt
+    assert (
+        "Business intent for profile completeautomate: Consultancy marketing website"
+        in prompt
+    )
+    assert (
+        "Derived focus areas for profile completeautomate: Marketing, SEO, Conversion"
+        in prompt
+    )
+    assert "Admin platform" not in prompt
 
 
-def test_oracle_focus_no_active_focus_is_none():
+def test_oracle_focus_profile_lookup_failures_use_admin_and_omit_derived_context(
+    caplog,
+):
     with (
         patch(
             "oracle.list_guidelines",
@@ -555,7 +585,17 @@ def test_oracle_focus_no_active_focus_is_none():
             "oracle._get_focus_state",
             new=AsyncMock(return_value={"focused": [], "defocused": []}),
         ),
-        patch("oracle.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch(
+            "oracle.get_active_profile",
+            new=AsyncMock(side_effect=RuntimeError("lookup failed")),
+        ),
+        patch(
+            "scope_profiles.get_profile",
+            new=AsyncMock(side_effect=RuntimeError("profile failed")),
+        ),
+        patch(
+            "oracle.get_active_focus_area", new=AsyncMock(return_value=None)
+        ) as get_focus,
         patch("oracle.get_backlog", new=AsyncMock(return_value=[])),
         patch(
             "oracle.rollup_story_features",
@@ -566,6 +606,11 @@ def test_oracle_focus_no_active_focus_is_none():
         result = _run(oracle_focus())
 
     assert result["active_focus"] is None
+    assert result["active_profile"] == "admin"
+    assert result["derived_focus_areas"] == []
+    get_focus.assert_awaited_once_with(profile="admin")
+    assert "lookup failed" in caplog.text
+    assert "profile failed" in caplog.text
 
 
 def test_fingerprint_changes_when_story_completes():

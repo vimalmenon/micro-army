@@ -24,6 +24,11 @@ LABEL_MAX_LENGTH = 120
 SCOPE_TEXT_MAX_LENGTH = 4000
 LIST_MAX_ITEMS = 50
 LIST_ITEM_MAX_LENGTH = 200
+BUSINESS_INTENT_FIELDS = ("product", "audience", "goals", "outcomes")
+BUSINESS_INTENT_TEXT_MAX_LENGTH = 500
+BUSINESS_INTENT_LIST_MAX_ITEMS = 20
+BUSINESS_INTENT_ITEM_MAX_LENGTH = 200
+DEFAULT_BUSINESS_INTENT = {"product": "", "audience": "", "goals": [], "outcomes": []}
 DEFAULT_ALLOCATION_NAMES = ("admin", "vimalmenon", "completeautomate")
 ALLOCATION_MIN = 10
 ALLOCATION_MAX = 100
@@ -34,15 +39,30 @@ DEFAULT_ALLOCATIONS_MAP = {"admin": 20, "vimalmenon": 30, "completeautomate": 50
 _NAME_RE = re.compile(NAME_PATTERN)
 
 _ALLOWED_FIELDS = {
-    "create": {"name", "label", "scope_text", "in_scope", "out_of_scope"},
+    "create": {
+        "name",
+        "label",
+        "scope_text",
+        "in_scope",
+        "out_of_scope",
+        "business_intent",
+    },
     "clone": {"name", "label"},
-    "update": {"label", "scope_text", "in_scope", "out_of_scope", "expected_version"},
+    "update": {
+        "label",
+        "scope_text",
+        "in_scope",
+        "out_of_scope",
+        "business_intent",
+        "expected_version",
+    },
 }
 _UPDATABLE_FIELDS = (
     "label",
     "scope_text",
     "in_scope",
     "out_of_scope",
+    "business_intent",
     "expected_version",
 )
 
@@ -67,6 +87,22 @@ SCOPE_PROFILE_SCHEMA = {
             "max_items": LIST_MAX_ITEMS,
             "item_max_length": LIST_ITEM_MAX_LENGTH,
         },
+        "business_intent": {
+            "required": False,
+            "type": "object",
+            "fields": {
+                "product": {"max_length": BUSINESS_INTENT_TEXT_MAX_LENGTH},
+                "audience": {"max_length": BUSINESS_INTENT_TEXT_MAX_LENGTH},
+                "goals": {
+                    "max_items": BUSINESS_INTENT_LIST_MAX_ITEMS,
+                    "item_max_length": BUSINESS_INTENT_ITEM_MAX_LENGTH,
+                },
+                "outcomes": {
+                    "max_items": BUSINESS_INTENT_LIST_MAX_ITEMS,
+                    "item_max_length": BUSINESS_INTENT_ITEM_MAX_LENGTH,
+                },
+            },
+        },
         "allocations_map": {
             "required": False,
             "type": "map",
@@ -81,6 +117,7 @@ SCOPE_PROFILE_SCHEMA = {
     "cross_field": [
         "in_scope and out_of_scope must not share the same entry",
         "update requires at least one mutable field or expected_version",
+        "business_intent lists are deduplicated case-insensitively",
         "allocations_map values must sum to 100",
     ],
 }
@@ -190,18 +227,26 @@ def _validate_scope_text(scope_text, errors: list[dict]) -> str | None:
     return normalized
 
 
-def _validate_list(field: str, value, errors: list[dict]) -> list[str] | None:
+def _validate_list(
+    field: str,
+    value,
+    errors: list[dict],
+    *,
+    max_items: int = LIST_MAX_ITEMS,
+    item_max_length: int = LIST_ITEM_MAX_LENGTH,
+    reject_duplicates: bool = True,
+) -> list[str] | None:
     if not isinstance(value, list):
         errors.append(
             _error(field, "invalid_type", f"{field} must be a list of strings")
         )
         return None
-    if len(value) > LIST_MAX_ITEMS:
+    if len(value) > max_items:
         errors.append(
             _error(
                 field,
                 "too_many",
-                f"{field} must have at most {LIST_MAX_ITEMS} entries",
+                f"{field} must have at most {max_items} entries",
             )
         )
     items: list[str] = []
@@ -220,29 +265,81 @@ def _validate_list(field: str, value, errors: list[dict]) -> list[str] | None:
                 )
             )
             continue
-        if len(item) > LIST_ITEM_MAX_LENGTH:
+        if len(item) > item_max_length:
             errors.append(
                 _error(
                     field,
                     "too_long",
                     f"{field} item {index} must be at most "
-                    f"{LIST_ITEM_MAX_LENGTH} characters",
+                    f"{item_max_length} characters",
                 )
             )
             continue
         folded = item.casefold()
         if folded in seen:
-            errors.append(
-                _error(
-                    field,
-                    "duplicate",
-                    f"{field} contains duplicate entry '{item}'",
+            if reject_duplicates:
+                errors.append(
+                    _error(
+                        field, "duplicate", f"{field} contains duplicate entry '{item}'"
+                    )
                 )
-            )
             continue
         seen.add(folded)
         items.append(item)
     return items
+
+
+def _validate_business_intent(value, errors: list[dict]) -> dict | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        errors.append(
+            _error(
+                "business_intent", "invalid_type", "business_intent must be an object"
+            )
+        )
+        return None
+
+    start = len(errors)
+    normalized = {}
+    for key in value:
+        if key not in BUSINESS_INTENT_FIELDS:
+            errors.append(
+                _error(
+                    f"business_intent.{key}", "unknown_field", f"unknown field '{key}'"
+                )
+            )
+
+    for key in ("product", "audience"):
+        raw = value.get(key)
+        if raw is None:
+            raw = ""
+        field = f"business_intent.{key}"
+        if not isinstance(raw, str):
+            errors.append(_error(field, "invalid_type", f"{key} must be a string"))
+            continue
+        text = raw.strip()
+        if len(text) > BUSINESS_INTENT_TEXT_MAX_LENGTH:
+            errors.append(
+                _error(
+                    field,
+                    "too_long",
+                    f"{key} must be at most {BUSINESS_INTENT_TEXT_MAX_LENGTH} characters",
+                )
+            )
+        normalized[key] = text
+
+    for key in ("goals", "outcomes"):
+        raw = value.get(key)
+        normalized[key] = _validate_list(
+            f"business_intent.{key}",
+            [] if raw is None else raw,
+            errors,
+            max_items=BUSINESS_INTENT_LIST_MAX_ITEMS,
+            item_max_length=BUSINESS_INTENT_ITEM_MAX_LENGTH,
+            reject_duplicates=False,
+        )
+    return normalized if len(errors) == start else None
 
 
 def cross_field_list_errors(
@@ -315,6 +412,11 @@ def validate_profile_payload(payload: dict, *, mode: str = "create") -> dict:
             if items is not None:
                 normalized[field] = items
 
+    if "business_intent" in allowed and payload.get("business_intent") is not None:
+        business_intent = _validate_business_intent(payload["business_intent"], errors)
+        if business_intent is not None:
+            normalized["business_intent"] = business_intent
+
     if "expected_version" in payload and payload.get("expected_version") is not None:
         version = payload["expected_version"]
         if isinstance(version, bool) or not isinstance(version, int) or version < 0:
@@ -333,7 +435,7 @@ def validate_profile_payload(payload: dict, *, mode: str = "create") -> dict:
             _error(
                 "payload",
                 "cross_field",
-                "at least one of label, scope_text, in_scope, out_of_scope or "
+                "at least one of label, scope_text, in_scope, out_of_scope, business_intent or "
                 "expected_version is required",
             )
         )
