@@ -84,7 +84,7 @@ def test_cap_noop_when_at_cap():
         patch("ux_story_generator.get_backlog", new=AsyncMock(return_value=backlog)),
         patch("ux_story_generator.put_item", new=AsyncMock()),
         patch("ux_story_generator.suggest_next", new=suggest_next),
-        patch("ux_story_generator.create_story", new=create_story),
+        patch("po.create_story", new=create_story),
     ):
         result = asyncio.run(ux_story_generator.run_ux_story_generation())
         del backlog[0]["identifier"]
@@ -128,7 +128,7 @@ def test_dedupe_noop_when_overlap():
                 )
             ),
         ),
-        patch("ux_story_generator.create_story", new=AsyncMock()) as create_story,
+        patch("po.create_story", new=AsyncMock()) as create_story,
     ):
         result = asyncio.run(ux_story_generator.run_ux_story_generation())
 
@@ -152,7 +152,7 @@ def test_suppress_noop_when_no_candidate():
                 return_value='{"title": "", "description": "", "priority": 3}'
             ),
         ),
-        patch("ux_story_generator.create_story", new=AsyncMock()) as create_story,
+        patch("po.create_story", new=AsyncMock()) as create_story,
     ):
         result = asyncio.run(ux_story_generator.run_ux_story_generation())
 
@@ -160,7 +160,7 @@ def test_suppress_noop_when_no_candidate():
     create_story.assert_not_awaited()
 
 
-def test_creates_when_new_candidate():
+def test_stores_suggestion_when_new_candidate():
     with (
         patch("ux_story_generator.get_backlog", new=AsyncMock(return_value=[])),
         patch("ux_story_generator.put_item", new=AsyncMock()) as put_item,
@@ -186,12 +186,36 @@ def test_creates_when_new_candidate():
                 )
             ),
         ),
+        patch("po_status.list_suggestions", new=AsyncMock(return_value=[])),
         patch(
-            "ux_story_generator.create_story",
-            new=AsyncMock(return_value={"identifier": "COM-999"}),
+            "scope_profiles.get_active_story_profile",
+            new=AsyncMock(return_value="completeautomate"),
         ),
+        patch(
+            "po_status.create_ux_suggestion",
+            new=AsyncMock(return_value={"id": "ux-42"}),
+        ) as store,
+        patch("po.create_story", new_callable=AsyncMock) as create_story,
     ):
         result = asyncio.run(ux_story_generator.run_ux_story_generation())
 
-    assert result["created_identifier"] == "COM-999"
+    assert result == {
+        "created_identifier": None,
+        "reason": "suggested: ux-42",
+        "suggestion_id": "ux-42",
+    }
+    store.assert_awaited_once_with(
+        "UX: add data freshness indicators",
+        "d",
+        profile="completeautomate",
+        screen="",
+        viewport="",
+        severity="medium",
+        evidence_screenshot_ids=[],
+        priority=3,
+        source="UX Designer",
+    )
+    create_story.assert_not_awaited()
     put_item.assert_awaited_once()
+    assert put_item.call_args.kwargs["suggestion_id"] == "ux-42"
+    assert put_item.call_args.kwargs["created_identifier"] is None

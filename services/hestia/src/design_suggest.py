@@ -2,13 +2,18 @@ import base64
 import json
 import logging
 import re
+from urllib.parse import urlsplit
 
 import httpx
-
+import issue_client
+import po_status
 from agent_lessons import inject_active_lessons
 from athena_client import UpstreamError, get_article
+from fail_soft import fail_soft_call
 from screenshot_client import get_screenshot
 from vision_client import analyze_image
+
+from shared.profiles import DEFAULT_STORY_PROFILE, STORY_PROFILES
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +32,32 @@ SHARED_COMPONENT_LIBRARY = """- Badge — small rounded status pill; tone: neutr
 - StorySpecs — story spec / acceptance-criteria editor
 - Tabs / TabLinks — generic in-page or link-style tab bar
 - DataTable — semantic table with client-side paging"""
+
+
+def _screenshot_profile(rec: dict) -> str:
+    profile = str(rec.get("profile") or "").strip().lower()
+    if profile in STORY_PROFILES:
+        return profile
+    website = str(rec.get("website") or "").strip().lower()
+    try:
+        domain = (
+            urlsplit(
+                website
+                if "://" in website or website.startswith("//")
+                else f"//{website}"
+            ).hostname
+            or ""
+        )
+    except ValueError:
+        domain = ""
+    return next(
+        (
+            name
+            for name in ("completeautomate", "vimalmenon", "admin")
+            if name in domain
+        ),
+        DEFAULT_STORY_PROFILE,
+    )
 
 
 async def generate_suggestions(screenshot_id: str) -> dict:
@@ -116,29 +147,61 @@ Return no prose and no markdown fence."""
             (value for value in parsed.values() if isinstance(value, list)),
             [],
         )
-    if not isinstance(parsed, list):
+    if not isinstance(parsed, list) or not parsed:
         return result
 
-    suggestions = []
+    backlog = await fail_soft_call(
+        issue_client.get_backlog,
+        default=[],
+        logger=logger,
+        message="could not load backlog for UX suggestion dedupe",
+        level=logging.WARNING,
+    )
+    open_suggestions = await fail_soft_call(
+        po_status.list_suggestions,
+        status=po_status.STATUS_OPEN,
+        default=[],
+        logger=logger,
+        message="could not load open UX suggestions for dedupe",
+        level=logging.WARNING,
+    )
+    existing = [*backlog, *open_suggestions]
+    profile = _screenshot_profile(rec)
     for item in parsed:
         if not isinstance(item, dict):
             continue
-        if not item.get("title") and not item.get("description"):
+        title = str(item.get("title") or "").strip()
+        if not title and not item.get("description"):
+            continue
+        title = title or " ".join(str(item.get("description") or "").split())[:120]
+        if po_status.is_duplicate_title(title, existing):
             continue
 
-        severity = item.get("severity", "medium")
-        if severity not in {"high", "medium", "low"}:
+        severity = str(item.get("severity") or "").strip().lower()
+        if severity not in po_status.SEVERITY_PRIORITIES:
             severity = "medium"
 
-        suggestions.append(
-            {
-                "title": item.get("title", ""),
-                "description": item.get("description", ""),
-                "severity": severity,
-                "component": item.get("component", ""),
-                "standard": item.get("standard", ""),
-            }
+        candidate = {
+            "title": title,
+            "description": str(item.get("description") or ""),
+            "profile": profile,
+            "screen": rec.get("screen") or rec.get("scene") or rec.get("name") or "",
+            "viewport": rec.get("viewport") or "",
+            "severity": severity,
+            "evidence_screenshot_ids": [screenshot_id],
+            "component": str(item.get("component") or ""),
+            "standard": str(item.get("standard") or ""),
+            "priority": po_status.SEVERITY_PRIORITIES[severity],
+        }
+        stored = await fail_soft_call(
+            po_status.create_ux_suggestion,
+            **candidate,
+            default=candidate,
+            logger=logger,
+            message=f"could not store UX suggestion {title!r}",
+            level=logging.WARNING,
         )
+        result["suggestions"].append(stored)
+        existing.append(candidate)
 
-    result["suggestions"] = suggestions
     return result

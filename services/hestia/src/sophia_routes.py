@@ -51,7 +51,7 @@ from design_review_store import (
     update_review,
 )
 from designer_agent import run_designer_review
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from marker_scan import (
     build_marker_counts,
     emit_marker_stories,
@@ -108,6 +108,7 @@ from po import (
 )
 from po_status import (
     DEFAULT_SUGGESTION_LIMIT,
+    STATUS_OPEN,
     SuggestionNotFoundError,
     SuggestionStateError,
     create_story_from_ux_suggestion,
@@ -260,8 +261,8 @@ from sophia_models import (
     SuggestFocusResponse,
     SuggestImprovementsResponse,
     SuggestNextResponse,
-    SuggestStoryResponse,
     SuggestStoryRequest,
+    SuggestStoryResponse,
     SyncResultResponse,
     ThreadListResponse,
     ThreadResponse,
@@ -273,7 +274,9 @@ from sophia_models import (
     UserListItem,
     UserListResponse,
     UxSuggestion,
+    UxSuggestionAcceptRequest,
     UxSuggestionCreateResponse,
+    UxSuggestionDismissRequest,
     UxSuggestionListResponse,
     VapidPublicKeyResponse,
     WikiArticleListResponse,
@@ -1523,7 +1526,7 @@ async def po_suggest_story(
     claims: CognitoClaims | None = Depends(require_admin),
 ):
     """Propose a new roadmap story (propose-only — nothing is auto-created)."""
-    requested = (body.profile if body and body.profile is not None else profile)
+    requested = body.profile if body and body.profile is not None else profile
     kwargs = {
         "user_id": claims.sub if claims else "default",
         "template_id": template_id,
@@ -1644,69 +1647,116 @@ async def po_capture_status():
 
 
 @router.get(
+    "/api/v1/ux/suggest-stories",
+    response_model=UxSuggestionListResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+@router.get(
     "/po/ux-suggestions",
     response_model=UxSuggestionListResponse,
     tags=["product-owner"],
     dependencies=[Depends(require_admin)],
     name="po_ux_suggestions",
 )
-async def po_ux_suggestions(limit: int = DEFAULT_SUGGESTION_LIMIT):
+async def po_ux_suggestions(
+    request: Request,
+    limit: int = DEFAULT_SUGGESTION_LIMIT,
+    status: str = STATUS_OPEN,
+    profile: str | None = None,
+):
     try:
-        items = await list_ux_suggestions(limit=limit)
+        if "status" not in request.query_params and profile is None:
+            items = await list_ux_suggestions(limit=limit)
+        else:
+            items = await list_ux_suggestions(
+                limit=limit, status=status, profile=profile
+            )
         return UxSuggestionListResponse(items=[UxSuggestion(**item) for item in items])
     except UpstreamError as exc:
         logger.error("UX suggestion listing failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+def _ux_suggestion_actor(explicit: str | None, claims: CognitoClaims | None) -> str:
+    return (
+        (explicit or "").strip()
+        or (claims and (claims.email or claims.username or claims.sub))
+        or "admin"
+    )
+
+
+def _ux_suggestion_error(exc: Exception, suggestion_id: str) -> HTTPException:
+    if isinstance(exc, SuggestionNotFoundError):
+        status = 404
+    elif isinstance(exc, SuggestionStateError):
+        status = 409
+    elif isinstance(exc, ValueError):
+        status = 400
+    else:
+        status = 502
+        logger.error(
+            "UX suggestion %s verdict failed: %s",
+            suggestion_id,
+            exc,
+            exc_info=not isinstance(exc, UpstreamError),
+        )
+    return HTTPException(status_code=status, detail=str(exc))
+
+
+@router.post(
+    "/api/v1/ux/suggest-stories/{suggestion_id}/accept",
+    response_model=UxSuggestionCreateResponse,
+    tags=["product-owner"],
+)
 @router.post(
     "/po/ux-suggestions/{suggestion_id}/create-story",
     response_model=UxSuggestionCreateResponse,
     tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
     name="po_ux_suggestion_create_story",
 )
-async def po_ux_suggestion_create_story(suggestion_id: str):
+async def po_ux_suggestion_create_story(
+    suggestion_id: str,
+    body: UxSuggestionAcceptRequest | None = None,
+    claims: CognitoClaims | None = Depends(require_admin),
+):
+    actor = _ux_suggestion_actor(body.accepted_by if body else None, claims)
     try:
         return UxSuggestionCreateResponse(
-            **await create_story_from_ux_suggestion(suggestion_id)
+            **await create_story_from_ux_suggestion(suggestion_id, accepted_by=actor)
         )
-    except SuggestionNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SuggestionStateError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except UpstreamError as exc:
-        logger.error(
-            "creating a story from UX suggestion %s failed: %s", suggestion_id, exc
-        )
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception(
-            "unexpected error creating a story from UX suggestion %s", suggestion_id
-        )
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise _ux_suggestion_error(exc, suggestion_id) from exc
 
 
+@router.post(
+    "/api/v1/ux/suggest-stories/{suggestion_id}/dismiss",
+    response_model=UxSuggestion,
+    tags=["product-owner"],
+)
 @router.post(
     "/po/ux-suggestions/{suggestion_id}/dismiss",
     response_model=UxSuggestion,
     tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
     name="po_ux_suggestion_dismiss",
 )
-async def po_ux_suggestion_dismiss(suggestion_id: str):
+async def po_ux_suggestion_dismiss(
+    suggestion_id: str,
+    body: UxSuggestionDismissRequest | None = None,
+    claims: CognitoClaims | None = Depends(require_admin),
+):
+    actor = _ux_suggestion_actor(body.dismissed_by if body else None, claims)
     try:
-        return await dismiss_ux_suggestion(suggestion_id)
-    except SuggestionNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SuggestionStateError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except UpstreamError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return await dismiss_ux_suggestion(
+            suggestion_id, reason=body.reason if body else "", dismissed_by=actor
+        )
+    except (
+        SuggestionNotFoundError,
+        SuggestionStateError,
+        ValueError,
+        UpstreamError,
+    ) as exc:
+        raise _ux_suggestion_error(exc, suggestion_id) from exc
 
 
 @router.post(

@@ -47,10 +47,24 @@ def test_admin_ux_suggestions(client, admin_headers, query, limit):
         "items": [
             {
                 "description": "",
+                "profile": "admin",
+                "screen": "",
+                "viewport": "",
+                "severity": "medium",
+                "evidence_screenshot_ids": [],
+                "component": "",
+                "standard": "",
                 "source": "UX Designer",
                 "created_at": "",
-                "status": "pending",
+                "updated_at": "",
+                "status": "open",
+                "reason": "",
                 "created_identifier": None,
+                "created_url": None,
+                "accepted_by": "",
+                "accepted_at": "",
+                "dismissed_by": "",
+                "dismissed_at": "",
                 **item,
             }
         ]
@@ -81,14 +95,14 @@ def test_admin_create_story_from_suggestion(client, admin_headers):
         response = client.post(CREATE_PATH, headers=admin_headers)
     assert response.status_code == 200
     assert response.json() == expected
-    create.assert_awaited_once_with("s1")
+    create.assert_awaited_once_with("s1", accepted_by="vimal.webs@gmail.com")
 
 
 @pytest.mark.parametrize(
     ("error", "status"),
     [
         (SuggestionNotFoundError("UX suggestion not found"), 404),
-        (SuggestionStateError("UX suggestion is already consumed"), 409),
+        (SuggestionStateError("UX suggestion is already dismissed"), 409),
         (ValueError("invalid input"), 400),
         (UpstreamError("Clio unavailable"), 502),
         (RuntimeError("unexpected failure"), 502),
@@ -110,22 +124,31 @@ def test_admin_dismiss_ux_suggestion(client, admin_headers):
         "title": "Improve the panel",
         "priority": 2,
         "status": "dismissed",
+        "reason": "Not actionable",
+        "dismissed_by": "reviewer",
     }
     with patch(
         "sophia_routes.dismiss_ux_suggestion", new=AsyncMock(return_value=item)
     ) as dismiss:
-        response = client.post(DISMISS_PATH, headers=admin_headers)
+        response = client.post(
+            DISMISS_PATH,
+            headers=admin_headers,
+            json={"reason": "Not actionable", "dismissed_by": "reviewer"},
+        )
     assert response.status_code == 200
     assert response.json()["status"] == "dismissed"
-    dismiss.assert_awaited_once_with("s1")
+    assert response.json()["reason"] == "Not actionable"
+    dismiss.assert_awaited_once_with(
+        "s1", reason="Not actionable", dismissed_by="reviewer"
+    )
 
 
 @pytest.mark.parametrize(
     ("error", "status"),
     [
         (SuggestionNotFoundError("UX suggestion not found"), 404),
-        (SuggestionStateError("UX suggestion is already consumed"), 409),
-        (ValueError("invalid input"), 400),
+        (SuggestionStateError("UX suggestion is already accepted"), 409),
+        (ValueError("dismissal reason is required"), 400),
         (UpstreamError("Clio unavailable"), 502),
     ],
 )

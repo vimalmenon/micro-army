@@ -1906,6 +1906,7 @@ async def internal_scope_allocation_proposal():
 @app.post(
     "/api/v1/internal/ux-story-generator",
     response_model=UxStoryGeneratorResponse,
+    response_model_exclude_unset=True,
     tags=["internal"],
     dependencies=[Depends(require_internal)],
 )
