@@ -603,9 +603,14 @@ class SuggestImprovementsResponse(BaseModel):
     improvements: list[ImprovementItem]
 
 
+class SuggestStoryRequest(BaseModel):
+    profile: str | None = None
+
+
 class SuggestStoryResponse(BaseModel):
     title: str
     description: str = ""
+    profile: str = ""
     priority: int | None = None
     template_id: str | None = None
     template_version: int | None = None
@@ -641,12 +646,13 @@ class CreateStoryRequest(BaseModel):
     priority: int | None = None
     parent: str | None = None
     state: str | None = None
-    profile: str
+    profile: str | None = None
 
     @field_validator("profile")
     @classmethod
-    def _profile_on_allowlist(cls, value: str) -> str:
-        profile_label(value)  # ProfileLabelError -> 422
+    def _profile_on_allowlist(cls, value: str | None) -> str | None:
+        if value is not None:
+            profile_label(value)  # ProfileLabelError -> 422
         return value
 
 
@@ -657,14 +663,22 @@ class CreateStoryResponse(BaseModel):
 
 class CreateStoryFromInputRequest(BaseModel):
     input: str
-    profile: str = DEFAULT_STORY_PROFILE
+    profile: str | None = None
     template_id: str | None = None
+
+    @field_validator("profile")
+    @classmethod
+    def _profile_on_allowlist(cls, value: str | None) -> str | None:
+        if value is not None:
+            profile_label(value)
+        return value
 
 
 class CreateStoryFromInputResponse(BaseModel):
     identifier: str
     url: str | None = None
     title: str
+    profile: str = ""
     description: str = ""
     priority: int | None = None
     template_id: str | None = None
@@ -1099,10 +1113,12 @@ class GuidelineListResponse(BaseModel):
 
 class OracleQueryRequest(BaseModel):
     question: str
+    profile: str | None = None
 
 
 class OracleDecision(BaseModel):
     id: str
+    profile: str = ""
     question: str
     decision: str
     rationale: str

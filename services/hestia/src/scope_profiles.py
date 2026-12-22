@@ -348,6 +348,44 @@ async def get_profile(name: str) -> dict | None:
     return (await _load_collection())["profiles"].get(name)
 
 
+class UnknownScopeProfileError(ValueError):
+    """The requested scope profile does not exist."""
+
+
+def _focus_context(profile_name: str, profile: dict) -> dict:
+    in_scope = list(profile.get("in_scope", []))
+    out_of_scope = list(profile.get("out_of_scope", []))
+    stored_focus = profile.get("focus")
+    focus = stored_focus.strip() if isinstance(stored_focus, str) else ""
+    if not focus:
+        for entry in in_scope + out_of_scope:
+            if entry.casefold().startswith("focus:"):
+                focus = entry.split(":", 1)[1].strip()
+                if focus:
+                    break
+    return {
+        "profile": profile_name,
+        "exists": True,
+        "label": profile.get("label", ""),
+        "scope_text": profile.get("scope_text", ""),
+        "in_scope": in_scope,
+        "out_of_scope": out_of_scope,
+        "focus": focus or None,
+        "focus_feature": profile.get("focus_feature") or None,
+    }
+
+
+async def get_profile_focus(profile: str) -> dict:
+    """Return the scope/focus context for one named profile, or raise if unknown."""
+    if not isinstance(profile, str) or not (name := profile.strip()):
+        raise ValueError("profile name is required")
+    collection = await _load_collection(strict=True, bootstrap=False)
+    doc = collection["profiles"].get(name)
+    if doc is None:
+        raise UnknownScopeProfileError(f"unknown profile '{name}'")
+    return _focus_context(name, doc)
+
+
 async def get_active_profile_focus() -> dict:
     context = {
         "profile": None,
@@ -365,25 +403,7 @@ async def get_active_profile_focus() -> dict:
         context["profile"] = active or None
         profile = collection["profiles"].get(active) if active else None
         if profile is not None:
-            in_scope = list(profile.get("in_scope", []))
-            out_of_scope = list(profile.get("out_of_scope", []))
-            stored_focus = profile.get("focus")
-            focus = stored_focus.strip() if isinstance(stored_focus, str) else ""
-            if not focus:
-                for entry in in_scope + out_of_scope:
-                    if entry.casefold().startswith("focus:"):
-                        focus = entry.split(":", 1)[1].strip()
-                        if focus:
-                            break
-            context.update(
-                exists=True,
-                label=profile.get("label", ""),
-                scope_text=profile.get("scope_text", ""),
-                in_scope=in_scope,
-                out_of_scope=out_of_scope,
-                focus=focus or None,
-                focus_feature=profile.get("focus_feature") or None,
-            )
+            context.update(_focus_context(active, profile))
     except Exception as exc:
         logger.warning("failed to load active profile focus: %s", exc)
     return context
