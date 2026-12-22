@@ -9,6 +9,7 @@ from shared.correlation import correlation_headers
 
 from athena_client import UpstreamError
 from config import settings
+from design_profiles import validate_design_profile
 from sophia_models import DesignReview
 
 logger = logging.getLogger(__name__)
@@ -41,12 +42,17 @@ async def create_review(
     decision: str = "",
     rationale: str = "",
     author: str = "",
+    profile: str = "",
 ) -> dict:
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError("title is required")
+    profile = validate_design_profile(profile)
     now = _now()
     item = {
         "app": APP_PARTITION,
         "id": uuid.uuid4().hex[:12],
         "title": title,
+        "profile": profile,
         "target": target,
         "status": "proposed",
         "decision": decision,
@@ -65,8 +71,6 @@ async def create_review(
         "created_at": now,
         "updated_at": now,
     }
-    if not isinstance(title, str) or not title.strip():
-        raise ValueError("title is required")
     DesignReview(**item)
     await _put(item)
     return item
@@ -93,7 +97,7 @@ async def get_review(review_id: str) -> dict | None:
     return resp.json().get("item")
 
 
-async def list_reviews() -> list[dict]:
+async def list_reviews(profile: str | None = None) -> list[dict]:
     base = settings.clio_svc_url.rstrip("/")
     url = f"{base}/vimal/scan"
     async with httpx.AsyncClient(timeout=10.0) as client:
@@ -115,6 +119,13 @@ async def list_reviews() -> list[dict]:
         )
         raise UpstreamError(f"clio scan design reviews returned {resp.status_code}")
     items = resp.json().get("items", [])
+    if profile is not None:
+        wanted = validate_design_profile(profile)
+        items = [
+            item
+            for item in items
+            if isinstance(item, dict) and (item.get("profile") or "") == wanted
+        ]
     items.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
     return items
 
@@ -127,6 +138,11 @@ async def update_review(review_id: str, **fields) -> dict:
     for field in ("title", "target", "status"):
         if field in fields:
             item[field] = fields[field]
+    if "profile" in fields and fields["profile"] is not None:
+        new_profile = validate_design_profile(fields["profile"])
+        current_profile = item.get("profile") or ""
+        if new_profile != current_profile:
+            item["profile"] = new_profile
 
     has_decision = "decision" in fields and fields["decision"] is not None
     has_rationale = "rationale" in fields and fields["rationale"] is not None

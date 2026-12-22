@@ -2694,6 +2694,7 @@ class DesignReviewVersion(BaseModel):
 class DesignReview(BaseModel):
     id: str
     title: str
+    profile: str = ""
     target: str = ""
     status: str = "proposed"
     decision: str = ""
@@ -2712,6 +2713,7 @@ class DesignReview(BaseModel):
 
 class DesignReviewCreateRequest(BaseModel):
     title: str
+    profile: str = ""
     target: str = ""
     decision: str = ""
     rationale: str = ""
@@ -2720,6 +2722,7 @@ class DesignReviewCreateRequest(BaseModel):
 
 class DesignReviewUpdateRequest(BaseModel):
     title: str | None = None
+    profile: str | None = None
     target: str | None = None
     status: str | None = None
     decision: str | None = None
@@ -2748,6 +2751,7 @@ class DesignerReviewResult(BaseModel):
 class DesignerReviewRunRequest(BaseModel):
     limit: int = 5
     force: bool = False
+    profile: str | None = None
     screenshot_ids: list[str] | None = None
 
 

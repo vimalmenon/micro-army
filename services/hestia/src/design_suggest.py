@@ -9,6 +9,12 @@ import issue_client
 import po_status
 from agent_lessons import inject_active_lessons
 from athena_client import UpstreamError, get_article
+from design_profiles import (
+    component_library_for_profile,
+    profile_for_screenshot,
+    standards_article_for_profile,
+    validate_design_profile,
+)
 from fail_soft import fail_soft_call
 from screenshot_client import get_screenshot
 from vision_client import analyze_image
@@ -77,27 +83,35 @@ def _screenshot_profile(rec: dict) -> str:
     )
 
 
-async def generate_suggestions(screenshot_id: str) -> dict:
+async def generate_suggestions(
+    screenshot_id: str, profile: str | None = None
+) -> dict:
     warnings: list[str] = []
     standards_text = ""
+    requested_profile = validate_design_profile(profile)
+    rec = await get_screenshot(screenshot_id)
+    resolved_profile = requested_profile or profile_for_screenshot(rec)
+    standards_article = standards_article_for_profile(resolved_profile)
+    component_library = component_library_for_profile(resolved_profile)
 
     try:
-        std = await get_article("design-standards")
+        std = await get_article(standards_article)
         standards_text = std.get("content", "")
     except UpstreamError as exc:
         standards_text = (
-            "- Maintain clear visual hierarchy and consistent spacing.\n"
-            "- Ensure sufficient color contrast and readable typography.\n"
-            "- Keep layouts consistent, responsive, and accessible.\n\n"
-            "Shared component library:\n"
-            f"{SHARED_COMPONENT_LIBRARY}"
+            f"- Follow the {resolved_profile or 'default'} profile design standards: "
+            "clear visual hierarchy, consistent spacing, readable typography, "
+            "accessible contrast and responsive layouts across mobile, tablet, "
+            "desktop and other views.\n\n"
+            f"Shared component library for {resolved_profile or 'default'}:\n"
+            f"{component_library}"
         )
         warnings.append(f"could not fetch design standards: {exc}")
 
-    rec = await get_screenshot(screenshot_id)
     result = {
         "screenshot_id": screenshot_id,
-        "standards_article": "design-standards",
+        "profile": resolved_profile,
+        "standards_article": standards_article,
         "suggestions": [],
         "warnings": warnings,
     }
@@ -119,16 +133,17 @@ async def generate_suggestions(screenshot_id: str) -> dict:
 
     prompt = f"""{UX_PROMPT_CONTRACT}
 
-Review this screenshot as the UX Designer.
-MUST align every suggestion with the provided design standards.
+Review this screenshot as the UX Designer for profile {resolved_profile or "unknown"}.
+MUST align every suggestion with the provided {resolved_profile or "default"} profile design standards.
 
-Design standards:
+Design standards ({standards_article}):
 {standards_text}
 
-Shared component library:
-{SHARED_COMPONENT_LIBRARY}
+Shared component library for {resolved_profile or "default"}:
+{component_library}
 
 Screenshot metadata:
+- Profile: {resolved_profile or "unknown"}
 - Website: {rec.get("website", "")}
 - Scene: {rec.get("scene", "")}
 - Viewport: {rec.get("viewport", "")}
