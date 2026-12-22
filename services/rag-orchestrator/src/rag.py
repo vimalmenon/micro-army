@@ -6,7 +6,8 @@ import re
 
 from athena_client import search_articles
 from config import settings
-from pythia_client import generate, generate_text
+from agent_lessons import inject_active_lessons
+from pythia_client import SYSTEM_PROMPT, generate, generate_text
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +266,8 @@ async def answer(question: str, history: list[dict] | None = None) -> dict:
         f"Article: {a.get('title', '')}\n{a.get('content', '')}" for a in top
     )
 
-    answer_text = await generate(question, context, history=history)
+    system = await inject_active_lessons("sophia", SYSTEM_PROMPT)
+    answer_text = await generate(question, context, history=history, system=system)
 
     sources = [{"id": a.get("id", ""), "title": a.get("title", "")} for a in top]
     actions = await suggest_actions(question, answer_text)

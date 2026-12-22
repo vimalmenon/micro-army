@@ -3,7 +3,7 @@
 import json
 import logging
 
-from agent_lessons import inject_lessons
+from agent_lessons import inject_active_lessons
 from athena_client import UpstreamError
 from pythia_client import generate_text
 
@@ -106,7 +106,7 @@ async def research_brief(topic: str, angle: str, sources: list[dict]) -> dict:
         '- "unique": what makes this piece distinctive (1-2 sentences, string)\n'
         "Return ONLY the JSON object."
     )
-    raw = await generate_text(prompt, await inject_lessons(SCRIPT_AGENT_ID, SYSTEM))
+    raw = await generate_text(prompt, await inject_active_lessons(SCRIPT_AGENT_ID, SYSTEM))
     try:
         brief = _parse_json(raw)
     except (ValueError, AttributeError):
@@ -141,7 +141,7 @@ async def generate_outline(
         + section_instruction
         + " Return ONLY the JSON array."
     )
-    raw = await generate_text(prompt, await inject_lessons(SCRIPT_AGENT_ID, SYSTEM))
+    raw = await generate_text(prompt, await inject_active_lessons(SCRIPT_AGENT_ID, SYSTEM))
     try:
         outline = _parse_json(raw)
     except (ValueError, AttributeError):
@@ -185,7 +185,7 @@ async def generate_script_text(
         + "\n\n"
         + narration_instruction
     )
-    return await generate_text(prompt, await inject_lessons(SCRIPT_AGENT_ID, SYSTEM))
+    return await generate_text(prompt, await inject_active_lessons(SCRIPT_AGENT_ID, SYSTEM))
 
 
 def _revise_directive(scope: str, focus_points: list[str]) -> str:
@@ -221,7 +221,7 @@ async def generate_revision(
         "sections unchanged; rewrite only the others. Return the complete revised "
         "narration, keeping the '## ' section headers."
     )
-    return await generate_text(prompt, await inject_lessons(SCRIPT_AGENT_ID, SYSTEM))
+    return await generate_text(prompt, await inject_active_lessons(SCRIPT_AGENT_ID, SYSTEM))
 
 
 async def generate_enhancement(
@@ -244,7 +244,7 @@ async def generate_enhancement(
         f"Enhance the narration: {directive}. Keep the same scope, structure, and "
         "'## ' section headers. Return the complete enhanced narration."
     )
-    return await generate_text(prompt, await inject_lessons(SCRIPT_AGENT_ID, SYSTEM))
+    return await generate_text(prompt, await inject_active_lessons(SCRIPT_AGENT_ID, SYSTEM))
 
 
 async def generate_metadata(
@@ -259,7 +259,7 @@ async def generate_metadata(
         '- "chapters": array of {"time": "MM:SS", "title": str} derived from the outline\n'
         "Return ONLY the JSON object."
     )
-    raw = await generate_text(prompt, await inject_lessons(SCRIPT_AGENT_ID, SYSTEM))
+    raw = await generate_text(prompt, await inject_active_lessons(SCRIPT_AGENT_ID, SYSTEM))
     try:
         meta = _parse_json(raw)
     except (ValueError, AttributeError):
@@ -273,7 +273,7 @@ async def suggest_topics(niche: str) -> list[str]:
         f"Suggest 5 compelling YouTube video topics for a channel about: {niche}. "
         "Return ONLY a JSON array of 5 strings."
     )
-    raw = await generate_text(prompt, await inject_lessons(SCRIPT_AGENT_ID, SYSTEM))
+    raw = await generate_text(prompt, await inject_active_lessons(SCRIPT_AGENT_ID, SYSTEM))
     try:
         topics = _parse_json(raw)
     except (ValueError, AttributeError):

@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
+from agent_lessons import inject_active_lessons
 from config import settings
 from llm import generate
 from models import LeadFactor, RawItem, ScoredLead, StateTransition
@@ -66,6 +67,8 @@ async def score_item(item: RawItem) -> Optional[ScoredLead]:
         source=item.source,
     )
 
+    prompt = await inject_active_lessons("marketing", prompt)
+    prompt = await inject_active_lessons("lead-scorer", prompt)
     try:
         content = await generate(prompt)
 

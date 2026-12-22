@@ -6,7 +6,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from agent_lessons import inject_lessons
+from agent_lessons import inject_active_lessons
 from clio_client import put_item
 from issue_client import get_backlog
 from po import _existing_titles, _is_duplicate_title, create_story, suggest_next
@@ -117,7 +117,7 @@ If no genuinely new improvement is warranted, return:
 {{"title": "", "description": "", "priority": 3}}
 """.strip()
 
-    system = await inject_lessons(UX_AGENT_ID)
+    system = await inject_active_lessons(UX_AGENT_ID)
     raw = (
         await generate_text(prompt, system=system)
         if system

@@ -10,7 +10,7 @@ from functools import partial
 import httpx
 import issue_client
 import site_review
-from agent_lessons import inject_lessons
+from agent_lessons import inject_active_lessons
 from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED
 from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError
@@ -153,9 +153,12 @@ def _parse_agent_response(
 async def _run_agent(site: str, agent: str, pages: list[dict]) -> list[dict]:
     prompt = _page_prompt(site, pages)
     try:
-        system = await inject_lessons(
+        system = await inject_active_lessons(
             f"site-suggestions:{agent}", SYSTEM_PROMPTS[agent]
         )
+        # Lessons may also be stored under the canonical agent name (seo /
+        # content-strategist) rather than the site-scoped id.
+        system = await inject_active_lessons(agent, system)
         raw = await generate_text(prompt, system=system)
     except Exception:
         logger.exception("site review agent %s failed for %s", agent, site)

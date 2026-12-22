@@ -3,7 +3,7 @@
 import json
 import logging
 
-from agent_lessons import inject_lessons
+from agent_lessons import inject_active_lessons
 from athena_client import UpstreamError
 from pythia_client import generate_text
 
@@ -60,7 +60,7 @@ async def research_brief(topic: str, angle: str, sources: list[dict]) -> dict:
         '- "unique": what makes this piece distinctive (1-2 sentences, string)\n'
         "Return ONLY the JSON object."
     )
-    raw = await generate_text(prompt, await inject_lessons(BLOG_AGENT_ID, SYSTEM))
+    raw = await generate_text(prompt, await inject_active_lessons(BLOG_AGENT_ID, SYSTEM))
     try:
         brief = _parse_json(raw)
     except (ValueError, AttributeError):
@@ -79,7 +79,7 @@ async def generate_blog_outline(
         '{"title": str, "summary": str, "focus_points": [str], "weight": int 0-10}. '
         "Return ONLY the JSON array."
     )
-    raw = await generate_text(prompt, await inject_lessons(BLOG_AGENT_ID, SYSTEM))
+    raw = await generate_text(prompt, await inject_active_lessons(BLOG_AGENT_ID, SYSTEM))
     try:
         outline = _parse_json(raw)
     except (ValueError, AttributeError):
@@ -108,7 +108,7 @@ async def generate_blog_post(
         "Prefix each body section with a '## ' header matching its outline title. "
         "Cite sources inline with [n]."
     )
-    return await generate_text(prompt, await inject_lessons(BLOG_AGENT_ID, SYSTEM))
+    return await generate_text(prompt, await inject_active_lessons(BLOG_AGENT_ID, SYSTEM))
 
 
 def _revise_directive(scope: str) -> str:
@@ -140,7 +140,7 @@ async def generate_blog_revision(
         "rewrite only the others. Return the complete revised post in Markdown, keeping "
         "the '## ' section headers."
     )
-    return await generate_text(prompt, await inject_lessons(BLOG_AGENT_ID, SYSTEM))
+    return await generate_text(prompt, await inject_active_lessons(BLOG_AGENT_ID, SYSTEM))
 
 
 async def generate_blog_enhancement(
@@ -162,7 +162,7 @@ async def generate_blog_enhancement(
         f"Enhance the post: {directive}. Keep the same scope, structure, and '## ' section "
         "headers. Return the complete enhanced post in Markdown."
     )
-    return await generate_text(prompt, await inject_lessons(BLOG_AGENT_ID, SYSTEM))
+    return await generate_text(prompt, await inject_active_lessons(BLOG_AGENT_ID, SYSTEM))
 
 
 async def generate_blog_metadata(
@@ -177,7 +177,7 @@ async def generate_blog_metadata(
         '- "slug": a URL-friendly kebab-case slug\n'
         "Return ONLY the JSON object."
     )
-    raw = await generate_text(prompt, await inject_lessons(BLOG_AGENT_ID, SYSTEM))
+    raw = await generate_text(prompt, await inject_active_lessons(BLOG_AGENT_ID, SYSTEM))
     try:
         meta = _parse_json(raw)
     except (ValueError, AttributeError):
@@ -191,7 +191,7 @@ async def suggest_blog_topics(niche: str) -> list[str]:
         f"Suggest 5 compelling blog post topics for a blog about: {niche}. "
         "Return ONLY a JSON array of 5 strings."
     )
-    raw = await generate_text(prompt, await inject_lessons(BLOG_AGENT_ID, SYSTEM))
+    raw = await generate_text(prompt, await inject_active_lessons(BLOG_AGENT_ID, SYSTEM))
     try:
         topics = _parse_json(raw)
     except (ValueError, AttributeError):
