@@ -1017,13 +1017,14 @@ class TestCreateStory:
                 new=AsyncMock(return_value={"identifier": "COM-170", "url": "u"}),
             ) as create_mock,
             patch(
-                "po.review_and_refine_story",
-                new=AsyncMock(return_value={"title": "Profile story", "description": "desc"}),
-            ),
+                "po.review_story",
+                new=AsyncMock(return_value={}),
+            ) as review_mock,
         ):
             asyncio.run(create_story("Profile story", "desc", 2, profile="vimalmenon"))
 
         assert create_mock.await_args.args[4] == ["profile:vimalmenon"]
+        assert review_mock.await_args.args[0]["labels"] == ["profile:vimalmenon"]
 
     def test_create_story_defaults_the_profile_label_to_admin(self, split_store):
         with (
