@@ -33,6 +33,52 @@ def test_record_scope_change_computes_diff_and_persists():
     assert put_item.call_args.args[1].startswith("audit-")
 
 
+def test_record_duplicate_flag_resolution_persists():
+    put_item = AsyncMock()
+    with patch.object(scope_audit, "put_item", new=put_item):
+        doc = asyncio.run(
+            scope_audit.record_duplicate_flag_resolution(
+                actor="vimal",
+                request_id="scr-new",
+                candidate_request_id="scr-old",
+                decision="merged",
+                reason="duplicate proposal",
+                merged_into="scr-old",
+            )
+        )
+
+    assert doc["id"].startswith("dup-")
+    assert doc["event_type"] == "duplicate_flag_resolution"
+    assert doc["action"] == doc["decision"] == "merged"
+    assert doc["actor"] == "vimal"
+    assert doc["reason"] == "duplicate proposal"
+    assert doc["request_id"] == "scr-new"
+    assert doc["candidate_request_id"] == doc["merged_into"] == "scr-old"
+    assert doc["changed_at"]
+    assert doc["from_version"] == doc["to_version"] == 0
+    assert doc["scope_text_changed"] is False
+    assert doc["in_scope"] == doc["out_of_scope"] == {"added": [], "removed": []}
+    put_item.assert_awaited_once_with("scope-audit-log", doc["id"], **doc)
+
+
+def test_list_audit_events_includes_duplicate_decisions_newest_first():
+    change = {"id": "audit-1", "event_type": "scope_change", "changed_at": "2026-01-01"}
+    resolution = {
+        "id": "dup-1",
+        "event_type": "duplicate_flag_resolution",
+        "changed_at": "2026-01-02",
+        "request_id": "scr-new",
+        "candidate_request_id": "scr-old",
+        "decision": "dismissed",
+        "merged_into": None,
+    }
+    items = [{"app": "scope-audit-log", **doc} for doc in (change, resolution)]
+    with patch.object(scope_audit, "query_items", new=AsyncMock(return_value=items)):
+        events = asyncio.run(scope_audit.list_audit_events())
+
+    assert events == [resolution, change]
+
+
 def test_record_parameter_change_persists():
     put_item = AsyncMock()
     with patch.object(scope_audit, "put_item", new=put_item):

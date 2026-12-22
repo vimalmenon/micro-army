@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
 from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 
 
@@ -1250,9 +1251,11 @@ class ScopeAuditListDiff(BaseModel):
 
 
 class ScopeAuditEvent(BaseModel):
-    """A single applied Business Oracle scope change, for traceability."""
+    """An applied Business Oracle scope change or duplicate flag decision."""
 
     id: str
+    event_type: str = "scope_change"
+    action: str = "update"
     actor: str = ""
     reason: str = ""
     from_version: int = 0
@@ -1261,6 +1264,10 @@ class ScopeAuditEvent(BaseModel):
     scope_text_changed: bool = False
     in_scope: ScopeAuditListDiff = ScopeAuditListDiff()
     out_of_scope: ScopeAuditListDiff = ScopeAuditListDiff()
+    request_id: str | None = None
+    candidate_request_id: str | None = None
+    decision: str | None = None
+    merged_into: str | None = None
 
 
 class ScopeAuditEventListResponse(BaseModel):
@@ -1579,6 +1586,28 @@ class ScopeChangeIntakeConflict(BaseModel):
     story_ids: list[str] = []
 
 
+class ScopeChangeDuplicateResolution(BaseModel):
+    """A recorded resolution for a flagged duplicate pair on a scope change request."""
+
+    candidate_request_id: str
+    decision: str
+    actor: str = "admin"
+    reason: str = ""
+    decided_at: str = ""
+    merged_into: str | None = None
+    audit_event_id: str = ""
+
+
+class ScopeChangeMergedRequest(BaseModel):
+    """A duplicate scope change request merged into this canonical request."""
+
+    request_id: str
+    requested_by: str = ""
+    note: str = ""
+    merged_at: str = ""
+    merged_by: str = ""
+
+
 class ScopeChangeRequest(BaseModel):
     """A governed Oracle scope change request."""
 
@@ -1617,6 +1646,11 @@ class ScopeChangeRequest(BaseModel):
     escalated: bool = False
     duplicate_candidates: list[ScopeChangeDuplicateCandidate] = []
     conflicts: list[ScopeChangeIntakeConflict] = []
+    duplicate_resolutions: list[ScopeChangeDuplicateResolution] = []
+    merged_into: str | None = None
+    merged_at: str | None = None
+    resolution: str | None = None
+    merged_requests: list[ScopeChangeMergedRequest] = []
 
 
 class ScopeChangeRequestListResponse(BaseModel):
@@ -1641,6 +1675,13 @@ class ScopeChangeRequestReview(BaseModel):
 
     reviewer: str = "admin"
     note: str | None = None
+
+
+class ScopeChangeDuplicateResolutionRequest(BaseModel):
+    """Payload to dismiss or merge a flagged duplicate pair."""
+
+    actor: str = "admin"
+    reason: str = ""
 
 
 # ─── Oracle scope-change impact preview (COM-853) ───
