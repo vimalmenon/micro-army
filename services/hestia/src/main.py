@@ -55,6 +55,16 @@ from agent_lessons_models import (
     LessonKillSwitchRequest,
     LessonKillSwitchResponse,
 )
+from agent_objectives import AgentNotFoundError as AgentObjectiveAgentNotFoundError
+from agent_objectives import UnknownProfileError as AgentObjectiveUnknownProfileError
+from agent_objectives import get_effective_objectives
+from agent_objectives import refresh_objectives as refresh_agent_objectives
+from agent_objectives import set_objectives as set_agent_objectives
+from agent_objectives_models import (
+    AgentObjectivesRefreshRequest,
+    AgentObjectivesResponse,
+    AgentObjectivesSetRequest,
+)
 from agent_outcome_models import AgentOutcomeListResponse
 from agent_outcomes import list_outcomes
 from agent_self_improvement import (
@@ -82,6 +92,7 @@ from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
 from athena_client import UpstreamError
+from auth.cognito import CognitoClaims
 from auth.dependencies import (
     require_admin,
     require_admin_or_internal,
@@ -796,6 +807,94 @@ async def retire_agent_skill_endpoint(
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return AgentSkill(**skill)
+
+
+@app.get(
+    "/api/v1/agent-objectives/{agent_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_agent_objectives_endpoint(
+    agent_id: str, profile: str | None = None
+) -> AgentObjectivesResponse:
+    try:
+        result = await get_effective_objectives(agent_id, profile=profile)
+    except (AgentObjectiveAgentNotFoundError, AgentObjectiveUnknownProfileError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentObjectivesResponse(**result)
+
+
+@app.post("/api/v1/agent-objectives/{agent_id}", tags=["agents"])
+async def set_agent_objectives_endpoint(
+    agent_id: str,
+    body: AgentObjectivesSetRequest,
+    claims: CognitoClaims | None = Depends(require_admin_strict),
+) -> AgentObjectivesResponse:
+    actor = (
+        body.actor
+        or (claims.email or claims.username or claims.sub if claims else None)
+        or "admin"
+    )
+    objectives = (
+        [
+            item if isinstance(item, str) else item.model_dump()
+            for item in body.objectives
+        ]
+        if body.objectives is not None
+        else None
+    )
+    if objectives is None and body.text is not None:
+        objectives = [{"text": body.text, "metric": body.metric}]
+    try:
+        result = await set_agent_objectives(
+            agent_id,
+            objectives,
+            profile_id=body.profile_id or "",
+            profile=body.profile,
+            actor=actor,
+            reason=body.reason or "",
+        )
+    except (AgentObjectiveAgentNotFoundError, AgentObjectiveUnknownProfileError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentObjectivesResponse(**result)
+
+
+@app.post("/api/v1/agent-objectives/{agent_id}/refresh", tags=["agents"])
+@app.post("/api/v1/agent-objectives/{agent_id}/derive", tags=["agents"])
+async def refresh_agent_objectives_endpoint(
+    agent_id: str,
+    payload: AgentObjectivesRefreshRequest | None = None,
+    profile: str | None = None,
+    claims: CognitoClaims | None = Depends(require_admin_strict),
+) -> AgentObjectivesResponse:
+    payload = payload or AgentObjectivesRefreshRequest()
+    actor = (
+        payload.actor
+        or (claims.email or claims.username or claims.sub if claims else None)
+        or "admin"
+    )
+    try:
+        result = await refresh_agent_objectives(
+            agent_id,
+            payload.profile or payload.profile_id or profile,
+            actor=actor,
+            reason=payload.reason or "",
+        )
+    except (AgentObjectiveAgentNotFoundError, AgentObjectiveUnknownProfileError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentObjectivesResponse(**result)
 
 
 @app.get(
