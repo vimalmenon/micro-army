@@ -5,7 +5,7 @@ import pytest
 from athena_client import UpstreamError
 from config import settings
 
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
+from shared.profiles import profile_label
 
 APPLY_PATH = "/api/v1/po/grooming/split/apply"
 PO_ALIAS = "/po/grooming/split/apply"
@@ -23,6 +23,9 @@ PARENT = {
 def issue_mocks():
     mocks = {
         "get_backlog": AsyncMock(return_value=[PARENT]),
+        "get_allocations": AsyncMock(
+            return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+        ),
         "create_issue": AsyncMock(),
         "update_state": AsyncMock(),
         "delete_issue": AsyncMock(),
@@ -269,7 +272,7 @@ def test_apply_title_and_description_normalisation(client, admin_headers, issue_
         "Add a form",
         3,
         "COM-500",
-        [profile_label(DEFAULT_STORY_PROFILE)],
+        [profile_label("completeautomate")],
     )
     assert description.startswith(
         "Form scope\n\n## Acceptance criteria\n- Implement the scoped change: Add a form."

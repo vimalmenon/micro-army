@@ -1035,8 +1035,19 @@ class TestCreateStory:
         assert create_mock.await_args.args[4] == ["profile:vimalmenon"]
         assert review_mock.await_args.args[0]["labels"] == ["profile:vimalmenon"]
 
-    def test_create_story_defaults_the_profile_label_to_admin(self, split_store):
+    def test_create_story_defaults_the_profile_label_by_quota(self, split_store):
         with (
+            patch(
+                "po.get_allocations",
+                new=AsyncMock(
+                    return_value={
+                        "admin": 20,
+                        "vimalmenon": 30,
+                        "completeautomate": 50,
+                    }
+                ),
+            ),
+            patch("po.get_backlog", new=AsyncMock(return_value=[])),
             patch(
                 "po.create_issue",
                 new=AsyncMock(return_value={"identifier": "COM-171", "url": "u"}),
@@ -1050,7 +1061,7 @@ class TestCreateStory:
         ):
             asyncio.run(create_story("Untagged story", "desc", 3))
 
-        assert create_mock.await_args.args[4] == ["profile:admin"]
+        assert create_mock.await_args.args[4] == ["profile:completeautomate"]
 
     def test_create_story_rejects_an_unknown_profile(self, split_store):
         with (
@@ -1259,6 +1270,17 @@ def test_create_story_fails_soft_when_review_errors(split_store):
 class TestCreateStoryFromInput:
     def test_generates_and_creates(self):
         with (
+            patch(
+                "po.get_allocations",
+                new=AsyncMock(
+                    return_value={
+                        "admin": 20,
+                        "vimalmenon": 30,
+                        "completeautomate": 50,
+                    }
+                ),
+            ),
+            patch("po.get_backlog", new=AsyncMock(return_value=[])),
             patch("po.get_article", new=AsyncMock(return_value={"content": ""})),
             patch(
                 "po.generate_text",
@@ -1277,11 +1299,22 @@ class TestCreateStoryFromInput:
         assert result["title"] == "Dark mode"
         assert result["priority"] == 2
         create_mock.assert_called_once_with(
-            "Dark mode", "Add a toggle", 2, labels=["profile:admin"]
+            "Dark mode", "Add a toggle", 2, labels=["profile:completeautomate"]
         )
 
     def test_malformed_json_falls_back_to_input(self):
         with (
+            patch(
+                "po.get_allocations",
+                new=AsyncMock(
+                    return_value={
+                        "admin": 20,
+                        "vimalmenon": 30,
+                        "completeautomate": 50,
+                    }
+                ),
+            ),
+            patch("po.get_backlog", new=AsyncMock(return_value=[])),
             patch("po.get_article", new=AsyncMock(return_value={"content": ""})),
             patch("po.generate_text", new=AsyncMock(return_value="not json")),
             patch(
@@ -1293,7 +1326,7 @@ class TestCreateStoryFromInput:
         assert result["title"] == "build a thing"
         assert result["priority"] == 3
         create_mock.assert_called_once_with(
-            "build a thing", "", 3, labels=["profile:admin"]
+            "build a thing", "", 3, labels=["profile:completeautomate"]
         )
 
 

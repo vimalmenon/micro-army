@@ -31,6 +31,8 @@ from issue_client import add_comment, create_issue, get_backlog, update_state
 from models import ClarificationQuestion, QuestionOption
 from pythia_client import generate_text
 from readiness import readiness_checklist, story_acceptance_criteria
+from scope_allocation import select_creation_profile
+from scope_profiles import DEFAULT_ALLOCATIONS, get_allocations
 from story_states import STORY_STATES, normalize_state
 from story_structure import validate_story_structure
 
@@ -748,7 +750,31 @@ async def split_story(
         rejected_titles.append(str(title or "").strip() or "untitled")
 
     created = []
-    child_labels = profile_labels(labels) or [profile_label(DEFAULT_STORY_PROFILE)]
+    inherited = profile_labels(labels)
+    if inherited:
+        child_labels = inherited
+    else:
+        try:
+            allocations = dict(await get_allocations())
+        except Exception as exc:  # noqa: BLE001 — never block split creation
+            logger.warning(
+                "grooming: could not read allocations for split profile: %s", exc
+            )
+            allocations = dict(DEFAULT_ALLOCATIONS)
+        try:
+            quota_backlog = await get_backlog()
+        except Exception as exc:  # noqa: BLE001 — never block split creation
+            logger.warning("grooming: could not read backlog for split quota: %s", exc)
+            quota_backlog = []
+        try:
+            child_labels = [
+                profile_label(
+                    select_creation_profile(quota_backlog, allocations)["profile"]
+                )
+            ]
+        except Exception as exc:  # noqa: BLE001 — never block split creation
+            logger.warning("grooming: quota profile selection failed: %s", exc)
+            child_labels = [profile_label(DEFAULT_STORY_PROFILE)]
     priority = parent.get("priority")
     child_ids = dict((progress or {}).get("child_ids", {}))
     prepared = list((progress or {}).get("prepared", []))

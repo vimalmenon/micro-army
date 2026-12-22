@@ -229,7 +229,7 @@ from profile_progress_chat import (
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from rag_proxy import router as rag_proxy_router
 from release_notes import get_release_notes
-from scope_allocation import compute_quota
+from scope_allocation import compute_quota, select_creation_profile
 from scope_allocation_apply import apply_proposal as apply_allocation_proposal
 from scope_allocation_job import list_proposals as list_allocation_proposals
 from scope_allocation_job import reject_proposal as reject_allocation_proposal
@@ -277,8 +277,10 @@ from scope_profile_schema import (
     ProfileValidationError,
 )
 from scope_profiles import (
+    DEFAULT_ALLOCATIONS,
     ActivationConfirmationRequired,
     ProfileVersionConflict,
+    UnknownScopeProfileError,
     activate_profile,
     clone_profile,
     create_profile,
@@ -290,7 +292,6 @@ from scope_profiles import (
     preview_profile_activation,
     seed_scope_profiles,
     update_profile,
-    UnknownScopeProfileError,
 )
 from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
 from scope_timeline import build_profile_timeline
@@ -2206,9 +2207,25 @@ async def _apply_grooming_split(
                 )
 
         parent_labels = list((parent or {}).get("labels") or [])
-        child_labels = profile_labels(parent_labels) or [
-            profile_label(DEFAULT_STORY_PROFILE)
-        ]
+        child_profile_choice = None
+        if profile_labels(parent_labels):
+            child_labels = profile_labels(parent_labels)
+        else:
+            try:
+                allocations = dict(await get_allocations())
+            except Exception as exc:  # noqa: BLE001 — never block split creation
+                logger.warning(
+                    "grooming split apply could not read allocations: %s", exc
+                )
+                allocations = dict(DEFAULT_ALLOCATIONS)
+            try:
+                child_profile_choice = select_creation_profile(backlog, allocations)
+                child_labels = [profile_label(child_profile_choice["profile"])]
+            except Exception as exc:  # noqa: BLE001 — never block split creation
+                logger.warning(
+                    "grooming split apply quota profile selection failed: %s", exc
+                )
+                child_labels = [profile_label(DEFAULT_STORY_PROFILE)]
         default_priority = (parent or {}).get("priority")
         seen_titles: set[str] = set()
         seen_existing: set[str] = set()

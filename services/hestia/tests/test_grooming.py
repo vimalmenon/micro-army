@@ -627,7 +627,7 @@ def test_split_failure_preserves_classification_report(upstream, split_pass, cap
 def test_split_children_have_analysis_in_next_cycle(
     upstream, real_split, split_store, monkeypatch
 ):
-    backlog = {"P": story("P", priority=2)}
+    backlog = {"P": story("P", priority=2, labels=["profile:admin"])}
     analyses = {"P": analysis("M")}
     upstream.get_backlog.side_effect = lambda: [
         item.copy() for item in backlog.values()

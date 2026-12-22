@@ -611,6 +611,7 @@ class SuggestStoryResponse(BaseModel):
     title: str
     description: str = ""
     profile: str = ""
+    profile_choice: dict | None = None
     priority: int | None = None
     template_id: str | None = None
     template_version: int | None = None
@@ -659,6 +660,8 @@ class CreateStoryRequest(BaseModel):
 class CreateStoryResponse(BaseModel):
     identifier: str
     url: str | None = None
+    profile: str = ""
+    profile_choice: dict | None = None
 
 
 class CreateStoryFromInputRequest(BaseModel):
@@ -679,6 +682,7 @@ class CreateStoryFromInputResponse(BaseModel):
     url: str | None = None
     title: str
     profile: str = ""
+    profile_choice: dict | None = None
     description: str = ""
     priority: int | None = None
     template_id: str | None = None
@@ -697,6 +701,8 @@ class DecisionResponse(BaseModel):
     decision: str
     title: str
     identifier: str | None = None
+    profile: str = ""
+    profile_choice: dict | None = None
 
 
 class NextDecisionRequest(BaseModel):
