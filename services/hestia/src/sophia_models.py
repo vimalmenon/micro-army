@@ -2709,6 +2709,7 @@ class StoryFeatureClassifyResponse(BaseModel):
     by_feature: dict[str, int] = {}
     skipped_mapped: int = 0
     batch_full: bool = False
+    profile_suggestions: dict[str, str] = {}
 
 
 class StoryFeaturesResponse(BaseModel):
