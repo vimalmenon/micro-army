@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 
 import scope_audit
 from athena_client import UpstreamError  # noqa: F401
-from clio_client import get_item, put_item
+from clio_client import get_item as get_item_soft
+from clio_client import get_item_strict, put_item
 from scope_validation import validate_scope_change
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,99 @@ DEFAULT_OUT_OF_SCOPE = [
     "HR/hiring",
     "topics unrelated to the platform",
 ]
+
+ADMIN_SCOPE_TEXT = (
+    "The Business Oracle covers the Complete Automate admin console, its supporting "
+    "microservices, the Olympus k3s cluster, and platform maturity: reliability, "
+    "observability, security, delivery automation, and internal operations. "
+    "Out of scope: the marketing site, personal portfolio, personal matters, finance, and HR."
+)
+COMPLETEAUTOMATE_SCOPE_TEXT = (
+    "The Business Oracle covers the Complete Automate marketing website "
+    "(completeautomate.com) for its AI automation consultancy and services: "
+    "positioning, service and offer descriptions, case studies, content, SEO, "
+    "lead generation, conversion paths, and brand. Out of scope: the admin console, "
+    "microservices, Kubernetes, the Vimal Menon portfolio, personal matters, finance, and HR."
+)
+VIMALMENON_SCOPE_TEXT = (
+    "The Business Oracle covers Vimal Menon's personal portfolio website "
+    "(vimalmenon.com): personal brand, professional experience and presence, projects "
+    "and project showcases, writing, and contact and hiring paths. Out of scope: the "
+    "admin console, microservices, Kubernetes, the Complete Automate marketing site, "
+    "personal matters, finance, and HR."
+)
+
+PROFILE_SCOPE_DEFAULTS = {
+    "admin": {
+        "scope_text": ADMIN_SCOPE_TEXT,
+        "in_scope": [
+            "Complete Automate admin console",
+            "supporting microservices",
+            "Olympus k3s cluster",
+            "platform maturity",
+            "reliability",
+            "observability",
+            "security",
+            "delivery automation",
+            "internal operations",
+        ],
+        "out_of_scope": [
+            "marketing site",
+            "personal portfolio",
+            "personal matters",
+            "finance",
+            "HR",
+        ],
+    },
+    "completeautomate": {
+        "scope_text": COMPLETEAUTOMATE_SCOPE_TEXT,
+        "in_scope": [
+            "Complete Automate marketing website (completeautomate.com)",
+            "AI automation consultancy and services",
+            "positioning",
+            "service and offer descriptions",
+            "case studies",
+            "content",
+            "SEO",
+            "lead generation",
+            "conversion paths",
+            "brand",
+        ],
+        "out_of_scope": [
+            "admin console",
+            "microservices",
+            "Kubernetes",
+            "Vimal Menon portfolio",
+            "personal matters",
+            "finance",
+            "HR",
+        ],
+    },
+    "vimalmenon": {
+        "scope_text": VIMALMENON_SCOPE_TEXT,
+        "in_scope": [
+            "Vimal Menon personal portfolio website (vimalmenon.com)",
+            "personal brand",
+            "professional experience and presence",
+            "projects",
+            "project showcases",
+            "writing",
+            "contact and hiring paths",
+        ],
+        "out_of_scope": [
+            "admin console",
+            "microservices",
+            "Kubernetes",
+            "Complete Automate marketing site",
+            "personal matters",
+            "finance",
+            "HR",
+        ],
+    },
+}
+
+
+PROFILE_SCOPES = PROFILE_SCOPE_DEFAULTS
 
 
 def _now() -> str:
@@ -131,15 +225,66 @@ def _coerce(item: dict | None) -> dict:
     return scope
 
 
-async def get_scope() -> dict:
+async def get_item(app: str, id_: str) -> dict | None:
+    # Preserve legacy global reads, but never treat a failed profile read as missing.
+    read = get_item_soft if id_ == SCOPE_ID else get_item_strict
+    return await read(app, id_)
+
+
+async def _validate_profile(profile: str) -> str:
+    name = profile.strip().lower()
+    if name in PROFILE_SCOPE_DEFAULTS:
+        return name
+
+    import scope_profiles
+
+    if not name:
+        raise scope_profiles.UnknownScopeProfileError("profile name is required")
+    message = f"unknown profile '{name}'"
+    try:
+        stored = await scope_profiles.get_profile(name)
+    except Exception as exc:
+        raise scope_profiles.UnknownScopeProfileError(message) from exc
+    if stored is None:
+        raise scope_profiles.UnknownScopeProfileError(message)
+    return name
+
+
+async def get_scope(profile: str | None = None) -> dict:
     """Load and normalize the current Oracle scope."""
-    item = await get_item(SCOPE_APP, SCOPE_ID)
-    return _coerce(item)
+    if profile is None:
+        return _coerce(await get_item(SCOPE_APP, SCOPE_ID))
+    name = await _validate_profile(profile)
+    item = await get_item(SCOPE_APP, f"scope:{name}")
+    scope = await get_scope() if item is None else _coerce(item)
+    return {**scope, "profile": name}
 
 
-async def get_scope_text() -> str:
+async def get_scope_text(profile: str | None = None) -> str:
     """Return the current Oracle scope text."""
-    return (await get_scope())["scope_text"]
+    return (await get_scope(profile))["scope_text"]
+
+
+async def seed_profile_scopes() -> dict:
+    """Create missing built-in Oracle scope documents without auditing."""
+    summary: dict[str, list[str]] = {"created": [], "existing": []}
+    for name, defaults in PROFILE_SCOPE_DEFAULTS.items():
+        doc_id = f"scope:{name}"
+        if await get_item(SCOPE_APP, doc_id):
+            summary["existing"].append(name)
+            continue
+        await put_item(
+            SCOPE_APP,
+            doc_id,
+            **defaults,
+            profile=name,
+            version=1,
+            updated_by="seed",
+            updated_at=_now(),
+            history=[],
+        )
+        summary["created"].append(name)
+    return summary
 
 
 class ScopeVersionConflict(ValueError):
@@ -162,12 +307,13 @@ async def set_scope(
     reason: str = "",
     validate: bool = True,
     action: str = "update",
+    profile: str | None = None,
 ) -> dict:
     """Persist a new Oracle scope version (validated against the Linear backlog)."""
     if not isinstance(scope_text, str) or not scope_text.strip():
         raise ValueError("scope_text is required")
 
-    current = await get_scope()
+    current = await get_scope(profile)
     if expected_version is not None and int(expected_version) != int(
         current["version"]
     ):
@@ -194,9 +340,11 @@ async def set_scope(
         }
     )
 
+    name = current.get("profile")
+    profile_field = {"profile": name} if name is not None else {}
     persisted = await put_item(
         SCOPE_APP,
-        SCOPE_ID,
+        SCOPE_ID if name is None else f"scope:{name}",
         scope_text=scope_text,
         in_scope=proposed_in,
         out_of_scope=proposed_out,
@@ -204,8 +352,9 @@ async def set_scope(
         updated_by=updated_by,
         updated_at=_now(),
         history=history[-20:],
+        **profile_field,
     )
-    result = _coerce(persisted)
+    result = {**_coerce(persisted), **profile_field}
     result["warnings"] = validation["warnings"]
     result["archived_story_ids"] = validation["archived_story_ids"]
     try:
@@ -221,6 +370,7 @@ async def set_scope(
             old_out_of_scope=current["out_of_scope"],
             new_out_of_scope=proposed_out,
             action=action,
+            **profile_field,
         )
     except Exception as exc:  # audit is best-effort; the scope change already persisted
         logger.error("scope change audit write failed: %s", exc)
@@ -234,12 +384,13 @@ async def patch_scope(
     expected_version: int | None = None,
     updated_by: str = "admin",
     reason: str = "",
+    profile: str | None = None,
 ) -> dict:
     """Partial update — merges provided fields over current then creates a new version via set_scope."""
     if scope_text is None and in_scope is None and out_of_scope is None:
         raise ValueError("no fields to update")
 
-    current = await get_scope()
+    current = await get_scope(profile)
     new_text = current["scope_text"] if scope_text is None else scope_text
     new_in = current["in_scope"] if in_scope is None else in_scope
     new_out = current["out_of_scope"] if out_of_scope is None else out_of_scope
@@ -251,12 +402,13 @@ async def patch_scope(
         updated_by=updated_by,
         expected_version=expected_version,
         reason=reason,
+        profile=profile,
     )
 
 
-async def list_versions() -> list[dict]:
+async def list_versions(profile: str | None = None) -> list[dict]:
     """Return all available Oracle scope versions in ascending order."""
-    current = await get_scope()
+    current = await get_scope(profile)
     versions = {}
 
     for entry in current["history"]:
@@ -287,18 +439,18 @@ async def list_versions() -> list[dict]:
     return [versions[version] for version in sorted(versions)]
 
 
-async def get_version(version: int) -> dict | None:
+async def get_version(version: int, profile: str | None = None) -> dict | None:
     """Return a single Oracle scope version."""
-    for snapshot in await list_versions():
+    for snapshot in await list_versions(profile):
         if snapshot["version"] == version:
             return snapshot
     return None
 
 
-async def diff_versions(a: int, b: int) -> dict | None:
+async def diff_versions(a: int, b: int, profile: str | None = None) -> dict | None:
     """Return the differences between two Oracle scope versions."""
-    from_version = await get_version(a)
-    to_version = await get_version(b)
+    from_version = await get_version(a, profile)
+    to_version = await get_version(b, profile)
     if from_version is None or to_version is None:
         return None
 
@@ -347,10 +499,13 @@ async def diff_versions(a: int, b: int) -> dict | None:
 
 
 async def rollback_scope(
-    version: int, updated_by: str = "admin", reason: str = ""
+    version: int,
+    updated_by: str = "admin",
+    reason: str = "",
+    profile: str | None = None,
 ) -> dict:
     """Create a new Oracle scope version from an existing version."""
-    target = await get_version(version)
+    target = await get_version(version, profile)
     if target is None:
         raise ValueError(f"version {version} not found")
 
@@ -361,4 +516,9 @@ async def rollback_scope(
         updated_by=updated_by,
         reason=reason,
         action="rollback",
+        profile=profile,
     )
+
+
+seed_scopes = seed_profile_scopes
+seed_oracle_scopes = seed_profile_scopes

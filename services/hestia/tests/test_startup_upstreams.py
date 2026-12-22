@@ -31,6 +31,7 @@ def test_lifespan_invokes_registry_loader(monkeypatch):
         "start_probe_runner",
         "stop_probe_runner",
         "seed_scope_profiles",
+        "seed_profile_scopes",
         "migrate_focus_store",
         "seed_parameters",
     ):
@@ -38,6 +39,7 @@ def test_lifespan_invokes_registry_loader(monkeypatch):
 
     with TestClient(main.app):
         loader.assert_called_once_with()
+        main.seed_profile_scopes.assert_awaited_once_with()
         main.migrate_focus_store.assert_awaited_once_with()
         assert main.app.state.upstreams == []
 
@@ -85,20 +87,23 @@ def test_unknown_secret_failure_warns_and_continues(monkeypatch, tmp_path, caplo
         "start_probe_runner",
         "stop_probe_runner",
         "seed_scope_profiles",
+        "seed_profile_scopes",
         "migrate_focus_store",
         "seed_parameters",
     ):
         monkeypatch.setattr(main, name, AsyncMock())
 
-    async def fail_migration():
+    async def fail_scope_seeding():
         main.seed_scope_profiles.assert_awaited_once_with()
         raise RuntimeError("Clio offline")
 
-    main.migrate_focus_store.side_effect = fail_migration
+    main.seed_profile_scopes.side_effect = fail_scope_seeding
+    main.migrate_focus_store.side_effect = RuntimeError("Clio offline")
     with TestClient(main.app):
         assert [entry.name for entry in main.app.state.upstreams] == ["github"]
         main.seed_parameters.assert_awaited_once_with()
     assert "focus store migration failed: Clio offline" in caplog.text
+    assert "oracle profile scope seeding failed: Clio offline" in caplog.text
 
 
 def test_duplicate_upstream_name_rejected(tmp_path):

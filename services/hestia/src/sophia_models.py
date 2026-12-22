@@ -5,8 +5,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     ValidationInfo,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -1218,6 +1220,14 @@ class OracleScope(BaseModel):
     history: list[dict] = []
     warnings: list[ScopeWarning] = []
     archived_story_ids: list[str] = []
+    profile: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_scope(self, handler: SerializerFunctionWrapHandler):
+        data = handler(self)
+        if self.profile is None:
+            data.pop("profile", None)
+        return data
 
 
 class OracleScopeUpdateRequest(BaseModel):
@@ -1323,6 +1333,7 @@ class OracleScopeRollbackRequest(BaseModel):
 
     version: int
     updated_by: str = "admin"
+    reason: str = ""
 
 
 class OracleParameterRollbackRequest(BaseModel):
@@ -1357,6 +1368,7 @@ class ScopeAuditEvent(BaseModel):
     candidate_request_id: str | None = None
     decision: str | None = None
     merged_into: str | None = None
+    profile: str | None = None
 
 
 class ScopeAuditEventListResponse(BaseModel):
