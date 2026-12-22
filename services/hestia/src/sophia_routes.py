@@ -128,7 +128,12 @@ from push import (
 )
 from qa_store import answer_question, create_question, list_questions
 from scope_profile_schema import ProfileValidationError, validate_allocations
-from scope_profiles import ALLOCATION_NAMES, get_stored_allocations, set_allocations
+from scope_profiles import (
+    ALLOCATION_NAMES,
+    UnknownScopeProfileError,
+    get_stored_allocations,
+    set_allocations,
+)
 from script_writer import suggest_topics
 from service_advisor import (
     accept_decomposition_candidate,
@@ -256,6 +261,7 @@ from sophia_models import (
     SuggestImprovementsResponse,
     SuggestNextResponse,
     SuggestStoryResponse,
+    SuggestStoryRequest,
     SyncResultResponse,
     ThreadListResponse,
     ThreadResponse,
@@ -289,6 +295,8 @@ from wip_aging import (
     DEFAULT_IN_PROGRESS_HOURS,
     wip_aging_report,
 )
+
+from shared.profiles import ProfileLabelError
 
 logger = logging.getLogger(__name__)
 
@@ -1510,13 +1518,24 @@ async def po_suggest_improvements(
 )
 async def po_suggest_story(
     template_id: str | None = None,
+    profile: str | None = None,
+    body: SuggestStoryRequest | None = None,
     claims: CognitoClaims | None = Depends(require_admin),
 ):
     """Propose a new roadmap story (propose-only — nothing is auto-created)."""
+    requested = (body.profile if body and body.profile is not None else profile)
+    kwargs = {
+        "user_id": claims.sub if claims else "default",
+        "template_id": template_id,
+    }
+    if requested is not None:
+        kwargs["profile"] = requested
     try:
-        result = await suggest_story(
-            user_id=claims.sub if claims else "default", template_id=template_id
-        )
+        result = await suggest_story(**kwargs)
+    except ProfileLabelError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UnknownScopeProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except UpstreamError as exc:
         logger.error("upstream error suggesting story: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -1578,6 +1597,8 @@ async def po_create_story(body: CreateStoryRequest):
     except NotReadyError as exc:
         logger.warning("story not ready: %s", exc)
         raise HTTPException(status_code=409, detail=str(exc))
+    except ProfileLabelError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         logger.error("upstream error creating story: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
@@ -1596,6 +1617,8 @@ async def po_create_story_from_input(body: CreateStoryFromInputRequest):
         result = await create_story_from_input(
             body.input, body.profile, body.template_id
         )
+    except ProfileLabelError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         logger.error("upstream error creating story from input: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))

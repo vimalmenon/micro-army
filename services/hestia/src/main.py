@@ -290,6 +290,7 @@ from scope_profiles import (
     preview_profile_activation,
     seed_scope_profiles,
     update_profile,
+    UnknownScopeProfileError,
 )
 from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
 from scope_timeline import build_profile_timeline
@@ -3010,8 +3011,12 @@ async def oracle_query(body: OracleQueryRequest):
     """Ask the Oracle a business question; returns a guideline-grounded decision."""
     try:
         return OracleDecisionResponse(
-            decision=OracleDecision(**await query_oracle(body.question))
+            decision=OracleDecision(
+                **await query_oracle(body.question, profile=body.profile)
+            )
         )
+    except UnknownScopeProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 

@@ -31,7 +31,11 @@ from oracle_parameters import (
 from oracle_scope import get_scope_text
 from pythia_client import generate_text
 from scope_audit import record_parameter_review
-from scope_profiles import get_active_profile, record_active_profile_usage
+from scope_profiles import (
+    UnknownScopeProfileError,
+    get_active_profile,
+    record_active_profile_usage,
+)
 from story_states import normalize_state
 
 from shared.correlation import correlation_headers
@@ -294,7 +298,36 @@ async def _append_decision_to_wiki(decision: dict) -> None:
         )
 
 
-async def query_oracle(question: str) -> dict:
+async def _oracle_profile_context(profile: str | None) -> dict:
+    """Resolve the active or explicitly requested scope profile for one query."""
+    if profile is not None:
+        requested = profile.strip()
+        if not requested:
+            raise UnknownScopeProfileError("profile name is required")
+        return await scope_profiles.get_profile_focus(requested)
+    try:
+        context = await scope_profiles.get_active_profile_focus()
+    except Exception as exc:  # noqa: BLE001 — fall back to admin when unavailable
+        logger.warning("oracle: active profile context failed: %s", exc)
+        context = {}
+    resolved = context.get("profile") or "admin"
+    if not context.get("exists"):
+        return {
+            "profile": resolved,
+            "exists": False,
+            "label": "",
+            "scope_text": "",
+            "in_scope": [],
+            "out_of_scope": [],
+            "focus": None,
+            "focus_feature": None,
+        }
+    return context
+
+
+async def query_oracle(question: str, profile: str | None = None) -> dict:
+    context = await _oracle_profile_context(profile)
+    resolved_profile = context.get("profile") or "admin"
     try:
         await record_active_profile_usage("oracle_query")
     except Exception as exc:  # noqa: BLE001  telemetry is best-effort
@@ -313,7 +346,13 @@ async def query_oracle(question: str) -> dict:
             f"{guideline.get('content', '')}"
             for guideline in guidelines
         )
-        scope_text = await get_scope_text()
+        scope_text = (context.get("scope_text") or "").strip() or await get_scope_text()
+        focus = (context.get("focus") or "").strip()
+        focus_line = (
+            f" The current Oracle focus for profile {resolved_profile} is: {focus}."
+            if focus
+            else ""
+        )
         knowledge_context = await get_knowledge_context()
         knowledge_block = (
             "\n\nRecent Oracle knowledge (digests/notes — may provide background):\n"
@@ -323,7 +362,8 @@ async def query_oracle(question: str) -> dict:
         )
         system = (
             "You are the Business Oracle for Complete Automate, supporting Vimal "
-            f"Menon. Your scope is: {scope_text} "
+            f"Menon. Your scope is: {scope_text}."
+            f"{focus_line} "
             "You make decisions grounded ONLY in the "
             "provided guidelines. If the question is outside this scope, flag it "
             "as out of scope and defer rather than "
@@ -383,6 +423,7 @@ async def query_oracle(question: str) -> dict:
 
     decision = {
         "id": f"dc-{uuid.uuid4().hex[:12]}",
+        "profile": resolved_profile,
         "question": question,
         "decision": decision_text,
         "rationale": rationale,

@@ -1434,9 +1434,34 @@ async def review_and_refine_story(draft: dict) -> dict:
 
 
 async def suggest_story(
-    user_id: str = "default", template_id: str | None = None
+    user_id: str = "default",
+    template_id: str | None = None,
+    profile: str | None = None,
 ) -> dict:
     """Propose a new roadmap story derived from the backlog. Propose-only."""
+    if profile is not None:
+        if not isinstance(profile, str) or not profile.strip():
+            raise ValueError("profile name is required")
+        resolved_profile = profile.strip()
+        profile_label(resolved_profile)
+        profile_context = await scope_profiles.get_profile_focus(resolved_profile)
+    else:
+        profile_context = await _active_profile_context_fail_soft()
+        resolved_profile = profile_context.get("profile") or ""
+        if not profile_context.get("exists"):
+            resolved_profile = DEFAULT_STORY_PROFILE
+        else:
+            try:
+                profile_label(resolved_profile)
+            except ValueError:
+                resolved_profile = DEFAULT_STORY_PROFILE
+    focus = (profile_context.get("focus") or "").strip()
+    profile_line = (
+        f"\nTarget profile: {resolved_profile}."
+        + (f" Focus for this profile: {focus}." if focus else "")
+        if resolved_profile
+        else ""
+    )
     backlog = await get_backlog()
     active = _active_stories(backlog)
     existing_titles = _existing_titles(backlog)
@@ -1453,7 +1478,8 @@ async def suggest_story(
     prompt = (
         "You are a product owner for the Complete Automate platform (admin dashboard + "
         "microservices + homelab)."
-        f"{_focus_line(await get_focus(user_id))}"
+        f"{profile_line}"
+        f"{_focus_line(await get_focus(user_id, profile_context=profile_context))}"
         " Here is the current active backlog:\n\n"
         f"{_backlog_text(active[:20])}\n\n"
         "Here are ALL existing stories (any state, including Done) — do NOT propose a "
@@ -1490,6 +1516,7 @@ async def suggest_story(
     return {
         "title": title,
         "description": description,
+        "profile": resolved_profile,
         "priority": priority,
         "duplicate": duplicate,
         **template_metadata,
@@ -1561,6 +1588,28 @@ def propose_story_profile(story: dict, feature: str | None = None) -> dict:
     return profile_suggestion(story, feature)
 
 
+async def _resolve_generation_profile(
+    profile: str | None, title: str, description: str = ""
+) -> tuple[str, dict]:
+    """Resolve per-call profile: explicit wins, else active scope profile.
+
+    Falls back to the feature map / DEFAULT_STORY_PROFILE only when no active
+    profile can be loaded (e.g. profile store unavailable in a unit test).
+    """
+    if profile is not None:
+        if not isinstance(profile, str) or not profile.strip():
+            raise ValueError("profile name is required")
+        name = profile.strip()
+        profile_label(name)
+        return name, {}
+    context = await _active_profile_context_fail_soft()
+    active = context.get("profile")
+    if context.get("exists") and active:
+        return active, context
+    suggestion = propose_story_profile({"title": title, "description": description})
+    return suggestion.get("profile") or DEFAULT_STORY_PROFILE, context
+
+
 async def create_story(
     title: str,
     description: str = "",
@@ -1571,12 +1620,8 @@ async def create_story(
     profile: str | None = None,
 ) -> dict:
     """Create a story from an approved suggestion; it carries one profile:<name> label."""
-    if not profile:
-        suggestion = propose_story_profile(
-            {"title": title, "description": description}
-        )
-        profile = suggestion.get("profile") or DEFAULT_STORY_PROFILE
-    labels = [profile_label(profile or DEFAULT_STORY_PROFILE)]
+    profile, _context = await _resolve_generation_profile(profile, title, description)
+    labels = [profile_label(profile)]
     if state:
         state = normalize_state(state)
         if state == REVIEW_STATE:
@@ -2314,7 +2359,16 @@ async def create_story_from_input(
     input_text: str, profile: str | None = None, template_id: str | None = None
 ) -> dict:
     """Turn a free-form stakeholder input into a new story, via the LLM."""
-    labels = [profile_label(profile or DEFAULT_STORY_PROFILE)]
+    resolved_profile, profile_context = await _resolve_generation_profile(
+        profile, input_text
+    )
+    labels = [profile_label(resolved_profile)]
+    focus = (profile_context.get("focus") or "").strip()
+    profile_line = (
+        f"Target profile: {resolved_profile}."
+        + (f" Focus for this profile: {focus}." if focus else "")
+        + "\n\n"
+    )
     template = await _load_story_template(template_id)
     template_text = await _story_template_text(template_id, template=template)
     template_line = (
@@ -2327,6 +2381,7 @@ async def create_story_from_input(
         "You are a product owner for the Complete Automate platform (admin dashboard + "
         "microservices + homelab). A stakeholder gave this input:\n\n"
         f'"""{input_text}"""\n\n'
+        f"{profile_line}"
         f"{template_line}"
         f"{_STORY_STRUCTURE_RULE}\n\n"
         f"{_PO_SCOPE_RULE}\n\n"
@@ -2350,6 +2405,7 @@ async def create_story_from_input(
         "identifier": created.get("identifier"),
         "url": created.get("url"),
         "title": title,
+        "profile": resolved_profile,
         "description": description,
         "priority": priority,
         **template_metadata,
