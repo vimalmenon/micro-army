@@ -1338,6 +1338,69 @@ class TestStoryStructureRulePrompts:
         assert _STORY_STRUCTURE_RULE in prompt
 
 
+class TestPoScopeRulePrompts:
+    """The Product Owner is story level only — code level is the Code Analyst's call."""
+
+    def test_scope_rule_constant_separates_story_and_code_level(self):
+        from po import _PO_SCOPE_RULE
+
+        lowered = _PO_SCOPE_RULE.lower()
+        assert "story-level" in lowered
+        assert "code-level" in lowered
+        assert "code analyst" in lowered
+        assert "acceptance criteria" in lowered
+
+    def test_suggest_story_prompt_contains_scope_rule(self):
+        from po import _PO_SCOPE_RULE
+
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=[])),
+            patch("po.get_article", new=AsyncMock(return_value={"content": ""})),
+            patch("po.get_focus", new=AsyncMock(return_value=None)),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(
+                    return_value='{"title":"","description":"","priority":2}'
+                ),
+            ) as generate_mock,
+        ):
+            asyncio.run(po.suggest_story())
+
+        assert _PO_SCOPE_RULE in generate_mock.await_args.args[0]
+
+    def test_create_story_from_input_prompt_contains_scope_rule(self):
+        from po import _PO_SCOPE_RULE
+
+        with (
+            patch("po.get_article", new=AsyncMock(return_value={"content": ""})),
+            patch(
+                "po.generate_text",
+                new=AsyncMock(
+                    return_value='{"title":"Dark mode","description":"Add a toggle","priority":2}'
+                ),
+            ) as generate_mock,
+            patch(
+                "po.create_issue",
+                new=AsyncMock(return_value={"identifier": "COM-161", "url": "u"}),
+            ),
+        ):
+            asyncio.run(po.create_story_from_input("add dark mode to admin"))
+
+        assert _PO_SCOPE_RULE in generate_mock.await_args.args[0]
+
+    def test_suggest_improvements_prompt_contains_scope_rule(self):
+        from po import _PO_SCOPE_RULE
+
+        with (
+            patch("po.get_backlog", new=AsyncMock(return_value=[])),
+            patch("po.get_focus", new=AsyncMock(return_value=None)),
+            patch("po.generate_text", new=AsyncMock(return_value="[]")) as generate_mock,
+        ):
+            asyncio.run(po.suggest_improvements())
+
+        assert _PO_SCOPE_RULE in generate_mock.await_args.args[0]
+
+
 class TestDecide:
     def test_approve_creates_story_and_records(self):
         with (
