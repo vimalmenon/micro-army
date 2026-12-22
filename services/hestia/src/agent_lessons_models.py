@@ -76,3 +76,14 @@ class AgentLessonPrecedenceResponse(BaseModel):
     precedence: list[str]
     groups: list[AgentLessonScopeGroup]
     items: list[AgentLesson]
+
+
+class AgentLessonRollbackRequest(BaseModel):
+    version: int | None = None
+    dry_run: bool = False
+
+
+class AgentLessonsDigestRunRequest(BaseModel):
+    agents: list[str] | None = None
+    max_lessons: int = 3
+    dry_run: bool = False

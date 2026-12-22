@@ -52,6 +52,7 @@ These Kubernetes-only jobs are seeded as registry mirrors.
 | `suggest-next-refresh` | `15 * * * *` | `Asia/Hong_Kong` | `none` |
 | `ux-story-generator` | `0 */3 * * *` | `Asia/Hong_Kong` | `none` |
 | `daily-digest` | `0 4 * * *` | `UTC` | `none` |
+| `agent-lessons-digest` | `0 5 * * *` | `Asia/Hong_Kong` | `none` |
 | `health-alert-check` | `*/15 * * * *` | `Asia/Hong_Kong` | `none` |
 | `story-finisher` | `*/15 * * * *` | `Asia/Hong_Kong` | `telegram` |
 | `ai-po-digest` | `30 8 * * *` | `Asia/Hong_Kong` | `telegram` |
@@ -62,7 +63,7 @@ Hestia-wired jobs can also be run manually via `POST /api/v1/dispatch/{job}`. `m
 
 ### Hermes cron migration
 
-The last six jobs in the table (`daily-digest` through `weekly-backup-check`) run as CronJobs in the `microservices` namespace, with manifests in `homelab-army`. Disable each corresponding Hermes cron entry in the same change window before enabling its Kubernetes CronJob; never leave both active.
+The last seven jobs in the table (`daily-digest` through `weekly-backup-check`) run as CronJobs in the `microservices` namespace, with manifests in `homelab-army`. Disable each corresponding Hermes cron entry in the same change window before enabling its Kubernetes CronJob; never leave both active.
 
 Use `X-API-Key` over the in-cluster service URL. Before cutover, verify that the public ingress does not inject the internal key on requests to these routes.
 

@@ -78,6 +78,11 @@ def test_resolve_target_new_k8s_service_commands(monkeypatch) -> None:
         ("suggest_next_refresh", "POST", "/api/v1/internal/suggest-next-refresh"),
         ("ux_story_generator", "POST", "/api/v1/internal/ux-story-generator"),
         ("daily_digest", "POST", "/api/v1/digest/generate"),
+        (
+            "agent_lessons_digest",
+            "POST",
+            "/api/v1/internal/agent-lessons/digest",
+        ),
         ("health_alert_check", "POST", "/api/v1/self-health/check"),
         ("story_finisher", "POST", "/api/v1/internal/in-progress-refresh"),
         ("ai_po_digest", "POST", "/po/digest"),
