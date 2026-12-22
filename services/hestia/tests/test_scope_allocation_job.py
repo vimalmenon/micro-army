@@ -7,16 +7,24 @@ from pathlib import Path
 from unittest.mock import DEFAULT, AsyncMock, Mock, patch
 
 import pytest
-
 import scope_allocation_apply as saa
 import scope_allocation_job as saj
 from scope_profiles import DEFAULT_ALLOCATIONS, _validate_allocations
 
 
 def _story(title, created_at, **overrides):
+    labels = list(overrides.pop("labels", []))
+    # Older fixtures used the retired [name] title prefix; translate it to the
+    # canonical profile label so allocation fixtures remain labelled stories.
+    lowered = title.casefold()
+    if not any(label.startswith("profile:") for label in labels):
+        for profile in ("admin", "completeautomate", "vimalmenon"):
+            if lowered.startswith(f"[{profile}]"):
+                labels.append(f"profile:{profile}")
+                break
     return {
         "title": title,
-        "labels": [],
+        "labels": labels,
         "state": "Todo",
         "parent": None,
         "started_at": None,
@@ -25,13 +33,54 @@ def _story(title, created_at, **overrides):
     }
 
 
-def test_attribution_prefix_label_and_unattributed():
-    assert saj.attribute_profile(_story("[ADMIN] urgent", "bad")) == "admin"
+def test_attribution_label_primary_website_fallback_and_prefix_retired():
+    # The [name] title prefix is retired for allocation attribution.
+    assert saj.attribute_profile({"title": "[ADMIN] urgent", "labels": []}) is None
+    assert (
+        saj.attribute_profile(_story("urgent", "bad", labels=["profile:admin"]))
+        == "admin"
+    )
+    assert (
+        saj.attribute_profile(
+            _story(
+                "[vimalmenon] conflicting prefix",
+                "bad",
+                labels=["profile:admin"],
+            )
+        )
+        == "admin"
+    )
     assert (
         saj.attribute_profile(_story("website work", "bad", labels=["vimalmenon.com"]))
         == "vimalmenon"
     )
-    assert saj.attribute_profile(_story("neutral", "bad")) is None
+    assert (
+        saj.attribute_profile(
+            _story(
+                "profile beats website",
+                "bad",
+                labels=["profile:admin", "vimalmenon.com"],
+            )
+        )
+        == "admin"
+    )
+    assert saj.attribute_profile(_story("neutral", "bad", labels=[])) is None
+
+
+def test_compute_signals_counts_labelled_story_without_prefix():
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    created_at = (now - timedelta(days=1)).isoformat()
+    backlog = [
+        _story("labelled, no prefix", created_at, labels=["profile:admin"]),
+        _story("neutral no label", created_at),
+        _story("website fallback", created_at, labels=["vimalmenon.com"]),
+    ]
+
+    signals = asyncio.run(saj.compute_signals(backlog, now=now))
+
+    assert signals["admin"]["open_volume"] == 1
+    assert signals["vimalmenon"]["open_volume"] == 1
+    assert signals["unattributed"] == 1
 
 
 def test_compute_signals_uses_strict_untouched_boundary():
@@ -423,7 +472,9 @@ def test_apply_proposal_rejects_malformed_proposed_map():
     ), patch(
         "scope_allocation_apply.set_allocations", new_callable=AsyncMock
     ) as set_allocations:
-        with pytest.raises(ValueError, match="proposal p1 has a malformed proposed map"):
+        with pytest.raises(
+            ValueError, match="proposal p1 has a malformed proposed map"
+        ):
             asyncio.run(saa.apply_proposal("p1"))
 
     set_allocations.assert_not_awaited()

@@ -5,7 +5,6 @@ from pathlib import Path
 from unittest.mock import DEFAULT, AsyncMock, Mock, patch
 
 import pytest
-
 import scope_allocation_job as saj
 from scope_profiles import DEFAULT_ALLOCATIONS
 
@@ -71,7 +70,8 @@ def test_internal_job_error_returns_502(client, headers, path, target):
 def test_internal_scope_allocation_proposal_persists_without_applying(client, headers):
     backlog = [
         {
-            "title": "[admin] work",
+            "title": "work",
+            "labels": ["profile:admin"],
             "state": "Todo",
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
@@ -117,9 +117,7 @@ def test_main_allocation_job_imports_are_proposal_only():
     source = (Path(__file__).resolve().parents[1] / "src" / "main.py").read_text()
     imports = re.findall(r"^from scope_allocation_job import (.+)$", source, re.M)
     names = {
-        name.strip().split(" as ", 1)[0]
-        for line in imports
-        for name in line.split(",")
+        name.strip().split(" as ", 1)[0] for line in imports for name in line.split(",")
     }
     assert names == {"list_proposals", "reject_proposal", "run_proposal_job"}
 

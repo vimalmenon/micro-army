@@ -3,8 +3,8 @@
 from datetime import datetime, timedelta, timezone
 
 from scope_profiles import ALLOCATION_NAMES
+from story_attribution import attribute_story_profile
 from story_states import OPEN_STATES, normalize_state
-from title_prefix import parse_profile_tag
 
 QUOTA_WINDOW_DAYS = 30
 QUOTA_TOLERANCE_PCT = 10
@@ -51,7 +51,7 @@ def compute_quota(
             or created_at < cutoff
         ):
             continue
-        profile = parse_profile_tag(story.get("title") or "")
+        profile = attribute_story_profile(story)
         if profile in counts:
             counts[profile] += 1
         else:

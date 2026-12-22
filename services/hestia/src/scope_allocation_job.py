@@ -14,6 +14,8 @@ from scope_profiles import (
     _validate_allocations,
     get_allocations,
 )
+from story_attribution import WEBSITE_LABELS as WEBSITE_LABELS
+from story_attribution import attribute_story_profile
 from story_states import OPEN_STATES
 
 logger = logging.getLogger(__name__)
@@ -22,11 +24,6 @@ PROPOSALS_APP = "scope-allocation-proposals"
 PROPOSAL_JOB_SEED = 0
 UNTOUCHED_DAYS_DEFAULT = 14
 CREATED_WINDOW_DAYS_DEFAULT = 30
-WEBSITE_LABELS = {
-    "admin": "admin.completeautomate.com",
-    "completeautomate": "completeautomate.com",
-    "vimalmenon": "vimalmenon.com",
-}
 
 
 def _parse_timestamp(value: object) -> datetime | None:
@@ -42,23 +39,13 @@ def _parse_timestamp(value: object) -> datetime | None:
 
 
 def attribute_profile(story: dict) -> str | None:
-    """Return the profile attributed to a story, or None for neutral work."""
-    title = story.get("title", "")
-    if isinstance(title, str):
-        lowered_title = title.casefold()
-        for profile in ALLOCATION_NAMES:
-            if lowered_title.startswith(f"[{profile}]"):
-                return profile
+    """Return the profile attributed to a story, or None for neutral work.
 
-    labels = story.get("labels", [])
-    matched = {
-        profile
-        for profile, website in WEBSITE_LABELS.items()
-        if any(
-            isinstance(label, str) and label.casefold() == website for label in labels
-        )
-    }
-    return next(iter(matched)) if len(matched) == 1 else None
+    Attribution is by the canonical ``profile:<name>`` label; a single
+    website label remains a secondary fallback only when no profile label
+    exists.  ``[name]`` title prefixes are retired and never read.
+    """
+    return attribute_story_profile(story)
 
 
 def _is_epic(story: dict, parent_ids: set[str]) -> bool:

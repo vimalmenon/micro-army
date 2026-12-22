@@ -53,9 +53,16 @@ def test_get_focus_ignores_inactive_profile_and_preserves_fallbacks(monkeypatch)
 
 
 def _story(identifier, title, priority=2):
+    labels = []
+    lowered = title.casefold()
+    for profile in ("admin", "vimalmenon", "completeautomate"):
+        if lowered.startswith(f"[{profile}]"):
+            labels.append(f"profile:{profile}")
+            break
     return {
         "identifier": identifier,
         "title": title,
+        "labels": labels,
         "state": "Ready",
         "parent": "MAIN",
         "priority": priority,
@@ -112,7 +119,9 @@ def test_pick_uses_profile_focus_and_rejects_other_profiles(
 def test_profile_scope_features_prioritize_before_limit(
     profile_context, pick_dependencies, monkeypatch
 ):
-    profile_context.update(in_scope=["SEO", "route:/wiki", "param:wiki"], out_of_scope=["Wiki"])
+    profile_context.update(
+        in_scope=["SEO", "route:/wiki", "param:wiki"], out_of_scope=["Wiki"]
+    )
     allocations = AsyncMock(
         return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
     )
