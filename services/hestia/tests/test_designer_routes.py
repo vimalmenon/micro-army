@@ -109,7 +109,7 @@ def test_design_review_retrieval_contract(client, admin_headers):
         "status": "proposed",
         "decision": "Apply 1 UI/UX improvement",
         "rationale": "Use a Card.",
-        "author": "Designer",
+        "author": "UX Designer",
         "version": 1,
         "versions": [],
         "created_at": "2026-01-01T00:00:00Z",
@@ -128,7 +128,7 @@ def test_design_review_retrieval_contract(client, admin_headers):
                     "version": 1,
                     "decision": item["decision"],
                     "rationale": item["rationale"],
-                    "author": "Designer",
+                    "author": "UX Designer",
                     "created_at": item["created_at"],
                 }
             ]

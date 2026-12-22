@@ -4,12 +4,19 @@ import logging
 from datetime import datetime, timezone
 
 from design_review_store import create_review, list_reviews, update_review
-from design_suggest import generate_suggestions
+from design_suggest import (
+    UX_DESIGNER_ID,
+    UX_DESIGNER_NAME,
+    UX_PROMPT_CONTRACT,
+    generate_suggestions,
+)
 from screenshot_client import get_screenshot, list_screenshots
 
 logger = logging.getLogger(__name__)
 
-AUTHOR = "Designer"
+AGENT_ID = UX_DESIGNER_ID
+AGENT_NAME = UX_DESIGNER_NAME
+AUTHOR = UX_DESIGNER_NAME
 DEFAULT_LIMIT = 5
 MAX_LIMIT = 25
 TARGET_PREFIX = "screenshot:"

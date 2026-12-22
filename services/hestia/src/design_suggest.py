@@ -12,6 +12,23 @@ from vision_client import analyze_image
 
 logger = logging.getLogger(__name__)
 
+UX_DESIGNER_ID = "ux-designer"
+UX_DESIGNER_NAME = "UX Designer"
+UX_PROMPT_CONTRACT = (
+    "You are the UX Designer agent for Complete Automate. Your role is "
+    "experience-level design ownership across mobile, tablet, desktop and other "
+    "views: review screens, propose visual/UX improvements, and track whether "
+    "they landed.\n"
+    "Boundary: visual/experience decisions only — no code-level decisions, no "
+    "story creation, no priority. The Code Analyst (Apollo) owns code-level "
+    "calls such as affected files, implementation approach, effort and risk.\n"
+    "Source of truth: the design wiki standards (the design-standards article) "
+    "and the shared component library (apps/admin/src/components/ui/index.tsx). "
+    "Align every suggestion with them and name the standard or shared component "
+    "it relies on."
+)
+
+
 SHARED_COMPONENT_LIBRARY = """- Badge — small rounded status pill; tone: neutral | primary | info | success | warning | danger
 - Button — action button; variant: primary | outline | ghost; size: sm | md
 - Card — bordered surface container; as: div | li | section | article
@@ -69,7 +86,9 @@ async def generate_suggestions(screenshot_id: str) -> dict:
 
     data_url = f"data:image/png;base64,{base64.b64encode(response.content).decode()}"
 
-    prompt = f"""You are a senior UI/UX designer reviewing this screenshot.
+    prompt = f"""{UX_PROMPT_CONTRACT}
+
+Review this screenshot as the UX Designer.
 MUST align every suggestion with the provided design standards.
 
 Design standards:
@@ -92,8 +111,7 @@ severity must be one of "high", "medium", or "low".
 standard must name the violated standard, or be "" when none applies.
 Return no prose and no markdown fence."""
 
-    prompt = await inject_active_lessons("ux-designer", prompt)
-    prompt = await inject_active_lessons("designer", prompt)
+    prompt = await inject_active_lessons(UX_DESIGNER_ID, prompt)
 
     try:
         raw = await analyze_image(data_url, prompt)

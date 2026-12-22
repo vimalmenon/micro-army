@@ -93,7 +93,7 @@ FEATURE_OWNING_AGENTS: dict[str, str] = {
     "code-analyst": "Code Analyst (Apollo)",
     "wiki": "Wiki (Athena)",
     "qa": "Q&A",
-    "ux-designer": "UX Designer (Argus)",
+    "ux-designer": "UX Designer",
     "marketing": "Marketing",
     "observability": "Observability",
     "seo": "SEO Agent",

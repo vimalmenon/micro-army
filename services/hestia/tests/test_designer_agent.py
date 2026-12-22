@@ -137,7 +137,7 @@ def test_run_creates_review_and_respects_limit():
     assert result["created"] == 1
     assert create.await_args.kwargs["target"] == "screenshot:s1"
     assert create.await_args.args[0] == "Design review: Dashboard"
-    assert create.await_args.kwargs["author"] == "Designer"
+    assert create.await_args.kwargs["author"] == "UX Designer"
     assert "Apply 2 UI/UX improvements" in create.await_args.kwargs["decision"]
 
 
@@ -178,7 +178,7 @@ def test_run_skips_current_and_updates_stale():
     assert update.await_args.kwargs == {
         "decision": "No UI/UX changes suggested",
         "rationale": update.await_args.kwargs["rationale"],
-        "author": "Designer",
+        "author": "UX Designer",
         "status": "proposed",
     }
 
