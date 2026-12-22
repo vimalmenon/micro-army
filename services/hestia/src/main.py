@@ -302,6 +302,7 @@ from screenshot_client import (
     delete_screenshot,
     get_screenshot,
     get_screenshot_image,
+    get_viewport_coverage,
     list_screenshots,
 )
 from secrets_routes import router as secrets_router
@@ -427,6 +428,7 @@ from sophia_models import (
     TelemetryEventRequest,
     TelemetryRecordResponse,
     UnifiedSearchRequest,
+    ViewportCoverageResponse,
 )
 from sophia_routes import router as sophia_router
 from starlette.middleware.gzip import GZipMiddleware
@@ -1436,6 +1438,22 @@ async def run_action(request: ActionRunRequest):
 async def action_log():
     """Return the Kubernetes action audit log."""
     return {"actions": await list_action_log()}
+
+
+@app.get(
+    "/api/v1/ux/coverage",
+    response_model=ViewportCoverageResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def ux_coverage_endpoint(profile: str = Query(..., min_length=1)):
+    try:
+        report = await get_viewport_coverage(profile.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ViewportCoverageResponse(**report)
 
 
 @app.post(

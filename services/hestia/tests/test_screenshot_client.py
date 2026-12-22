@@ -2,15 +2,51 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from athena_client import UpstreamError
+from config import settings
 from screenshot_client import (
     add_screenshot,
     delete_screenshot,
     get_screenshot,
     get_screenshot_image,
+    get_viewport_coverage,
     list_screenshots,
 )
+
+
+def test_get_viewport_coverage_quotes_profile_and_returns_report(monkeypatch):
+    monkeypatch.setattr(settings, "argus_svc_url", "http://argus/")
+    report = {"profile": "design/admin #1", "captured_cells": 1}
+    resp = MagicMock(status_code=200)
+    resp.json.return_value = report
+    headers = {"X-Correlation-ID": "test"}
+    with (
+        patch("screenshot_client.httpx.AsyncClient") as mc,
+        patch("screenshot_client.correlation_headers", return_value=headers),
+    ):
+        get = mc.return_value.__aenter__.return_value.get
+        get.return_value = resp
+        assert asyncio.run(get_viewport_coverage("design/admin #1")) == report
+
+    mc.assert_called_once_with(timeout=30.0)
+    get.assert_awaited_once_with(
+        "http://argus/profiles/design%2Fadmin%20%231/coverage", headers=headers
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (404, "coverage for profile admin not found"),
+        (500, "argus coverage returned 500"),
+    ],
+)
+def test_get_viewport_coverage_error_raises(status, message):
+    resp = MagicMock(status_code=status, text="boom")
+    with patch("screenshot_client.httpx.AsyncClient") as mc:
+        mc.return_value.__aenter__.return_value.get = AsyncMock(return_value=resp)
+        with pytest.raises(UpstreamError, match=message):
+            asyncio.run(get_viewport_coverage("admin"))
 
 
 def test_add_screenshot_forwards_scope():

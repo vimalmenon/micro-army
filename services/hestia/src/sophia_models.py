@@ -802,6 +802,40 @@ class ScreenshotListResponse(BaseModel):
     items: list[ScreenshotRecord]
 
 
+class ViewportSpec(BaseModel):
+    name: str
+    width: int
+    height: int
+
+
+class ScreenViewportCoverage(BaseModel):
+    screen: str
+    screen_id: str = ""
+    scene: str = ""
+    source_url: str | None = None
+    viewports: dict[str, bool] = {}
+    missing_viewports: list[str] = []
+    captures: dict[str, dict] = {}
+
+
+class ViewportCoverageResponse(BaseModel):
+    profile: str
+    viewports: list[ViewportSpec] = []
+    viewport_names: list[str] = []
+    screens: list[ScreenViewportCoverage] = []
+    total_screens: int = 0
+    total_viewports: int = 0
+    total_cells: int = 0
+    captured_cells: int = 0
+    missing_cells: int = 0
+    coverage_pct: float = 0.0
+    missing_by_viewport: dict[str, list[str]] = {}
+    missing_screens_by_viewport: dict[str, list[str]] = {}
+    captured_by_viewport: dict[str, int] = {}
+    missing_viewports: list[dict] = []
+    complete: bool = False
+
+
 class DesignSuggestion(BaseModel):
     title: str
     description: str
