@@ -23,6 +23,7 @@ SERVICE_COMMAND_ALLOWLIST: frozenset[str] = frozenset(
         "ux_story_generator",
         "daily_digest",
         "agent_lessons_digest",
+        "agent_self_improvement_alerts",
         "health_alert_check",
         "story_finisher",
         "ai_po_digest",

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from json import dumps
 
+from agent_metrics import observe_outcome
 from agent_outcome_models import AgentOutcome
 from athena_client import UpstreamError
 from clio_client import get_item_strict, put_item, query_items
@@ -68,6 +69,7 @@ async def record_outcome(
     await put_item(
         APP, outcome_id, **outcome.model_dump(exclude={"id", "deduplicated"})
     )
+    observe_outcome(agent_id, signal)
     return outcome.model_dump()
 
 
