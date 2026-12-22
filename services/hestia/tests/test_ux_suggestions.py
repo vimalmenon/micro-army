@@ -141,6 +141,27 @@ def test_list_filters_include_legacy_rows_and_exclude_extras(store):
     assert asyncio.run(ux.list_suggestions(status="accepted", profile="admin")) == []
 
 
+@pytest.mark.parametrize("status_filter", ["all", " ALL ", "any", ""])
+def test_list_all_suggestions_can_filter_by_profile(store, status_filter):
+    items, _, _ = store
+    statuses = {"open", "accepted", "dismissed"}
+    items.update(
+        {
+            status: {"id": status, "status": status, "profile": "vimalmenon"}
+            for status in statuses
+        },
+        other={"id": "other", "status": "accepted", "profile": "admin"},
+    )
+    all_items = asyncio.run(ux.list_suggestions(status=status_filter))
+    assert {item["id"] for item in all_items} == statuses | {"other"}
+    profile_items = asyncio.run(
+        ux.list_ux_suggestions(status=status_filter, profile=" VIMALMENON ")
+    )
+    assert len(profile_items) == 3
+    assert {item["status"] for item in profile_items} == statuses
+    assert {item["profile"] for item in profile_items} == {"vimalmenon"}
+
+
 def test_legacy_accept_is_idempotent_and_incomplete_accept_can_recover(
     store, monkeypatch
 ):
@@ -418,6 +439,16 @@ def test_routes_apply_verdicts_and_filter_results(
         params={"status": "accepted", "profile": "vimalmenon"},
     )
     assert [item["id"] for item in filtered.json()["items"]] == ["keep"]
+    all_statuses = client.get(
+        root,
+        headers=admin_headers,
+        params={"status": "all", "profile": "vimalmenon"},
+    )
+    assert all_statuses.status_code == 200
+    assert {item["status"] for item in all_statuses.json()["items"]} == {
+        "accepted",
+        "dismissed",
+    }
     assert client.get(
         root, headers=admin_headers, params={"status": "accepted", "profile": "admin"}
     ).json() == {"items": []}

@@ -1,14 +1,31 @@
 """Argus screenshot-library client."""
 
 import logging
+from urllib.parse import quote
 
 import httpx
-from shared.correlation import correlation_headers
-
 from athena_client import UpstreamError
 from config import settings
 
+from shared.correlation import correlation_headers
+
 logger = logging.getLogger(__name__)
+
+
+async def get_viewport_coverage(profile: str) -> dict:
+    """Fetch the viewport coverage report for a profile from Argus."""
+    url = f"{settings.argus_svc_url.rstrip('/')}/profiles/{quote(profile, safe='')}/coverage"
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(url, headers=correlation_headers())
+
+    if resp.status_code == 404:
+        raise UpstreamError(f"coverage for profile {profile} not found")
+    if resp.status_code != 200:
+        logger.error(
+            "argus coverage returned %s: %s", resp.status_code, resp.text[:300]
+        )
+        raise UpstreamError(f"argus coverage returned {resp.status_code}")
+    return resp.json()
 
 
 async def add_screenshot(payload: dict) -> dict:
@@ -36,7 +53,9 @@ async def list_screenshots(
     if since:
         params["since"] = since
     async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.get(url, params=params or None, headers=correlation_headers())
+        resp = await client.get(
+            url, params=params or None, headers=correlation_headers()
+        )
 
     if resp.status_code != 200:
         logger.error("argus list returned %s: %s", resp.status_code, resp.text[:300])

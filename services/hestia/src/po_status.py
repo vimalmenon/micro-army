@@ -318,6 +318,11 @@ def _clamp_limit(limit: int | str | None) -> int:
 async def list_suggestions(
     status: str | None = STATUS_OPEN, profile: str | None = None
 ) -> list[dict]:
+    status = (status or "").strip().casefold()
+    if status in ("", "all", "any"):
+        status = None
+    if profile is not None:
+        profile = profile.strip().casefold()
     items = await _scan_app(UX_SUGGESTIONS_APP)
     normalized = (
         normalize_ux_suggestion(item) for item in items if isinstance(item, dict)
@@ -328,7 +333,7 @@ async def list_suggestions(
             for item in normalized
             if item["id"]
             and (status is None or item["status"] == status)
-            and (profile is None or item["profile"] == profile)
+            and (profile is None or item["profile"].casefold() == profile)
         ),
         key=lambda item: item["id"],
     )
