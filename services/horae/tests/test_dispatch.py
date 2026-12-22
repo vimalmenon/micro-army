@@ -72,6 +72,7 @@ def test_resolve_target_new_k8s_service_commands(monkeypatch) -> None:
             "POST",
             "/api/v1/internal/scope-allocation-proposal",
         ),
+        ("code_analysis_sweep", "POST", "/api/v1/internal/code-analysis/sweep"),
         ("site_review_home", "POST", "/api/v1/internal/site-review-home"),
         ("site_review_vimalmenon", "POST", "/api/v1/internal/site-review-vimalmenon"),
         ("suggest_next_refresh", "POST", "/api/v1/internal/suggest-next-refresh"),
@@ -104,6 +105,22 @@ def test_resolve_target_mnemosyne_backup_not_wired() -> None:
     for command in ("mnemosyne_backup", "mnemosyne_restore_check"):
         with pytest.raises(ValueError, match=f"service command not wired: {command}"):
             dispatch.resolve_target("service_command", command)
+
+
+@pytest.mark.parametrize(
+    ("target", "timeout"),
+    [("code_analysis_sweep", 660.0), ("classify_story_features", 60.0)],
+)
+def test_run_dispatch_uses_target_timeout(target, timeout) -> None:
+    job = {"target_type": "service_command", "target": target}
+    with patch("dispatch.httpx.AsyncClient") as client:
+        client.return_value.__aenter__.return_value.request = AsyncMock(
+            return_value=httpx.Response(200, json={})
+        )
+        result = asyncio.run(dispatch.run_dispatch(job))
+
+    assert result["status"] == "success"
+    client.assert_called_once_with(timeout=timeout)
 
 
 def test_resolve_target_unknown_type() -> None:

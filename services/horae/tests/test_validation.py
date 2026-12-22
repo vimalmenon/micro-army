@@ -86,6 +86,7 @@ def test_validate_target() -> None:
         "mnemosyne_restore_check",
         "oracle_parameter_review",
         "scope_allocation_proposal",
+        "code_analysis_sweep",
         "site_review_home",
         "site_review_vimalmenon",
         "suggest_next_refresh",

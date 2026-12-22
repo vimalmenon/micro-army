@@ -16,7 +16,7 @@ HK = "Asia/Hong_Kong"
 
 def test_scope_allocation_proposal_seed() -> None:
     proposal_jobs = [job for job in registry.SEED_JOBS if job["name"] == NAME]
-    assert len(registry.SEED_JOBS) == 21
+    assert len(registry.SEED_JOBS) == 22
     assert proposal_jobs == [
         {
             "name": NAME,
@@ -46,6 +46,7 @@ def test_scope_allocation_proposal_seed() -> None:
         "mnemosyne-backup": ("0 3 * * *", HK),
         "mnemosyne-restore-check": ("0 4 * * 0", HK),
         "oracle-parameter-review": ("0 3 * * *", HK),
+        "code-analysis-sweep": ("0 * * * *", HK),
         "site-review-home": ("0 6 * * 1", HK),
         "site-review-vimalmenon": ("0 6 * * 1", HK),
         "suggest-next-refresh": ("15 * * * *", HK),

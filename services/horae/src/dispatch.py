@@ -11,6 +11,9 @@ from registry import update_job
 
 logger = logging.getLogger(__name__)
 
+CODE_ANALYSIS_SWEEP_TIMEOUT = 660.0
+DEFAULT_DISPATCH_TIMEOUT = 60.0
+
 SERVICE_COMMAND_ENDPOINTS: dict[str, tuple[str | None, str | None]] = {
     "classify_story_features": ("POST", "/api/v1/internal/story-features/classify"),
     "scope_drift_report": ("POST", "/api/v1/internal/scope-drift"),
@@ -19,6 +22,7 @@ SERVICE_COMMAND_ENDPOINTS: dict[str, tuple[str | None, str | None]] = {
     "grooming_pass": ("POST", "/internal/grooming/pass"),
     "oracle_parameter_review": ("POST", "/api/v1/internal/oracle-parameter-review"),
     "scope_allocation_proposal": ("POST", "/api/v1/internal/scope-allocation-proposal"),
+    "code_analysis_sweep": ("POST", "/api/v1/internal/code-analysis/sweep"),
     "site_review_home": ("POST", "/api/v1/internal/site-review-home"),
     "site_review_vimalmenon": ("POST", "/api/v1/internal/site-review-vimalmenon"),
     "suggest_next_refresh": ("POST", "/api/v1/internal/suggest-next-refresh"),
@@ -61,9 +65,14 @@ async def run_dispatch(job: dict) -> dict:
     """Invoke a job target and return its dispatch result."""
     method, url, headers = resolve_target(job["target_type"], job["target"])
     start = time.perf_counter()
+    timeout = (
+        CODE_ANALYSIS_SWEEP_TIMEOUT
+        if job.get("target") == "code_analysis_sweep"
+        else DEFAULT_DISPATCH_TIMEOUT
+    )
 
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.request(method, url, headers=headers)
 
         duration_ms = int((time.perf_counter() - start) * 1000)

@@ -43,6 +43,7 @@ from code_findings import (
     dismiss_finding,
     list_findings,
 )
+from code_sweep import list_sweep_runs
 from config import settings
 from content_store import create_item as store_create_item
 from content_store import delete_item as store_delete_item
@@ -2544,6 +2545,20 @@ async def code_analyses():
 async def code_get_coverage():
     """Return the deterministic file-level code coverage summary."""
     return await compute_coverage()
+
+
+@router.get(
+    "/api/v1/code/sweep-runs",
+    tags=["code-analysis"],
+    dependencies=[Depends(require_admin)],
+)
+async def code_sweep_runs(limit: int = 10):
+    try:
+        runs = await list_sweep_runs(limit=limit)
+    except UpstreamError as exc:
+        logger.error("code sweep runs listing failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"items": runs}
 
 
 @router.get(

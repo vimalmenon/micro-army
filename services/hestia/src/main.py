@@ -114,6 +114,7 @@ from backup_status import get_backup_status
 from capture_suggestions import generate_capture_suggestions, get_capture_suggestions
 from cluster_nodes import get_cluster_nodes
 from cluster_schedules import list_cluster_cronjobs
+from code_sweep import run_sweep
 from config import settings
 from daily_digest import get_config, get_latest, run_digest, set_config
 from delivery_outcomes import capture_pr_outcomes
@@ -2176,6 +2177,20 @@ async def internal_scope_allocation_proposal():
     try:
         return await run_allocation_proposal_job()
     except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/code-analysis/sweep",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_code_analysis_sweep():
+    """Service-to-service hourly Code Analyst sweep trigger (Horae dispatch)."""
+    try:
+        return await run_sweep()
+    except Exception as exc:
+        logger.error("internal code analysis sweep failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
 
 
