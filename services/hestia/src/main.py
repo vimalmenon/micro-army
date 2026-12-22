@@ -32,16 +32,33 @@ from agent_lessons import (
     promote_lesson,
     retire_lesson,
 )
-from agent_skills import (
-    SkillNotFoundError as AgentSkillNotFoundError,
-    add_skill as add_agent_skill,
-    get_skill_kill_switch,
-    list_effective_prompt_snapshots,
-    list_skills as list_agent_skills,
-    resolve_skills as resolve_agent_skills,
-    retire_skill as retire_agent_skill,
-    set_skill_kill_switch,
+from agent_lessons_digest import (
+    DEFAULT_DIGEST_LESSONS,
+    LessonSetNotFoundError,
+    digest_lessons_for_agent,
+    list_lesson_sets,
+    rollback_lessons,
+    run_lessons_digests,
 )
+from agent_lessons_models import (
+    AgentLesson,
+    AgentLessonAddRequest,
+    AgentLessonDemoteRequest,
+    AgentLessonListResponse,
+    AgentLessonPrecedenceResponse,
+    AgentLessonPromoteRequest,
+    AgentLessonRollbackRequest,
+    AgentLessonsDigestRunRequest,
+)
+from agent_outcome_models import AgentOutcomeListResponse
+from agent_outcomes import list_outcomes
+from agent_skills import SkillNotFoundError as AgentSkillNotFoundError
+from agent_skills import add_skill as add_agent_skill
+from agent_skills import get_skill_kill_switch, list_effective_prompt_snapshots
+from agent_skills import list_skills as list_agent_skills
+from agent_skills import resolve_skills as resolve_agent_skills
+from agent_skills import retire_skill as retire_agent_skill
+from agent_skills import set_skill_kill_switch
 from agent_skills_models import (
     AgentSkill,
     AgentSkillAddRequest,
@@ -52,16 +69,6 @@ from agent_skills_models import (
     SkillKillSwitchRequest,
     SkillKillSwitchResponse,
 )
-from agent_lessons_models import (
-    AgentLesson,
-    AgentLessonAddRequest,
-    AgentLessonDemoteRequest,
-    AgentLessonListResponse,
-    AgentLessonPrecedenceResponse,
-    AgentLessonPromoteRequest,
-)
-from agent_outcome_models import AgentOutcomeListResponse
-from agent_outcomes import list_outcomes
 from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
@@ -908,6 +915,81 @@ async def demote_agent_lesson_endpoint(
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return AgentLesson(**lesson)
+
+
+@app.post(
+    "/api/v1/agent-lessons/{agent_id}/digest",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def digest_agent_lessons_endpoint(
+    agent_id: str,
+    max_lessons: int = DEFAULT_DIGEST_LESSONS,
+    dry_run: bool = False,
+) -> dict:
+    try:
+        return await digest_lessons_for_agent(
+            agent_id, max_lessons=max_lessons, dry_run=dry_run
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/agent-lessons/{agent_id}/rollback",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def rollback_agent_lessons_endpoint(
+    agent_id: str, body: AgentLessonRollbackRequest
+) -> dict:
+    try:
+        return await rollback_lessons(
+            agent_id, version=body.version, dry_run=body.dry_run
+        )
+    except LessonSetNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/agent-lessons/{agent_id}/sets",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agent_lesson_sets_endpoint(agent_id: str) -> dict:
+    try:
+        return await list_lesson_sets(agent_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/internal/agent-lessons/digest",
+    tags=["system"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_agent_lessons_digest_endpoint(
+    body: AgentLessonsDigestRunRequest | None = None,
+) -> dict:
+    payload = body or AgentLessonsDigestRunRequest()
+    try:
+        return await run_lessons_digests(
+            payload.agents,
+            max_lessons=payload.max_lessons,
+            dry_run=payload.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/internal/kokoro/speech")

@@ -91,6 +91,7 @@ def test_validate_target() -> None:
         "suggest_next_refresh",
         "ux_story_generator",
         "daily_digest",
+        "agent_lessons_digest",
         "health_alert_check",
         "story_finisher",
         "ai_po_digest",

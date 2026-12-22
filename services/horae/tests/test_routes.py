@@ -15,8 +15,9 @@ def test_list_jobs(client) -> None:
     assert response.status_code == 200
     items = response.json()["items"]
     assert isinstance(items, list)
-    assert len(items) == 20
+    assert len(items) == 21
     assert {item["name"] for item in items} == {
+        "agent-lessons-digest",
         "story-classifier",
         "oracle-po-sync",
         "scope-drift",
@@ -70,6 +71,13 @@ def test_k8s_only_jobs_registered_with_manifest_metadata(client) -> None:
         ("suggest-next-refresh", "15 * * * *", hk, "suggest_next_refresh", "none"),
         ("ux-story-generator", "0 */3 * * *", hk, "ux_story_generator", "none"),
         ("daily-digest", "0 4 * * *", "UTC", "daily_digest", "none"),
+        (
+            "agent-lessons-digest",
+            "0 5 * * *",
+            hk,
+            "agent_lessons_digest",
+            "none",
+        ),
         ("health-alert-check", "*/15 * * * *", hk, "health_alert_check", "none"),
         ("story-finisher", "*/15 * * * *", hk, "story_finisher", "telegram"),
         ("ai-po-digest", "30 8 * * *", hk, "ai_po_digest", "telegram"),
