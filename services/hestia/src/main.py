@@ -219,6 +219,7 @@ from profile_guardrail_models import (
     ProfileGuardrailReport,
 )
 from profile_guardrails import build_guardrail_report, list_run_audits
+import post_ship_verification
 from profile_progress import build_profile_progress
 from profile_progress_chat import (
     UnknownProfileError,
@@ -1969,9 +1970,9 @@ async def internal_capture_suggestions(body: CaptureSuggestionsRequest):
     if not screenshot_id:
         raise HTTPException(status_code=400, detail="screenshot_id is required")
     try:
-        return CaptureSuggestionsResponse(
-            **await generate_capture_suggestions(screenshot_id)
-        )
+        result = await generate_capture_suggestions(screenshot_id)
+        await post_ship_verification.capture_finalize_pending(screenshot_id)
+        return CaptureSuggestionsResponse(**result)
     except Exception as exc:
         logger.error(
             "internal capture suggestions failed for %s: %s", screenshot_id, exc

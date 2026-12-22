@@ -78,6 +78,15 @@ def test_create_persists_canonical_suggestion(store, severity, priority):
         "accepted_at": "",
         "dismissed_by": "",
         "dismissed_at": "",
+        "verification_status": "",
+        "verified": False,
+        "verification": {},
+        "verification_evidence_capture_ids": [],
+        "verification_baseline_capture_id": "",
+        "verification_post_capture_id": "",
+        "verification_reason": "",
+        "verification_story_id": "",
+        "verification_updated_at": "",
     }
     assert datetime.fromisoformat(item["created_at"]).utcoffset() == timedelta(0)
     put.assert_awaited_once()

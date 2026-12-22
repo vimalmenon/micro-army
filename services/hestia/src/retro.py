@@ -12,6 +12,7 @@ from itertools import chain
 from typing import Any, Awaitable, Callable, Iterable
 
 import mnemosyne_client
+import post_ship_verification
 import scope_profiles
 from config import settings
 from delivery_outcomes import capture_lifecycle_outcomes, capture_retro_digest
@@ -700,6 +701,21 @@ async def run_retro_daily(
             history = [*history, *(extra or [])]
     await capture_lifecycle_outcomes(issues, history, day=day)
     await capture_retro_digest(report)
+    # Catch UX stories completed outside the PO hooks and retry pending checks.
+    from story_states import normalize_state
+    from ux_story_generator import is_ux_story
+
+    for issue in issues:
+        if not isinstance(issue, Mapping) or not is_ux_story(dict(issue)):
+            continue
+        if normalize_state(issue.get("state")) != "Done":
+            continue
+        identifier = issue.get("identifier")
+        if isinstance(identifier, str) and identifier:
+            await post_ship_verification.capture_story_completion(
+                identifier, story=dict(issue)
+            )
+    await post_ship_verification.capture_reconcile_pending()
     return report
 
 
