@@ -1315,17 +1315,31 @@ class ScopeAuditEventListResponse(BaseModel):
 class ScopeProfileBusinessIntent(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    product: str = ""
+    what: str = ""
     audience: str = ""
     goals: list[str] = Field(default_factory=list)
-    outcomes: list[str] = Field(default_factory=list)
+    metrics: list[str] = Field(default_factory=list)
 
-    @field_validator("product", "audience", "goals", "outcomes", mode="before")
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_aliases(cls, value):
+        if isinstance(value, dict):
+            data = dict(value)
+            if "what" not in data and "product" in data:
+                data["what"] = data["product"]
+            data.pop("product", None)
+            if "metrics" not in data and "outcomes" in data:
+                data["metrics"] = data["outcomes"]
+            data.pop("outcomes", None)
+            return data
+        return value
+
+    @field_validator("what", "audience", "goals", "metrics", mode="before")
     @classmethod
     def default_null_field(cls, value, info: ValidationInfo):
         if value is not None:
             return value
-        return [] if info.field_name in ("goals", "outcomes") else ""
+        return [] if info.field_name in ("goals", "metrics") else ""
 
 
 class ScopeProfile(BaseModel):

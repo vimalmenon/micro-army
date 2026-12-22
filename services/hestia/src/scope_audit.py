@@ -131,6 +131,9 @@ async def record_profile_change(
     action: str,
     profile: str,
     source_profile_id: str | None = None,
+    from_version: int = 0,
+    to_version: int = 0,
+    reason: str = "",
 ) -> dict:
     event_id = f"profile-{uuid.uuid4().hex[:12]}"
     doc = {
@@ -139,6 +142,9 @@ async def record_profile_change(
         "action": action,
         "profile": profile,
         "source_profile_id": source_profile_id,
+        "from_version": int(from_version or 0),
+        "to_version": int(to_version or 0),
+        "reason": str(reason or ""),
         "changed_at": _now(),
     }
     await put_item(PROFILE_AUDIT_APP, event_id, **doc)

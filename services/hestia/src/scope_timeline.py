@@ -65,13 +65,19 @@ async def build_profile_timeline(name: str, limit: int = 50) -> dict:
         if item.get("profile") != name:
             continue
         action = item.get("action") or "edit"
+        from_version = int(item.get("from_version") or 0)
+        to_version = int(item.get("to_version") or 0)
         summary = {
             "clone": (
                 f"Cloned from {item.get('source_profile_id')}"
                 if item.get("source_profile_id")
                 else "Profile cloned"
             ),
-            "edit": "Profile scope edited",
+            "edit": (
+                f"Profile scope edited (v{from_version} → v{to_version})"
+                if to_version
+                else "Profile scope edited"
+            ),
             "create": "Profile created",
             "delete": "Profile deleted",
             "activate": "Profile activated",
@@ -96,8 +102,8 @@ async def build_profile_timeline(name: str, limit: int = 50) -> dict:
             timestamp=item.get("changed_at"),
             summary=summary,
             reason=item.get("reason") or "",
-            from_version=int(item.get("from_version") or 0),
-            to_version=int(item.get("to_version") or 0),
+            from_version=from_version,
+            to_version=to_version,
             scope_text_changed=bool(item.get("scope_text_changed", False)),
             audit_ref=item.get("audit_ref") or None,
         )

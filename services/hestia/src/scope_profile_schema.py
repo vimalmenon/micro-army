@@ -24,11 +24,14 @@ LABEL_MAX_LENGTH = 120
 SCOPE_TEXT_MAX_LENGTH = 4000
 LIST_MAX_ITEMS = 50
 LIST_ITEM_MAX_LENGTH = 200
-BUSINESS_INTENT_FIELDS = ("product", "audience", "goals", "outcomes")
+BUSINESS_INTENT_FIELDS = ("what", "audience", "goals", "metrics")
+LEGACY_BUSINESS_INTENT_FIELDS = ("product", "outcomes")
+_BUSINESS_INTENT_TEXT_ALIASES = {"what": ("product",)}
+_BUSINESS_INTENT_LIST_ALIASES = {"metrics": ("outcomes",)}
 BUSINESS_INTENT_TEXT_MAX_LENGTH = 500
 BUSINESS_INTENT_LIST_MAX_ITEMS = 20
 BUSINESS_INTENT_ITEM_MAX_LENGTH = 200
-DEFAULT_BUSINESS_INTENT = {"product": "", "audience": "", "goals": [], "outcomes": []}
+DEFAULT_BUSINESS_INTENT = {"what": "", "audience": "", "goals": [], "metrics": []}
 DEFAULT_ALLOCATION_NAMES = ("admin", "vimalmenon", "completeautomate")
 ALLOCATION_MIN = 10
 ALLOCATION_MAX = 100
@@ -91,13 +94,13 @@ SCOPE_PROFILE_SCHEMA = {
             "required": False,
             "type": "object",
             "fields": {
-                "product": {"max_length": BUSINESS_INTENT_TEXT_MAX_LENGTH},
+                "what": {"max_length": BUSINESS_INTENT_TEXT_MAX_LENGTH},
                 "audience": {"max_length": BUSINESS_INTENT_TEXT_MAX_LENGTH},
                 "goals": {
                     "max_items": BUSINESS_INTENT_LIST_MAX_ITEMS,
                     "item_max_length": BUSINESS_INTENT_ITEM_MAX_LENGTH,
                 },
-                "outcomes": {
+                "metrics": {
                     "max_items": BUSINESS_INTENT_LIST_MAX_ITEMS,
                     "item_max_length": BUSINESS_INTENT_ITEM_MAX_LENGTH,
                 },
@@ -301,22 +304,27 @@ def _validate_business_intent(value, errors: list[dict]) -> dict | None:
         return None
 
     start = len(errors)
-    normalized = {}
+    normalized: dict = {}
+    accepted = set(BUSINESS_INTENT_FIELDS) | set(LEGACY_BUSINESS_INTENT_FIELDS)
     for key in value:
-        if key not in BUSINESS_INTENT_FIELDS:
+        if key not in accepted:
             errors.append(
                 _error(
                     f"business_intent.{key}", "unknown_field", f"unknown field '{key}'"
                 )
             )
 
-    for key in ("product", "audience"):
-        raw = value.get(key)
+    for key in ("what", "audience"):
+        aliases = _BUSINESS_INTENT_TEXT_ALIASES.get(key, ())
+        provided_key = next((name for name in (key, *aliases) if name in value), key)
+        raw = value.get(provided_key)
         if raw is None:
             raw = ""
-        field = f"business_intent.{key}"
+        field = f"business_intent.{provided_key}"
         if not isinstance(raw, str):
-            errors.append(_error(field, "invalid_type", f"{key} must be a string"))
+            errors.append(
+                _error(field, "invalid_type", f"{provided_key} must be a string")
+            )
             continue
         text = raw.strip()
         if len(text) > BUSINESS_INTENT_TEXT_MAX_LENGTH:
@@ -324,15 +332,17 @@ def _validate_business_intent(value, errors: list[dict]) -> dict | None:
                 _error(
                     field,
                     "too_long",
-                    f"{key} must be at most {BUSINESS_INTENT_TEXT_MAX_LENGTH} characters",
+                    f"{provided_key} must be at most {BUSINESS_INTENT_TEXT_MAX_LENGTH} characters",
                 )
             )
         normalized[key] = text
 
-    for key in ("goals", "outcomes"):
-        raw = value.get(key)
+    for key in ("goals", "metrics"):
+        aliases = _BUSINESS_INTENT_LIST_ALIASES.get(key, ())
+        provided_key = next((name for name in (key, *aliases) if name in value), key)
+        raw = value.get(provided_key)
         normalized[key] = _validate_list(
-            f"business_intent.{key}",
+            f"business_intent.{provided_key}",
             [] if raw is None else raw,
             errors,
             max_items=BUSINESS_INTENT_LIST_MAX_ITEMS,
