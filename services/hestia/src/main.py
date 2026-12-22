@@ -32,6 +32,26 @@ from agent_lessons import (
     promote_lesson,
     retire_lesson,
 )
+from agent_skills import (
+    SkillNotFoundError as AgentSkillNotFoundError,
+    add_skill as add_agent_skill,
+    get_skill_kill_switch,
+    list_effective_prompt_snapshots,
+    list_skills as list_agent_skills,
+    resolve_skills as resolve_agent_skills,
+    retire_skill as retire_agent_skill,
+    set_skill_kill_switch,
+)
+from agent_skills_models import (
+    AgentSkill,
+    AgentSkillAddRequest,
+    AgentSkillListResponse,
+    EffectivePromptSnapshot,
+    EffectivePromptSnapshotListResponse,
+    ResolvedSkillsResponse,
+    SkillKillSwitchRequest,
+    SkillKillSwitchResponse,
+)
 from agent_lessons_models import (
     AgentLesson,
     AgentLessonAddRequest,
@@ -567,6 +587,169 @@ async def list_agent_outcomes_by_agent_endpoint(
 ) -> AgentOutcomeListResponse:
     """Return the agent outcome log for one agent, newest first."""
     return await list_agent_outcomes_endpoint(agent_id, signal, limit)
+
+
+@app.get(
+    "/api/v1/agent-skills/kill-switch",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_skill_kill_switch_endpoint() -> SkillKillSwitchResponse:
+    try:
+        return SkillKillSwitchResponse(**await get_skill_kill_switch())
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/agent-skills/kill-switch",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def set_skill_kill_switch_endpoint(
+    body: SkillKillSwitchRequest,
+) -> SkillKillSwitchResponse:
+    try:
+        config = await set_skill_kill_switch(
+            body.scope,
+            body.scope_id or "",
+            disabled=body.disabled,
+            reason=body.reason or "",
+            agent_id=body.agent_id or "",
+            profile_id=body.profile_id or "",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return SkillKillSwitchResponse(**config)
+
+
+@app.get(
+    "/api/v1/agent-skills/{agent_id}/resolved",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def resolve_agent_skills_endpoint(
+    agent_id: str,
+    profile_id: str | None = None,
+    digest_run_id: str | None = None,
+) -> ResolvedSkillsResponse:
+    try:
+        resolved = await resolve_agent_skills(
+            agent_id, profile_id=profile_id, digest_run_id=digest_run_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ResolvedSkillsResponse(**resolved)
+
+
+@app.get(
+    "/api/v1/agent-skills/{agent_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agent_skills_endpoint(
+    agent_id: str,
+    status: str | None = None,
+    profile_id: str | None = None,
+    scope: str | None = None,
+    scope_id: str | None = None,
+) -> AgentSkillListResponse:
+    try:
+        items = await list_agent_skills(
+            agent_id,
+            status=status,
+            profile_id=profile_id,
+            scope=scope,
+            scope_id=scope_id or "",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentSkillListResponse(agent_id=agent_id.strip(), items=items)
+
+
+@app.post(
+    "/api/v1/agent-skills/{agent_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def add_agent_skill_endpoint(
+    agent_id: str, body: AgentSkillAddRequest
+) -> AgentSkill:
+    try:
+        skill = await add_agent_skill(
+            agent_id,
+            body.name,
+            body.content,
+            description=body.description or "",
+            scope=body.scope,
+            scope_id=body.scope_id or "",
+            profile_id=body.profile_id or "",
+            version=1 if body.version is None else body.version,
+            digest_run_id=body.digest_run_id or "",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentSkill(**skill)
+
+
+@app.post(
+    "/api/v1/agent-skills/{agent_id}/{skill_id}/retire",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def retire_agent_skill_endpoint(
+    agent_id: str,
+    skill_id: str,
+    profile_id: str | None = None,
+    scope: str | None = None,
+    scope_id: str | None = None,
+) -> AgentSkill:
+    try:
+        skill = await retire_agent_skill(
+            agent_id,
+            skill_id,
+            profile_id=profile_id or "",
+            scope=scope,
+            scope_id=scope_id or "",
+        )
+    except AgentSkillNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentSkill(**skill)
+
+
+@app.get(
+    "/api/v1/effective-prompt-snapshots",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_effective_prompt_snapshots_endpoint(
+    agent_id: str | None = None,
+    digest_run_id: str | None = None,
+    limit: int = Query(50, ge=1, le=200),
+) -> EffectivePromptSnapshotListResponse:
+    try:
+        items = await list_effective_prompt_snapshots(
+            agent_id=agent_id, digest_run_id=digest_run_id, limit=limit
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return EffectivePromptSnapshotListResponse(
+        items=[EffectivePromptSnapshot(**item) for item in items]
+    )
 
 
 @app.get(
