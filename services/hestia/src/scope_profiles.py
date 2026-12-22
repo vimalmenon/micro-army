@@ -54,7 +54,7 @@ def _coerce(item: dict | None) -> dict:
         for key, value in stored_profiles.items():
             if not isinstance(value, dict) or not isinstance(value.get("name"), str):
                 continue
-            collection["profiles"][key] = {
+            profile = {
                 "name": value["name"],
                 "label": (
                     value.get("label", "")
@@ -104,6 +104,12 @@ def _coerce(item: dict | None) -> dict:
                 "oracle_query_count": _coerce_count(value.get("oracle_query_count")),
                 "po_pick_count": _coerce_count(value.get("po_pick_count")),
             }
+            for field in ("focus", "focus_feature"):
+                if field in value:
+                    profile[field] = (
+                        value[field] if isinstance(value[field], str) else None
+                    )
+            collection["profiles"][key] = profile
 
     if isinstance(item.get("active_profile"), str) and item["active_profile"]:
         collection["active_profile"] = item["active_profile"]
@@ -252,9 +258,15 @@ async def preview_profile_activation(name: str) -> dict:
     return _activation_preview_payload(collection, profile, scope)
 
 
-async def _load_collection(*, strict: bool = False) -> dict:
+async def _load_collection(*, strict: bool = False, bootstrap: bool = True) -> dict:
     item = await (get_item_strict if strict else get_item)(PROFILES_APP, PROFILES_ID)
     collection = _coerce(item)
+    if not bootstrap:
+        active = item.get("active_profile") if isinstance(item, dict) else None
+        collection["active_profile"] = (
+            active if isinstance(active, str) and active else None
+        )
+        return collection
     if not collection["profiles"]:
         scope = await get_scope()
         now = _now()
@@ -306,6 +318,64 @@ async def get_profile(name: str) -> dict | None:
     return (await _load_collection())["profiles"].get(name)
 
 
+async def get_active_profile_focus() -> dict:
+    context = {
+        "profile": None,
+        "exists": False,
+        "label": "",
+        "scope_text": "",
+        "in_scope": [],
+        "out_of_scope": [],
+        "focus": None,
+        "focus_feature": None,
+    }
+    try:
+        collection = await _load_collection(strict=True, bootstrap=False)
+        active = collection["active_profile"]
+        context["profile"] = active or None
+        profile = collection["profiles"].get(active) if active else None
+        if profile is not None:
+            in_scope = list(profile.get("in_scope", []))
+            out_of_scope = list(profile.get("out_of_scope", []))
+            stored_focus = profile.get("focus")
+            focus = stored_focus.strip() if isinstance(stored_focus, str) else ""
+            if not focus:
+                for entry in in_scope + out_of_scope:
+                    if entry.casefold().startswith("focus:"):
+                        focus = entry.split(":", 1)[1].strip()
+                        if focus:
+                            break
+            context.update(
+                exists=True,
+                label=profile.get("label", ""),
+                scope_text=profile.get("scope_text", ""),
+                in_scope=in_scope,
+                out_of_scope=out_of_scope,
+                focus=focus or None,
+                focus_feature=profile.get("focus_feature") or None,
+            )
+    except Exception as exc:
+        logger.warning("failed to load active profile focus: %s", exc)
+    return context
+
+
+async def set_profile_focus(
+    profile: str, focus: str, feature: str | None = None
+) -> dict:
+    if not isinstance(profile, str) or not (profile := profile.strip()):
+        raise ValueError("profile name is required")
+    if not isinstance(focus, str) or not (focus := focus.strip()):
+        raise ValueError("profile focus is required")
+
+    collection = await _load_collection(strict=True, bootstrap=False)
+    target = collection["profiles"].get(profile)
+    if target is None:
+        raise ValueError(f"profile {profile} not found")
+    target.update(focus=focus, focus_feature=feature, updated_at=_now())
+    await _save_collection(collection)
+    return target.copy()
+
+
 async def create_profile(
     name: str,
     label: str = "",
@@ -353,6 +423,8 @@ async def create_profile(
         "scope_text": scope_text,
         "in_scope": [] if in_scope is None else list(in_scope),
         "out_of_scope": [] if out_of_scope is None else list(out_of_scope),
+        "focus": None,
+        "focus_feature": None,
         "created_at": now,
         "updated_at": now,
         "last_applied_at": None,
