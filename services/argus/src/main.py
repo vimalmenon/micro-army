@@ -19,11 +19,16 @@ from models import (
     CaptureStatusResponse,
     DeleteResponse,
     HealthResponse,
+    MatrixCaptureRequest,
+    MatrixCaptureResponse,
     ScreenshotListResponse,
     ScreenshotRecord,
     ScreenshotSuggestion,
     ScreenshotSuggestionsResponse,
     UploadRequest,
+    ViewportCoverageResponse,
+    ViewportMatrixResponse,
+    ViewportSpec,
 )
 from store import (
     delete_screenshot,
@@ -34,6 +39,8 @@ from store import (
     update_screenshot,
 )
 from suggestion_trigger import trigger_capture_suggestions
+from viewport_coverage import compute_viewport_coverage
+from viewports import expand_viewport_matrix, normalize_profile, website_for_profile
 
 from shared.correlation import CorrelationIdMiddleware
 from shared.log_config import setup_logging
@@ -301,6 +308,152 @@ async def screenshots(
     """List the screenshot library, newest first."""
     items = await list_screenshots(page, viewport, since)
     return ScreenshotListResponse(items=[ScreenshotRecord(**i) for i in items])
+
+
+async def capture_screen_matrix(
+    profile: str,
+    url: str,
+    *,
+    scene: str = "",
+    scope: str = "",
+    website: str = "",
+    screen_id: str = "",
+) -> list[dict]:
+    """Create one pending capture record and one capture Job per profile viewport."""
+    url_ref = (url or "").strip()
+    if not url_ref:
+        raise ValueError("url is required")
+    canonical = normalize_profile(profile)
+    target_website = (website or "").strip() or website_for_profile(canonical)
+    label = (scene or screen_id or "").strip()
+    matrix = expand_viewport_matrix(canonical)
+    records = []
+    for spec in matrix:
+        shot_id = uuid.uuid4().hex[:12]
+        record = await save_screenshot(
+            name=f"{shot_id}.png",
+            scene=label,
+            website=target_website,
+            source_url=url_ref,
+            viewport=spec["name"],
+            scope=scope,
+            screenshot_id=shot_id,
+            capture_status="pending",
+            capture_job=capture_job_name(shot_id),
+        )
+        try:
+            await create_capture_job(
+                shot_id,
+                url_ref,
+                scene=label,
+                website=target_website,
+                viewport=spec["name"],
+                scope=scope,
+                viewport_width=spec["width"],
+                viewport_height=spec["height"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "failed to create capture job for screenshot %s (%s): %s",
+                shot_id,
+                spec["name"],
+                exc,
+            )
+            record = await _persist_capture_fields(
+                record,
+                {
+                    "capture_status": "failed",
+                    "capture_error": str(exc) or type(exc).__name__,
+                },
+            )
+        records.append(record)
+    return records
+
+
+async def _matrix_capture_response(
+    profile: str, body: MatrixCaptureRequest, *, screen_id: str = ""
+) -> MatrixCaptureResponse:
+    canonical = normalize_profile(profile)
+    try:
+        matrix = expand_viewport_matrix(canonical)
+        label = (body.screen or body.scene or screen_id or "").strip()
+        records = await capture_screen_matrix(
+            canonical,
+            body.url,
+            scene=body.scene or screen_id,
+            scope=body.scope,
+            website=body.website,
+            screen_id=screen_id or body.screen,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return MatrixCaptureResponse(
+        profile=canonical,
+        viewports=[ViewportSpec(**item) for item in matrix],
+        screen=label or body.url.strip(),
+        source_url=body.url.strip(),
+        items=[ScreenshotRecord(**item) for item in records],
+    )
+
+
+@app.get(
+    "/profiles/{profile}/viewports",
+    response_model=ViewportMatrixResponse,
+    tags=["screens"],
+)
+async def profile_viewports_endpoint(profile: str):
+    """Return the expanded viewport matrix for a profile."""
+    try:
+        matrix = expand_viewport_matrix(profile)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ViewportMatrixResponse(
+        profile=normalize_profile(profile),
+        viewports=[ViewportSpec(**item) for item in matrix],
+        viewport_names=[item["name"] for item in matrix],
+    )
+
+
+@app.get(
+    "/profiles/{profile}/coverage",
+    response_model=ViewportCoverageResponse,
+    tags=["screens"],
+)
+@app.get(
+    "/coverage/{profile}",
+    response_model=ViewportCoverageResponse,
+    tags=["screens"],
+)
+async def profile_coverage_endpoint(profile: str):
+    """Return deterministic screens x viewports coverage for a profile."""
+    captures = await list_screenshots()
+    try:
+        report = compute_viewport_coverage(captures, profile)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ViewportCoverageResponse(**report)
+
+
+@app.post(
+    "/profiles/{profile}/captures",
+    response_model=MatrixCaptureResponse,
+    tags=["screens"],
+)
+async def capture_profile_matrix_endpoint(profile: str, body: MatrixCaptureRequest):
+    """Create capture records and Jobs for every viewport in the profile matrix."""
+    return await _matrix_capture_response(profile, body)
+
+
+@app.post(
+    "/profiles/{profile}/screens/{screen_id}/captures",
+    response_model=MatrixCaptureResponse,
+    tags=["screens"],
+)
+async def capture_profile_screen_matrix_endpoint(
+    profile: str, screen_id: str, body: MatrixCaptureRequest
+):
+    """Create matrix captures for one named screen under a profile."""
+    return await _matrix_capture_response(profile, body, screen_id=screen_id)
 
 
 @app.get(

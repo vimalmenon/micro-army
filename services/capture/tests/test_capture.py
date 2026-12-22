@@ -62,7 +62,8 @@ def test_capture_png_default(playwright):
 
 
 @pytest.mark.parametrize(
-    ("viewport", "width", "height"), [("mobile", 390, 844), ("desktop", 1440, 900)]
+    ("viewport", "width", "height"),
+    [("mobile", 375, 812), ("tablet", 768, 1024), ("desktop", 1440, 900)],
 )
 def test_capture_png_viewport_only(playwright, viewport, width, height):
     _, browser, page = playwright
@@ -72,6 +73,19 @@ def test_capture_png_viewport_only(playwright, viewport, width, height):
     )
     page.goto.assert_called_once_with(URL, wait_until="networkidle", timeout=5000)
     page.screenshot.assert_called_once_with(full_page=False, type="png")
+
+
+def test_capture_png_explicit_dimensions_and_invalid_override(playwright):
+    _, browser, _ = playwright
+    capture.capture_png(URL, viewport="desktop", width=768, height=1024)
+    browser.new_page.assert_called_once_with(viewport={"width": 768, "height": 1024})
+    assert capture.viewport_dimensions("tablet") == (768, 1024)
+    assert capture.viewport_dimensions("500x700") == (500, 700)
+    assert capture.viewport_dimensions("unknown") == (1440, 900)
+    with pytest.raises(ValueError, match="positive integers"):
+        capture.viewport_dimensions("mobile", width=375)
+    with pytest.raises(ValueError, match="positive integers"):
+        capture.viewport_dimensions("mobile", width=0, height=800)
 
 
 def test_capture_png_closes_browser_on_navigation_error(playwright):
@@ -174,7 +188,12 @@ def test_main_success(monkeypatch, capsys):
         "screenshot": {"id": "stored"},
     }
     capture_png.assert_called_once_with(
-        URL, full_page=False, timeout_ms=30000, viewport="desktop"
+        URL,
+        full_page=False,
+        timeout_ms=30000,
+        viewport="desktop",
+        width=None,
+        height=None,
     )
     upload_png.assert_called_once_with(
         PNG,

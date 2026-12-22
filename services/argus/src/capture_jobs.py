@@ -4,6 +4,7 @@ from pathlib import Path
 
 import httpx
 from config import settings
+from viewports import expand_viewport_matrix, website_for_profile
 
 CAPTURE_NAMESPACE = settings.capture_namespace
 CAPTURE_JOB_PREFIX = "capture-"
@@ -28,6 +29,8 @@ def build_capture_job(
     website: str = "",
     viewport: str = "",
     scope: str = "",
+    viewport_width: int | None = None,
+    viewport_height: int | None = None,
     image: str | None = None,
     argus_url: str | None = None,
     namespace: str | None = None,
@@ -38,25 +41,39 @@ def build_capture_job(
     screenshot_id = screenshot_id.strip()
     argus_url = argus_url or settings.argus_svc_url
     labels = {"app": CAPTURE_LABEL_APP, "screenshot": screenshot_id}
+    args = [
+        "--screenshot-id",
+        screenshot_id,
+        "--url",
+        url.strip(),
+        "--argus-url",
+        argus_url,
+        "--scene",
+        scene,
+        "--website",
+        website,
+        "--viewport",
+        viewport,
+        "--scope",
+        scope,
+    ]
+    if viewport_width is not None or viewport_height is not None:
+        if viewport_width is None or viewport_height is None:
+            raise ValueError(
+                "viewport_width and viewport_height must be provided together"
+            )
+        args.extend(
+            [
+                "--viewport-width",
+                str(int(viewport_width)),
+                "--viewport-height",
+                str(int(viewport_height)),
+            ]
+        )
     container = {
         "name": CAPTURE_LABEL_APP,
         "image": image or settings.capture_image,
-        "args": [
-            "--screenshot-id",
-            screenshot_id,
-            "--url",
-            url.strip(),
-            "--argus-url",
-            argus_url,
-            "--scene",
-            scene,
-            "--website",
-            website,
-            "--viewport",
-            viewport,
-            "--scope",
-            scope,
-        ],
+        "args": args,
         "env": [
             {"name": "ARGUS_SVC_URL", "value": argus_url},
             {"name": "PYTHONUNBUFFERED", "value": "1"},
@@ -161,6 +178,8 @@ async def create_capture_job(
     website: str = "",
     viewport: str = "",
     scope: str = "",
+    viewport_width: int | None = None,
+    viewport_height: int | None = None,
     image: str | None = None,
     argus_url: str | None = None,
     client: CaptureJobKubernetesClient | None = None,
@@ -172,10 +191,55 @@ async def create_capture_job(
         website=website,
         viewport=viewport,
         scope=scope,
+        viewport_width=viewport_width,
+        viewport_height=viewport_height,
         image=image,
         argus_url=argus_url,
     )
     return await (client or CaptureJobKubernetesClient()).create_job(job)
+
+
+def build_matrix_capture_jobs(
+    screenshot_ids: dict[str, str],
+    url: str,
+    profile: str,
+    *,
+    scene: str = "",
+    website: str = "",
+    scope: str = "",
+    image: str | None = None,
+    argus_url: str | None = None,
+    namespace: str | None = None,
+    profile_viewports: object = None,
+) -> list[dict]:
+    """Build one Kubernetes Job per viewport in the profile matrix.
+
+    `screenshot_ids` maps viewport name -> screenshot id so every job has a
+    unique Kubernetes name and carries the exact viewport dimensions.
+    """
+    matrix = expand_viewport_matrix(profile, overrides=profile_viewports)
+    target_website = website or website_for_profile(profile)
+    jobs = []
+    for spec in matrix:
+        screenshot_id = screenshot_ids.get(spec["name"])
+        if not screenshot_id:
+            raise ValueError(f"screenshot_id required for viewport '{spec['name']}'")
+        jobs.append(
+            build_capture_job(
+                screenshot_id,
+                url,
+                scene=scene,
+                website=target_website,
+                viewport=spec["name"],
+                scope=scope,
+                viewport_width=spec["width"],
+                viewport_height=spec["height"],
+                image=image,
+                argus_url=argus_url,
+                namespace=namespace,
+            )
+        )
+    return jobs
 
 
 async def get_capture_job(
