@@ -1,7 +1,14 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 
@@ -215,21 +222,45 @@ class FocusResponse(BaseModel):
 class FocusAreaAddRequest(BaseModel):
     name: str
     feature: str | None = None
+    profile: str | None = None
+    actor: str = "admin"
 
 
 class FocusAreaActivateRequest(BaseModel):
     name: str
     feature: str | None = None
+    profile: str | None = None
+    actor: str = "admin"
 
 
 class FocusAreaDeleteRequest(BaseModel):
     name: str
+    profile: str | None = None
+    actor: str = "admin"
 
 
-class FocusAreasResponse(BaseModel):
+class FocusAreaClearRequest(BaseModel):
+    profile: str | None = None
+    actor: str = "admin"
+
+
+class FocusAreaDeriveRequest(BaseModel):
+    profile: str | None = None
+    actor: str = "admin"
+
+
+class FocusAreasFallback(BaseModel):
     focuses: list[str] = []
     active: str | None = None
     features: dict[str, str | None] = {}
+
+
+class FocusAreasResponse(FocusAreasFallback):
+    profile: str = "admin"
+    inherited: bool = False
+    version: int = 0
+    updated_at: str | None = None
+    fallback: FocusAreasFallback = Field(default_factory=FocusAreasFallback)
 
 
 class TelemetryEventRequest(BaseModel):
@@ -1092,6 +1123,8 @@ class OracleFocusResponse(BaseModel):
     focused: list[str] = []
     defocused: list[str] = []
     active_focus: str | None = None
+    active_profile: str = "admin"
+    derived_focus_areas: list[str] = []
 
 
 class ScopeConflict(BaseModel):
@@ -1279,6 +1312,22 @@ class ScopeAuditEventListResponse(BaseModel):
 # ─── Oracle scope profiles (COM-819) ───
 
 
+class ScopeProfileBusinessIntent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product: str = ""
+    audience: str = ""
+    goals: list[str] = Field(default_factory=list)
+    outcomes: list[str] = Field(default_factory=list)
+
+    @field_validator("product", "audience", "goals", "outcomes", mode="before")
+    @classmethod
+    def default_null_field(cls, value, info: ValidationInfo):
+        if value is not None:
+            return value
+        return [] if info.field_name in ("goals", "outcomes") else ""
+
+
 class ScopeProfile(BaseModel):
     """A named snapshot of the Oracle scope."""
 
@@ -1287,6 +1336,9 @@ class ScopeProfile(BaseModel):
     scope_text: str = ""
     in_scope: list[str] = []
     out_of_scope: list[str] = []
+    business_intent: ScopeProfileBusinessIntent = Field(
+        default_factory=ScopeProfileBusinessIntent
+    )
     created_at: str | None = None
     updated_at: str | None = None
     source_profile_id: str | None = None
@@ -1372,6 +1424,7 @@ class ScopeProfileCreate(BaseModel):
     scope_text: str | None = None
     in_scope: list[str] | None = None
     out_of_scope: list[str] | None = None
+    business_intent: ScopeProfileBusinessIntent | None = None
 
 
 class ScopeProfileUpdate(BaseModel):
@@ -1384,6 +1437,7 @@ class ScopeProfileUpdate(BaseModel):
     in_scope: list[str] | None = None
     out_of_scope: list[str] | None = None
     expected_version: int | None = None
+    business_intent: ScopeProfileBusinessIntent | None = None
 
 
 class ScopeProfileCloneRequest(BaseModel):

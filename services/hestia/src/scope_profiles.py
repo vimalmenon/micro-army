@@ -1,5 +1,6 @@
 """Named snapshots of the Business Oracle scope."""
 
+import copy
 import difflib
 import logging
 from datetime import datetime, timezone
@@ -8,6 +9,7 @@ from clio_client import get_item, get_item_strict, put_item
 from oracle_scope import get_scope, set_scope
 from scope_audit import record_allocation_change, record_profile_change
 from scope_profile_schema import (
+    DEFAULT_BUSINESS_INTENT,
     ProfileValidationError,
     cross_field_list_errors,
     validate_allocations,
@@ -35,6 +37,23 @@ def _coerce_count(raw) -> int:
     if isinstance(raw, str) and raw.isdigit():
         return int(raw)
     return 0
+
+
+def _coerce_business_intent(raw) -> dict:
+    if not isinstance(raw, dict):
+        return copy.deepcopy(DEFAULT_BUSINESS_INTENT)
+    intent = {}
+    for key in ("product", "audience"):
+        value = raw.get(key)
+        intent[key] = value if isinstance(value, str) else ""
+    for key in ("goals", "outcomes"):
+        value = raw.get(key)
+        intent[key] = (
+            [entry for entry in value if isinstance(entry, str)]
+            if isinstance(value, list)
+            else []
+        )
+    return intent
 
 
 def _coerce(item: dict | None) -> dict:
@@ -75,6 +94,9 @@ def _coerce(item: dict | None) -> dict:
                     [entry for entry in value["out_of_scope"] if isinstance(entry, str)]
                     if isinstance(value.get("out_of_scope"), list)
                     else []
+                ),
+                "business_intent": _coerce_business_intent(
+                    value.get("business_intent")
                 ),
                 "created_at": (
                     value.get("created_at", "")
@@ -276,6 +298,7 @@ async def _load_collection(*, strict: bool = False, bootstrap: bool = True) -> d
             "scope_text": scope["scope_text"],
             "in_scope": list(scope["in_scope"]),
             "out_of_scope": list(scope["out_of_scope"]),
+            "business_intent": copy.deepcopy(DEFAULT_BUSINESS_INTENT),
             "created_at": now,
             "updated_at": now,
         }
@@ -382,6 +405,7 @@ async def create_profile(
     scope_text: str | None = None,
     in_scope: list[str] | None = None,
     out_of_scope: list[str] | None = None,
+    business_intent: dict | None = None,
 ) -> dict:
     payload = validate_profile_payload(
         {
@@ -390,6 +414,11 @@ async def create_profile(
             "scope_text": scope_text,
             "in_scope": in_scope,
             "out_of_scope": out_of_scope,
+            **(
+                {"business_intent": business_intent}
+                if business_intent is not None
+                else {}
+            ),
         },
         mode="create",
     )
@@ -423,6 +452,8 @@ async def create_profile(
         "scope_text": scope_text,
         "in_scope": [] if in_scope is None else list(in_scope),
         "out_of_scope": [] if out_of_scope is None else list(out_of_scope),
+        "business_intent": payload.get("business_intent")
+        or copy.deepcopy(DEFAULT_BUSINESS_INTENT),
         "focus": None,
         "focus_feature": None,
         "created_at": now,
@@ -467,6 +498,7 @@ async def clone_profile(
         "scope_text": source.get("scope_text", ""),
         "in_scope": list(source.get("in_scope", [])),
         "out_of_scope": list(source.get("out_of_scope", [])),
+        "business_intent": copy.deepcopy(source["business_intent"]),
         "created_at": now,
         "updated_at": now,
         "source_profile_id": source_name,
@@ -496,7 +528,9 @@ async def update_profile(
     in_scope: list[str] | None = None,
     out_of_scope: list[str] | None = None,
     expected_version: int | None = None,
+    business_intent: dict | None = None,
 ) -> dict:
+    """Update provided fields, replacing business intent as a whole when supplied."""
     collection = await _load_collection()
     profile = collection["profiles"].get(name)
     if profile is None:
@@ -509,6 +543,11 @@ async def update_profile(
             "in_scope": in_scope,
             "out_of_scope": out_of_scope,
             "expected_version": expected_version,
+            **(
+                {"business_intent": business_intent}
+                if business_intent is not None
+                else {}
+            ),
         },
         mode="update",
     )
@@ -520,6 +559,8 @@ async def update_profile(
         profile["in_scope"] = list(payload["in_scope"])
     if "out_of_scope" in payload:
         profile["out_of_scope"] = list(payload["out_of_scope"])
+    if "business_intent" in payload:
+        profile["business_intent"] = copy.deepcopy(payload["business_intent"])
     if "expected_version" in payload:
         expected_version = payload["expected_version"]
 
@@ -608,11 +649,30 @@ async def activate_profile(
 
 DEFAULT_PROFILE_NAME = "default"
 ADMIN_PROFILE_NAME = "admin"
+DEFAULT_ADMIN_BUSINESS_INTENT = {
+    "product": "Complete Automate admin console — internal platform for the product owner",
+    "audience": "Product owner and internal operators",
+    "goals": [
+        "Improve platform operations and delivery visibility",
+        "Maintain admin workflows and observability",
+    ],
+    "outcomes": ["Faster, clearer product decisions"],
+}
 
 SEED_PROFILES: list[dict] = [
     {
         "name": "completeautomate",
         "label": "Complete Automate",
+        "business_intent": {
+            "product": "Complete Automate consultancy marketing website (completeautomate.com)",
+            "audience": "Prospective clients and teams evaluating automation and AI consultancy services",
+            "goals": [
+                "Grow qualified inbound leads",
+                "Clarify service positioning and descriptions",
+                "Improve conversion paths",
+            ],
+            "outcomes": ["More booked consultations and qualified enquiries"],
+        },
         "scope_text": (
             "The Business Oracle covers maturing the completeautomate.com "
             "consultancy marketing site — content, positioning, service "
@@ -639,6 +699,15 @@ SEED_PROFILES: list[dict] = [
     {
         "name": "vimalmenon",
         "label": "Vimal Menon",
+        "business_intent": {
+            "product": "Vimal Menon personal portfolio website (vimalmenon.com)",
+            "audience": "Hiring managers, prospective clients and peers",
+            "goals": [
+                "Showcase projects and professional expertise",
+                "Strengthen professional presentation",
+            ],
+            "outcomes": ["More inbound professional opportunities"],
+        },
         "scope_text": (
             "The Business Oracle covers maturing the vimalmenon.com personal "
             "portfolio site — content, project showcases, and professional "
@@ -690,8 +759,8 @@ async def seed_scope_profiles() -> dict:
     """Seed the three named Oracle scope profiles. Idempotent.
 
     Renames 'default' -> 'admin' (byte-identical scope), then creates
-    'completeautomate' and 'vimalmenon' if missing. A second run renames
-    nothing and creates zero profiles.
+    'completeautomate' and 'vimalmenon' if missing and backfills empty admin
+    business intent.
     """
     renamed = await rename_profile(DEFAULT_PROFILE_NAME, ADMIN_PROFILE_NAME)
     created: list[str] = []
@@ -704,8 +773,14 @@ async def seed_scope_profiles() -> dict:
             scope_text=seed["scope_text"],
             in_scope=seed["in_scope"],
             out_of_scope=seed["out_of_scope"],
+            business_intent=seed["business_intent"],
         )
         created.append(seed["name"])
+    collection = await _load_collection()
+    admin = collection["profiles"].get(ADMIN_PROFILE_NAME)
+    if admin is not None and not any(admin["business_intent"].values()):
+        admin["business_intent"] = copy.deepcopy(DEFAULT_ADMIN_BUSINESS_INTENT)
+        await _save_collection(collection)
     return {"renamed": renamed, "created": created}
 
 

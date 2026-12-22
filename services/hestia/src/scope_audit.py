@@ -146,6 +146,37 @@ async def record_profile_change(
     return doc
 
 
+async def record_focus_change(
+    *,
+    actor: str,
+    action: str,
+    profile: str,
+    version: int = 0,
+    focuses: list[str] | None = None,
+    active: str | None = None,
+    reason: str = "",
+    source_profile_id: str | None = None,
+) -> dict:
+    event_id = f"focus-{uuid.uuid4().hex[:12]}"
+    doc = {
+        "id": event_id,
+        "actor": actor,
+        "action": action,
+        "profile": profile,
+        "source_profile_id": source_profile_id,
+        "version": int(version),
+        "focuses": [f for f in focuses or [] if isinstance(f, str)],
+        "active": active if isinstance(active, str) else None,
+        "reason": str(reason or ""),
+        "changed_at": _now(),
+    }
+    await put_item(PROFILE_AUDIT_APP, event_id, **doc)
+    logger.info(
+        "focus change audited: %s (%s for %s by %s)", event_id, action, profile, actor
+    )
+    return doc
+
+
 async def record_parameter_change(
     *,
     actor: str,

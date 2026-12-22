@@ -61,7 +61,9 @@ from focus_areas import (
     add_focus_area,
     clear_active_focus,
     delete_focus_area,
+    derive_profile_focus,
     list_focus_areas,
+    migrate_focus_store,
 )
 from grooming import (
     child_description,
@@ -269,7 +271,9 @@ from sophia_models import (
     FeatureCatalogListResponse,
     FocusAreaActivateRequest,
     FocusAreaAddRequest,
+    FocusAreaClearRequest,
     FocusAreaDeleteRequest,
+    FocusAreaDeriveRequest,
     FocusAreasResponse,
     GapItem,
     GapReportResponse,
@@ -451,6 +455,10 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # fail-soft: hestia must boot even if Clio is down
         logger.warning("scope profile seeding failed: %s", exc)
     try:
+        await migrate_focus_store()
+    except Exception as exc:
+        logger.warning("focus store migration failed: %s", exc)
+    try:
         await seed_parameters()
     except Exception as exc:
         logger.warning("oracle parameter seeding failed: %s", exc)
@@ -537,6 +545,8 @@ _VALIDATION_CODE_MAP = {
     "int_type": "invalid_type",
     "int_parsing": "invalid_type",
     "list_type": "invalid_type",
+    "model_type": "invalid_type",
+    "model_attributes_type": "invalid_type",
 }
 
 
@@ -2471,9 +2481,9 @@ async def oracle_set_focus(body: OracleFocusChatRequest):
     tags=["oracle"],
     dependencies=[Depends(require_admin)],
 )
-async def oracle_list_focus_areas():
+async def oracle_list_focus_areas(profile: str | None = Query(None)):
     try:
-        return FocusAreasResponse(**await list_focus_areas())
+        return FocusAreasResponse(**await list_focus_areas(profile=profile))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
@@ -2486,7 +2496,11 @@ async def oracle_list_focus_areas():
 )
 async def oracle_add_focus_area(body: FocusAreaAddRequest):
     try:
-        return FocusAreasResponse(**await add_focus_area(body.name, body.feature))
+        return FocusAreasResponse(
+            **await add_focus_area(
+                body.name, body.feature, profile=body.profile, actor=body.actor
+            )
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
@@ -2501,13 +2515,23 @@ async def oracle_add_focus_area(body: FocusAreaAddRequest):
 )
 async def oracle_activate_focus_area(body: FocusAreaActivateRequest):
     try:
-        return FocusAreasResponse(**await activate_focus_area(body.name, body.feature))
+        return FocusAreasResponse(
+            **await activate_focus_area(
+                body.name, body.feature, profile=body.profile, actor=body.actor
+            )
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 
 
+@app.post(
+    "/api/v1/oracle/focus-areas/delete",
+    response_model=FocusAreasResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
 @app.delete(
     "/api/v1/oracle/focus-areas",
     response_model=FocusAreasResponse,
@@ -2516,7 +2540,9 @@ async def oracle_activate_focus_area(body: FocusAreaActivateRequest):
 )
 async def oracle_delete_focus_area(body: FocusAreaDeleteRequest):
     try:
-        return FocusAreasResponse(**await delete_focus_area(body.name))
+        return FocusAreasResponse(
+            **await delete_focus_area(body.name, profile=body.profile, actor=body.actor)
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except UpstreamError as exc:
@@ -2529,11 +2555,33 @@ async def oracle_delete_focus_area(body: FocusAreaDeleteRequest):
     tags=["oracle"],
     dependencies=[Depends(require_admin)],
 )
-async def oracle_clear_active_focus():
+async def oracle_clear_active_focus(body: FocusAreaClearRequest | None = None):
     try:
-        return FocusAreasResponse(**await clear_active_focus())
+        return FocusAreasResponse(
+            **await clear_active_focus(
+                profile=body.profile if body else None,
+                actor=body.actor if body else "admin",
+            )
+        )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/oracle/focus-areas/derive",
+    response_model=FocusAreasResponse,
+    tags=["oracle"],
+    dependencies=[Depends(require_admin)],
+)
+async def oracle_derive_focus_areas(body: FocusAreaDeriveRequest | None = None):
+    profile = (body.profile if body else None) or "admin"
+    actor = body.actor if body else "admin"
+    try:
+        return FocusAreasResponse(**await derive_profile_focus(profile, actor=actor))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.get(
@@ -3736,6 +3784,11 @@ async def create_oracle_scope_profile(body: ScopeProfileCreate) -> ScopeProfile:
             body.scope_text,
             body.in_scope,
             body.out_of_scope,
+            business_intent=(
+                body.business_intent.model_dump()
+                if body.business_intent is not None
+                else None
+            ),
         )
     except ProfileValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.to_detail()) from exc
@@ -3792,6 +3845,11 @@ async def update_oracle_scope_profile(
             body.in_scope,
             body.out_of_scope,
             body.expected_version,
+            business_intent=(
+                body.business_intent.model_dump()
+                if body.business_intent is not None
+                else None
+            ),
         )
     except ProfileValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.to_detail()) from exc

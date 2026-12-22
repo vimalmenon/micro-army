@@ -5,12 +5,13 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
+import scope_profiles
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings
 from fail_soft import fail_soft_call
 from feature_classifier import rollup_story_features
-from focus_areas import get_active_focus_area
+from focus_areas import derive_focus_areas, get_active_focus_area
 from issue_client import get_backlog
 from oracle_parameters import (
     MAX_PARAMETERS,
@@ -26,7 +27,7 @@ from oracle_parameters import (
 from oracle_scope import get_scope_text
 from pythia_client import generate_text
 from scope_audit import record_parameter_review
-from scope_profiles import record_active_profile_usage
+from scope_profiles import get_active_profile, record_active_profile_usage
 from story_states import normalize_state
 
 from shared.correlation import correlation_headers
@@ -1021,7 +1022,35 @@ async def oracle_focus() -> dict:
     # Only in-scope decisions (a deferred/out-of-scope question has an empty decision).
     decisions = [d for d in await list_decisions() if d.get("decision")]
     state = await _get_focus_state()
-    active_focus = await get_active_focus_area()
+    active_profile = "admin"
+    try:
+        active_profile = await get_active_profile() or "admin"
+    except Exception as exc:
+        logger.warning("oracle: active scope profile lookup failed: %s", exc)
+    active_focus = await get_active_focus_area(profile=active_profile)
+    derived_focuses: list[str] = []
+    derived_context = ""
+    try:
+        profile = await scope_profiles.get_profile(active_profile)
+        if profile:
+            derived_focuses = derive_focus_areas(profile)["focuses"]
+            if derived_focuses:
+                intent = profile.get("business_intent") or {}
+                parts = [
+                    intent.get("product"),
+                    intent.get("audience"),
+                    *(intent.get("goals") or []),
+                    *(intent.get("outcomes") or []),
+                ]
+                intent_text = "; ".join(part for part in parts if part)
+                if intent_text:
+                    derived_context = f"\n\nBusiness intent for profile {active_profile}: {intent_text}."
+                derived_context += (
+                    f"\n\nDerived focus areas for profile {active_profile}: "
+                    f"{', '.join(derived_focuses)}."
+                )
+    except Exception as exc:
+        logger.warning("oracle: failed to load derived focus context: %s", exc)
     focused = state["focused"]
     defocused = state["defocused"]
 
@@ -1064,10 +1093,10 @@ async def oracle_focus() -> dict:
             "(feature completion, recently completed stories, and pending work) "
             "below. Do not invent data. Describe ONLY the in-scope focus. Do NOT "
             "mention any out-of-scope topics.\n\n"
-            f"{progress_ctx}{focus_line}{active_focus_line}"
+            f"{progress_ctx}{focus_line}{active_focus_line}{derived_context}"
         )
         focus = await generate_text(prompt, system)
-    elif not top_guidelines and not recent_decisions:
+    elif not (top_guidelines or recent_decisions or derived_focuses):
         focus = (
             "No guidelines or decisions yet. Add guidelines to give the Oracle a focus."
         )
@@ -1097,13 +1126,15 @@ async def oracle_focus() -> dict:
         prompt = (
             "Summarize in 2-3 specific sentences what the Business Oracle is "
             "currently focused on and why, based on the top-priority guidelines "
-            "and recent decisions below. Do not invent guidelines. Describe ONLY "
+            "and recent decisions below, using profile context when provided. "
+            "Do not invent guidelines. Describe ONLY "
             "the in-scope focus. Do NOT mention any "
             "out-of-scope topics.\n\n"
             f"Top guidelines:\n{guideline_context}\n\n"
             f"Recent decisions:\n{decision_context}"
             f"{focus_line}"
             f"{active_focus_line}"
+            f"{derived_context}"
             f"{knowledge_block}"
         )
         focus = await generate_text(prompt, system)
@@ -1115,6 +1146,8 @@ async def oracle_focus() -> dict:
         "focused": focused,
         "defocused": defocused,
         "active_focus": active_focus,
+        "active_profile": active_profile,
+        "derived_focus_areas": derived_focuses,
     }
 
 

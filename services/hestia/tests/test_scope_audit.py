@@ -2,7 +2,9 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import oracle_scope
+import pytest
 import scope_audit
+import scope_timeline
 
 
 def test_record_scope_change_computes_diff_and_persists():
@@ -77,6 +79,91 @@ def test_list_audit_events_includes_duplicate_decisions_newest_first():
         events = asyncio.run(scope_audit.list_audit_events())
 
     assert events == [resolution, change]
+
+
+def test_record_and_list_focus_change():
+    put_item = AsyncMock()
+    with patch.object(scope_audit, "put_item", new=put_item):
+        doc = asyncio.run(
+            scope_audit.record_focus_change(
+                actor="owner",
+                action="focus_activate",
+                profile="admin",
+                version=7,
+                focuses=["delivery", "quality"],
+                active="delivery",
+                reason="Prioritize delivery",
+                source_profile_id="default",
+            )
+        )
+
+    assert doc["id"].startswith("focus-")
+    assert doc["changed_at"]
+    assert doc == {
+        "id": doc["id"],
+        "changed_at": doc["changed_at"],
+        "actor": "owner",
+        "action": "focus_activate",
+        "profile": "admin",
+        "source_profile_id": "default",
+        "version": 7,
+        "focuses": ["delivery", "quality"],
+        "active": "delivery",
+        "reason": "Prioritize delivery",
+    }
+    put_item.assert_awaited_once_with(scope_audit.PROFILE_AUDIT_APP, doc["id"], **doc)
+    stored = {"app": put_item.await_args.args[0], **put_item.await_args.kwargs}
+    query = AsyncMock(return_value=[stored])
+    with patch.object(scope_audit, "query_items", new=query):
+        assert asyncio.run(scope_audit.list_profile_audit_events()) == [doc]
+    query.assert_awaited_once_with(scope_audit.PROFILE_AUDIT_APP)
+
+
+@pytest.mark.parametrize(
+    "action,kind,summary",
+    [
+        ("focus_migrate", "creation", "Focus areas migrated to profile-keyed store"),
+        ("focus_derive", "edit", "Focus areas derived from business intent"),
+        ("focus_add", "edit", "Focus area added"),
+        ("focus_edit", "edit", "Focus areas edited"),
+        ("focus_update", "edit", "Focus areas edited"),
+        ("focus_activate", "activation", "Focus area activated"),
+        ("focus_set", "activation", "Focus area activated"),
+        ("focus_clear", "edit", "Active focus cleared"),
+        ("focus_delete", "edit", "Focus area deleted"),
+    ],
+)
+def test_profile_timeline_renders_focus_changes(action, kind, summary):
+    event = {
+        "id": "focus-test",
+        "profile": "work",
+        "actor": "owner",
+        "action": action,
+        "changed_at": "2026-01-02",
+        "reason": "Delivery planning",
+    }
+    with patch.multiple(
+        scope_timeline,
+        list_profile_audit_events=AsyncMock(return_value=[event]),
+        list_audit_events=AsyncMock(return_value=[]),
+        list_approval_audit_events=AsyncMock(return_value=[]),
+    ), patch.object(
+        scope_timeline.scope_profiles,
+        "get_active_profile",
+        new=AsyncMock(return_value="admin"),
+    ), patch.object(
+        scope_timeline.scope_change_request,
+        "list_change_requests",
+        new=AsyncMock(return_value=[]),
+    ):
+        (item,) = asyncio.run(scope_timeline.build_profile_timeline("work"))["items"]
+
+    assert (item["kind"], item["summary"], item["reason"]) == (
+        kind,
+        summary,
+        event["reason"],
+    )
+    assert item["id"] == event["id"]
 
 
 def test_record_parameter_change_persists():

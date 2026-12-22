@@ -3,10 +3,9 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-import pytest
-
 import focus_areas
 import oracle_parameters
+import pytest
 import scope_profiles
 from clio_client import UpstreamError
 from scope_profile_health import build_profile_health, run_profile_health_check
@@ -124,6 +123,42 @@ def test_build_profile_health_unmapped_focus_is_not_orphaned():
     assert result["total_warnings"] == 0
 
 
+def test_build_profile_health_resolves_own_or_fallback_catalog_per_profile():
+    result = build_profile_health(
+        [
+            _profile(["focus:Admin PWA"]),
+            _profile(["focus:Admin PWA", "focus:Growth"], name="completeautomate"),
+            _profile(["focus:Growth"], name="vimalmenon"),
+        ],
+        {
+            "focuses": ["Growth"],
+            "features": {"Growth": "Oracle"},
+            "profiles": {
+                "admin": {
+                    "focuses": ["Admin PWA"],
+                    "features": {"Admin PWA": "Oracle"},
+                },
+                "completeautomate": {
+                    "focuses": ["Growth"],
+                    "features": {"Growth": "Retired Feature"},
+                },
+                "vimalmenon": {"focuses": []},
+            },
+        },
+        ROUTES,
+        PARAMETERS,
+    )
+    admin, completeautomate, vimalmenon = result["profiles"]
+    assert admin["healthy"] is True
+    assert vimalmenon["healthy"] is True
+    assert result["total_warnings"] == 2
+    missing, retired = completeautomate["warnings"]
+    assert missing["reference"] == "focus:Admin PWA"
+    assert "no longer exists" in missing["message"]
+    assert retired["reference"] == "focus:Growth"
+    assert "retired feature" in retired["message"]
+
+
 def test_build_profile_health_deduplicates_within_field_but_not_across_fields():
     result = build_profile_health(
         [_profile(["route:/old", "route:/old"], ["route:/old"])],
@@ -202,7 +237,7 @@ def test_run_profile_health_check_uses_strict_loaders_and_returns_findings():
 
     with (
         patch("scope_profile_health.scope_profiles.list_profiles", new=list_profiles),
-        patch("scope_profile_health.focus_areas.list_focus_areas", new=list_focus),
+        patch("scope_profile_health.focus_areas.list_all_focus_states", new=list_focus),
         patch(
             "scope_profile_health.oracle_parameters.get_parameters",
             new=get_parameters,
@@ -243,7 +278,7 @@ def test_run_profile_health_check_skips_catalogs_that_fail():
             new=AsyncMock(return_value=[profile]),
         ),
         patch(
-            "scope_profile_health.focus_areas.list_focus_areas",
+            "scope_profile_health.focus_areas.list_all_focus_states",
             new=AsyncMock(side_effect=RuntimeError("focus down")),
         ),
         patch(

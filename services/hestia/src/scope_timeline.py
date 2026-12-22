@@ -24,6 +24,15 @@ KIND_MAP = {
     "approval": "approval",
     "approve": "approval",
     "apply": "approval",
+    "focus_migrate": "creation",
+    "focus_derive": "edit",
+    "focus_add": "edit",
+    "focus_edit": "edit",
+    "focus_update": "edit",
+    "focus_activate": "activation",
+    "focus_set": "activation",
+    "focus_clear": "edit",
+    "focus_delete": "edit",
 }
 
 
@@ -68,6 +77,15 @@ async def build_profile_timeline(name: str, limit: int = 50) -> dict:
             "activate": "Profile activated",
             "rollback": "Profile scope rolled back",
             "approval": "Scope change approved",
+            "focus_migrate": "Focus areas migrated to profile-keyed store",
+            "focus_derive": "Focus areas derived from business intent",
+            "focus_add": "Focus area added",
+            "focus_edit": "Focus areas edited",
+            "focus_update": "Focus areas edited",
+            "focus_activate": "Focus area activated",
+            "focus_set": "Focus area activated",
+            "focus_clear": "Active focus cleared",
+            "focus_delete": "Focus area deleted",
         }.get(action, action.replace("_", " ").capitalize())
         add_item(
             id=item.get("id") or f"profile-{item.get('changed_at', '')}",

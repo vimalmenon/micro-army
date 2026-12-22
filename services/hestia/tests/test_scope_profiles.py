@@ -42,6 +42,7 @@ def test_list_profiles_bootstraps_default():
 
     assert profiles[0]["name"] == "default"
     assert profiles[0]["scope_text"] == "Current scope"
+    assert profiles[0]["business_intent"] == scope_profiles.DEFAULT_BUSINESS_INTENT
     assert active == "default"
     put_item.assert_awaited_once()
 
@@ -78,6 +79,67 @@ def test_create_profile_snapshots_current_scope():
     assert profile["scope_text"] == "Current scope"
     assert profile["in_scope"] == ["platform"]
     assert profile["out_of_scope"] == ["finance"]
+    assert profile["business_intent"] == scope_profiles.DEFAULT_BUSINESS_INTENT
+
+
+def test_profile_business_intent_is_preserved_when_omitted_and_replaced_when_set():
+    stored = {"profiles": {"admin": {"name": "admin"}}}
+    get_item, put_item = _store(stored)
+    raw_intent = {"product": " Console ", "goals": [" Release "]}
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.get_scope", new=AsyncMock(return_value=_scope())),
+        patch("scope_profiles.record_profile_change", new=AsyncMock()),
+    ):
+        created = asyncio.run(
+            scope_profiles.create_profile("work", business_intent=raw_intent)
+        )
+        raw_intent["goals"].append("Another goal")
+        kept = asyncio.run(scope_profiles.update_profile("work", label="New label"))
+        cleared = asyncio.run(scope_profiles.update_profile("work", business_intent={}))
+        persisted = asyncio.run(scope_profiles.get_profile("work"))
+
+    assert (
+        kept["business_intent"]
+        == created["business_intent"]
+        == {
+            "product": "Console",
+            "audience": "",
+            "goals": ["Release"],
+            "outcomes": [],
+        }
+    )
+    assert (
+        cleared["business_intent"]
+        == persisted["business_intent"]
+        == scope_profiles.DEFAULT_BUSINESS_INTENT
+    )
+
+
+def test_get_profile_coerces_malformed_stored_business_intent():
+    stored = {
+        "profiles": {
+            "work": {
+                "name": "work",
+                "business_intent": {
+                    "product": 42,
+                    "audience": "Operator",
+                    "goals": ["Ship", 99],
+                    "outcomes": "More releases",
+                },
+            },
+        }
+    }
+    with patch("scope_profiles.get_item", new=AsyncMock(return_value=stored)):
+        profile = asyncio.run(scope_profiles.get_profile("work"))
+
+    assert profile["business_intent"] == {
+        "product": "",
+        "audience": "Operator",
+        "goals": ["Ship"],
+        "outcomes": [],
+    }
 
 
 def test_create_profile_with_scope_text_snapshots_lists():
@@ -329,29 +391,56 @@ def test_seed_scope_profiles_creates_missing_and_renames():
     assert active == "admin"
     assert result["renamed"] == "admin"
     assert set(result["created"]) == {"completeautomate", "vimalmenon"}
+    intents = {profile["name"]: profile["business_intent"] for profile in profiles}
+    assert intents == {
+        "admin": scope_profiles.DEFAULT_ADMIN_BUSINESS_INTENT,
+        **{
+            seed["name"]: seed["business_intent"]
+            for seed in scope_profiles.SEED_PROFILES
+        },
+    }
+    assert all(all(intent.values()) for intent in intents.values())
 
 
 def test_seed_scope_profiles_idempotent_second_run():
-    get_item, put_item = _store(None)
-
-    with patch("scope_profiles.get_item", new=get_item), patch(
-        "scope_profiles.get_scope", new=AsyncMock(return_value=_scope())
-    ), patch("scope_profiles.put_item", new=put_item):
-        asyncio.run(scope_profiles.seed_scope_profiles())
-        before = {
-            profile["name"]: profile["scope_text"]
-            for profile in asyncio.run(scope_profiles.list_profiles())
+    get_item, put_item = _store(
+        {
+            "profiles": {"admin": {"name": "admin"}},
+            "active_profile": "admin",
+            "version": 1,
         }
+    )
+
+    with (
+        patch("scope_profiles.get_item", new=get_item),
+        patch("scope_profiles.put_item", new=put_item),
+        patch("scope_profiles.record_profile_change", new=AsyncMock()),
+    ):
+        first = asyncio.run(scope_profiles.seed_scope_profiles())
+        assert asyncio.run(scope_profiles.get_profile("admin"))["business_intent"] == (
+            scope_profiles.DEFAULT_ADMIN_BUSINESS_INTENT
+        )
+        custom = asyncio.run(
+            scope_profiles.update_profile(
+                "admin", business_intent={"goals": ["Custom"]}
+            )
+        )
+        before = asyncio.run(scope_profiles.list_profiles())
+        put_item.reset_mock()
 
         result = asyncio.run(scope_profiles.seed_scope_profiles())
+        after = asyncio.run(scope_profiles.list_profiles())
 
-        after = {
-            profile["name"]: profile["scope_text"]
-            for profile in asyncio.run(scope_profiles.list_profiles())
-        }
-
+    assert first == {"renamed": None, "created": ["completeautomate", "vimalmenon"]}
     assert result == {"renamed": None, "created": []}
     assert after == before
+    assert (
+        next(profile for profile in after if profile["name"] == "admin")[
+            "business_intent"
+        ]
+        == custom["business_intent"]
+    )
+    put_item.assert_not_awaited()
 
 
 def test_activate_profile_rejects_empty_scope_text():
@@ -589,6 +678,9 @@ def test_set_allocations_leaves_oracle_scope_byte_identical():
                 "scope_text": "Profile scope text",
                 "in_scope": ["platform"],
                 "out_of_scope": ["finance"],
+                "business_intent": deepcopy(
+                    scope_profiles.DEFAULT_ADMIN_BUSINESS_INTENT
+                ),
                 "created_at": "",
                 "updated_at": "",
                 "source_profile_id": None,
@@ -698,6 +790,9 @@ def test_allocation_write_persists_only_allocations_key_on_profile_item():
                 "scope_text": "Scope text",
                 "in_scope": ["a"],
                 "out_of_scope": ["b"],
+                "business_intent": deepcopy(
+                    scope_profiles.DEFAULT_ADMIN_BUSINESS_INTENT
+                ),
                 "created_at": "",
                 "updated_at": "",
                 "source_profile_id": None,

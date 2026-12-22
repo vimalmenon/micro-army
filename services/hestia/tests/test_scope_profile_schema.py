@@ -56,6 +56,75 @@ def test_create_payload_normalizes_and_trims_values():
     }
 
 
+def test_business_intent_normalizes_and_deduplicates_lists():
+    result = validate_profile_payload(
+        {
+            "name": "work",
+            "business_intent": {
+                "product": "  Console  ",
+                "audience": None,
+                "goals": [" Ship faster ", "SHIP FASTER", "Improve quality"],
+                "outcomes": [" More releases ", "more releases"],
+            },
+        }
+    )
+
+    assert result["business_intent"] == {
+        "product": "Console",
+        "audience": "",
+        "goals": ["Ship faster", "Improve quality"],
+        "outcomes": ["More releases"],
+    }
+
+
+def test_business_intent_empty_object_replaces_but_null_is_omitted():
+    assert validate_profile_payload({"business_intent": {}}, mode="update") == {
+        "business_intent": {"product": "", "audience": "", "goals": [], "outcomes": []},
+    }
+    assert validate_profile_payload({"name": "work", "business_intent": None}) == {
+        "name": "work"
+    }
+
+
+@pytest.mark.parametrize("intent", ["console", []])
+def test_business_intent_requires_object(intent):
+    error = _errors({"name": "work", "business_intent": intent})
+
+    assert error.errors == [
+        {
+            "field": "business_intent",
+            "code": "invalid_type",
+            "message": "business_intent must be an object",
+        }
+    ]
+
+
+def test_business_intent_collects_nested_errors():
+    error = _errors(
+        {
+            "business_intent": {
+                "extra": True,
+                "product": "p" * 501,
+                "audience": 3,
+                "goals": [" ", 2, "x" * 201] + ["goal"] * 18,
+                "outcomes": "result",
+            }
+        },
+        mode="update",
+    )
+
+    assert [(item["field"], item["code"]) for item in error.errors] == [
+        ("business_intent.extra", "unknown_field"),
+        ("business_intent.product", "too_long"),
+        ("business_intent.audience", "invalid_type"),
+        ("business_intent.goals", "too_many"),
+        ("business_intent.goals", "invalid_value"),
+        ("business_intent.goals", "invalid_type"),
+        ("business_intent.goals", "too_long"),
+        ("business_intent.outcomes", "invalid_type"),
+    ]
+
+
 @pytest.mark.parametrize(
     "name,code,message_part",
     [
@@ -696,6 +765,79 @@ def test_put_profile_overlap_returns_422_with_field_and_no_persist(
     put_item.assert_not_awaited()
 
 
+def test_business_intent_create_update_list_round_trip(client, admin_headers):
+    path = "/api/v1/oracle/scope/profiles"
+    get_item, put_item = _store(
+        {"profiles": {"admin": {"name": "admin"}}, "active_profile": "admin"}
+    )
+    with patch("scope_profiles.get_item", new=get_item), patch(
+        "scope_profiles.put_item", new=put_item
+    ), patch("scope_profiles.record_profile_change", new=AsyncMock()):
+        created = client.post(
+            path,
+            json={
+                "name": "work",
+                "scope_text": "Work scope",
+                "in_scope": [],
+                "out_of_scope": [],
+                "business_intent": {
+                    "product": " Console ",
+                    "goals": ["Ship", "ship"],
+                    "outcomes": None,
+                },
+            },
+            headers=admin_headers,
+        )
+        updated = client.put(
+            f"{path}/work",
+            json={"business_intent": {"audience": " Operators "}},
+            headers=admin_headers,
+        )
+        listed = client.get(path, headers=admin_headers)
+
+    assert created.status_code == updated.status_code == listed.status_code == 200
+    assert created.json()["business_intent"] == {
+        "product": "Console",
+        "audience": "",
+        "goals": ["Ship"],
+        "outcomes": [],
+    }
+    assert updated.json()["business_intent"] == {
+        "product": "",
+        "audience": "Operators",
+        "goals": [],
+        "outcomes": [],
+    }
+    profiles = {item["name"]: item for item in listed.json()["items"]}
+    assert profiles["work"] == updated.json()
+    assert (
+        profiles["admin"]["business_intent"]
+        == scope_profile_schema.DEFAULT_BUSINESS_INTENT
+    )
+
+
+@pytest.mark.parametrize(
+    "intent,field,code",
+    [
+        ([], "business_intent", "invalid_type"),
+        ({"extra": True}, "business_intent.extra", "unknown_field"),
+        ({"product": "x" * 501}, "business_intent.product", "too_long"),
+    ],
+)
+def test_post_profile_rejects_invalid_business_intent(
+    client, admin_headers, intent, field, code
+):
+    response = client.post(
+        "/api/v1/oracle/scope/profiles",
+        json={"name": "work", "business_intent": intent},
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 422
+    error = response.json()["detail"]["errors"][0]
+    assert (error["field"], error["code"]) == (field, code)
+
+
 def test_put_allocations_route_422_details_field_errors(client, admin_headers):
     get_item, put_item = _store(
         {"profiles": {"admin": {"name": "admin"}}, "version": 1}
@@ -726,6 +868,16 @@ def test_schema_route_returns_versioned_schema(client, admin_headers):
     assert body["fields"]["name"]["pattern"] == scope_profile_schema.NAME_PATTERN
     assert "allocations" in body["fields"]["name"]["reserved"]
     assert body["fields"]["scope_text"]["max_length"] == 4000
+    assert body["fields"]["business_intent"] == {
+        "required": False,
+        "type": "object",
+        "fields": {
+            "product": {"max_length": 500},
+            "audience": {"max_length": 500},
+            "goals": {"max_items": 20, "item_max_length": 200},
+            "outcomes": {"max_items": 20, "item_max_length": 200},
+        },
+    }
     assert body["cross_field"]
 
 
