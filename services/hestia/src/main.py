@@ -23,15 +23,22 @@ from actions import execute_action, list_action_log, log_action
 from activity import query_activity
 from admin_routes import router as admin_router
 from agent_lessons import (
+    SCOPE_SHARED,
     AgentLessonNotFoundError,
     add_lesson,
+    demote_lesson,
+    lessons_precedence,
     list_lessons,
+    promote_lesson,
     retire_lesson,
 )
 from agent_lessons_models import (
     AgentLesson,
     AgentLessonAddRequest,
+    AgentLessonDemoteRequest,
     AgentLessonListResponse,
+    AgentLessonPrecedenceResponse,
+    AgentLessonPromoteRequest,
 )
 from agent_outcome_models import AgentOutcomeListResponse
 from agent_outcomes import list_outcomes
@@ -328,6 +335,7 @@ from sophia_models import (
     OracleScopeUpdateRequest,
     OracleScopeVersion,
     OracleScopeVersionListResponse,
+    ProfileProgressResponse,
     Proposal,
     ProposalListResponse,
     ScopeAllocations,
@@ -567,10 +575,23 @@ async def list_agent_outcomes_by_agent_endpoint(
     dependencies=[Depends(require_admin)],
 )
 async def list_agent_lessons_endpoint(
-    agent_id: str, status: str | None = None
+    agent_id: str,
+    status: str | None = None,
+    scope: str | None = None,
+    scope_id: str | None = None,
+    profile_id: str | None = None,
 ) -> AgentLessonListResponse:
+    kwargs = {
+        key: value
+        for key, value in (
+            ("scope", scope),
+            ("scope_id", scope_id),
+            ("profile_id", profile_id),
+        )
+        if value is not None
+    }
     try:
-        lessons = await list_lessons(agent_id, status=status)
+        lessons = await list_lessons(agent_id, status=status, **kwargs)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
@@ -588,6 +609,11 @@ async def list_agent_lessons_endpoint(
 async def add_agent_lesson_endpoint(
     agent_id: str, body: AgentLessonAddRequest
 ) -> AgentLesson:
+    kwargs = {
+        key: getattr(body, key)
+        for key in ("scope", "scope_id", "profile_id", "evidence_count")
+        if getattr(body, key) is not None
+    }
     try:
         lesson = await add_lesson(
             agent_id,
@@ -595,6 +621,7 @@ async def add_agent_lesson_endpoint(
             source_outcome_id=body.source_outcome_id or "",
             evidence=body.evidence or "",
             provenance=body.provenance,
+            **kwargs,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -613,9 +640,85 @@ async def add_agent_lesson_endpoint(
     tags=["agents"],
     dependencies=[Depends(require_admin_strict)],
 )
-async def retire_agent_lesson_endpoint(agent_id: str, lesson_id: str) -> AgentLesson:
+async def retire_agent_lesson_endpoint(
+    agent_id: str, lesson_id: str, profile_id: str | None = None
+) -> AgentLesson:
+    kwargs = {"profile_id": profile_id} if profile_id else {}
     try:
-        lesson = await retire_lesson(agent_id, lesson_id)
+        lesson = await retire_lesson(agent_id, lesson_id, **kwargs)
+    except AgentLessonNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentLesson(**lesson)
+
+
+@app.get(
+    "/api/v1/agent-lessons/{agent_id}/precedence",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def agent_lesson_precedence_endpoint(
+    agent_id: str, profile_id: str | None = None
+) -> AgentLessonPrecedenceResponse:
+    try:
+        precedence = await lessons_precedence(agent_id, profile_id=profile_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentLessonPrecedenceResponse(**precedence)
+
+
+@app.post(
+    "/api/v1/agent-lessons/{agent_id}/{lesson_id}/promote",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def promote_agent_lesson_endpoint(
+    agent_id: str, lesson_id: str, body: AgentLessonPromoteRequest
+) -> AgentLesson:
+    try:
+        if body.scope.strip() not in ("", SCOPE_SHARED):
+            raise ValueError("promotion target must be shared")
+        lesson = await promote_lesson(
+            agent_id,
+            lesson_id,
+            approval=body.approval,
+            approved_by=body.approved_by or "",
+            delegated_by=body.delegated_by or "",
+            note=body.note or "",
+            profile_id=body.profile_id or body.scope_id or "",
+        )
+    except AgentLessonNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentLesson(**lesson)
+
+
+@app.post(
+    "/api/v1/agent-lessons/{agent_id}/{lesson_id}/demote",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def demote_agent_lesson_endpoint(
+    agent_id: str, lesson_id: str, body: AgentLessonDemoteRequest
+) -> AgentLesson:
+    try:
+        lesson = await demote_lesson(
+            agent_id,
+            lesson_id,
+            scope=body.scope,
+            scope_id=body.scope_id or "",
+            profile_id=body.profile_id or "",
+            reason=body.reason or "",
+            source_profile_id=body.source_profile_id or "",
+        )
     except AgentLessonNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
