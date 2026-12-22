@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime
 from typing import Any, Literal
 
@@ -2438,6 +2439,38 @@ class ServiceProposalAcceptResponse(BaseModel):
     identifier: str | None = None
     url: str | None = None
     proposal_id: str
+
+
+class CodeFinding(BaseModel):
+    id: str = Field(default_factory=lambda: f"cf-{uuid.uuid4().hex[:12]}")
+    fingerprint: str = ""
+    rule_id: str = ""
+    category: Literal[
+        "gap", "bug-risk", "standardisation", "missing-test", "duplication", "dead-code"
+    ] = "gap"
+    severity: Literal["low", "medium", "high"] = "low"
+    repo: str = ""
+    unit_id: str = ""
+    file: str = ""
+    line: int = 0
+    title: str = ""
+    evidence: str = ""
+    what_to_fix: str = ""
+    suggested_ticket_title: str = ""
+    suggested_ticket_description: str = ""
+    status: Literal["pending", "approved", "dismissed"] = "pending"
+    created_identifier: str | None = None
+    dismiss_reason: str = ""
+    sweep_run_id: str = ""
+    first_seen_at: str = ""
+    last_seen_at: str = ""
+    seen_count: int = 1
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class CodeFindingListResponse(BaseModel):
+    items: list[CodeFinding] = []
 
 
 class CodeSuggestion(BaseModel):
