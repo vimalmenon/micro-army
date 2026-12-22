@@ -214,7 +214,25 @@ def weighted_pick(
             neutral.append(candidate)
 
     if not any(tagged.values()):
-        return None
+        # Neutral work is never mixed into a profile's allocation share. The
+        # neutral bucket is a last-resort fallback only when the board has no
+        # profile-labelled candidate at all, and the result says so.
+        if not neutral:
+            return None
+        picked = dict(
+            rng.choices(
+                neutral,
+                weights=[_NEUTRAL_BUCKET_WEIGHT] * len(neutral),
+                k=1,
+            )[0]
+        )
+        picked.update(
+            neutral_fallback=True,
+            used_neutral_bucket=True,
+            weighted=False,
+            fallback_reason="no_profile_labelled_candidates",
+        )
+        return picked
 
     pool: list[dict] = []
     weights: list[float] = []
@@ -226,10 +244,6 @@ def weighted_pick(
                 [allocations[profile] / len(profile_candidates)]
                 * len(profile_candidates)
             )
-
-    if neutral:
-        pool.extend(neutral)
-        weights.extend([_NEUTRAL_BUCKET_WEIGHT / len(neutral)] * len(neutral))
 
     return rng.choices(pool, weights=weights, k=1)[0]
 
@@ -1270,6 +1284,9 @@ async def suggest_next(
         if allocations
         else None
     )
+    neutral_fallback = bool(weighted and weighted.get("neutral_fallback"))
+    if neutral_fallback:
+        weighted = None
     if weighted is not None:
         weighted_id = weighted.get("identifier")
         for index, story in enumerate(backlog_out):
@@ -1331,6 +1348,7 @@ async def suggest_next(
         "total_available": total_available,
         "pick_reason": pick_reason,
         "allocation_weighted": allocation_weighted,
+        "neutral_fallback": neutral_fallback,
         "ready_only": ready_only,
         "sequencing_conflict": sequencing_conflict,
     }
