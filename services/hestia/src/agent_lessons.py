@@ -19,6 +19,10 @@ MAX_PROMPT_CHARS = 2000
 LESSONS_HEADING = "Lessons learned from prior outcomes:"
 STATUS_ACTIVE = "active"
 STATUS_RETIRED = "retired"
+SCOPE_PROFILE = "profile"
+SCOPE_ROLE = "role"
+SCOPE_SHARED = "shared"
+SCOPES = SCOPE_PRECEDENCE = (SCOPE_PROFILE, SCOPE_ROLE, SCOPE_SHARED)
 PROMPT_LOOKUP_TIMEOUT = 0.5
 
 logger = logging.getLogger(__name__)
@@ -26,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 class AgentLessonNotFoundError(ValueError):
     """The requested lesson does not exist for this agent."""
+
+
+class ApprovalRequiredError(ValueError):
+    """Promotion requires an authorized approval record."""
 
 
 def _strip(value: object) -> str:
@@ -43,6 +51,71 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _normalize_scope(
+    agent_id: str, scope: str | None = None, scope_id: str = "", profile_id: str = ""
+) -> tuple[str, str]:
+    if scope is not None and not isinstance(scope, str):
+        raise ValueError(f"invalid lesson scope: {scope}")
+    normalized = _strip(scope) or SCOPE_ROLE
+    scope_id, profile_id = _strip(scope_id), _strip(profile_id)
+    if normalized == SCOPE_PROFILE:
+        if not (profile_id or scope_id):
+            raise ValueError("profile_id is required for profile scope")
+        if profile_id and scope_id and profile_id != scope_id:
+            raise ValueError("profile_id and scope_id must match")
+        return SCOPE_PROFILE, profile_id or scope_id
+    if normalized == SCOPE_ROLE:
+        if scope_id and scope_id != agent_id:
+            raise ValueError("role scope must use the lesson agent id")
+        if profile_id:
+            raise ValueError("profile_id is only valid for profile scope")
+        return SCOPE_ROLE, agent_id
+    if normalized == SCOPE_SHARED:
+        if scope_id or profile_id:
+            raise ValueError("shared scope must not include scope_id or profile_id")
+        return SCOPE_SHARED, ""
+    raise ValueError(f"invalid lesson scope: {scope}")
+
+
+def _scope_key(scope: str, scope_id: str) -> str:
+    if scope == SCOPE_PROFILE:
+        return f"profile:{scope_id}"
+    return SCOPE_SHARED if scope == SCOPE_SHARED else scope_id
+
+
+def _normalize_approval(
+    approval: dict | None, approved_by: str = "", delegated_by: str = "", note: str = ""
+) -> dict:
+    approval = approval if isinstance(approval, dict) else {}
+    approved_by = (
+        _strip(approved_by)
+        or _strip(approval.get("approved_by"))
+        or _strip(approval.get("approver"))
+    )
+    delegated_by = _strip(delegated_by) or _strip(approval.get("delegated_by"))
+    if not approved_by:
+        raise ApprovalRequiredError(
+            "promotion to shared requires an explicit approval record"
+        )
+    owner_names = ("vimal", "vimal menon")
+    if " ".join(approved_by.casefold().split()) in owner_names:
+        role = "owner"
+    elif " ".join(delegated_by.casefold().split()) in owner_names:
+        role = "delegate"
+    else:
+        raise ApprovalRequiredError(
+            "promotion to shared requires approval by Vimal or a delegate named by Vimal"
+        )
+    return {
+        "id": uuid4().hex[:12],
+        "approved_by": approved_by,
+        "role": role,
+        "delegated_by": delegated_by if role == "delegate" else "",
+        "note": _strip(note) or _strip(approval.get("note")),
+        "approved_at": _strip(approval.get("approved_at")) or _now(),
+    }
+
+
 def _normalize_provenance(
     source_outcome_id: object, evidence: object, provenance: object
 ) -> dict[str, str]:
@@ -54,20 +127,41 @@ def _normalize_provenance(
     }
 
 
-def _coerce_hit_count(value: object) -> int:
+def _coerce_count(value: object, default: int = 0) -> int:
     # Clio serializes DynamoDB Decimal values as strings.
     if isinstance(value, (int, str)) and not isinstance(value, bool):
         try:
             return max(0, int(value))
         except ValueError:
             pass
-    return 0
+    return default
 
 
-def _coerce_lessons(doc: object, agent_id: str) -> list[dict]:
+def _creation_event(at: str, scope: str, scope_id: str) -> dict:
+    return {
+        "version": 1,
+        "action": "created",
+        "at": at,
+        "scope": scope,
+        "scope_id": scope_id,
+    }
+
+
+def _coerce_lessons(doc: object, key: str) -> list[dict]:
     entries = doc.get("lessons") if isinstance(doc, dict) else None
     if not isinstance(entries, list):
         return []
+
+    if key == SCOPE_SHARED:
+        fallback_scope, fallback_id, fallback_agent = SCOPE_SHARED, "", ""
+    elif key.startswith("profile:"):
+        fallback_scope, fallback_id, fallback_agent = (
+            SCOPE_PROFILE,
+            key[len("profile:") :],
+            "",
+        )
+    else:
+        fallback_scope, fallback_id, fallback_agent = SCOPE_ROLE, key, key
 
     lessons = []
     for entry in entries:
@@ -81,6 +175,47 @@ def _coerce_lessons(doc: object, agent_id: str) -> list[dict]:
             entry.get("evidence"),
             entry.get("provenance"),
         )
+        agent_id = _strip(entry.get("agent_id")) or fallback_agent
+        scope = _strip(entry.get("scope"))
+        if scope not in SCOPES:
+            scope = fallback_scope
+        if scope == SCOPE_PROFILE:
+            scope_id = (
+                _strip(entry.get("scope_id"))
+                or _strip(entry.get("profile_id"))
+                or (fallback_id if fallback_scope == SCOPE_PROFILE else "")
+            )
+            if not scope_id:
+                scope = fallback_scope
+        if scope == SCOPE_ROLE:
+            scope_id = agent_id
+        elif scope == SCOPE_SHARED:
+            scope_id = ""
+        created_at = _strip(entry.get("created_at"))
+        history = entry.get("history")
+        if not isinstance(history, list):
+            history = (
+                [_creation_event(created_at, scope, scope_id)] if created_at else []
+            )
+        else:
+            history = [
+                (
+                    {
+                        **event,
+                        **{
+                            field: _coerce_count(event[field])
+                            for field in ("version", "from_version", "to_version")
+                            if field in event
+                            and isinstance(event[field], str)
+                            and event[field].isdigit()
+                        },
+                    }
+                    if isinstance(event, dict)
+                    else event
+                )
+                for event in history
+            ]
+        approvals = entry.get("approvals")
         lessons.append(
             {
                 **entry,
@@ -89,14 +224,24 @@ def _coerce_lessons(doc: object, agent_id: str) -> list[dict]:
                 "text": text,
                 **provenance,
                 "provenance": provenance,
-                "created_at": _strip(entry.get("created_at")),
-                "hit_count": _coerce_hit_count(entry.get("hit_count")),
+                "created_at": created_at,
+                "hit_count": _coerce_count(entry.get("hit_count")),
                 "status": (
                     STATUS_RETIRED
                     if entry.get("status") == STATUS_RETIRED
                     else STATUS_ACTIVE
                 ),
                 "retired_at": _strip(entry.get("retired_at")) or None,
+                "scope": scope,
+                "scope_id": scope_id,
+                "profile_id": scope_id if scope == SCOPE_PROFILE else "",
+                "evidence_count": _coerce_count(
+                    entry.get("evidence_count"), int(any(provenance.values()))
+                ),
+                "version": max(1, _coerce_count(entry.get("version"))),
+                "updated_at": _strip(entry.get("updated_at")) or created_at,
+                "approvals": approvals.copy() if isinstance(approvals, list) else [],
+                "history": history,
             }
         )
     return lessons
@@ -124,20 +269,32 @@ async def add_lesson(
     source_outcome_id: str = "",
     evidence: str = "",
     provenance: dict[str, str] | str | None = None,
+    scope: str | None = None,
+    scope_id: str = "",
+    profile_id: str = "",
+    evidence_count: int = 1,
 ) -> dict:
-    key = _normalize_agent_id(agent_id)
+    agent_id = _normalize_agent_id(agent_id)
     text = _strip(text)
     if not text:
         raise ValueError("lesson text is required")
     provenance = _normalize_provenance(source_outcome_id, evidence, provenance)
     if not any(provenance.values()):
         raise ValueError("provenance is required (source_outcome_id or evidence)")
+    scope, scope_id = _normalize_scope(agent_id, scope, scope_id, profile_id)
+    if (
+        not isinstance(evidence_count, int)
+        or isinstance(evidence_count, bool)
+        or evidence_count < 0
+    ):
+        raise ValueError("evidence_count must be a non-negative integer")
 
+    key = _scope_key(scope, scope_id)
     lessons = await _read_lessons(key)
     now = _now()
     lesson = {
         "id": uuid4().hex[:12],
-        "agent_id": key,
+        "agent_id": agent_id,
         "text": text,
         **provenance,
         "provenance": provenance,
@@ -145,38 +302,206 @@ async def add_lesson(
         "hit_count": 0,
         "status": STATUS_ACTIVE,
         "retired_at": None,
+        "scope": scope,
+        "scope_id": scope_id,
+        "profile_id": scope_id if scope == SCOPE_PROFILE else "",
+        "evidence_count": evidence_count,
+        "version": 1,
+        "updated_at": now,
+        "approvals": [],
+        "history": [_creation_event(now, scope, scope_id)],
     }
     lessons.append(lesson)
     await _save_lessons(key, lessons, now)
     return lesson
 
 
-async def list_lessons(agent_id: str, status: str | None = None) -> list[dict]:
+async def list_lessons(
+    agent_id: str,
+    status: str | None = None,
+    *,
+    scope: str | None = None,
+    scope_id: str = "",
+    profile_id: str = "",
+) -> list[dict]:
     key = _normalize_agent_id(agent_id)
     if status not in (None, STATUS_ACTIVE, STATUS_RETIRED):
         raise ValueError("invalid lesson status")
+    target = None
+    if scope is not None:
+        scope, scope_id = _normalize_scope(key, scope, scope_id, profile_id)
+        target = (scope, scope_id)
+        key = _scope_key(*target)
     lessons = await _read_lessons(key)
     return sorted(
-        (lesson for lesson in lessons if status is None or lesson["status"] == status),
+        (
+            lesson
+            for lesson in lessons
+            if (status is None or lesson["status"] == status)
+            and (target is None or (lesson["scope"], lesson["scope_id"]) == target)
+        ),
         key=lambda lesson: lesson["created_at"],
         reverse=True,
     )
 
 
-async def retire_lesson(agent_id: str, lesson_id: str) -> dict:
-    key = _normalize_agent_id(agent_id)
+async def _locate_lesson(
+    agent_id: str,
+    lesson_id: str,
+    *,
+    scope: str | None = None,
+    scope_id: str = "",
+    profile_id: str = "",
+    extra_profile_ids: tuple[str, ...] = (),
+) -> tuple[str, list[dict], int]:
+    agent_id = _normalize_agent_id(agent_id)
     lesson_id = _strip(lesson_id)
     if not lesson_id:
         raise ValueError("lesson_id is required")
-    lessons = await _read_lessons(key)
-    for lesson in lessons:
-        if lesson["id"] == lesson_id:
-            if lesson["status"] != STATUS_RETIRED:
-                now = _now()
-                lesson.update(status=STATUS_RETIRED, retired_at=now)
-                await _save_lessons(key, lessons, now)
-            return lesson
+    keys = [agent_id, SCOPE_SHARED]
+    if scope is not None:
+        keys.insert(
+            0, _scope_key(*_normalize_scope(agent_id, scope, scope_id, profile_id))
+        )
+    keys.extend(
+        _scope_key(SCOPE_PROFILE, profile)
+        for profile in map(_strip, (profile_id, *extra_profile_ids))
+        if profile
+    )
+    for key in dict.fromkeys(keys):
+        lessons = await _read_lessons(key)
+        for index, lesson in enumerate(lessons):
+            if lesson["id"] == lesson_id and lesson["agent_id"] == agent_id:
+                return key, lessons, index
     raise AgentLessonNotFoundError(f"lesson {lesson_id} not found")
+
+
+def _record_mutation(lesson: dict, action: str, now: str, **details) -> None:
+    old_version = lesson["version"]
+    version = old_version + 1
+    lesson.update(version=version, updated_at=now)
+    lesson["history"].append(
+        {
+            "version": version,
+            "action": action,
+            "at": now,
+            "scope": lesson["scope"],
+            "scope_id": lesson["scope_id"],
+            "from_version": old_version,
+            "to_version": version,
+            **details,
+        }
+    )
+
+
+async def retire_lesson(agent_id: str, lesson_id: str, *, profile_id: str = "") -> dict:
+    key, lessons, index = await _locate_lesson(
+        agent_id, lesson_id, profile_id=profile_id
+    )
+    lesson = lessons[index]
+    if lesson["status"] != STATUS_RETIRED:
+        now = _now()
+        lesson.update(status=STATUS_RETIRED, retired_at=now)
+        _record_mutation(
+            lesson, "retired", now, from_status=STATUS_ACTIVE, to_status=STATUS_RETIRED
+        )
+        await _save_lessons(key, lessons, now)
+    return lesson
+
+
+async def _move_lesson(
+    key: str,
+    lessons: list[dict],
+    index: int,
+    scope: str,
+    scope_id: str,
+    action: str,
+    **details,
+) -> dict:
+    target_key = _scope_key(scope, scope_id)
+    target = await _read_lessons(target_key) if target_key != key else lessons
+    lesson = lessons[index]
+    now = _now()
+    old_scope, old_scope_id = lesson["scope"], lesson["scope_id"]
+    lesson.update(
+        scope=scope,
+        scope_id=scope_id,
+        profile_id=scope_id if scope == SCOPE_PROFILE else "",
+    )
+    _record_mutation(
+        lesson,
+        action,
+        now,
+        from_scope=old_scope,
+        from_scope_id=old_scope_id,
+        to_scope=scope,
+        to_scope_id=scope_id,
+        **details,
+    )
+    if "approval" in details:
+        lesson["approvals"].append(details["approval"])
+    if target_key == key:
+        await _save_lessons(key, lessons, now)
+    else:
+        # A failed source write can leave both copies. Never overwrite that history.
+        if any(item["id"] == lesson["id"] for item in target):
+            raise UpstreamError("lesson already exists in the destination document")
+        await _save_lessons(target_key, [*target, lesson], now)
+        await _save_lessons(key, lessons[:index] + lessons[index + 1 :], now)
+    return lesson
+
+
+async def promote_lesson(
+    agent_id: str,
+    lesson_id: str,
+    *,
+    approval: dict | None = None,
+    approved_by: str = "",
+    delegated_by: str = "",
+    note: str = "",
+    profile_id: str = "",
+) -> dict:
+    key, lessons, index = await _locate_lesson(
+        agent_id, lesson_id, profile_id=profile_id
+    )
+    if lessons[index]["scope"] not in (SCOPE_PROFILE, SCOPE_ROLE):
+        raise ValueError("only profile or role lessons can be promoted to shared")
+    record = _normalize_approval(approval, approved_by, delegated_by, note)
+    return await _move_lesson(
+        key, lessons, index, SCOPE_SHARED, "", "promoted", approval=record
+    )
+
+
+async def demote_lesson(
+    agent_id: str,
+    lesson_id: str,
+    *,
+    scope: str,
+    scope_id: str = "",
+    profile_id: str = "",
+    reason: str = "",
+    source_profile_id: str = "",
+    extra_profile_ids: tuple[str, ...] = (),
+) -> dict:
+    agent_id = _normalize_agent_id(agent_id)
+    key, lessons, index = await _locate_lesson(
+        agent_id,
+        lesson_id,
+        profile_id=source_profile_id,
+        extra_profile_ids=(profile_id, *extra_profile_ids),
+    )
+    scope, scope_id = _normalize_scope(agent_id, scope, scope_id, profile_id)
+    if scope == SCOPE_SHARED:
+        raise ValueError("demotion target must be role or profile")
+    current = lessons[index]["scope"]
+    # Demoting shared lessons narrows their audience, regardless of prompt order.
+    if current != SCOPE_SHARED and not (
+        current == SCOPE_PROFILE and scope == SCOPE_ROLE
+    ):
+        raise ValueError("demotion must lower scope precedence")
+    return await _move_lesson(
+        key, lessons, index, scope, scope_id, "demoted", reason=reason
+    )
 
 
 def _prompt_line(text: str) -> str:
@@ -197,8 +522,54 @@ def _bounded_lessons(lessons: list[dict], limit: int) -> list[dict]:
     return selected
 
 
+async def _active_scope_lessons(scope: str, scope_id: str) -> list[dict]:
+    key = _scope_key(scope, scope_id)
+    try:
+        lessons = await _read_lessons(key)
+    except UpstreamError as exc:
+        logger.warning("Could not load lessons for %s: %s", key, exc)
+        return []
+    return sorted(
+        (
+            lesson
+            for lesson in lessons
+            if lesson["status"] == STATUS_ACTIVE
+            and (lesson["scope"], lesson["scope_id"]) == (scope, scope_id)
+        ),
+        key=lambda lesson: (lesson["hit_count"], lesson["created_at"]),
+        reverse=True,
+    )
+
+
+async def lessons_precedence(agent_id: str, profile_id: str | None = None) -> dict:
+    key = _normalize_agent_id(agent_id)
+    profile_id = _strip(profile_id) or None
+    targets = {SCOPE_ROLE: key, SCOPE_SHARED: ""}
+    if profile_id:
+        targets[SCOPE_PROFILE] = profile_id
+    scopes = [
+        (rank, scope, targets[scope])
+        for rank, scope in enumerate(SCOPE_PRECEDENCE)
+        if scope in targets
+    ]
+    batches = await asyncio.gather(
+        *(_active_scope_lessons(scope, scope_id) for _, scope, scope_id in scopes)
+    )
+    groups = [
+        {"scope": scope, "scope_id": scope_id, "rank": rank, "items": items}
+        for (rank, scope, scope_id), items in zip(scopes, batches)
+    ]
+    return {
+        "agent_id": key,
+        "profile_id": profile_id,
+        "precedence": list(SCOPE_PRECEDENCE),
+        "groups": groups,
+        "items": [lesson for batch in batches for lesson in batch],
+    }
+
+
 async def lessons_for_agent(
-    agent_id: str, limit: int | None = DEFAULT_LIMIT
+    agent_id: str, limit: int | None = DEFAULT_LIMIT, *, profile_id: str | None = None
 ) -> list[dict]:
     key = _normalize_agent_id(agent_id)
     if limit is None:
@@ -207,17 +578,8 @@ async def lessons_for_agent(
         raise ValueError("limit must be an integer")
     if limit <= 0:
         return []
-    try:
-        lessons = await _read_lessons(key)
-    except UpstreamError as exc:
-        logger.warning("Could not load lessons for %s: %s", key, exc)
-        return []
-    active = sorted(
-        (lesson for lesson in lessons if lesson["status"] == STATUS_ACTIVE),
-        key=lambda lesson: (lesson["hit_count"], lesson["created_at"]),
-        reverse=True,
-    )
-    return _bounded_lessons(active, min(limit, MAX_LESSONS))
+    precedence = await lessons_precedence(key, profile_id=profile_id)
+    return _bounded_lessons(precedence["items"], min(limit, MAX_LESSONS))
 
 
 def format_lessons_block(lessons: list[dict]) -> str:
@@ -237,11 +599,18 @@ def apply_lessons(system_prompt: str, lessons: list[dict]) -> str:
 
 
 async def inject_lessons(
-    agent_id: str, system_prompt: str = "", *, limit: int | None = None
+    agent_id: str,
+    system_prompt: str = "",
+    *,
+    limit: int | None = None,
+    profile_id: str | None = None,
 ) -> str:
     try:
+        kwargs = {} if profile_id is None else {"profile_id": profile_id}
         lessons = await asyncio.wait_for(
-            lessons_for_agent(agent_id, DEFAULT_LIMIT if limit is None else limit),
+            lessons_for_agent(
+                agent_id, DEFAULT_LIMIT if limit is None else limit, **kwargs
+            ),
             timeout=PROMPT_LOOKUP_TIMEOUT,
         )
         return apply_lessons(system_prompt, lessons)
