@@ -58,6 +58,47 @@ class AgentSkillListResponse(BaseModel):
     items: list[AgentSkill] = Field(default_factory=list)
 
 
+class AgentSkillSummaryItem(BaseModel):
+    model_config = {"extra": "allow"}
+
+    id: str
+    name: str
+    description: str = ""
+    scope: SkillScope = "role"
+    scope_id: str = ""
+    profile_id: str = ""
+    agent_id: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    version: int = 1
+    digest_run_id: str = ""
+    source: str = ""
+    scope_key: str = ""
+    source_scope_key: str = ""
+    source_agent: str = ""
+
+
+class AgentSkillSummary(BaseModel):
+    agent_id: str
+    profile_id: str = ""
+    profile: str = ""
+    created: list[AgentSkillSummaryItem] = Field(default_factory=list)
+    enhanced: dict[str, list[AgentSkillSummaryItem]] = Field(default_factory=dict)
+    shared: list[AgentSkillSummaryItem] = Field(default_factory=list)
+    inherited: list[AgentSkillSummaryItem] = Field(default_factory=list)
+    counts: dict[str, int] = Field(default_factory=dict)
+    kill_switch: dict = Field(default_factory=dict)
+    kill_switch_state: dict = Field(default_factory=dict)
+    disabled: bool = False
+    disabled_by: str | None = None
+    kill_switch_disabled: bool = False
+    last_digest_run_id: str = ""
+    digest_run_id: str = ""
+    precedence: list[str] = Field(
+        default_factory=lambda: ["profile_role", "profile", "role", "shared"]
+    )
+
+
 class SkillKillSwitchRequest(BaseModel):
     scope: str
     scope_id: str | None = None

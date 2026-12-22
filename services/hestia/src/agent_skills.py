@@ -9,9 +9,12 @@ from json import JSONDecodeError, dumps
 from uuid import uuid4
 
 import httpx
+import scope_profiles
 from athena_client import UpstreamError
 from clio_client import get_item_strict as get_item
 from clio_client import put_item, query_items
+
+from shared.profiles import STORY_PROFILES
 
 AGENT_SKILLS_APP = "agent-skills"
 SKILL_SNAPSHOT_APP = "effective-prompt-snapshots"
@@ -37,6 +40,7 @@ MAX_SKILLS = 20
 PROMPT_LOOKUP_TIMEOUT = 1.0
 
 _PROFILE_SCOPES = (SCOPE_PROFILE_ROLE, SCOPE_PROFILE)
+_SUMMARY_PRECEDENCE = (SCOPE_PROFILE_ROLE, SCOPE_PROFILE, SCOPE_ROLE, SCOPE_SHARED)
 _SCOPE_ALIASES = dict.fromkeys(
     ("profile+role", "profile-role", "profile+role-specific"), SCOPE_PROFILE_ROLE
 )
@@ -56,6 +60,14 @@ class SkillNotFoundError(ValueError):
 
 class InvalidScopeError(ValueError):
     """The requested scope and identifiers do not agree."""
+
+
+class AgentNotFoundError(ValueError):
+    """The agent is not known to the catalog or skill store."""
+
+
+UnknownAgentError = AgentNotFoundError
+UnknownProfileError = scope_profiles.UnknownScopeProfileError
 
 
 def _strip(value: object) -> str:
@@ -152,9 +164,42 @@ def skill_digest(skill: dict) -> str:
     )
 
 
+def _skill_history(skill: dict) -> list[dict]:
+    history = skill.get("history")
+    return (
+        [event for event in history if isinstance(event, dict)]
+        if isinstance(history, list)
+        else []
+    )
+
+
+def _skill_digest_run_id(skill: dict) -> str:
+    return _strip(skill.get("digest_run_id")) or next(
+        (
+            run_id
+            for event in reversed(_skill_history(skill))
+            if (run_id := _strip(event.get("digest_run_id")))
+        ),
+        "",
+    )
+
+
 def is_enhanced(skill: dict) -> bool:
-    """A skill is enhanced when it is active and has been revised past v1."""
-    return skill.get("status") == STATUS_ACTIVE and _version(skill.get("version")) > 1
+    """An active skill is enhanced after a revision or a digest update."""
+    return skill.get("status") == STATUS_ACTIVE and (
+        _version(skill.get("version")) > 1
+        or bool(_skill_digest_run_id(skill))
+        or _strip(skill.get("updated_by")).lower().startswith("digest")
+        or any(
+            _strip(event.get("action")).lower() in ("digest", "enhanced")
+            or _strip(event.get("updated_by")).lower().startswith("digest")
+            or (
+                event.get("action") != "created"
+                and _strip(event.get("actor")).lower().startswith("digest")
+            )
+            for event in _skill_history(skill)
+        )
+    )
 
 
 def _event(
@@ -452,6 +497,7 @@ async def update_skill(
     profile_id: str = "",
     scope: str | None = None,
     scope_id: str = "",
+    digest_run_id: str | None = None,
 ) -> dict:
     agent_id = _required(agent_id, "agent_id")
     fields = {}
@@ -461,16 +507,18 @@ async def update_skill(
         fields["content"] = _required(content, "skill content")
     if description is not None:
         fields["description"] = _strip(description)
-    if not fields:
+    if digest_run_id is not None:
+        fields["digest_run_id"] = _strip(digest_run_id)
+    if not any(field in fields for field in ("name", "content", "description")):
         raise ValueError("at least one of name, content, or description is required")
 
     key, skills, skill = await _find_skill(
         agent_id, skill_id, profile_id, scope, scope_id
     )
     changes = {
-        field: {"from": skill[field], "to": value}
+        field: {"from": skill.get(field, ""), "to": value}
         for field, value in fields.items()
-        if skill[field] != value
+        if skill.get(field, "") != value
     }
     now = _timestamp()
     skill.update(fields)
@@ -481,6 +529,11 @@ async def update_skill(
         now,
         changed_fields=list(changes),
         changes=changes,
+        **(
+            {"digest_run_id": fields["digest_run_id"]}
+            if "digest_run_id" in fields
+            else {}
+        ),
     )
     await _save_skills(key, skills, now)
     return skill
@@ -803,6 +856,202 @@ async def resolve_skills(
 
 
 resolve_skills_for_prompt = resolve_skills
+
+
+def _summary_skill_key(skill: dict) -> tuple[str, str, str]:
+    return skill["scope"], skill["scope_id"], skill["id"]
+
+
+async def _summary_skills(agent_id: str) -> tuple[dict, set[str]]:
+    try:
+        docs = await query_items(AGENT_SKILLS_APP)
+    except JSONDecodeError as exc:
+        raise UpstreamError("Clio returned invalid agent skill documents") from exc
+    keyed_docs = [
+        (_strip(doc.get("id")) if isinstance(doc, dict) else "", doc)
+        for doc in (docs or [])
+    ]
+    if not keyed_docs:
+        keys = list(dict.fromkeys((agent_id, SCOPE_SHARED)))
+        keyed_docs = list(
+            zip(
+                keys,
+                await asyncio.gather(*(get_item(AGENT_SKILLS_APP, k) for k in keys)),
+            )
+        )
+
+    skills, profiles = {}, set()
+    for key, doc in keyed_docs:
+        if key.startswith("profile:"):
+            profiles.add(_strip(key.removeprefix("profile:")).lower())
+        for skill in _coerce_skills(doc, key):
+            scope = skill["scope"]
+            if scope in _PROFILE_SCOPES:
+                profiles.update(
+                    skill[field].lower() for field in ("scope_id", "profile_id")
+                )
+            if scope in SCOPES:
+                skills.setdefault(_summary_skill_key(skill), skill)
+    return skills, profiles
+
+
+def _known_summary_agent(agent_id: str) -> bool:
+    try:
+        from agent_objectives import resolve_agent
+
+        resolve_agent(agent_id)
+    except ValueError:
+        return False
+    except ImportError as exc:
+        logger.warning("Failed to load the agent catalog: %s", exc)
+        return False
+    return True
+
+
+async def _known_summary_profile(profile: str) -> bool:
+    try:
+        return isinstance(await scope_profiles.get_profile(profile), dict)
+    except (
+        UpstreamError,
+        httpx.HTTPError,
+        ValueError,
+        ImportError,
+        RuntimeError,
+    ) as exc:
+        logger.warning("Failed to look up skill summary profile %s: %s", profile, exc)
+        return False
+
+
+def _summary_item(skill: dict) -> dict:
+    scope, scope_id, agent_id = skill["scope"], skill["scope_id"], skill["agent_id"]
+    key = scope_key(scope, scope_id, agent_id)
+    return {
+        **{
+            field: skill[field]
+            for field in (
+                "id",
+                "name",
+                "description",
+                "scope",
+                "scope_id",
+                "profile_id",
+                "agent_id",
+                "created_at",
+                "updated_at",
+                "version",
+            )
+        },
+        "digest_run_id": _skill_digest_run_id(skill),
+        "source": scope,
+        "scope_key": key,
+        "source_scope_key": key,
+        "source_agent": skill.get("created_by") or agent_id,
+    }
+
+
+async def get_agent_skill_summary(
+    agent_id: str,
+    profile_id: str | None = None,
+    *,
+    profile: str | None = None,
+    kill_switch: bool | dict | None = None,
+) -> dict:
+    agent_id = _required(agent_id, "agent_id")
+    profile = profile if profile is not None else profile_id
+    if profile is not None:
+        profile = _required(profile, "profile").lower()
+
+    skills, profiles = await _summary_skills(agent_id)
+    agent = agent_id.casefold()
+    own = [skill for skill in skills.values() if skill["agent_id"].casefold() == agent]
+    if not own and not _known_summary_agent(agent_id):
+        raise AgentNotFoundError(f"unknown agent '{agent_id}'")
+    if (
+        profile is not None
+        and profile not in STORY_PROFILES
+        and profile not in profiles
+        and not await _known_summary_profile(profile)
+    ):
+        raise UnknownProfileError(f"unknown profile '{profile}'")
+
+    created, enhanced, shared = [], {}, {}
+    digest_runs = []
+    for skill in own:
+        item = _summary_item(skill)
+        if run_id := item["digest_run_id"]:
+            digest_runs.append((item["updated_at"], item["created_at"], run_id))
+        if is_enhanced(skill):
+            enhanced.setdefault(item["profile_id"], []).append(item)
+        elif (
+            skill["status"] == STATUS_ACTIVE
+            and skill["version"] == 1
+            and skill["scope"] != SCOPE_SHARED
+            and skill["created_by"].casefold() == agent
+        ):
+            created.append(item)
+    for skill in skills.values():
+        if skill["scope"] == SCOPE_SHARED and skill["status"] == STATUS_ACTIVE:
+            shared.setdefault(skill["id"], _summary_item(skill))
+
+    created.sort(key=lambda item: (item["created_at"], item["id"]), reverse=True)
+    enhanced = {
+        key: sorted(
+            items, key=lambda item: (item["updated_at"], item["id"]), reverse=True
+        )
+        for key, items in sorted(enhanced.items())
+    }
+    shared_items = sorted(shared.values(), key=lambda item: (item["name"], item["id"]))
+
+    config = (
+        await get_skill_kill_switch()
+        if kill_switch is None
+        else _normalize_kill_switch(kill_switch)
+    )
+    disabled, disabled_by = kill_switch_disabled(config, agent_id, profile)
+    resolved = await resolve_skills(agent_id, profile, kill_switch=config)
+    inherited = []
+    for group in sorted(
+        resolved["groups"], key=lambda group: _SUMMARY_PRECEDENCE.index(group["scope"])
+    ):
+        for skill in group["items"]:
+            loaded = skills.get(_summary_skill_key(skill))
+            item = _summary_item(skill)
+            if loaded and not skill.get("digest_run_id"):
+                item["digest_run_id"] = (
+                    _skill_digest_run_id(loaded) or item["digest_run_id"]
+                )
+            inherited.append({**skill, **item})
+
+    last_digest_run_id = max(digest_runs, default=("", "", ""))[2]
+    return {
+        "agent_id": agent_id,
+        "profile_id": profile or "",
+        "profile": profile or "",
+        "created": created,
+        "enhanced": enhanced,
+        "shared": shared_items,
+        "inherited": inherited,
+        "counts": {
+            "created": len(created),
+            "enhanced": sum(map(len, enhanced.values())),
+            "shared": len(shared_items),
+            "inherited": len(inherited),
+        },
+        "kill_switch": config,
+        "kill_switch_state": config,
+        "disabled": disabled,
+        "disabled_by": disabled_by,
+        "kill_switch_disabled": disabled,
+        "last_digest_run_id": last_digest_run_id,
+        "digest_run_id": last_digest_run_id,
+        "precedence": list(_SUMMARY_PRECEDENCE),
+    }
+
+
+build_agent_skill_summary = get_skill_summary = get_agent_skill_summary
+summarize_agent_skills = agent_skill_summary = get_agent_skill_summary
+skill_summary = summarize_skills = get_agent_skill_summary
+get_skill_summary_for_agent = get_agent_skill_summary
 
 
 async def skills_for_agent(
