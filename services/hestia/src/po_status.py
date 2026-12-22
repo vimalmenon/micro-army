@@ -429,6 +429,14 @@ async def record_suggestion_verification(
         "updated_at": now,
     }
     await _put_suggestion(suggestion_id, item, **updates)
+    if status_value == "not_landed":
+        suggestion = normalize_ux_suggestion(item)
+        if suggestion["verification_status"] != "not_landed":
+            from ux_guardrails import observe_not_landed
+
+            await fail_soft_call(
+                observe_not_landed, suggestion["profile"], level=logging.WARNING
+            )
     return normalize_ux_suggestion({**item, "id": suggestion_id, **updates})
 
 
@@ -527,6 +535,7 @@ async def accept_ux_suggestion(
         created_url=url,
         url=url,
     )
+    await _observe_decision(suggestion["profile"], STATUS_ACCEPTED)
     await fail_soft_call(
         record_outcome,
         "ux-designer",
@@ -569,6 +578,7 @@ async def dismiss_ux_suggestion(
         except (httpx.HTTPError, JSONDecodeError) as exc:
             raise UpstreamError("could not dismiss UX suggestion in Clio") from exc
         suggestion.update(updates)
+        await _observe_decision(suggestion["profile"], STATUS_DISMISSED)
 
     await fail_soft_call(
         record_outcome,
@@ -581,6 +591,14 @@ async def dismiss_ux_suggestion(
         level=logging.WARNING,
     )
     return suggestion
+
+
+async def _observe_decision(profile: str, status: str) -> None:
+    from ux_guardrails import observe_ux_suggestion_decision
+
+    await fail_soft_call(
+        observe_ux_suggestion_decision, profile, status, level=logging.WARNING
+    )
 
 
 create_suggestion = create_ux_suggestion

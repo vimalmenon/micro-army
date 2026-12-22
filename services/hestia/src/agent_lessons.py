@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from json import JSONDecodeError
 from uuid import uuid4
@@ -10,6 +11,7 @@ import httpx
 from athena_client import UpstreamError
 from clio_client import get_item_strict as get_item
 from clio_client import put_item
+from fail_soft import fail_soft_call
 
 AGENT_LESSONS_APP = "agent-lessons"
 LESSON_SETTINGS_APP = "lesson-settings"
@@ -33,6 +35,9 @@ SCOPES = SCOPE_PRECEDENCE = (SCOPE_PROFILE, SCOPE_ROLE, SCOPE_SHARED)
 PROMPT_LOOKUP_TIMEOUT = 0.5
 
 logger = logging.getLogger(__name__)
+_last_injected_lessons: ContextVar[dict[tuple[str, str], list[dict]]] = ContextVar(
+    "last_injected_lessons", default={}
+)
 
 
 class AgentLessonNotFoundError(ValueError):
@@ -776,6 +781,19 @@ def apply_lessons(system_prompt: str, lessons: list[dict]) -> str:
     return f"{system_prompt.rstrip()}\n\n{block}" if system_prompt.strip() else block
 
 
+def clear_last_injected_lessons(agent_id: str, profile_id: str | None) -> None:
+    entries = _last_injected_lessons.get().copy()
+    entries.pop((_strip(agent_id), _strip(profile_id)), None)
+    _last_injected_lessons.set(entries)
+
+
+def get_last_injected_lessons(agent_id: str, profile_id: str | None) -> list[dict]:
+    lessons = _last_injected_lessons.get().get(
+        (_strip(agent_id), _strip(profile_id)), []
+    )
+    return [lesson.copy() for lesson in lessons]
+
+
 async def inject_lessons(
     agent_id: str,
     system_prompt: str = "",
@@ -785,6 +803,7 @@ async def inject_lessons(
     max_per_scope: int | None = None,
     kill_switch: bool | dict | None = None,
 ) -> str:
+    clear_last_injected_lessons(agent_id, profile_id)
     try:
         kwargs = {
             name: value
@@ -803,10 +822,25 @@ async def inject_lessons(
             ),
             timeout=PROMPT_LOOKUP_TIMEOUT,
         )
-        return apply_lessons(system_prompt, lessons)
+        lessons = _bounded_lessons(lessons, MAX_LESSONS)
+        prompt = apply_lessons(system_prompt, lessons)
     except Exception as exc:
         logger.warning("Could not inject lessons for %s: %r", agent_id, exc)
         return system_prompt
+    if lessons:
+        key = (_strip(agent_id), _strip(profile_id))
+        _last_injected_lessons.set({**_last_injected_lessons.get(), key: lessons})
+        if key[0] == "ux-designer":
+            await fail_soft_call(
+                _observe_ux_injection, key[1], len(lessons), level=logging.WARNING
+            )
+    return prompt
+
+
+def _observe_ux_injection(profile_id: str, count: int) -> None:
+    from ux_guardrails import observe_ux_lessons_injected
+
+    observe_ux_lessons_injected(profile_id, count)
 
 
 async def inject_active_lessons(

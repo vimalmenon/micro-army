@@ -283,11 +283,13 @@ def test_design_dedupes_backlog_open_suggestions_and_batch(
     items["other"] = {
         "id": "other",
         "title": "Reduce tooltip clutter",
+        "profile": "completeautomate",
         "status": "open",
     }
     items["retired"] = {
         "id": "retired",
         "title": "Improve pricing contrast",
+        "profile": "completeautomate",
         "status": "dismissed",
     }
     monkeypatch.setattr(
@@ -388,7 +390,7 @@ def test_scheduled_generator_dedupes_and_records_store_failure(
         put.assert_not_awaited()
     else:
         assert result["reason"] == "store failed: offline"
-        assert put.call_args.kwargs["severity"] == "low"
+        assert put.call_args.kwargs["severity"] == "medium"
 
 
 @pytest.mark.parametrize("root", [PO, MIRROR])

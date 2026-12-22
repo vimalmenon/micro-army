@@ -18,6 +18,7 @@ import clio_client
 import httpx
 import mnemosyne_client
 import po
+import post_ship_verification
 import retro
 from actions import execute_action, list_action_log, log_action
 from activity import query_activity
@@ -223,7 +224,6 @@ from profile_guardrail_models import (
     ProfileGuardrailReport,
 )
 from profile_guardrails import build_guardrail_report, list_run_audits
-import post_ship_verification
 from profile_progress import build_profile_progress
 from profile_progress_chat import (
     UnknownProfileError,
@@ -442,6 +442,11 @@ from suggest_snapshot import refresh_in_progress_snapshot, refresh_snapshots
 from telemetry import get_telemetry, record_event
 from unified_search import search_all
 from upstreams import load_upstreams
+from ux_guardrails import (
+    build_ux_summary,
+    check_ux_guardrails_and_notify,
+    list_ux_review_audits,
+)
 from ux_story_generator import run_ux_story_generation
 from ux_story_generator_models import UxStoryGeneratorResponse
 
@@ -1479,6 +1484,59 @@ async def run_action(request: ActionRunRequest):
 async def action_log():
     """Return the Kubernetes action audit log."""
     return {"actions": await list_action_log()}
+
+
+@app.get(
+    "/api/v1/ux/guardrails", tags=["system"], dependencies=[Depends(require_admin)]
+)
+@app.get("/api/v1/ux/summary", tags=["system"], dependencies=[Depends(require_admin)])
+@app.get("/api/v1/ux/metrics", tags=["system"], dependencies=[Depends(require_admin)])
+async def ux_summary_endpoint() -> dict:
+    try:
+        return await build_ux_summary()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/ux/guardrails/alerts/check",
+    tags=["system"],
+    dependencies=[Depends(require_admin_strict)],
+)
+@app.post(
+    "/api/v1/ux/alerts/check",
+    tags=["system"],
+    dependencies=[Depends(require_admin_strict)],
+)
+@app.post(
+    "/api/v1/internal/ux-guardrails/alerts/check",
+    tags=["system"],
+    dependencies=[Depends(require_internal)],
+)
+async def ux_guardrails_alerts_endpoint() -> dict:
+    try:
+        return await check_ux_guardrails_and_notify()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/ux/review-audits", tags=["system"], dependencies=[Depends(require_admin)]
+)
+@app.get("/api/v1/ux/audits", tags=["system"], dependencies=[Depends(require_admin)])
+async def ux_review_audits_endpoint(
+    profile: str | None = None, limit: int = Query(50, ge=1, le=200)
+) -> dict:
+    try:
+        return {"audits": await list_ux_review_audits(profile=profile, limit=limit)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.get(
