@@ -12,6 +12,7 @@ def _run_suggest_next(
         {
             "identifier": f"COM-{i}",
             "title": "[admin] Story" if f"COM-{i}" == tagged_id else "Story",
+            "labels": ["profile:admin"] if f"COM-{i}" == tagged_id else [],
             "parent": "COM-146",
             "state": "Ready",
             "priority": priority,

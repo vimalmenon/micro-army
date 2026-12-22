@@ -1,4 +1,10 @@
-"""Helpers for tagging story titles with Oracle scope profiles."""
+"""Helpers for legacy ``[name]`` story-title tags.
+
+Retired for allocation/quota attribution (COM-10535): those paths read the
+canonical ``profile:<name>`` label through ``story_attribution`` and never the
+title prefix.  Remaining callers are secondary title fallbacks in profile
+progress/code-context and scope-change request attribution.
+"""
 
 from scope_profiles import ALLOCATION_NAMES
 

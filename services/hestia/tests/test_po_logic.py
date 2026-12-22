@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, patch
 import po
 import pytest
 from athena_client import UpstreamError
-from shared.profiles import ProfileLabelError
 from po import (
     ANALYSIS_TOP_N,
     _active_stories,
@@ -34,6 +33,8 @@ from po import (
     suggest_improvements,
     suggest_next,
 )
+
+from shared.profiles import ProfileLabelError
 
 
 @pytest.fixture(autouse=True)
@@ -308,6 +309,7 @@ class TestSuggestNext:
             {
                 "identifier": f"COM-{i}",
                 "title": "[admin] Story" if f"COM-{i}" == tagged_id else "Story",
+                "labels": ["profile:admin"] if f"COM-{i}" == tagged_id else [],
                 "parent": "COM-146",
                 "state": "Ready",
                 "priority": priority,
@@ -370,7 +372,9 @@ class TestSuggestNext:
             result, analysis, _ = self._suggest_ranked_stories([2] * 3)
 
         assert analysis.await_count == 3
-        assert [story["analysis_truncated"] for story in result["backlog"]] == [False] * 3
+        assert [story["analysis_truncated"] for story in result["backlog"]] == [
+            False
+        ] * 3
         assert not any(
             record.name == "po" and "truncated" in record.getMessage()
             for record in caplog.records
@@ -699,14 +703,16 @@ class TestSuggestNext:
         backlog = [
             {
                 "identifier": "COM-A",
-                "title": "[admin] Story A",
+                "title": "Story A",
+                "labels": ["profile:admin"],
                 "parent": "COM-EPIC",
                 "state": "Ready",
                 "priority": 2,
             },
             {
                 "identifier": "COM-B",
-                "title": "[vimalmenon] Story B",
+                "title": "Story B",
+                "labels": ["profile:vimalmenon"],
                 "parent": "COM-EPIC",
                 "state": "Ready",
                 "priority": 2,
@@ -898,7 +904,10 @@ class TestUxFirstSuggestNext:
 
     def test_weighted_pick_cannot_promote_feature_over_ux(self):
         backlog = [
-            self._story("COM-1", "[admin] Core feature", 1),
+            {
+                **self._story("COM-1", "Core feature", 1),
+                "labels": ["profile:admin"],
+            },
             self._story("COM-2", "UX: spacing", 4),
         ]
         allocations = {"admin": 95, "vimalmenon": 3, "completeautomate": 2}
@@ -1034,7 +1043,9 @@ class TestCreateStory:
             ) as create_mock,
             patch(
                 "po.review_and_refine_story",
-                new=AsyncMock(return_value={"title": "Untagged story", "description": "desc"}),
+                new=AsyncMock(
+                    return_value={"title": "Untagged story", "description": "desc"}
+                ),
             ),
         ):
             asyncio.run(create_story("Untagged story", "desc", 3))
@@ -1395,7 +1406,9 @@ class TestPoScopeRulePrompts:
         with (
             patch("po.get_backlog", new=AsyncMock(return_value=[])),
             patch("po.get_focus", new=AsyncMock(return_value=None)),
-            patch("po.generate_text", new=AsyncMock(return_value="[]")) as generate_mock,
+            patch(
+                "po.generate_text", new=AsyncMock(return_value="[]")
+            ) as generate_mock,
         ):
             asyncio.run(po.suggest_improvements())
 

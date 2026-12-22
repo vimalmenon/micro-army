@@ -4,16 +4,16 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from athena_client import UpstreamError
 from scope_allocation import compute_quota
-from scope_profiles import ALLOCATION_NAMES
 
 NOW = datetime(2026, 12, 15, tzinfo=timezone.utc)
 ALLOCATIONS = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
 
 
-def story(identifier, title="[admin] story", state="Todo", created_at=None, **extra):
+def story(identifier, title="untagged story", state="Todo", created_at=None, **extra):
     return {
         "identifier": identifier,
         "title": title,
+        "labels": [],
         "state": state,
         "created_at": NOW.isoformat() if created_at is None else created_at,
         **extra,
@@ -27,9 +27,9 @@ def profile(result, name):
 def test_aggregation_and_untagged_remainder():
     result = compute_quota(
         [
-            story("COM-1", "[admin] one"),
-            story("COM-2", "[vimalmenon] two"),
-            story("COM-3", "[completeautomate] three"),
+            story("COM-1", "one", labels=["profile:admin"]),
+            story("COM-2", "two", labels=["profile:vimalmenon"]),
+            story("COM-3", "three", labels=["profile:completeautomate"]),
             story("COM-4", "untagged"),
         ],
         ALLOCATIONS,
@@ -72,17 +72,21 @@ def test_cutoff_is_inclusive_and_invalid_dates_are_excluded():
 def test_state_filter_and_epic_exclusion():
     backlog = [
         story("EPIC-1", created_at=NOW.isoformat()),
-        story("COM-1", "[admin] child", parent="EPIC-1"),
-        story("COM-2", "[vimalmenon] leaf"),
+        story("COM-1", "child", parent="EPIC-1", labels=["profile:admin"]),
+        story("COM-2", "leaf", labels=["profile:vimalmenon"]),
         *[
-            story(f"COM-{index}", state=state)
+            story(
+                f"COM-{index}",
+                state=state,
+                labels=["profile:admin"] if state == "Ready" else [],
+            )
             for index, state in enumerate(
                 ["Done", "Canceled", "Archived", "Duplicate", "Pending", "Ready"],
                 start=3,
             )
         ],
         *[
-            story(f"COM-{index}", title=f"[completeautomate] {state}", state=state)
+            story(f"COM-{index}", state=state, labels=["profile:completeautomate"])
             for index, state in enumerate(
                 ["Todo", "Backlog", "In Progress", "Blocked"], start=10
             )
@@ -95,24 +99,82 @@ def test_state_filter_and_epic_exclusion():
     assert profile(result, "completeautomate")["actual_count"] == 4
 
 
-def test_title_prefix_tagging_only():
+def test_profile_label_is_canonical_and_title_prefix_is_retired():
     result = compute_quota(
         [
-            story("COM-1", "[admin] x"),
-            story("COM-2", "[vimalmenon] y"),
-            story("COM-3", "[completeautomate] z"),
-            story("COM-4", "[ADMIN] no"),
-            story("COM-5", "prefix [admin] no"),
+            story("COM-1", "labelled, no prefix", labels=["profile:admin"]),
+            story("COM-2", "[vimalmenon] prefix only"),
+            story("COM-3", "[completeautomate] prefix only too"),
+            story("COM-4", "no label or prefix"),
+            story("COM-5", "label wins over prefix", labels=["profile:admin"]),
+            story(
+                "COM-6",
+                "[admin] conflicting prefix but vimalmenon label",
+                labels=["profile:vimalmenon"],
+            ),
         ],
         ALLOCATIONS,
         now=NOW,
     )
-    assert [profile(result, name)["actual_count"] for name in ALLOCATION_NAMES] == [
-        1,
-        1,
-        1,
-    ]
-    assert result["untagged_count"] == 2
+
+    assert result["total_stories"] == 6
+    admin = profile(result, "admin")
+    assert admin["actual_count"] == 2
+    assert admin["actual_pct"] == round(2 * 100 / 6, 1)
+    assert profile(result, "vimalmenon")["actual_count"] == 1
+    assert profile(result, "completeautomate")["actual_count"] == 0
+    assert result["untagged_count"] == 3
+    assert result["untagged_pct"] == 50.0
+
+
+def test_neutral_story_without_label_or_prefix_and_website_fallback():
+    result = compute_quota(
+        [
+            story("COM-1", "neutral"),
+            story("COM-2", "site work", labels=["vimalmenon.com"]),
+            story(
+                "COM-3",
+                "profile label beats website label",
+                labels=["profile:admin", "vimalmenon.com"],
+            ),
+        ],
+        ALLOCATIONS,
+        now=NOW,
+    )
+    assert profile(result, "admin")["actual_count"] == 1
+    assert profile(result, "vimalmenon")["actual_count"] == 1
+    assert profile(result, "completeautomate")["actual_count"] == 0
+    assert result["untagged_count"] == 1
+
+
+def test_quota_actual_pct_moves_when_labelled_story_is_created():
+    before = compute_quota(
+        [story("COM-1", "neutral existing story")],
+        ALLOCATIONS,
+        now=NOW,
+    )
+    after = compute_quota(
+        [
+            story("COM-1", "neutral existing story"),
+            story("COM-2", "labelled admin story", labels=["profile:admin"]),
+        ],
+        ALLOCATIONS,
+        now=NOW,
+    )
+
+    assert profile(before, "admin")["actual_count"] == 0
+    assert profile(before, "admin")["actual_pct"] == 0.0
+    assert profile(after, "admin")["actual_count"] == 1
+    assert profile(after, "admin")["actual_pct"] == 50.0
+    assert (
+        profile(after, "admin")["actual_pct"] != profile(before, "admin")["actual_pct"]
+    )
+    assert result_untagged(after) == 1
+    assert result_untagged(before) == 1
+
+
+def result_untagged(result):
+    return result["untagged_count"]
 
 
 @pytest.mark.parametrize(
@@ -121,7 +183,7 @@ def test_title_prefix_tagging_only():
 )
 def test_tolerance_boundary(count, target, expected):
     result = compute_quota(
-        [story(f"COM-{index}") for index in range(count)],
+        [story(f"COM-{index}", labels=["profile:admin"]) for index in range(count)],
         {"admin": target},
         now=NOW,
     )
@@ -134,7 +196,7 @@ def test_tolerance_boundary(count, target, expected):
 )
 def test_within_tolerance_flag(count, target, expected):
     result = compute_quota(
-        [story(f"COM-{index}") for index in range(count)],
+        [story(f"COM-{index}", labels=["profile:admin"]) for index in range(count)],
         {"admin": target},
         now=NOW,
     )
@@ -150,6 +212,7 @@ def test_zero_qualifying_stories():
     assert result["total_stories"] == 0
     assert result["untagged_count"] == 0
     assert all(item["actual_pct"] == 0.0 for item in result["profiles"])
+    assert all(item["actual_count"] == 0 for item in result["profiles"])
 
 
 @pytest.mark.parametrize(
@@ -169,7 +232,12 @@ def test_quota_route(
 ):
     created_at = datetime.now(timezone.utc).isoformat()
     backlog = [
-        story(f"COM-{index}", f"[{tag}] story", created_at=created_at)
+        story(
+            f"COM-{index}",
+            f"story {index}",
+            created_at=created_at,
+            labels=[f"profile:{tag}"],
+        )
         for index, tag in enumerate(tags, start=1)
     ]
     with patch("src.main.get_backlog", new=AsyncMock(return_value=backlog)), patch(

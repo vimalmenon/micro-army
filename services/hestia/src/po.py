@@ -65,6 +65,7 @@ from scope_profiles import (
     record_active_profile_usage,
     record_profile_usage,
 )
+from story_attribution import profile_from_labels
 from story_states import ACTIVE_STATES, TERMINAL_STATES, normalize_state
 from story_structure import (
     StoryStructure,
@@ -73,7 +74,6 @@ from story_structure import (
     structure_children,
     validate_story_structure,
 )
-from title_prefix import parse_profile_tag
 
 from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 from shared.qa_evidence import is_http_url
@@ -206,7 +206,7 @@ def weighted_pick(
     neutral: list[dict] = []
 
     for candidate in candidates:
-        profile = parse_profile_tag(candidate.get("title") or "")
+        profile = profile_from_labels(candidate.get("labels"))
         if profile in tagged:
             tagged[profile].append(candidate)
         else:
@@ -1010,7 +1010,7 @@ def _filter_for_active_profile(
     return [
         item
         for item in items
-        if parse_profile_tag(item.get("title") or "") in (None, active_profile)
+        if profile_from_labels(item.get("labels")) in (None, active_profile)
     ]
 
 
@@ -1037,7 +1037,7 @@ def build_ranking_factors(
 ) -> dict:
     """Describe the ranking signals for a Ready coding-pickup story."""
     parent = story.get("parent")
-    profile = parse_profile_tag(story.get("title") or "")
+    profile = profile_from_labels(story.get("labels"))
     return {
         "ux": ux,
         "focus_match": bool(
@@ -1214,8 +1214,7 @@ async def suggest_next(
         referenced_ids = set(re.findall(r"\bCOM-[\w-]+\b", recommendation or ""))
         excluded_recommendation = any(
             story.get("identifier") in referenced_ids
-            and parse_profile_tag(story.get("title") or "")
-            not in (None, active_profile)
+            and profile_from_labels(story.get("labels")) not in (None, active_profile)
             for story in backlog
         )
 
@@ -1235,6 +1234,7 @@ async def suggest_next(
         {
             "identifier": s.get("identifier"),
             "title": s.get("title"),
+            "labels": s.get("labels") or [],
             "priority": s.get("priority"),
             "epic": s.get("parent"),
             "agent": s.get("finished_by_agent") or s.get("picked_by_agent"),
@@ -1278,7 +1278,7 @@ async def suggest_next(
             recommendation = (
                 f"Recommend {selected['identifier']} from the ranked backlog."
             )
-        selected_profile = parse_profile_tag(selected.get("title") or "")
+        selected_profile = profile_from_labels(selected.get("labels"))
         if selected_profile:
             try:
                 await record_profile_usage(selected_profile, "po_pick")

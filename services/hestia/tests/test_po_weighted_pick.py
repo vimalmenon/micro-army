@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from po import DEFAULT_ALLOCATIONS, _normalize_allocations, suggest_next, weighted_pick
-from title_prefix import parse_profile_tag
 
 
 def test_normalize_allocations():
@@ -34,10 +33,67 @@ def test_normalize_allocations():
 
 def _tagged_candidates():
     return [
-        {"identifier": "COM-A", "title": "[admin] Admin story"},
-        {"identifier": "COM-V", "title": "[vimalmenon] Vimal story"},
-        {"identifier": "COM-C", "title": "[completeautomate] Complete story"},
+        {"identifier": "COM-A", "title": "Admin story", "labels": ["profile:admin"]},
+        {
+            "identifier": "COM-V",
+            "title": "Vimal story",
+            "labels": ["profile:vimalmenon"],
+        },
+        {
+            "identifier": "COM-C",
+            "title": "Complete story",
+            "labels": ["profile:completeautomate"],
+        },
     ]
+
+
+def _candidate_profile(candidate):
+    for label in candidate.get("labels", []):
+        if label.startswith("profile:"):
+            return label.split(":", 1)[1]
+    return None
+
+
+def test_weighted_pick_uses_profile_labels_not_title_prefixes():
+    candidates = [
+        {"identifier": "COM-A", "title": "Admin story", "labels": ["profile:admin"]},
+        {
+            "identifier": "COM-V",
+            "title": "[admin] conflicting prefix",
+            "labels": ["profile:vimalmenon"],
+        },
+    ]
+    allocations = {"admin": 90, "vimalmenon": 10, "completeautomate": 5}
+    rng = random.Random(7)
+    counts = {"COM-A": 0, "COM-V": 0}
+    for _ in range(500):
+        counts[weighted_pick(candidates, allocations, rng)["identifier"]] += 1
+    # If the [admin] title prefix were still read, COM-V would dominate.
+    assert counts["COM-A"] > 400
+    assert counts["COM-V"] < 100
+    assert (
+        weighted_pick(
+            [{"identifier": "COM-P", "title": "[admin] prefix only", "labels": []}],
+            allocations,
+            random.Random(7),
+        )
+        is None
+    )
+
+
+def test_weighted_pick_returns_pick_for_label_only_candidates():
+    candidates = [
+        {"identifier": "COM-A", "title": "Admin story", "labels": ["profile:admin"]},
+        {
+            "identifier": "COM-V",
+            "title": "Vimal story",
+            "labels": ["profile:vimalmenon"],
+        },
+    ]
+    allocations = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+    picked = weighted_pick(candidates, allocations, random.Random(0))
+    assert picked is not None
+    assert picked["identifier"] in {"COM-A", "COM-V"}
 
 
 def test_weighted_pick_distribution_converges():
@@ -48,7 +104,7 @@ def test_weighted_pick_distribution_converges():
 
     for _ in range(1000):
         picked = weighted_pick(candidates, allocations, rng)
-        counts[parse_profile_tag(picked["title"])] += 1
+        counts[_candidate_profile(picked)] += 1
 
     assert 15 <= counts["admin"] / 10 <= 25
     assert 25 <= counts["vimalmenon"] / 10 <= 35
@@ -63,7 +119,7 @@ def test_weighted_pick_allocation_shift():
 
     for _ in range(1000):
         picked = weighted_pick(candidates, allocations, rng)
-        counts[parse_profile_tag(picked["title"])] += 1
+        counts[_candidate_profile(picked)] += 1
 
     assert counts["admin"] > 400
     assert counts["completeautomate"] < 300
@@ -81,8 +137,8 @@ def test_weighted_pick_is_deterministic():
 
 def test_weighted_pick_neutral_candidates_do_not_starve_tagged():
     candidates = _tagged_candidates() + [
-        {"identifier": "COM-U1", "title": "Untagged one"},
-        {"identifier": "COM-U2", "title": "Untagged two"},
+        {"identifier": "COM-U1", "title": "Untagged one", "labels": []},
+        {"identifier": "COM-U2", "title": "Untagged two", "labels": []},
     ]
     allocations = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
     rng = random.Random(0)
@@ -91,7 +147,7 @@ def test_weighted_pick_neutral_candidates_do_not_starve_tagged():
 
     for _ in range(1000):
         picked = weighted_pick(candidates, allocations, rng)
-        if parse_profile_tag(picked["title"]):
+        if _candidate_profile(picked):
             tagged += 1
         else:
             untagged += 1
@@ -106,7 +162,7 @@ def test_weighted_pick_empty_or_all_untagged_returns_none():
     assert weighted_pick([], allocations, random.Random(0)) is None
     assert (
         weighted_pick(
-            [{"identifier": "COM-U", "title": "Untagged"}],
+            [{"identifier": "COM-U", "title": "[admin] Untagged", "labels": []}],
             allocations,
             random.Random(0),
         )
@@ -284,3 +340,47 @@ def test_suggest_next_weighted_pick_cannot_promote_feature_over_ux():
     assert candidates and all(_is_ux_story(story, {}) for story in candidates)
     assert "COM-2" not in {story["identifier"] for story in candidates}
     assert result["backlog"][0]["identifier"] == "COM-1"
+
+
+def test_suggest_next_weights_label_only_candidates_without_false_fallback():
+    backlog = [
+        {
+            "identifier": "COM-1",
+            "title": "Story A",
+            "labels": ["profile:vimalmenon"],
+            "state": "Ready",
+            "parent": "MAIN",
+            "priority": 2,
+        },
+        {
+            "identifier": "COM-2",
+            "title": "Story B",
+            "labels": ["profile:admin"],
+            "state": "Ready",
+            "parent": "MAIN",
+            "priority": 3,
+        },
+    ]
+    allocations = {"admin": 90, "vimalmenon": 8, "completeautomate": 2}
+    with (
+        patch("po.get_backlog", new=AsyncMock(return_value=backlog)),
+        patch("po.list_story_features", new=AsyncMock(return_value={})),
+        patch(
+            "po.generate_text",
+            new=AsyncMock(return_value="Recommend COM-1 for the next pickup."),
+        ),
+        patch("po.analysis_for_story", new=AsyncMock(return_value=None)),
+        patch("po.get_active_focus_area", new=AsyncMock(return_value=None)),
+        patch("po.get_active_focus_feature", new=AsyncMock(return_value=None)),
+        patch("po.get_focus", new=AsyncMock(return_value=None)),
+        patch("po.oracle_focus", new=AsyncMock(return_value={})),
+        patch("po.get_allocations", new=AsyncMock(return_value=allocations)),
+        patch("po.record_profile_usage", new=AsyncMock()),
+    ):
+        result = asyncio.run(suggest_next(rng=random.Random(0)))
+
+    assert result["allocation_weighted"] is True
+    assert result["backlog"][0]["identifier"] == "COM-2"
+    assert result["backlog"][0]["factors"]["profile"] == "admin"
+    assert result["backlog"][0]["factors"]["allocation_weight"] == 90
+    assert result["backlog"][1]["factors"]["profile"] == "vimalmenon"

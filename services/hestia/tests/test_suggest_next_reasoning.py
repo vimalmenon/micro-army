@@ -25,9 +25,16 @@ EMPTY_REASONING = {
 
 
 def _story(identifier, title, *, state="Ready", parent=None, priority=2):
+    labels = []
+    lowered = title.casefold()
+    for profile in ("admin", "vimalmenon", "completeautomate"):
+        if lowered.startswith(f"[{profile}]"):
+            labels.append(f"profile:{profile}")
+            break
     return {
         "identifier": identifier,
         "title": title,
+        "labels": labels,
         "state": state,
         "parent": parent,
         "priority": priority,
