@@ -123,6 +123,17 @@ _STORY_STRUCTURE_RULE = (
     "gate before a story may be marked Done."
 )
 
+# The Product Owner works at story level only. Code-level decisions (which files
+# change, the implementation approach, effort/risk sizing, code review) belong to
+# the Code Analyst (Apollo) — the PO must not re-decide them.
+_PO_SCOPE_RULE = (
+    "Scope rule: you decide story-level things only — scope, acceptance criteria, "
+    "priority, sequencing and dependencies. You do NOT make code-level decisions: "
+    "which files to touch, the implementation approach, effort/risk sizing and code "
+    "review are the Code Analyst's (Apollo's) call — use its analysis as an input, "
+    "never re-decide it."
+)
+
 
 class NotReadyError(UpstreamError):
     """Raised when a story does not meet its Definition of Ready."""
@@ -1110,12 +1121,15 @@ async def suggest_next(
         f"{oracle_line}"
         " Here are the highest-priority unstarted stories in the backlog:\n\n"
         f"{_backlog_text(active)}\n\n"
-        "Code-analysis signal per story (affected files / risk / effort):\n\n"
+        "Code-analysis signal per story (affected files / risk / effort) from the Code "
+        "Analyst (Apollo) — use it as an input for sequencing, never re-decide "
+        "code-level details:\n\n"
         f"{analysis_block}\n\n"
         "Recommend which story to pick up next and why, in 2-3 sentences. Consider "
         "priority, dependencies, build sequencing, and alignment with the focus area; "
         "prefer stories with a smaller blast radius (fewer affected files) and lower risk. "
-        "Reference story identifiers."
+        "Reference story identifiers. "
+        f"{_PO_SCOPE_RULE}"
         f"{ux_line}"
         f"{main_story_line}"
     )
@@ -1242,6 +1256,7 @@ async def suggest_improvements(user_id: str = "default") -> dict:
         f"{_existing_titles_text(backlog)}\n\n"
         "Propose 3-5 concrete improvements: new features, fixes, or documentation gaps "
         "aligned with the focus area. "
+        f"{_PO_SCOPE_RULE}\n\n"
         'Respond with ONLY a JSON array of objects, each with "title" (short), '
         '"description" (1-2 sentences), "priority" (2=High, 3=Medium, 4=Low), and '
         '"planning_benefit" (a concrete, measurable admin planning outcome, such as '
@@ -1337,6 +1352,7 @@ async def suggest_story(
         f"{_existing_titles_text(backlog)}\n\n"
         f"{template_line}"
         f"{_STORY_STRUCTURE_RULE}\n\n"
+        f"{_PO_SCOPE_RULE}\n\n"
         "Propose ONE new roadmap story aligned with the focus area — a feature or fix that fills a gap in the "
         'backlog. Return ONLY a JSON object with "title" (short and imperative), '
         '"description" (2-4 sentences including acceptance criteria), and '
@@ -2188,6 +2204,7 @@ async def create_story_from_input(
         f'"""{input_text}"""\n\n'
         f"{template_line}"
         f"{_STORY_STRUCTURE_RULE}\n\n"
+        f"{_PO_SCOPE_RULE}\n\n"
         "Turn it into a well-formed backlog story. Return ONLY a JSON object with "
         '"title" (short and imperative), "description" (2-4 sentences; include acceptance '
         'criteria required on a main story), and "priority" (1=Urgent, 2=High, 3=Medium, 4=Low).'
@@ -3456,7 +3473,8 @@ async def suggest_focus() -> dict:
         "Analyze the backlog and propose the SINGLE most valuable app or feature to focus "
         "on next. Consider highest-priority stories, clusters of related stories, and "
         'business value. Return ONLY a JSON object with "focus" (a short label like '
-        '"Backup hardening" or "Admin PWA") and "reasoning" (2-3 sentences).'
+        '"Backup hardening" or "Admin PWA") and "reasoning" (2-3 sentences). '
+        f"{_PO_SCOPE_RULE}"
     )
     raw = await generate_text(prompt)
     data = _parse_json_object(raw)
