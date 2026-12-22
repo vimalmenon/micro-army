@@ -163,6 +163,12 @@ from oracle_scope import (
 from po import record_state_attribution
 from portfolio import get_portfolio
 from profile_progress import build_profile_progress
+from profile_progress_chat import (
+    UnknownProfileError,
+    generate_and_record_profile_progress_feed,
+    get_profile_progress_answer,
+    list_profile_progress_feeds,
+)
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from rag_proxy import router as rag_proxy_router
 from release_notes import get_release_notes
@@ -335,6 +341,7 @@ from sophia_models import (
     ScopeProfileHealthResponse,
     ScopeProfileListResponse,
     ScopeProfileSchemaResponse,
+    ProfileProgressQuestion,
     ProfileProgressResponse,
     ScopeProfileTimelineResponse,
     ScopeProfileUpdate,
@@ -3941,6 +3948,56 @@ async def get_oracle_scope_profile_progress(
     response.headers["ETag"] = f'W/"{result["fingerprint"]}"'
     response.headers["Vary"] = "Authorization"
     return result
+
+
+@app.post(
+    "/api/v1/oracle/scope/profiles/{name}/progress/chat",
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def chat_oracle_scope_profile_progress(
+    name: str, body: ProfileProgressQuestion
+) -> dict:
+    """Answer a progress question using the feature rollup and board citations."""
+    try:
+        return await get_profile_progress_answer(name, body.question)
+    except UnknownProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/oracle/scope/profiles/{name}/progress/feed",
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def list_oracle_scope_profile_progress_feeds(
+    name: str, limit: int = Query(10, ge=1, le=50)
+) -> dict:
+    """Return the stored progress feed, newest first."""
+    profile = name.strip().casefold()
+    try:
+        items = await list_profile_progress_feeds(profile, limit=limit)
+    except UnknownProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"profile": profile, "items": items, "latest": items[0] if items else None}
+
+
+@app.post(
+    "/api/v1/oracle/scope/profiles/{name}/progress/feed",
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def record_oracle_scope_profile_progress_feed(name: str) -> dict:
+    """Generate and persist a profile progress snapshot."""
+    try:
+        return await generate_and_record_profile_progress_feed(name)
+    except UnknownProfileError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (UpstreamError, httpx.HTTPError) as exc:
+        logger.warning("profile progress feed write failed for %s", name, exc_info=True)
+        raise HTTPException(
+            status_code=502, detail="Could not store progress feed"
+        ) from exc
 
 
 @app.post(

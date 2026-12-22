@@ -1369,6 +1369,10 @@ class ScopeProfileTimelineResponse(BaseModel):
     audit_url: str = "/api/v1/oracle/scope/audit"
 
 
+class ProfileProgressQuestion(BaseModel):
+    question: str = Field(..., min_length=1)
+
+
 class ProfileProgressStory(BaseModel):
     identifier: str = ""
     title: str = ""
