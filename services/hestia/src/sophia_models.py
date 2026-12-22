@@ -2523,6 +2523,15 @@ class UxSuggestion(BaseModel):
     accepted_at: str = ""
     dismissed_by: str = ""
     dismissed_at: str = ""
+    verification_status: str = ""
+    verified: bool = False
+    verification: dict = {}
+    verification_evidence_capture_ids: list[str] = Field(default_factory=list)
+    verification_baseline_capture_id: str = ""
+    verification_post_capture_id: str = ""
+    verification_reason: str = ""
+    verification_story_id: str = ""
+    verification_updated_at: str = ""
 
 
 class UxSuggestionAcceptRequest(BaseModel):

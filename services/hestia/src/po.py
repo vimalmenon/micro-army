@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import httpx
 import mnemosyne_client
+import post_ship_verification
 import profile_guardrails
 import scope_profiles
 import story_templates
@@ -1960,6 +1961,8 @@ async def submit_qa_review(
         "reviewer": reviewer,
     }
     await capture_qa_outcome(review, agent_id=QA_AGENT)
+    if verdict == "pass":
+        await post_ship_verification.capture_story_completion(identifier, story=story)
     return review
 
 
@@ -2030,6 +2033,9 @@ async def complete_story(identifier: str, agent: str | None = None) -> dict:
                 agent,
             )
             await _audit("story_complete", identifier)
+            await post_ship_verification.capture_story_completion(
+                identifier, story=story
+            )
             return {"identifier": identifier, "state": "Done"}
         story = await _ensure_editable(identifier)
         if normalize_state(story.get("state")) != REVIEW_STATE:
@@ -2052,6 +2058,7 @@ async def complete_story(identifier: str, agent: str | None = None) -> dict:
         if not item.get("finished_by_agent"):
             await _record_agent(identifier, "finished_by_agent", agent)
         await _audit("story_complete", identifier)
+        await post_ship_verification.capture_story_completion(identifier)
     return {"identifier": identifier, "state": "Done"}
 
 

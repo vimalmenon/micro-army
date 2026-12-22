@@ -47,9 +47,11 @@ _WEBSITE_PROFILES: dict[str, str] = {
     "admin": "admin",
     "admin.completeautomate.com": "admin",
     "completeautomate": "completeautomate",
+    "complete-automate": "completeautomate",
     "completeautomate.com": "completeautomate",
     "home.completeautomate.com": "completeautomate",
     "vimalmenon": "vimalmenon",
+    "vimal-menon": "vimalmenon",
     "vimalmenon.com": "vimalmenon",
 }
 
@@ -118,9 +120,7 @@ def standards_article_for_profile(profile: str | None) -> str:
 
 def component_library_for_profile(profile: str | None) -> str:
     name = validate_design_profile(profile)
-    return PROFILE_COMPONENT_LIBRARIES.get(
-        name, PROFILE_COMPONENT_LIBRARIES["admin"]
-    )
+    return PROFILE_COMPONENT_LIBRARIES.get(name, PROFILE_COMPONENT_LIBRARIES["admin"])
 
 
 def require_profile(profile: str | None) -> str:

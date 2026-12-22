@@ -96,6 +96,28 @@ def _stub_guardrail_run_capture(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _stub_post_ship_verification(monkeypatch):
+    """Keep post-ship verification hooks offline for unrelated tests."""
+    import post_ship_verification
+
+    monkeypatch.setattr(
+        post_ship_verification,
+        "capture_story_completion",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        post_ship_verification,
+        "capture_finalize_pending",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        post_ship_verification,
+        "capture_reconcile_pending",
+        AsyncMock(return_value=None),
+    )
+
+
 @pytest.fixture
 def app():
     """Import the app fresh for each test."""

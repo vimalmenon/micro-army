@@ -77,6 +77,27 @@ def _truncate(text: str, limit: int) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
+VERIFIED_OUTCOME_SIGNALS = {
+    "suggestion_verified",
+    "ux_verified",
+    "post_ship_verified",
+}
+NEGATIVE_VERIFIED_SIGNALS = {"suggestion_not_landed"}
+
+
+def outcome_weight(outcome: object) -> int:
+    """Weight post-ship verified outcomes above unverified claims."""
+    signal = _strip(_outcome_field(outcome, "signal")).casefold()
+    details = _outcome_field(outcome, "details")
+    details = details if isinstance(details, dict) else {}
+    verdict = _strip(details.get("verdict")).casefold()
+    if signal in VERIFIED_OUTCOME_SIGNALS or verdict == "verified":
+        return 3
+    if signal in NEGATIVE_VERIFIED_SIGNALS or verdict == "not_landed":
+        return 2
+    return 1
+
+
 def _outcome_rows(outcomes: list) -> list[dict]:
     rows = []
     for outcome in outcomes:
@@ -94,8 +115,10 @@ def _outcome_rows(outcomes: list) -> list[dict]:
                 "evidence": _strip(_outcome_field(outcome, "evidence"))[
                     :MAX_EVIDENCE_CHARS
                 ],
+                "weight": outcome_weight(outcome),
             }
         )
+    rows.sort(key=lambda row: -int(row["weight"]))
     return rows
 
 
@@ -175,10 +198,15 @@ def _extract_provenance(
 
 
 def _make_digest_lesson(
-    agent_id: str, text: str, source_ids: list[str], evidence: str
+    agent_id: str, text: str, source_ids: list[str], evidence: str, weight: int = 1
 ) -> dict:
     now = _now()
-    provenance = {"source_outcome_id": source_ids[0], "evidence": evidence}
+    provenance = {
+        "source_outcome_id": source_ids[0],
+        "evidence": evidence,
+        "weight": weight,
+        "verified": weight >= 2,
+    }
     lesson = {
         "id": uuid4().hex[:12],
         "agent_id": agent_id,
@@ -235,8 +263,9 @@ def _build_prompt(
         '"evidence": "short evidence from that outcome"}]\n'
         f"Rules: at most {max_lessons} lessons; each text <= {MAX_LESSON_CHARS} characters; "
         "every lesson must reference an exact outcome_id from the input; do not duplicate "
-        "existing lessons; use short practical imperative text; return [] when no new "
-        "lesson is supported."
+        "existing lessons; use short practical imperative text; prefer higher-weight "
+        "outcomes (weight 3 = post-ship verified, weight 2 = verified not landed, "
+        "weight 1 = unverified/inconclusive); return [] when no new lesson is supported."
     ).strip()
 
 
@@ -284,7 +313,13 @@ async def generate_digest_lessons(
             skipped_cap += 1
             continue
         text = _truncate(text, MAX_LESSON_CHARS)
-        accepted.append(_make_digest_lesson(agent_id, text, source_ids, evidence))
+        source_weight = max(
+            (outcome_by_id[outcome_id].get("weight", 1) for outcome_id in source_ids),
+            default=1,
+        )
+        accepted.append(
+            _make_digest_lesson(agent_id, text, source_ids, evidence, source_weight)
+        )
 
     counts = {
         "generated": len(entries),
