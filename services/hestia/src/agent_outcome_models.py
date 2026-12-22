@@ -10,6 +10,7 @@ from pydantic import (
     StringConstraints,
     field_validator,
 )
+
 from shared.qa_evidence import is_http_url
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -35,6 +36,7 @@ class AgentOutcome(BaseModel):
     evidence_url: EvidenceLink | None = None
     evidence_links: list[EvidenceLink] = Field(default_factory=list)
     details: dict = Field(default_factory=dict)
+    profile: str | None = None
     deduplicated: bool = False
 
     @field_validator("timestamp")

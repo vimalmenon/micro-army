@@ -255,9 +255,13 @@ def test_ux_suggestion_verdicts(monkeypatch):
 
     asyncio.run(exercise())
     assert persist.await_count == 2
-    rejected = call("ux-designer", "dismiss", "rejected", "Change typography")
+    rejected = call(
+        "ux-designer", "dismiss", "rejected", "Change typography", profile="admin"
+    )
     assert capture.await_args_list == [
-        call("ux-designer", "accept", "accepted", "Speed up the panel"),
+        call(
+            "ux-designer", "accept", "accepted", "Speed up the panel", profile="admin"
+        ),
         rejected,
         rejected,
     ]

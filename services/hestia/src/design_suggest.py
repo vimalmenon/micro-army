@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import httpx
 import issue_client
 import po_status
-from agent_lessons import inject_active_lessons
+from agent_lessons import UX_MAX_LESSONS_PER_SCOPE, inject_active_lessons
 from athena_client import UpstreamError, get_article
 from design_profiles import (
     component_library_for_profile,
@@ -83,9 +83,7 @@ def _screenshot_profile(rec: dict) -> str:
     )
 
 
-async def generate_suggestions(
-    screenshot_id: str, profile: str | None = None
-) -> dict:
+async def generate_suggestions(screenshot_id: str, profile: str | None = None) -> dict:
     warnings: list[str] = []
     standards_text = ""
     requested_profile = validate_design_profile(profile)
@@ -157,7 +155,13 @@ severity must be one of "high", "medium", or "low".
 standard must name the violated standard, or be "" when none applies.
 Return no prose and no markdown fence."""
 
-    prompt = await inject_active_lessons(UX_DESIGNER_ID, prompt)
+    prompt = await inject_active_lessons(
+        UX_DESIGNER_ID,
+        prompt,
+        profile_id=resolved_profile,
+        limit=UX_MAX_LESSONS_PER_SCOPE * 3,
+        max_per_scope=UX_MAX_LESSONS_PER_SCOPE,
+    )
 
     try:
         raw = await analyze_image(data_url, prompt)

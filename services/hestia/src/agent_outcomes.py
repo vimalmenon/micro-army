@@ -44,11 +44,16 @@ async def record_outcome(
     evidence_url: str | None = None,
     evidence_links: Iterable[object] | None = None,
     details: dict | None = None,
+    profile: str | None = None,
 ) -> dict:
     """Record an idempotent outcome keyed by agent, story (or source), and signal."""
     subject = (story_id or "").strip() or source.strip()
     outcome_id = outcome_id_for(agent_id, subject, signal)
     links = absolute_links((evidence_url, *(evidence_links or ())))
+    profile = (profile or "").strip() or None
+    details = dict(details or {})
+    if profile:
+        details["profile"] = profile
     outcome = AgentOutcome(
         id=outcome_id,
         agent_id=agent_id,
@@ -59,7 +64,8 @@ async def record_outcome(
         evidence=evidence,
         evidence_url=links[0] if links else None,
         evidence_links=links,
-        details=details if details is not None else {},
+        details=details,
+        profile=profile,
     )
     existing = await get_item_strict(APP, outcome_id)
     if existing is not None:
@@ -110,7 +116,12 @@ FEEDBACK_CAPTURE_TIMEOUT = 2.0
 
 
 async def record_feedback_outcome(
-    agent_id: str, source: str, signal: str, evidence: str = ""
+    agent_id: str,
+    source: str,
+    signal: str,
+    evidence: str = "",
+    *,
+    profile: str | None = None,
 ) -> dict | None:
     """Fail-soft capture of an admin feedback verdict into the shared outcome log."""
     if signal not in FEEDBACK_SIGNALS:
@@ -129,7 +140,11 @@ async def record_feedback_outcome(
                 signal=signal,
                 timestamp=timestamp,
                 evidence=short_evidence,
-                details={"origin": "admin-feedback"},
+                details={
+                    "origin": "admin-feedback",
+                    **({"profile": profile} if profile else {}),
+                },
+                **({"profile": profile} if profile else {}),
             ),
             timeout=FEEDBACK_CAPTURE_TIMEOUT,
         )

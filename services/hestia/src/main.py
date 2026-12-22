@@ -27,10 +27,12 @@ from agent_lessons import (
     AgentLessonNotFoundError,
     add_lesson,
     demote_lesson,
+    get_lesson_kill_switch,
     lessons_precedence,
     list_lessons,
     promote_lesson,
     retire_lesson,
+    set_lesson_kill_switch,
 )
 from agent_lessons_digest import (
     DEFAULT_DIGEST_LESSONS,
@@ -49,6 +51,8 @@ from agent_lessons_models import (
     AgentLessonPromoteRequest,
     AgentLessonRollbackRequest,
     AgentLessonsDigestRunRequest,
+    LessonKillSwitchRequest,
+    LessonKillSwitchResponse,
 )
 from agent_outcome_models import AgentOutcomeListResponse
 from agent_outcomes import list_outcomes
@@ -813,6 +817,36 @@ async def list_effective_prompt_snapshots_endpoint(
 
 
 @app.get(
+    "/api/v1/agent-lessons/kill-switch",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_lesson_kill_switch_endpoint() -> LessonKillSwitchResponse:
+    try:
+        return LessonKillSwitchResponse(**await get_lesson_kill_switch())
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/agent-lessons/kill-switch",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def set_lesson_kill_switch_endpoint(
+    body: LessonKillSwitchRequest,
+) -> LessonKillSwitchResponse:
+    try:
+        return LessonKillSwitchResponse(
+            **await set_lesson_kill_switch(**body.model_dump())
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
     "/api/v1/agent-lessons/{agent_id}",
     tags=["agents"],
     dependencies=[Depends(require_admin)],
@@ -980,10 +1014,12 @@ async def digest_agent_lessons_endpoint(
     agent_id: str,
     max_lessons: int = DEFAULT_DIGEST_LESSONS,
     dry_run: bool = False,
+    profile_id: str | None = None,
 ) -> dict:
+    kwargs = {} if profile_id is None else {"profile_id": profile_id}
     try:
         return await digest_lessons_for_agent(
-            agent_id, max_lessons=max_lessons, dry_run=dry_run
+            agent_id, max_lessons=max_lessons, dry_run=dry_run, **kwargs
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -999,9 +1035,10 @@ async def digest_agent_lessons_endpoint(
 async def rollback_agent_lessons_endpoint(
     agent_id: str, body: AgentLessonRollbackRequest
 ) -> dict:
+    kwargs = {} if body.profile_id is None else {"profile_id": body.profile_id}
     try:
         return await rollback_lessons(
-            agent_id, version=body.version, dry_run=body.dry_run
+            agent_id, version=body.version, dry_run=body.dry_run, **kwargs
         )
     except LessonSetNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -1016,9 +1053,12 @@ async def rollback_agent_lessons_endpoint(
     tags=["agents"],
     dependencies=[Depends(require_admin)],
 )
-async def list_agent_lesson_sets_endpoint(agent_id: str) -> dict:
+async def list_agent_lesson_sets_endpoint(
+    agent_id: str, profile_id: str | None = None
+) -> dict:
+    kwargs = {} if profile_id is None else {"profile_id": profile_id}
     try:
-        return await list_lesson_sets(agent_id)
+        return await list_lesson_sets(agent_id, **kwargs)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:

@@ -11,7 +11,7 @@ from vision_client import VisionError
 def _stub_suggestion_dependencies(monkeypatch):
     monkeypatch.setattr(
         "design_suggest.inject_active_lessons",
-        AsyncMock(side_effect=lambda _, prompt: prompt),
+        AsyncMock(side_effect=lambda _, prompt, **kwargs: prompt),
     )
     monkeypatch.setattr("issue_client.get_backlog", AsyncMock(return_value=[]))
     monkeypatch.setattr("po_status._scan_app", AsyncMock(return_value=[]))

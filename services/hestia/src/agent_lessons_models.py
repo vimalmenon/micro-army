@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, SkipValidation
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 
 LessonScope = Literal["profile", "role", "shared"]
 
@@ -13,7 +13,7 @@ class AgentLesson(BaseModel):
     text: str
     source_outcome_id: str = ""
     evidence: str = ""
-    provenance: dict[str, str] = Field(default_factory=dict)
+    provenance: dict[str, str | list[str]] = Field(default_factory=dict)
     created_at: str
     hit_count: int = 0
     status: Literal["active", "retired"]
@@ -81,6 +81,29 @@ class AgentLessonPrecedenceResponse(BaseModel):
 class AgentLessonRollbackRequest(BaseModel):
     version: int | None = None
     dry_run: bool = False
+    profile_id: str | None = None
+
+
+class LessonKillSwitchRequest(BaseModel):
+    scope: str
+    scope_id: str = ""
+    disabled: bool = True
+    reason: str = ""
+    agent_id: str = ""
+    profile_id: str = ""
+
+
+class LessonKillSwitchResponse(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    global_disabled: bool = Field(alias="global")
+    roles: list[str]
+    profiles: list[str]
+    shared: bool
+    scopes: dict[str, bool]
+    disabled: bool
+    reason: str
+    updated_at: str
 
 
 class AgentLessonsDigestRunRequest(BaseModel):

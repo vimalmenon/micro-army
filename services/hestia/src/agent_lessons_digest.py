@@ -14,7 +14,9 @@ from agent_lessons import (
     MAX_LESSON_CHARS,
     MAX_LESSONS,
     STATUS_ACTIVE,
+    _coerce_count,
     _coerce_lessons,
+    _scope_key,
 )
 from agent_outcomes import list_outcomes
 from clio_client import get_item_strict as get_item
@@ -58,6 +60,29 @@ def _outcome_field(outcome: object, field: str, default=None):
     if isinstance(outcome, dict):
         return outcome.get(field, default)
     return getattr(outcome, field, default)
+
+
+def _outcome_details(outcome: object) -> dict:
+    details = _outcome_field(outcome, "details")
+    return details if isinstance(details, dict) else {}
+
+
+def _outcome_profile(outcome: object) -> str:
+    details = _outcome_details(outcome)
+    return (
+        _strip(_outcome_field(outcome, "profile"))
+        or _strip(details.get("profile"))
+        or _strip(details.get("profile_id"))
+    )
+
+
+def _profile_key(agent_id: str, profile_id: str | None) -> tuple[str, dict]:
+    if profile_id is None:
+        return agent_id, {}
+    profile_id = _strip(profile_id)
+    if not profile_id:
+        raise ValueError("profile_id is required for profile scope")
+    return _scope_key("profile", profile_id), {"profile_id": profile_id}
 
 
 def _normalize_lesson_text(text: str) -> str:
@@ -111,6 +136,7 @@ def _outcome_rows(outcomes: list) -> list[dict]:
                 "source": _strip(_outcome_field(outcome, "source")),
                 "signal": _strip(_outcome_field(outcome, "signal")),
                 "story_id": _strip(_outcome_field(outcome, "story_id")),
+                "profile": _outcome_profile(outcome),
                 "timestamp": _strip(_outcome_field(outcome, "timestamp")),
                 "evidence": _strip(_outcome_field(outcome, "evidence"))[
                     :MAX_EVIDENCE_CHARS
@@ -304,6 +330,7 @@ async def generate_digest_lessons(
             rejected_no_provenance.append(text[:100])
             continue
         source_ids, evidence = provenance
+        text = _truncate(text, MAX_LESSON_CHARS)
         normalized = _normalize_lesson_text(text)
         if normalized in seen:
             skipped_duplicates.append(text[:100])
@@ -312,7 +339,6 @@ async def generate_digest_lessons(
         if len(accepted) >= max_lessons:
             skipped_cap += 1
             continue
-        text = _truncate(text, MAX_LESSON_CHARS)
         source_weight = max(
             (outcome_by_id[outcome_id].get("weight", 1) for outcome_id in source_ids),
             default=1,
@@ -336,8 +362,8 @@ def _coerce_sets_doc(doc: object, key: str) -> dict:
     for entry in raw.get("versions") if isinstance(raw.get("versions"), list) else []:
         if not isinstance(entry, dict):
             continue
-        version = entry.get("version")
-        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        version = _coerce_count(entry.get("version"))
+        if version < 1:
             continue
         versions.append(
             {
@@ -350,12 +376,7 @@ def _coerce_sets_doc(doc: object, key: str) -> dict:
                 ),
                 "version": version,
                 "created_at": _strip(entry.get("created_at")),
-                "previous_version": (
-                    entry.get("previous_version")
-                    if isinstance(entry.get("previous_version"), int)
-                    and not isinstance(entry.get("previous_version"), bool)
-                    else 0
-                ),
+                "previous_version": _coerce_count(entry.get("previous_version")),
                 "outcome_ids": (
                     [
                         item
@@ -379,9 +400,9 @@ def _coerce_sets_doc(doc: object, key: str) -> dict:
             }
         )
     versions.sort(key=lambda item: item["version"])
-    current = raw.get("current_version")
-    if isinstance(current, bool) or not isinstance(current, int):
-        current = versions[-1]["version"] if versions else 0
+    current = _coerce_count(
+        raw.get("current_version"), versions[-1]["version"] if versions else 0
+    )
     rollbacks = raw.get("rollbacks")
     return {
         "agent_id": key,
@@ -390,6 +411,29 @@ def _coerce_sets_doc(doc: object, key: str) -> dict:
         "rollbacks": deepcopy(rollbacks) if isinstance(rollbacks, list) else [],
         "updated_at": _strip(raw.get("updated_at")),
     }
+
+
+def _profile_agent_sets(doc: dict | None) -> dict:
+    agents = (doc or {}).get("agents")
+    return agents if isinstance(agents, dict) else {}
+
+
+def _agent_sets(doc: dict | None, agent_id: str, profile: dict) -> dict:
+    if profile:
+        doc = _profile_agent_sets(doc).get(agent_id)
+    return _coerce_sets_doc(doc, agent_id)
+
+
+async def _save_sets(
+    key: str, original: dict | None, sets: dict, profile: dict
+) -> None:
+    if profile:
+        sets = {
+            **profile,
+            "agents": {**_profile_agent_sets(original), sets["agent_id"]: sets},
+            "updated_at": sets["updated_at"],
+        }
+    await put_item(LESSON_SETS_APP, key, **sets)
 
 
 def _error_result(
@@ -442,9 +486,10 @@ async def _digest_lessons_for_agent(
     *,
     max_lessons: int = DEFAULT_DIGEST_LESSONS,
     dry_run: bool = False,
+    profile_id: str | None = None,
 ) -> dict:
-    """Generate, validate and persist a versioned lesson set for one agent."""
-    key = _normalize_agent_id(agent_id)
+    agent_id = _normalize_agent_id(agent_id)
+    _, profile = _profile_key(agent_id, profile_id)
     if not isinstance(max_lessons, int) or isinstance(max_lessons, bool):
         raise ValueError("max_lessons must be an integer")
     if not isinstance(dry_run, bool):
@@ -452,12 +497,78 @@ async def _digest_lessons_for_agent(
     limit = min(max(0, max_lessons), MAX_DIGEST_LESSONS)
 
     try:
-        outcomes = list(await list_outcomes(agent_id=key, limit=MAX_DIGEST_OUTCOMES))
+        outcomes = list(
+            await list_outcomes(agent_id=agent_id, limit=MAX_DIGEST_OUTCOMES)
+        )
     except Exception as exc:  # noqa: BLE001 — digest must fail soft
-        logger.warning("agent lessons digest failed for %s: %s", key, exc)
-        return _error_result(key, dry_run, "outcome read failed")
+        logger.warning("agent lessons digest failed for %s: %s", agent_id, exc)
+        return {**_error_result(agent_id, dry_run, "outcome read failed"), **profile}
+    groups: dict[str, list] = {}
+    for outcome in outcomes:
+        groups.setdefault(_outcome_profile(outcome), []).append(outcome)
+    if profile:
+        name = profile["profile_id"]
+        return await _digest_scope(agent_id, groups.get(name, []), limit, dry_run, name)
+    if not any(groups):
+        return await _digest_scope(agent_id, outcomes, limit, dry_run)
+
+    profiles = {
+        name: await _digest_scope(agent_id, rows, limit, dry_run, name)
+        for name, rows in groups.items()
+        if name
+    }
+    role = (
+        await _digest_scope(agent_id, groups[""], limit, dry_run)
+        if "" in groups
+        else None
+    )
+    results = [*profiles.values(), *([role] if role is not None else [])]
+    counts = {
+        field: sum(item[field] for item in results)
+        for field in ("outcomes", "generated", "skipped_cap")
+    }
+    combined = {
+        field: [value for item in results for value in item[field]]
+        for field in (
+            "added",
+            "would_add",
+            "outcome_ids",
+            "skipped_duplicates",
+            "rejected_no_provenance",
+        )
+    }
+    errors = [
+        f"{item.get('profile_id', 'role')}: {item['error']}"
+        for item in results
+        if item["error"]
+    ]
+    return {
+        **_error_result(agent_id, dry_run, "; ".join(errors) or None),
+        **counts,
+        **combined,
+        "changed": any(item["changed"] for item in results),
+        "profiles": profiles,
+        "role": role,
+    }
+
+
+async def _digest_scope(
+    agent_id: str,
+    outcomes: list,
+    limit: int,
+    dry_run: bool,
+    profile_id: str | None = None,
+) -> dict:
+    key, profile = _profile_key(agent_id, profile_id)
+
+    def error_result(error: str | None, **kwargs) -> dict:
+        return {
+            **_error_result(agent_id, dry_run, error, outcomes=len(outcomes), **kwargs),
+            **profile,
+        }
+
     if not outcomes:
-        result = _error_result(key, dry_run, None)
+        result = error_result(None)
         result["skipped_reason"] = "no recent outcomes"
         if dry_run:
             _dry_run_message(key, [], {}, 0)
@@ -468,7 +579,7 @@ async def _digest_lessons_for_agent(
         existing_lessons = _coerce_lessons(lesson_doc, key)
     except Exception as exc:  # noqa: BLE001 — never overwrite on read failure
         logger.warning("agent lessons digest failed for %s: %s", key, exc)
-        return _error_result(key, dry_run, "lesson read failed", outcomes=len(outcomes))
+        return error_result("lesson read failed")
 
     existing_texts = [
         lesson["text"] for lesson in existing_lessons if lesson.get("text")
@@ -481,24 +592,45 @@ async def _digest_lessons_for_agent(
 
     try:
         accepted, counts = await generate_digest_lessons(
-            key, outcomes, existing_texts, allowed
+            agent_id, outcomes, existing_texts, allowed
         )
     except Exception as exc:  # noqa: BLE001 — model/parse failures leave lessons intact
         logger.warning("agent lessons digest failed for %s: %s", key, exc)
-        return _error_result(
-            key, dry_run, f"lesson generation failed: {exc}", outcomes=len(outcomes)
-        )
+        return error_result(f"lesson generation failed: {exc}")
 
+    if profile_id:
+        by_id = {_strip(_outcome_field(outcome, "id")): outcome for outcome in outcomes}
+        for lesson in accepted:
+            source_id = lesson["source_outcome_id"]
+            source_ids = lesson.get("source_outcome_ids") or [source_id]
+            lesson.update(scope="profile", scope_id=profile_id, profile_id=profile_id)
+            lesson["history"][0].update(scope="profile", scope_id=profile_id)
+            lesson["provenance"]["outcome_ids"] = source_ids
+            lesson["provenance"]["profile_id"] = profile_id
+            for outcome_id in source_ids:
+                outcome = by_id[outcome_id]
+                details = _outcome_details(outcome)
+                suggestion_id = (
+                    _strip(_outcome_field(outcome, "suggestion_id"))
+                    or _strip(details.get("suggestion_id"))
+                    or (
+                        _strip(_outcome_field(outcome, "source"))
+                        if agent_id == "ux-designer"
+                        and details.get("origin") == "admin-feedback"
+                        else ""
+                    )
+                )
+                if suggestion_id:
+                    lesson["provenance"]["suggestion_id"] = suggestion_id
+                    break
     if dry_run:
         _dry_run_message(key, accepted, counts, len(outcomes))
-        result = _error_result(
-            key, dry_run, None, outcomes=len(outcomes), counts=counts
-        )
+        result = error_result(None, counts=counts)
         result["would_add"] = accepted
         return result
 
     if not accepted:
-        result = _error_result(key, False, None, outcomes=len(outcomes), counts=counts)
+        result = error_result(None, counts=counts)
         result["skipped_reason"] = "no new lessons"
         return result
 
@@ -506,10 +638,8 @@ async def _digest_lessons_for_agent(
         sets_doc = await get_item(LESSON_SETS_APP, key)
     except Exception as exc:  # noqa: BLE001 — never write without version history
         logger.warning("agent lessons digest failed for %s: %s", key, exc)
-        return _error_result(
-            key, False, "lesson sets read failed", outcomes=len(outcomes), counts=counts
-        )
-    sets = _coerce_sets_doc(sets_doc, key)
+        return error_result("lesson sets read failed", counts=counts)
+    sets = _agent_sets(sets_doc, agent_id, profile)
     versions = sets["versions"]
     new_version = max((item["version"] for item in versions), default=0) + 1
     previous_version = sets["current_version"]
@@ -524,13 +654,18 @@ async def _digest_lessons_for_agent(
     )
     now = _now()
     new_lessons = [*existing_lessons, *accepted]
+    prior_snapshot = (
+        [lesson for lesson in existing_lessons if lesson["agent_id"] == agent_id]
+        if profile
+        else existing_lessons
+    )
     snapshot = {
         "version": new_version,
         "created_at": now,
         "previous_version": previous_version,
         "outcome_ids": outcome_ids,
-        "lessons": deepcopy(new_lessons),
-        "previous_lessons": deepcopy(existing_lessons),
+        "lessons": deepcopy([*prior_snapshot, *accepted]),
+        "previous_lessons": deepcopy(prior_snapshot),
         "source": "digest",
     }
     updated_sets = {
@@ -549,15 +684,7 @@ async def _digest_lessons_for_agent(
             updated_at=now,
         )
         persisted_lessons = True
-        await put_item(
-            LESSON_SETS_APP,
-            key,
-            **{
-                field: value
-                for field, value in updated_sets.items()
-                if field not in {"app", "id"}
-            },
-        )
+        await _save_sets(key, sets_doc, updated_sets, profile)
     except Exception as exc:  # noqa: BLE001 — fail soft, keep prior lessons
         logger.warning("agent lessons digest failed for %s: %s", key, exc)
         if persisted_lessons:
@@ -573,13 +700,7 @@ async def _digest_lessons_for_agent(
                 logger.warning(
                     "could not restore agent lessons for %s: %s", key, restore_exc
                 )
-        return _error_result(
-            key,
-            False,
-            f"lesson save failed: {exc}",
-            outcomes=len(outcomes),
-            counts=counts,
-        )
+        return error_result(f"lesson save failed: {exc}", counts=counts)
 
     logger.info(
         "agent lessons digest wrote %d lesson(s) for %s version %d",
@@ -588,7 +709,8 @@ async def _digest_lessons_for_agent(
         new_version,
     )
     return {
-        "agent_id": key,
+        "agent_id": agent_id,
+        **profile,
         "dry_run": False,
         "changed": True,
         "added": accepted,
@@ -607,13 +729,16 @@ async def _digest_lessons_for_agent(
 
 async def digest_lessons_for_agent(
     agent_id: str,
-    *,
     max_lessons: int = DEFAULT_DIGEST_LESSONS,
     dry_run: bool = False,
+    profile_id: str | None = None,
 ) -> dict:
     """Run a digest and publish metrics/digest-state (dry-run skips state)."""
     result = await _digest_lessons_for_agent(
-        agent_id, max_lessons=max_lessons, dry_run=dry_run
+        agent_id,
+        max_lessons=max_lessons,
+        dry_run=dry_run,
+        **({"profile_id": profile_id} if profile_id is not None else {}),
     )
     if not dry_run and result.get("agent_id"):
         try:
@@ -634,12 +759,14 @@ async def digest_lessons_for_agent(
     return result
 
 
-async def list_lesson_sets(agent_id: str) -> dict:
-    key = _normalize_agent_id(agent_id)
+async def list_lesson_sets(agent_id: str, *, profile_id: str | None = None) -> dict:
+    agent_id = _normalize_agent_id(agent_id)
+    key, profile = _profile_key(agent_id, profile_id)
     doc = await get_item(LESSON_SETS_APP, key)
-    sets = _coerce_sets_doc(doc, key)
+    sets = _agent_sets(doc, agent_id, profile)
     return {
-        "agent_id": key,
+        "agent_id": agent_id,
+        **profile,
         "current_version": sets["current_version"],
         "versions": sets["versions"],
         "rollbacks": sets["rollbacks"],
@@ -651,9 +778,12 @@ async def rollback_lessons(
     version: int | None = None,
     *,
     dry_run: bool = False,
+    profile_id: str | None = None,
 ) -> dict:
     """Restore a previous lesson set snapshot (defaults to the previous set)."""
-    key = _normalize_agent_id(agent_id)
+    agent_id = _normalize_agent_id(agent_id)
+    key, profile = _profile_key(agent_id, profile_id)
+    identity = {"agent_id": agent_id, **profile}
     if version is not None and (
         isinstance(version, bool) or not isinstance(version, int)
     ):
@@ -665,12 +795,12 @@ async def rollback_lessons(
     except Exception as exc:  # noqa: BLE001 — fail soft
         logger.warning("agent lessons rollback failed for %s: %s", key, exc)
         return {
-            "agent_id": key,
+            **identity,
             "dry_run": dry_run,
             "changed": False,
             "error": "lesson sets read failed",
         }
-    sets = _coerce_sets_doc(sets_doc, key)
+    sets = _agent_sets(sets_doc, agent_id, profile)
     versions = sets["versions"]
     if not versions:
         raise LessonSetNotFoundError("no lesson sets to roll back")
@@ -704,11 +834,17 @@ async def rollback_lessons(
     except Exception as exc:  # noqa: BLE001 — fail soft
         logger.warning("agent lessons rollback failed for %s: %s", key, exc)
         return {
-            "agent_id": key,
+            **identity,
             "dry_run": dry_run,
             "changed": False,
             "error": "lesson read failed",
         }
+
+    if profile:
+        target_lessons = [
+            *(lesson for lesson in current_lessons if lesson["agent_id"] != agent_id),
+            *target_lessons,
+        ]
 
     if dry_run:
         print(
@@ -716,7 +852,7 @@ async def rollback_lessons(
             f"({len(target_lessons)} lesson(s))"
         )
         return {
-            "agent_id": key,
+            **identity,
             "dry_run": True,
             "changed": False,
             "from_version": current_version,
@@ -744,14 +880,16 @@ async def rollback_lessons(
                 "at": now,
             },
         ]
-        await put_item(
-            LESSON_SETS_APP,
+        await _save_sets(
             key,
-            agent_id=key,
-            current_version=to_version,
-            versions=versions,
-            rollbacks=rollbacks,
-            updated_at=now,
+            sets_doc,
+            {
+                **sets,
+                "current_version": to_version,
+                "rollbacks": rollbacks,
+                "updated_at": now,
+            },
+            profile,
         )
     except Exception as exc:  # noqa: BLE001 — fail soft, preserve current lessons
         logger.warning("agent lessons rollback failed for %s: %s", key, exc)
@@ -769,13 +907,13 @@ async def rollback_lessons(
                     "could not restore agent lessons for %s: %s", key, restore_exc
                 )
         return {
-            "agent_id": key,
+            **identity,
             "dry_run": False,
             "changed": False,
             "error": "lesson rollback failed",
         }
     return {
-        "agent_id": key,
+        **identity,
         "dry_run": False,
         "changed": True,
         "from_version": current_version,

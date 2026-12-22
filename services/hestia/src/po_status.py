@@ -533,6 +533,7 @@ async def accept_ux_suggestion(
         suggestion_id,
         SIGNAL_ACCEPTED,
         suggestion["title"],
+        profile=suggestion["profile"],
         message=f"could not record agent outcome for {suggestion_id}",
         level=logging.WARNING,
     )
@@ -575,6 +576,7 @@ async def dismiss_ux_suggestion(
         suggestion_id,
         SIGNAL_REJECTED,
         suggestion["title"],
+        profile=suggestion["profile"],
         message=f"could not record agent outcome for {suggestion_id}",
         level=logging.WARNING,
     )
