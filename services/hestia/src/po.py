@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import httpx
 import mnemosyne_client
+import scope_profiles
 import story_templates
 from athena_client import UpstreamError, get_article, search_articles
 from clio_client import (
@@ -872,7 +873,10 @@ async def _record_story_template_use(
 
 
 async def _order_focus_first(
-    active: list[dict], feature_map: dict | None = None
+    active: list[dict],
+    feature_map: dict | None = None,
+    focus_override: str | None = None,
+    focus_feature_override: str | None = None,
 ) -> tuple[list[dict], bool, str | None]:
     """Reorder stories matching the active focus feature first within each UX group.
 
@@ -881,12 +885,12 @@ async def _order_focus_first(
     alias/substring match, then fallback to no reordering).
     """
     try:
-        focus = await get_active_focus_area()
+        focus = focus_override or await get_active_focus_area()
     except Exception:
         focus = None
     if not focus:
         return active, True, None
-    feature = await _focus_feature_fail_soft(focus)
+    feature = focus_feature_override or await _focus_feature_fail_soft(focus)
     if not feature:
         logger.warning("active focus %r did not map to a canonical feature", focus)
         return active, False, None
@@ -970,6 +974,45 @@ async def _focus_feature_fail_soft(focus: str | None = None) -> str | None:
         return None
 
 
+async def _active_profile_feature_set(context: dict) -> set[str]:
+    focus = context.get("focus")
+    feature = context.get("focus_feature")
+    if focus and not feature:
+        feature = await _focus_feature_fail_soft(focus)
+    features = {feature} if feature else set()
+    for entry in context.get("in_scope", []):
+        if isinstance(entry, str) and not entry.lstrip().casefold().startswith(
+            ("route:", "param:")
+        ):
+            if matched := match_feature(entry):
+                features.add(matched)
+    return features
+
+
+def _filter_for_active_profile(
+    items: list[dict], active_profile: str | None
+) -> list[dict]:
+    if not active_profile:
+        return items
+    return [
+        item
+        for item in items
+        if parse_profile_tag(item.get("title") or "") in (None, active_profile)
+    ]
+
+
+def _prioritize_profile_features(
+    items: list[dict], feature_map: dict | None, profile_features: set[str]
+) -> list[dict]:
+    if not profile_features or not isinstance(feature_map, dict):
+        return items
+    return sorted(
+        items,
+        key=lambda item: feature_map.get(item.get("identifier"))
+        not in profile_features,
+    )
+
+
 def build_ranking_factors(
     story: dict,
     *,
@@ -1032,6 +1075,10 @@ async def suggest_next(
 ) -> dict:
     """Suggest the next story to pick up, with LLM reasoning."""
     reset_analysis_call_count()
+    profile_info = await _active_profile_context_fail_soft()
+    active_profile = profile_info.get("profile") if profile_info.get("exists") else None
+    profile_focus = profile_info.get("focus")
+    profile_features = await _active_profile_feature_set(profile_info)
     backlog = await get_backlog()
     feature_map = await _load_story_features_fail_soft()
     started_ids = _started_main_story_ids(backlog)
@@ -1039,12 +1086,19 @@ async def suggest_next(
     children_by_parent, _ = _readiness_links(backlog)
     active = _structure_compliant_stories(active, children_by_parent)
     active = _coding_pickup_stories(active)
+    active = _filter_for_active_profile(active, active_profile)
     active = _order_ux_first(active, feature_map)
     active, focus_mapped, focus_feature = await _order_focus_first(
-        active, feature_map=feature_map
+        active,
+        feature_map=feature_map,
+        focus_override=profile_focus,
+        focus_feature_override=(
+            profile_info.get("focus_feature") if profile_focus else None
+        ),
     )
     active = _prioritize_started_main_children(active, backlog, started_ids=started_ids)
     active = _prioritize_nearly_done_epics(active, backlog)
+    active = _prioritize_profile_features(active, feature_map, profile_features)
     total_available = len(active)
     active = active[:limit]
     backlog_truncated = total_available > limit
@@ -1055,7 +1109,7 @@ async def suggest_next(
         return {
             "recommendation": "No unstarted stories in the backlog.",
             "backlog": [],
-            "oracle_focus": "",
+            "oracle_focus": profile_focus or "",
             "focus_mapped": focus_mapped,
             "backlog_truncated": False,
             "total_available": 0,
@@ -1087,15 +1141,16 @@ async def suggest_next(
         for s in analysis_stories
     )
 
-    try:
-        _focus = await oracle_focus()
-        oracle_focus_text = _focus.get("focus", "")
-    except (
-        Exception
-    ) as exc:  # fail-soft: the PO still works if the Oracle is unreachable
-        logger.error("po: oracle_focus failed, using empty focus: %s", exc)
-        oracle_focus_text = ""
+    oracle_focus_text = profile_focus or ""
+    if not profile_focus:
+        try:
+            oracle_focus_text = (await oracle_focus()).get("focus", "")
+        except Exception as exc:
+            logger.error("po: oracle_focus failed, using empty focus: %s", exc)
 
+    effective_focus = profile_focus or await get_focus(
+        user_id, profile_context=profile_info
+    )
     oracle_line = (
         f" The business focus (from the Oracle) is: {oracle_focus_text}. Align the recommendation with it."
         if oracle_focus_text
@@ -1117,7 +1172,7 @@ async def suggest_next(
     )
     prompt = (
         "You are a product owner for the Complete Automate platform."
-        f"{_focus_line(await get_focus(user_id))}"
+        f"{_focus_line(effective_focus)}"
         f"{oracle_line}"
         " Here are the highest-priority unstarted stories in the backlog:\n\n"
         f"{_backlog_text(active)}\n\n"
@@ -1134,6 +1189,15 @@ async def suggest_next(
         f"{main_story_line}"
     )
     recommendation = await generate_text(prompt)
+    excluded_recommendation = False
+    if active_profile:
+        referenced_ids = set(re.findall(r"\bCOM-[\w-]+\b", recommendation or ""))
+        excluded_recommendation = any(
+            story.get("identifier") in referenced_ids
+            and parse_profile_tag(story.get("title") or "")
+            not in (None, active_profile)
+            for story in backlog
+        )
 
     if rng is None:
         rng = random.Random()
@@ -1180,7 +1244,7 @@ async def suggest_next(
             if story.get("identifier") == weighted_id:
                 backlog_out.insert(0, backlog_out.pop(index))
                 break
-    elif not has_ux:
+    elif not has_ux and not excluded_recommendation:
         recommended_identifier = _recommended_identifier(recommendation)
         if recommended_identifier:
             for index, story in enumerate(backlog_out):
@@ -1190,6 +1254,10 @@ async def suggest_next(
     allocation_weighted = weighted is not None
     selected = backlog_out[0] if backlog_out else None
     if selected:
+        if excluded_recommendation:
+            recommendation = (
+                f"Recommend {selected['identifier']} from the ranked backlog."
+            )
         selected_profile = parse_profile_tag(selected.get("title") or "")
         if selected_profile:
             try:
@@ -3268,8 +3336,40 @@ def _focus_line(focus: str | None) -> str:
     return f" The current focus area is: {focus}." if focus else ""
 
 
-async def get_focus(user_id: str = "default") -> str | None:
-    """Return the active focus area (store) or fall back to the legacy per-user value."""
+async def get_active_profile_focus() -> dict:
+    return await scope_profiles.get_active_profile_focus()
+
+
+async def set_profile_focus(
+    profile: str, focus: str, feature: str | None = None
+) -> dict:
+    return await scope_profiles.set_profile_focus(profile, focus, feature)
+
+
+async def _active_profile_context_fail_soft() -> dict:
+    try:
+        return await get_active_profile_focus()
+    except Exception as exc:
+        logger.warning("po: failed to load active profile focus: %s", exc)
+        return {
+            "profile": None,
+            "exists": False,
+            "focus": None,
+            "focus_feature": None,
+            "in_scope": [],
+            "out_of_scope": [],
+        }
+
+
+async def get_focus(
+    user_id: str = "default", *, profile_context: dict | None = None
+) -> str | None:
+    """Return profile focus, then global focus, then the legacy per-user value."""
+    if profile_context is None:
+        profile_context = await _active_profile_context_fail_soft()
+    focus = profile_context.get("focus")
+    if isinstance(focus, str) and focus.strip():
+        return focus.strip()
     active = await get_active_focus_area()
     if active:
         return active
@@ -3482,3 +3582,57 @@ async def suggest_focus() -> dict:
         "focus": (data.get("focus") or "").strip(),
         "reasoning": (data.get("reasoning") or "").strip(),
     }
+
+
+async def propose_focus(user_id: str = "default") -> dict:
+    """Propose and record a focus for the active scope profile only."""
+    context = await _active_profile_context_fail_soft()
+    profile = context.get("profile")
+    result = {
+        "profile": profile,
+        "focus": "",
+        "reasoning": "",
+        "feature": None,
+        "recorded": False,
+    }
+    if not profile or not context.get("exists"):
+        return {**result, "error": "no active scope profile"}
+
+    active = _filter_for_active_profile(_active_stories(await get_backlog()), profile)
+    current_focus = context.get("focus") or await get_focus(
+        user_id, profile_context=context
+    )
+    prompt = (
+        "You are a product owner proposing focus for one Oracle scope profile.\n"
+        f"Profile: {context.get('label') or profile} ({profile})\n"
+        f"Scope: {context.get('scope_text', '')}\n"
+        f"In scope: {json.dumps(context.get('in_scope', []))}\n"
+        f"Out of scope: {json.dumps(context.get('out_of_scope', []))}\n"
+        f"Current focus: {current_focus or '(none)'}\n\n"
+        f"Active backlog:\n{_backlog_text(active[:20])}\n\n"
+        "Propose a SINGLE focus for this profile aligned with its scope. "
+        'Return ONLY a JSON object with "focus" (a short label) and '
+        '"reasoning" (2-3 sentences). '
+        f"{_PO_SCOPE_RULE}"
+    )
+    data = _parse_json_object(await generate_text(prompt))
+    for field in ("focus", "reasoning"):
+        value = data.get(field)
+        if isinstance(value, str):
+            result[field] = value.strip()
+    focus = result["focus"]
+    if not focus:
+        logger.warning("po: no focus proposed for scope profile %s", profile)
+        return result
+
+    feature = await _focus_feature_fail_soft(focus)
+    result["feature"] = feature
+    try:
+        await set_profile_focus(profile, focus, feature)
+    except Exception as exc:
+        logger.warning(
+            "po: failed to record focus for scope profile %s: %s", profile, exc
+        )
+    else:
+        result["recorded"] = True
+    return result
