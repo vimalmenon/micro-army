@@ -9,7 +9,6 @@ import po
 import pytest
 from pydantic import ValidationError
 from scope_profiles import UnknownScopeProfileError
-from shared.profiles import ProfileLabelError
 from sophia_models import (
     CreateStoryFromInputRequest,
     CreateStoryRequest,
@@ -17,8 +16,12 @@ from sophia_models import (
     OracleQueryRequest,
 )
 
+from shared.profiles import ProfileLabelError
 
-def _oracle_context(profile="vimalmenon", scope="Vimal portfolio scope", focus="SEO growth"):
+
+def _oracle_context(
+    profile="vimalmenon", scope="Vimal portfolio scope", focus="SEO growth"
+):
     return {
         "profile": profile,
         "exists": True,
@@ -45,7 +48,10 @@ def _run_oracle(profile=None, context=None, error=None):
     if error is not None:
         get_focus = AsyncMock(side_effect=error)
     with (
-        patch("oracle.list_guidelines", new=AsyncMock(return_value=[{"id": "g1", "title": "T", "content": "C"}])),
+        patch(
+            "oracle.list_guidelines",
+            new=AsyncMock(return_value=[{"id": "g1", "title": "T", "content": "C"}]),
+        ),
         patch("oracle.get_scope_text", new=AsyncMock(return_value="Global scope")),
         patch("oracle.get_knowledge_context", new=AsyncMock(return_value="")),
         patch("oracle.get_parameters", new=AsyncMock(return_value=[])),
@@ -142,17 +148,21 @@ def _active(profile="vimalmenon", focus="Portfolio content"):
     }
 
 
-def test_po_create_story_defaults_to_active_profile_and_explicit_wins():
+def test_po_create_story_defaults_to_quota_profile_and_explicit_wins():
     created = {"identifier": "COM-77", "url": "https://example/COM-77"}
+    allocations = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
     with (
-        patch.object(po.scope_profiles, "get_active_profile_focus", new=AsyncMock(return_value=_active())),
+        patch("po.get_allocations", new=AsyncMock(return_value=allocations)),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
         patch("po.review_and_refine_story", new=AsyncMock(return_value={})),
         patch("po.create_issue", new=AsyncMock(return_value=created)) as create,
         patch("po.classify_story_on_create", new=AsyncMock()),
         patch("po._audit", new=AsyncMock()),
     ):
-        asyncio.run(po.create_story("Unmapped task"))
-        assert create.await_args.args[4] == ["profile:vimalmenon"]
+        result = asyncio.run(po.create_story("Unmapped task"))
+        assert create.await_args.args[4] == ["profile:completeautomate"]
+        assert result["profile"] == "completeautomate"
+        assert result["profile_choice"]["source"] == "quota_deficit"
         create.reset_mock()
         asyncio.run(po.create_story("Unmapped task", profile="admin"))
         assert create.await_args.args[4] == ["profile:admin"]
@@ -160,44 +170,90 @@ def test_po_create_story_defaults_to_active_profile_and_explicit_wins():
         asyncio.run(po.create_story("Unmapped task", profile="ghost"))
 
 
-def test_po_create_from_input_defaults_to_active_profile():
+def test_po_create_from_input_defaults_to_quota_profile():
+    allocations = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
     with (
-        patch.object(po.scope_profiles, "get_active_profile_focus", new=AsyncMock(return_value=_active("completeautomate", "SEO"))),
+        patch("po.get_allocations", new=AsyncMock(return_value=allocations)),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
+        patch.object(
+            po.scope_profiles,
+            "get_profile_focus",
+            new=AsyncMock(return_value=_active("completeautomate", "SEO")),
+        ),
         patch("po._load_story_template", new=AsyncMock(return_value=None)),
         patch("po._story_template_text", new=AsyncMock(return_value="")),
-        patch("po._record_story_template_use", new=AsyncMock(return_value={"template_id": None, "template_version": None, "template_version_id": None})),
-        patch("po._generate_text_with_lessons", new=AsyncMock(return_value='{"title": "Landing page", "description": "d", "priority": 3}')) as generate,
-        patch("po.create_issue", new=AsyncMock(return_value={"identifier": "COM-78", "url": None})) as create,
+        patch(
+            "po._record_story_template_use",
+            new=AsyncMock(
+                return_value={
+                    "template_id": None,
+                    "template_version": None,
+                    "template_version_id": None,
+                }
+            ),
+        ),
+        patch(
+            "po._generate_text_with_lessons",
+            new=AsyncMock(
+                return_value='{"title": "Landing page", "description": "d", "priority": 3}'
+            ),
+        ) as generate,
+        patch(
+            "po.create_issue",
+            new=AsyncMock(return_value={"identifier": "COM-78", "url": None}),
+        ) as create,
         patch("po.classify_story_on_create", new=AsyncMock()),
     ):
         result = asyncio.run(po.create_story_from_input("Improve landing"))
     assert create.await_args.kwargs["labels"] == ["profile:completeautomate"]
     assert result["profile"] == "completeautomate"
+    assert result["profile_choice"]["source"] == "quota_deficit"
     assert "Target profile: completeautomate." in generate.await_args.args[0]
     assert "Focus for this profile: SEO." in generate.await_args.args[0]
 
 
-def test_po_suggest_story_uses_per_call_or_active_profile():
+def test_po_suggest_story_uses_per_call_or_quota_profile():
+    allocations = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
     with (
-        patch.object(po.scope_profiles, "get_active_profile_focus", new=AsyncMock(return_value=_active())),
-        patch.object(po.scope_profiles, "get_profile_focus", new=AsyncMock(return_value=_active("admin", "Platform"))),
+        patch("po.get_allocations", new=AsyncMock(return_value=allocations)),
         patch("po.get_backlog", new=AsyncMock(return_value=[])),
+        patch.object(
+            po.scope_profiles,
+            "get_profile_focus",
+            new=AsyncMock(return_value=_active("admin", "Platform")),
+        ),
         patch("po._load_story_template", new=AsyncMock(return_value=None)),
         patch("po._story_template_text", new=AsyncMock(return_value="")),
-        patch("po._record_story_template_use", new=AsyncMock(return_value={"template_id": None, "template_version": None, "template_version_id": None})),
-        patch("po._generate_text_with_lessons", new=AsyncMock(return_value='{"title": "New story", "description": "d", "priority": 3}')) as generate,
+        patch(
+            "po._record_story_template_use",
+            new=AsyncMock(
+                return_value={
+                    "template_id": None,
+                    "template_version": None,
+                    "template_version_id": None,
+                }
+            ),
+        ),
+        patch(
+            "po._generate_text_with_lessons",
+            new=AsyncMock(
+                return_value='{"title": "New story", "description": "d", "priority": 3}'
+            ),
+        ) as generate,
         patch("po.review_and_refine_story", new=AsyncMock(return_value={})),
         patch("po.get_focus", new=AsyncMock(return_value="Portfolio content")),
     ):
         result = asyncio.run(po.suggest_story(profile="admin"))
         assert result["profile"] == "admin"
+        assert result["profile_choice"]["source"] == "explicit"
         prompt = generate.await_args.args[0]
         assert "Target profile: admin." in prompt
         assert "Focus for this profile: Platform." in prompt
         generate.reset_mock()
         result = asyncio.run(po.suggest_story())
-        assert result["profile"] == "vimalmenon"
-        assert "Target profile: vimalmenon." in generate.await_args.args[0]
+        assert result["profile"] == "completeautomate"
+        assert result["profile_choice"]["source"] == "quota_deficit"
+        assert "Target profile: completeautomate." in generate.await_args.args[0]
     with pytest.raises(ProfileLabelError):
         asyncio.run(po.suggest_story(profile="ghost"))
 
@@ -211,6 +267,11 @@ def test_models_allow_omitted_profile_and_reject_unknown():
     with pytest.raises(ValidationError):
         CreateStoryFromInputRequest(input="i", profile="ghost")
     decision = OracleDecision(
-        id="d", question="q", decision="yes", rationale="r", created_at="now", profile="admin"
+        id="d",
+        question="q",
+        decision="yes",
+        rationale="r",
+        created_at="now",
+        profile="admin",
     )
     assert decision.profile == "admin"

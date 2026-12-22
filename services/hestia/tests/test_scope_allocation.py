@@ -295,7 +295,10 @@ def test_untagged_stories_do_not_move_any_profile_actual_pct():
     before = compute_quota(labelled, ALLOCATIONS, now=NOW)
     after = compute_quota(with_untagged, ALLOCATIONS, now=NOW)
     for name in ALLOCATIONS:
-        assert profile(after, name)["actual_count"] == profile(before, name)["actual_count"]
+        assert (
+            profile(after, name)["actual_count"]
+            == profile(before, name)["actual_count"]
+        )
         assert profile(after, name)["actual_pct"] == profile(before, name)["actual_pct"]
         assert profile(after, name)["delta_pct"] == profile(before, name)["delta_pct"]
     assert before["neutral_count"] == 0
@@ -305,9 +308,7 @@ def test_untagged_stories_do_not_move_any_profile_actual_pct():
 
 
 def test_only_untagged_stories_report_zero_actuals_without_error():
-    result = compute_quota(
-        [story("COM-1"), story("COM-2")], ALLOCATIONS, now=NOW
-    )
+    result = compute_quota([story("COM-1"), story("COM-2")], ALLOCATIONS, now=NOW)
     assert result["profile_total"] == 0
     assert result["neutral_count"] == 2
     assert result["neutral_pct"] == 100.0

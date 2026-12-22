@@ -64,11 +64,40 @@ def test_get_active_story_profile_logs_store_failure(caplog):
     assert "profiles offline" in caplog.text
 
 
-def test_create_story_defaults_to_active_profile():
+def test_create_story_defaults_to_quota_profile():
     review, create, classify, audit = _po_create_mocks()
     with (
-        _active(value="completeautomate") as active,
+        patch(
+            "po.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
         review as refine,
+        create as make,
+        classify,
+        audit,
+    ):
+        result = asyncio.run(po.create_story("Story", "desc", 2))
+
+    assert make.await_args.args[4] == ["profile:completeautomate"]
+    assert refine.await_args.args[0]["labels"] == ["profile:completeautomate"]
+    assert result["profile_choice"]["source"] == "quota_deficit"
+
+
+def test_create_story_quota_profile_is_independent_of_active_store():
+    review, create, classify, audit = _po_create_mocks()
+    with (
+        patch(
+            "po.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
+        _active(error=UpstreamError("profiles offline")),
+        review,
         create as make,
         classify,
         audit,
@@ -76,25 +105,6 @@ def test_create_story_defaults_to_active_profile():
         asyncio.run(po.create_story("Story", "desc", 2))
 
     assert make.await_args.args[4] == ["profile:completeautomate"]
-    assert refine.await_args.args[0]["labels"] == ["profile:completeautomate"]
-    active.assert_awaited_once()
-
-
-def test_create_story_store_failure_falls_back_to_admin_and_logs(caplog):
-    review, create, classify, audit = _po_create_mocks()
-    with (
-        _active(error=UpstreamError("profiles offline")),
-        review,
-        create as make,
-        classify,
-        audit,
-        caplog.at_level(logging.WARNING, logger="scope_profiles"),
-    ):
-        asyncio.run(po.create_story("Story", "desc", 2))
-
-    assert make.await_args.args[4] == ["profile:admin"]
-    assert "profiles offline" in caplog.text
-    assert "falling back to admin" in caplog.text
 
 
 def test_create_story_explicit_profile_wins_without_store_read():
@@ -131,10 +141,21 @@ def _input_mocks():
     )
 
 
-def test_create_story_from_input_defaults_to_active_profile():
+def test_create_story_from_input_defaults_to_quota_profile():
     generate, load, text, record, create, classify = _input_mocks()
     with (
-        _active(value="completeautomate") as active,
+        patch(
+            "po.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
+        patch.object(
+            po.scope_profiles,
+            "get_profile_focus",
+            new=AsyncMock(return_value={"profile": "completeautomate", "focus": ""}),
+        ),
         generate,
         load,
         text,
@@ -146,12 +167,24 @@ def test_create_story_from_input_defaults_to_active_profile():
 
     assert result["identifier"] == "COM-2"
     assert make.await_args.kwargs["labels"] == ["profile:completeautomate"]
-    active.assert_awaited_once()
+    assert result["profile_choice"]["source"] == "quota_deficit"
 
 
-def test_create_story_from_input_store_failure_falls_back_to_admin(caplog):
+def test_create_story_from_input_quota_profile_is_independent_of_active_store():
     generate, load, text, record, create, classify = _input_mocks()
     with (
+        patch(
+            "po.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
+        patch.object(
+            po.scope_profiles,
+            "get_profile_focus",
+            new=AsyncMock(return_value={"profile": "completeautomate", "focus": ""}),
+        ),
         _active(error=UpstreamError("profiles offline")),
         generate,
         load,
@@ -159,12 +192,10 @@ def test_create_story_from_input_store_failure_falls_back_to_admin(caplog):
         record,
         create as make,
         classify,
-        caplog.at_level(logging.WARNING, logger="scope_profiles"),
     ):
         asyncio.run(po.create_story_from_input("add dark mode"))
 
-    assert make.await_args.kwargs["labels"] == ["profile:admin"]
-    assert "falling back to admin" in caplog.text
+    assert make.await_args.kwargs["labels"] == ["profile:completeautomate"]
 
 
 def test_create_story_from_input_explicit_profile_wins():
@@ -185,10 +216,16 @@ def test_create_story_from_input_explicit_profile_wins():
 
 
 @pytest.mark.parametrize("decision", ["approved", "denied", "postponed"])
-def test_decide_uses_active_profile_for_approved_story(decision, caplog):
+def test_decide_uses_quota_profile_for_approved_story(decision, caplog):
     create = AsyncMock(return_value={"identifier": "COM-3"})
     with (
-        _active(value="completeautomate") as active,
+        patch(
+            "po.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
         patch("po.create_issue", new=create),
         patch("po.record_decision", new=AsyncMock()),
     ):
@@ -196,33 +233,40 @@ def test_decide_uses_active_profile_for_approved_story(decision, caplog):
 
     if decision == "approved":
         assert create.await_args.kwargs["labels"] == ["profile:completeautomate"]
-        active.assert_awaited_once()
     else:
         create.assert_not_awaited()
-        active.assert_not_awaited()
 
 
-def test_decide_explicit_profile_and_store_failure(caplog):
+def test_decide_explicit_profile_wins_and_quota_default(caplog):
     create = AsyncMock(return_value={"identifier": "COM-4"})
     with (
-        _active(value="completeautomate") as active,
+        patch(
+            "po.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
         patch("po.create_issue", new=create),
         patch("po.record_decision", new=AsyncMock()),
     ):
         asyncio.run(po.decide("Title", "desc", 2, "approved", profile="vimalmenon"))
     assert create.await_args.kwargs["labels"] == ["profile:vimalmenon"]
-    active.assert_not_awaited()
 
     create.reset_mock()
     with (
-        _active(error=UpstreamError("profiles offline")),
+        patch(
+            "po.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
         patch("po.create_issue", new=create),
         patch("po.record_decision", new=AsyncMock()),
-        caplog.at_level(logging.WARNING, logger="scope_profiles"),
     ):
         asyncio.run(po.decide("Title", "desc", 2, "approved"))
-    assert create.await_args.kwargs["labels"] == ["profile:admin"]
-    assert "falling back to admin" in caplog.text
+    assert create.await_args.kwargs["labels"] == ["profile:completeautomate"]
 
 
 def _split_mocks():
@@ -252,10 +296,16 @@ def _parent(labels=None):
     return parent
 
 
-def test_grooming_split_child_defaults_to_active_profile():
+def test_grooming_split_child_defaults_to_quota_profile():
     create, update, get_analysis, analyze = _split_mocks()
     with (
-        _active(value="completeautomate") as active,
+        patch(
+            "grooming.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("grooming.get_backlog", new=AsyncMock(return_value=[])),
         create as make,
         update,
         get_analysis,
@@ -277,18 +327,23 @@ def test_grooming_split_child_defaults_to_active_profile():
 
     assert result["created"] == ["P-1"]
     assert make.await_args.args[4] == ["profile:completeautomate"]
-    active.assert_awaited_once()
 
 
-def test_grooming_split_store_failure_falls_back_to_admin(caplog):
+def test_grooming_split_quota_profile_is_independent_of_active_store(caplog):
     create, update, get_analysis, analyze = _split_mocks()
     with (
+        patch(
+            "grooming.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("grooming.get_backlog", new=AsyncMock(return_value=[])),
         _active(error=UpstreamError("profiles offline")),
         create as make,
         update,
         get_analysis,
         analyze,
-        caplog.at_level(logging.WARNING, logger="scope_profiles"),
     ):
         asyncio.run(
             grooming.split_story(
@@ -304,8 +359,7 @@ def test_grooming_split_store_failure_falls_back_to_admin(caplog):
             )
         )
 
-    assert make.await_args.args[4] == ["profile:admin"]
-    assert "falling back to admin" in caplog.text
+    assert make.await_args.args[4] == ["profile:completeautomate"]
 
 
 @pytest.mark.parametrize(
@@ -405,6 +459,9 @@ def _split_apply(client, admin_headers, labels):
     with patch.multiple(
         "src.main",
         get_backlog=AsyncMock(return_value=[parent]),
+        get_allocations=AsyncMock(
+            return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+        ),
         create_issue=create,
         update_state=AsyncMock(),
         delete_issue=AsyncMock(),
@@ -417,21 +474,19 @@ def _split_apply(client, admin_headers, labels):
     return response, create
 
 
-def test_split_apply_defaults_to_active_profile(client, admin_headers):
-    with _active(value="completeautomate") as active:
-        response, create = _split_apply(client, admin_headers, [])
+def test_split_apply_defaults_to_quota_profile(client, admin_headers):
+    response, create = _split_apply(client, admin_headers, [])
     assert response.status_code == 200
     assert create.await_args.args[4] == ["profile:completeautomate"]
-    active.assert_awaited_once()
 
 
-def test_split_apply_store_failure_falls_back_to_admin(client, admin_headers, caplog):
+def test_split_apply_quota_profile_is_independent_of_active_store(
+    client, admin_headers, caplog
+):
     with _active(error=UpstreamError("profiles offline")):
-        with caplog.at_level(logging.WARNING, logger="scope_profiles"):
-            response, create = _split_apply(client, admin_headers, ["feature:ui"])
+        response, create = _split_apply(client, admin_headers, ["feature:ui"])
     assert response.status_code == 200
-    assert create.await_args.args[4] == ["profile:admin"]
-    assert "falling back to admin" in caplog.text
+    assert create.await_args.args[4] == ["profile:completeautomate"]
 
 
 def test_split_apply_parent_profile_wins(client, admin_headers):

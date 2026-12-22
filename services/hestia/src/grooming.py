@@ -32,6 +32,8 @@ from issue_client import add_comment, create_issue, get_backlog, update_state
 from models import ClarificationQuestion, QuestionOption
 from pythia_client import generate_text
 from readiness import readiness_checklist, story_acceptance_criteria
+from scope_allocation import select_creation_profile
+from scope_profiles import DEFAULT_ALLOCATIONS, get_allocations
 from story_states import STORY_STATES, normalize_state
 from story_structure import validate_story_structure
 
@@ -47,6 +49,9 @@ SMALL_EFFORT = "S"
 MAX_SMALL_AFFECTED_FILES = 3
 MAX_SPLITS_PER_PASS = 10
 _SPLIT_PREVIEW: ContextVar[bool] = ContextVar("split_preview", default=False)
+_SPLIT_QUOTA_BACKLOG: ContextVar[list[dict] | None] = ContextVar(
+    "split_quota_backlog", default=None
+)
 
 
 @contextmanager
@@ -736,7 +741,8 @@ async def split_story(
     """Create small Todo children; PO groups them under the unchanged main story."""
     identifier = str(parent.get("identifier") or "")
     state = normalize_state(parent.get("state"))
-    labels = set(parent.get("labels") or [])
+    raw_labels = list(parent.get("labels") or [])
+    labels = set(raw_labels)
     if state == ARCHIVED_STATE or SPLIT_EPIC_LABEL in labels:
         return _skipped_split(identifier, "already split")
     if existing_children:
@@ -749,10 +755,39 @@ async def split_story(
         rejected_titles.append(str(title or "").strip() or "untitled")
 
     created = []
-    parent_profile_labels = profile_labels(list(parent.get("labels") or []))
-    child_labels = parent_profile_labels[:1]
-    if not child_labels:
-        child_labels = [profile_label(await scope_profiles.get_active_story_profile())]
+    inherited = profile_labels(raw_labels)[:1]
+    if inherited:
+        child_labels = inherited
+    else:
+        try:
+            allocations = dict(await get_allocations())
+        except Exception as exc:  # noqa: BLE001 — never block split creation
+            logger.warning(
+                "grooming: could not read allocations for split profile: %s", exc
+            )
+            allocations = dict(DEFAULT_ALLOCATIONS)
+        try:
+            context_backlog = _SPLIT_QUOTA_BACKLOG.get()
+            if context_backlog is not None:
+                quota_backlog = list(context_backlog)
+            else:
+                quota_backlog = await get_backlog()
+        except Exception as exc:  # noqa: BLE001 — never block split creation
+            logger.warning("grooming: could not read backlog for split quota: %s", exc)
+            quota_backlog = []
+        if not isinstance(quota_backlog, list):
+            quota_backlog = []
+        try:
+            child_labels = [
+                profile_label(
+                    select_creation_profile(quota_backlog, allocations)["profile"]
+                )
+            ]
+        except Exception as exc:  # noqa: BLE001 — never block split creation
+            logger.warning("grooming: quota profile selection failed: %s", exc)
+            child_labels = [
+                profile_label(await scope_profiles.get_active_story_profile())
+            ]
     priority = parent.get("priority")
     child_ids = dict((progress or {}).get("child_ids", {}))
     prepared = list((progress or {}).get("prepared", []))
@@ -994,24 +1029,30 @@ async def run_split_pass(
         backlog = await get_backlog()
     results = []
     processed = 0
-    for story in backlog:
-        if (
-            not isinstance(story, dict)
-            or normalize_state(story.get("state")) != GROOMING_STATE
-        ):
-            continue
+    quota_backlog_token = _SPLIT_QUOTA_BACKLOG.set(list(backlog))
+    try:
+        for story in backlog:
+            if (
+                not isinstance(story, dict)
+                or normalize_state(story.get("state")) != GROOMING_STATE
+            ):
+                continue
 
-        identifier = str(story.get("identifier") or "")
-        if limit is not None and processed >= limit:
-            break
-        try:
-            outcome = await _split_with_claim(story)
-        except Exception as exc:
-            logger.error("split: story %s failed: %s", identifier, _fail_detail(exc))
-            outcome = {"identifier": identifier, "error": _fail_detail(exc)}
-        results.append(outcome)
-        if not outcome.get("skipped"):
-            processed += 1
+            identifier = str(story.get("identifier") or "")
+            if limit is not None and processed >= limit:
+                break
+            try:
+                outcome = await _split_with_claim(story)
+            except Exception as exc:
+                logger.error(
+                    "split: story %s failed: %s", identifier, _fail_detail(exc)
+                )
+                outcome = {"identifier": identifier, "error": _fail_detail(exc)}
+            results.append(outcome)
+            if not outcome.get("skipped"):
+                processed += 1
+    finally:
+        _SPLIT_QUOTA_BACKLOG.reset(quota_backlog_token)
 
     return {
         "total": len(results),

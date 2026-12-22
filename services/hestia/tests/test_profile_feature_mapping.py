@@ -135,6 +135,13 @@ def test_po_proposes_profile_from_map_without_overwriting_explicit():
 
     created = {"identifier": "COM-50"}
     with (
+        patch(
+            "po.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
         patch("po.review_and_refine_story", new=AsyncMock(return_value={})),
         patch("po.create_issue", new=AsyncMock(return_value=created)) as create,
         patch("po.classify_story_on_create", new=AsyncMock()),

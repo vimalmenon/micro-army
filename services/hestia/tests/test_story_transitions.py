@@ -302,6 +302,13 @@ def test_pick_story_rejects_story_failing_definition_of_ready():
 def test_create_story_accepts_active_intake_state(split_store):
     with (
         patch(
+            "po.get_allocations",
+            new=AsyncMock(
+                return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}
+            ),
+        ),
+        patch("po.get_backlog", new=AsyncMock(return_value=[])),
+        patch(
             "po.review_and_refine_story",
             new=AsyncMock(
                 return_value={"description": _ready_backlog()[0]["description"]}

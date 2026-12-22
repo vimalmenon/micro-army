@@ -6,8 +6,12 @@ from datetime import datetime, timezone
 import issue_client
 from athena_client import UpstreamError
 from clio_client import put_item
+from scope_allocation import select_creation_profile
 from scope_change_lifecycle import STATUS_APPROVED, normalize_status
 from scope_change_request import CHANGE_REQUESTS_APP, get_change_request
+from scope_profiles import DEFAULT_ALLOCATIONS, get_allocations
+
+from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
 
 LINK_LABEL_PREFIX = "scope-change:"
 STORY_ORIGIN_PREFIX = "Originating scope change request:"
@@ -100,6 +104,23 @@ async def create_stories_for_change_request(
         if isinstance(existing, list)
         else []
     )
+    try:
+        allocations = dict(await get_allocations())
+    except Exception as exc:  # noqa: BLE001 — never block story creation
+        logger.warning(
+            "scope change %s could not read allocations; using defaults: %s",
+            request_id,
+            exc,
+        )
+        allocations = dict(DEFAULT_ALLOCATIONS)
+    try:
+        backlog = await issue_client.get_backlog()
+    except Exception as exc:  # noqa: BLE001 — never block story creation
+        logger.warning(
+            "scope change %s could not read backlog for quota: %s", request_id, exc
+        )
+        backlog = []
+    chosen_profiles: list[str] = []
     created_links = []
     now = _now()
     try:
@@ -109,13 +130,35 @@ async def create_stories_for_change_request(
                 story["description"], request_id, story["acceptance_criteria"]
             )
             try:
+                profile_choice = select_creation_profile(
+                    backlog, allocations, extra_profiles=chosen_profiles
+                )
+            except Exception as exc:  # noqa: BLE001 — never block story creation
+                logger.warning(
+                    "scope change %s quota profile selection failed: %s",
+                    request_id,
+                    exc,
+                )
+                profile_choice = {
+                    "profile": DEFAULT_STORY_PROFILE,
+                    "reason": "quota selection failed; fell back to default profile",
+                    "source": "fallback",
+                }
+            profile = profile_choice["profile"]
+            chosen_profiles.append(profile)
+            story_labels = [label, profile_label(profile)]
+            try:
                 if parent:
                     issue = await issue_client.create_issue(
-                        title, description, priority, parent_id=parent, labels=[label]
+                        title,
+                        description,
+                        priority,
+                        parent_id=parent,
+                        labels=story_labels,
                     )
                 else:
                     issue = await issue_client.create_issue(
-                        title, description, priority, labels=[label]
+                        title, description, priority, labels=story_labels
                     )
             except Exception as exc:
                 raise UpstreamError(f"failed to create story {index}: {exc}") from exc
@@ -129,6 +172,8 @@ async def create_stories_for_change_request(
                     "title": title,
                     "url": issue.get("url"),
                     "priority": priority,
+                    "profile": profile,
+                    "profile_choice": profile_choice,
                     "created_at": now,
                 }
             )

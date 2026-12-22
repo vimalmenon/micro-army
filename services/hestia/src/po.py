@@ -60,6 +60,7 @@ from issue_client import (
 from oracle import list_proposals, oracle_focus
 from pythia_client import generate_text
 from readiness import readiness_checklist, story_acceptance_criteria
+from scope_allocation import select_creation_profile
 from scope_profiles import (
     DEFAULT_ALLOCATIONS,
     get_allocations,
@@ -1457,22 +1458,14 @@ async def suggest_story(
     profile: str | None = None,
 ) -> dict:
     """Propose a new roadmap story derived from the backlog. Propose-only."""
-    if profile is not None:
-        if not isinstance(profile, str) or not profile.strip():
-            raise ValueError("profile name is required")
-        resolved_profile = profile.strip()
-        profile_label(resolved_profile)
-        profile_context = await scope_profiles.get_profile_focus(resolved_profile)
-    else:
-        profile_context = await _active_profile_context_fail_soft()
-        resolved_profile = profile_context.get("profile") or ""
-        if not profile_context.get("exists"):
-            resolved_profile = DEFAULT_STORY_PROFILE
-        else:
-            try:
-                profile_label(resolved_profile)
-            except ValueError:
-                resolved_profile = DEFAULT_STORY_PROFILE
+    resolved_profile, profile_context = await _resolve_generation_profile(
+        profile, "", "", load_focus=True
+    )
+    choice = profile_context.get("profile_choice") or {
+        "profile": resolved_profile,
+        "reason": "explicit profile requested",
+        "source": "explicit",
+    }
     focus = (profile_context.get("focus") or "").strip()
     profile_line = (
         f"\nTarget profile: {resolved_profile}."
@@ -1535,6 +1528,7 @@ async def suggest_story(
         "title": title,
         "description": description,
         "profile": resolved_profile,
+        "profile_choice": choice,
         "priority": priority,
         "duplicate": duplicate,
         **template_metadata,
@@ -1606,27 +1600,76 @@ def propose_story_profile(story: dict, feature: str | None = None) -> dict:
     return profile_suggestion(story, feature)
 
 
-async def _resolve_generation_profile(
-    profile: str | None, title: str, description: str = ""
-) -> tuple[str, dict]:
-    """Resolve per-call profile: explicit wins, else active scope profile.
+async def _quota_creation_choice(title: str = "", description: str = "") -> dict:
+    """Choose the creation profile from the stored allocations + 30-day quota."""
+    try:
+        allocations = _normalize_allocations(await get_allocations())
+    except Exception as exc:  # noqa: BLE001 — quota selection is fail-soft
+        logger.warning(
+            "po: get_allocations failed for creation profile; using defaults: %s", exc
+        )
+        allocations = dict(DEFAULT_ALLOCATIONS)
+    try:
+        backlog = await get_backlog()
+    except Exception as exc:  # noqa: BLE001 — quota selection is fail-soft
+        logger.warning("po: get_backlog failed for creation profile: %s", exc)
+        backlog = []
+    try:
+        return select_creation_profile(backlog, allocations)
+    except Exception as exc:  # noqa: BLE001 — never block story creation
+        logger.warning("po: quota creation profile selection failed: %s", exc)
+        profile = (
+            propose_story_profile({"title": title, "description": description}).get(
+                "profile"
+            )
+            or DEFAULT_STORY_PROFILE
+        )
+        return {
+            "profile": profile,
+            "reason": "quota selection failed; fell back to feature/default profile",
+            "source": "fallback",
+        }
 
-    Falls back to DEFAULT_STORY_PROFILE only when the profile store cannot be
-    read (or the stored active profile is not a usable story profile).
+
+async def _profile_context_for_creation(profile: str) -> dict:
+    try:
+        context = await scope_profiles.get_profile_focus(profile)
+        return dict(context) if isinstance(context, dict) else {"profile": profile}
+    except Exception as exc:  # noqa: BLE001 — focus context is best-effort
+        logger.warning("po: could not load profile focus for %s: %s", profile, exc)
+        return {"profile": profile}
+
+
+async def _resolve_generation_profile(
+    profile: str | None,
+    title: str,
+    description: str = "",
+    *,
+    load_focus: bool = False,
+) -> tuple[str, dict]:
+    """Resolve the story profile: explicit wins, else quota-weighted creation.
+
+    The creation profile is chosen from the stored allocation percentages and
+    the existing 30-day quota computation (profile furthest below target gets
+    the next unit; satisfied/within-tolerance profiles follow allocation
+    weights).  The choice and reason ride along in ``context['profile_choice']``.
     """
     if profile is not None:
         if not isinstance(profile, str) or not profile.strip():
             raise ValueError("profile name is required")
         name = profile.strip()
         profile_label(name)
-        return name, {}
-    context = await _active_profile_context_fail_soft()
-    active = context.get("profile")
-    if context.get("exists") and isinstance(active, str):
-        name = active.strip()
-        if name in STORY_PROFILES:
-            return name, context
-    resolved = await scope_profiles.get_active_story_profile()
+        context = await _profile_context_for_creation(name) if load_focus else {}
+        context["profile_choice"] = {
+            "profile": name,
+            "reason": "explicit profile requested",
+            "source": "explicit",
+        }
+        return name, context
+    choice = await _quota_creation_choice(title, description)
+    resolved = choice.get("profile") or DEFAULT_STORY_PROFILE
+    context = await _profile_context_for_creation(resolved) if load_focus else {}
+    context["profile_choice"] = choice
     return resolved, context
 
 
@@ -1640,7 +1683,12 @@ async def create_story(
     profile: str | None = None,
 ) -> dict:
     """Create a story from an approved suggestion; it carries one profile:<name> label."""
-    profile, _context = await _resolve_generation_profile(profile, title, description)
+    profile, context = await _resolve_generation_profile(profile, title, description)
+    choice = context.get("profile_choice") or {
+        "profile": profile,
+        "reason": "explicit profile requested",
+        "source": "explicit",
+    }
     labels = [profile_label(profile)]
     if state:
         state = normalize_state(state)
@@ -1691,6 +1739,8 @@ async def create_story(
         await update_state(created["identifier"], state)
         created["state"] = state
     await _audit("story_create", created["identifier"], title)
+    created["profile"] = profile
+    created["profile_choice"] = choice
     return created
 
 
@@ -2380,8 +2430,13 @@ async def create_story_from_input(
 ) -> dict:
     """Turn a free-form stakeholder input into a new story, via the LLM."""
     resolved_profile, profile_context = await _resolve_generation_profile(
-        profile, input_text
+        profile, input_text, load_focus=True
     )
+    choice = profile_context.get("profile_choice") or {
+        "profile": resolved_profile,
+        "reason": "explicit profile requested",
+        "source": "explicit",
+    }
     labels = [profile_label(resolved_profile)]
     focus = (profile_context.get("focus") or "").strip()
     profile_line = (
@@ -2426,6 +2481,7 @@ async def create_story_from_input(
         "url": created.get("url"),
         "title": title,
         "profile": resolved_profile,
+        "profile_choice": choice,
         "description": description,
         "priority": priority,
         **template_metadata,
@@ -2469,15 +2525,24 @@ async def decide(
     """Apply a decision: 'approved' also creates a Linear story; all are logged to the wiki."""
     decision = (decision or "postponed").lower()
     identifier = None
+    resolved_profile = ""
+    profile_choice = None
     if decision == "approved":
-        resolved_profile, _context = await _resolve_generation_profile(
+        resolved_profile, context = await _resolve_generation_profile(
             profile, title, description
         )
+        profile_choice = context.get("profile_choice")
         labels = [profile_label(resolved_profile)]
         created = await create_issue(title, description, priority, labels=labels)
         identifier = created.get("identifier")
     await record_decision(title, decision, description)
-    return {"decision": decision, "title": title, "identifier": identifier}
+    return {
+        "decision": decision,
+        "title": title,
+        "identifier": identifier,
+        "profile": resolved_profile,
+        "profile_choice": profile_choice,
+    }
 
 
 async def decide_next(identifier: str, title: str, decision: str = "pick") -> dict:

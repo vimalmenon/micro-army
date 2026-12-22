@@ -2,7 +2,6 @@ import asyncio
 from unittest.mock import AsyncMock, call
 
 import pytest
-
 import scope_change_stories as conversion
 from athena_client import UpstreamError
 
@@ -22,6 +21,14 @@ def upstream(monkeypatch):
     monkeypatch.setattr(conversion, "get_change_request", read)
     monkeypatch.setattr(conversion.issue_client, "create_issue", create)
     monkeypatch.setattr(conversion, "put_item", write)
+    monkeypatch.setattr(
+        conversion,
+        "get_allocations",
+        AsyncMock(return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}),
+    )
+    monkeypatch.setattr(
+        conversion.issue_client, "get_backlog", AsyncMock(return_value=[])
+    )
     return request, read, create, write
 
 
@@ -54,36 +61,28 @@ def test_create_stories_approved_request_creates_backlog_stories_with_backrefs(
             "Desc one\n\n## Acceptance criteria\nAC one\n\n"
             "Originating scope change request: scr-1",
             2,
-            labels=["scope-change:scr-1"],
+            labels=["scope-change:scr-1", "profile:completeautomate"],
         ),
         call(
             "Second",
             "Desc two\n\nOriginating scope change request: scr-1",
             3,
             parent_id="COM-1",
-            labels=["scope-change:scr-1"],
+            labels=["scope-change:scr-1", "profile:vimalmenon"],
         ),
     ]
     updated = result["request"]
     now = updated["updated_at"]
     assert now.endswith("+00:00")
-    links = [
-        {
-            "identifier": "COM-101",
-            "title": "First change",
-            "url": "https://x/COM-101",
-            "priority": 2,
-            "created_at": now,
-        },
-        {
-            "identifier": "COM-102",
-            "title": "Second",
-            "url": None,
-            "priority": 3,
-            "created_at": now,
-        },
+    links = result["created"]
+    assert links == updated["linked_stories"]
+    assert [link["identifier"] for link in links] == ["COM-101", "COM-102"]
+    assert [link["profile"] for link in links] == [
+        "completeautomate",
+        "vimalmenon",
     ]
-    assert result["created"] == updated["linked_stories"] == links
+    assert links[0]["profile_choice"]["source"] == "quota_deficit"
+    assert links[1]["profile_choice"]["source"] == "quota_deficit"
     fields = {k: v for k, v in request.items() if k not in {"app", "id"}}
     fields.update(updated_at=now, linked_stories=links)
     write.assert_awaited_once_with(conversion.CHANGE_REQUESTS_APP, "scr-1", **fields)
@@ -104,7 +103,7 @@ def test_create_stories_appends_existing_links_and_preserves_fields(upstream):
         "Originating scope change request: scr-1",
         3,
         parent_id="COM-1",
-        labels=["scope-change:scr-1"],
+        labels=["scope-change:scr-1", "profile:completeautomate"],
     )
     fields = write.await_args.kwargs
     assert (
