@@ -15,7 +15,7 @@ from scope_profiles import (
     get_allocations,
 )
 from story_attribution import WEBSITE_LABELS as WEBSITE_LABELS
-from story_attribution import attribute_story_profile
+from story_attribution import profile_from_labels
 from story_states import OPEN_STATES
 
 logger = logging.getLogger(__name__)
@@ -41,11 +41,11 @@ def _parse_timestamp(value: object) -> datetime | None:
 def attribute_profile(story: dict) -> str | None:
     """Return the profile attributed to a story, or None for neutral work.
 
-    Attribution is by the canonical ``profile:<name>`` label; a single
-    website label remains a secondary fallback only when no profile label
-    exists.  ``[name]`` title prefixes are retired and never read.
+    Attribution requires the canonical ``profile:<name>`` label. Website
+    labels and retired ``[name]`` title prefixes never attribute a story here:
+    unlabelled work is neutral and excluded from per-profile pressure.
     """
-    return attribute_story_profile(story)
+    return profile_from_labels(story.get("labels"))
 
 
 def _is_epic(story: dict, parent_ids: set[str]) -> bool:
@@ -108,6 +108,7 @@ async def compute_signals(
             signals[profile]["open_volume"] += 1
             if not story.get("started_at") and created_at < untouched_cutoff:
                 signals[profile]["untouched_count"] += 1
+    signals["neutral_count"] = signals["unattributed"]
     return signals
 
 

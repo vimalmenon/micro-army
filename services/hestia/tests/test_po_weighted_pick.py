@@ -71,14 +71,13 @@ def test_weighted_pick_uses_profile_labels_not_title_prefixes():
     # If the [admin] title prefix were still read, COM-V would dominate.
     assert counts["COM-A"] > 400
     assert counts["COM-V"] < 100
-    assert (
-        weighted_pick(
-            [{"identifier": "COM-P", "title": "[admin] prefix only", "labels": []}],
-            allocations,
-            random.Random(7),
-        )
-        is None
+    picked_neutral = weighted_pick(
+        [{"identifier": "COM-P", "title": "[admin] prefix only", "labels": []}],
+        allocations,
+        random.Random(7),
     )
+    assert picked_neutral["identifier"] == "COM-P"
+    assert picked_neutral["neutral_fallback"] is True
 
 
 def test_weighted_pick_returns_pick_for_label_only_candidates():
@@ -152,22 +151,23 @@ def test_weighted_pick_neutral_candidates_do_not_starve_tagged():
         else:
             untagged += 1
 
-    assert untagged > 0
-    assert tagged > untagged
+    assert untagged == 0
+    assert tagged == 1000
 
 
-def test_weighted_pick_empty_or_all_untagged_returns_none():
+def test_weighted_pick_empty_returns_none_and_all_untagged_uses_last_resort():
     allocations = {"admin": 20, "vimalmenon": 30, "completeautomate": 50}
 
     assert weighted_pick([], allocations, random.Random(0)) is None
-    assert (
-        weighted_pick(
-            [{"identifier": "COM-U", "title": "[admin] Untagged", "labels": []}],
-            allocations,
-            random.Random(0),
-        )
-        is None
+    picked = weighted_pick(
+        [{"identifier": "COM-U", "title": "[admin] Untagged", "labels": []}],
+        allocations,
+        random.Random(0),
     )
+    assert picked["identifier"] == "COM-U"
+    assert picked["neutral_fallback"] is True
+    assert picked["used_neutral_bucket"] is True
+    assert picked["fallback_reason"] == "no_profile_labelled_candidates"
 
 
 def _suggest(allocation_reader):
