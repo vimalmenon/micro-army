@@ -1369,6 +1369,76 @@ class ScopeProfileTimelineResponse(BaseModel):
     audit_url: str = "/api/v1/oracle/scope/audit"
 
 
+class ProfileProgressStory(BaseModel):
+    identifier: str = ""
+    title: str = ""
+    state: str = ""
+    priority: int | None = None
+    url: str | None = None
+    parent: str | None = None
+    feature: str = "unclassified"
+    blocked_by: list[str] = Field(default_factory=list)
+    blocker_states: dict[str, str] = Field(default_factory=dict)
+
+
+class ProfileProgressSummary(BaseModel):
+    total: int = 0
+    shipped: int = 0
+    in_flight: int = 0
+    blocked: int = 0
+    coverage_pct: float = 0.0
+
+
+class ProfileProgressEpic(BaseModel):
+    identifier: str = ""
+    title: str = ""
+    state: str = ""
+    priority: int | None = None
+    url: str | None = None
+    total_stories: int = 0
+    shipped: int = 0
+    in_flight: int = 0
+    blocked: int = 0
+    states: dict[str, int] = Field(default_factory=dict)
+    coverage_pct: float = 0.0
+    story_ids: list[str] = Field(default_factory=list)
+
+
+class ProfileProgressFeature(ProfileProgressSummary):
+    feature: str = "unclassified"
+    states: dict[str, int] = Field(default_factory=dict)
+    stories: list[ProfileProgressStory] = Field(default_factory=list)
+
+
+class ProfileProgressScopeChange(ScopeProfileTimelineEvent):
+    id: str = ""
+    profile: str = ""
+    action: str = ""
+
+
+class ProfileProgressResponse(BaseModel):
+    profile: str = ""
+    feature: str | None = None
+    total_stories: int = 0
+    shipped_count: int = 0
+    in_flight_count: int = 0
+    blocked_count: int = 0
+    summary: ProfileProgressSummary = Field(default_factory=ProfileProgressSummary)
+    states: dict[str, int] = Field(default_factory=dict)
+    shipped: list[ProfileProgressStory] = Field(default_factory=list)
+    in_flight: list[ProfileProgressStory] = Field(default_factory=list)
+    blocked: list[ProfileProgressStory] = Field(default_factory=list)
+    epics: list[ProfileProgressEpic] = Field(default_factory=list)
+    features: list[ProfileProgressFeature] = Field(default_factory=list)
+    scope_changes: list[ProfileProgressScopeChange] = Field(default_factory=list)
+    sections: dict[str, bool] = Field(default_factory=dict)
+    partial: bool = False
+    warnings: list[str] = Field(default_factory=list)
+    computed_at: str | None = None
+    cache_ttl_seconds: int = 60
+    fingerprint: str = ""
+
+
 class ScopeAllocations(BaseModel):
     """Per-profile work-allocation percentages (sum must be 100)."""
 

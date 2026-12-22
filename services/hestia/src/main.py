@@ -173,6 +173,7 @@ from oracle_scope import (
 )
 from po import record_state_attribution
 from portfolio import get_portfolio
+from profile_progress import build_profile_progress
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from rag_proxy import router as rag_proxy_router
 from release_notes import get_release_notes
@@ -345,6 +346,7 @@ from sophia_models import (
     ScopeProfileHealthResponse,
     ScopeProfileListResponse,
     ScopeProfileSchemaResponse,
+    ProfileProgressResponse,
     ScopeProfileTimelineResponse,
     ScopeProfileUpdate,
     ScopeProfileValidationDetail,
@@ -3989,6 +3991,31 @@ async def get_oracle_scope_profile_timeline(
         )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/oracle/scope/profiles/{name}/progress",
+    response_model=ProfileProgressResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def get_oracle_scope_profile_progress(
+    name: str,
+    response: Response,
+    feature: str | None = None,
+    scope_change_limit: int = Query(10, ge=1, le=50),
+) -> dict:
+    """Return profile progress: shipped/in-flight/blocked, epics, features, scope changes."""
+    result = await build_profile_progress(
+        name,
+        feature=feature,
+        scope_change_limit=scope_change_limit,
+    )
+    max_age = 0 if result["partial"] else result["cache_ttl_seconds"]
+    response.headers["Cache-Control"] = f"private, max-age={max_age}"
+    response.headers["ETag"] = f'W/"{result["fingerprint"]}"'
+    response.headers["Vary"] = "Authorization"
+    return result
 
 
 @app.post(

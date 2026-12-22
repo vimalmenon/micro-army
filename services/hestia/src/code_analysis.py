@@ -7,10 +7,12 @@ import os
 import re
 import subprocess
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timezone
 
 import issue_client
 import pythia_client
+import scope_profiles
 from agent_lessons import inject_lessons
 from athena_client import UpstreamError, get_article
 from clio_client import get_item, put_item, query_items
@@ -18,6 +20,12 @@ from code_markers import CODE_MARKERS, SUPPRESSION_MARKERS
 from config import settings
 from fail_soft import fail_soft, fail_soft_call
 from oracle import _append_knowledge
+from profile_code_context import (
+    format_profile_context_prompt,
+    profile_code_context,
+    resolve_affected_files,
+    story_profile,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -96,14 +104,16 @@ def _keywords(text: str) -> list[str]:
     return tokens[:10]
 
 
-def _grep_repos(repo_root: str, keywords: list[str]) -> list[str] | None:
+def _grep_repos(
+    repo_root: str, keywords: list[str], repos: Iterable[str] | None = None
+) -> list[str] | None:
     if not repo_root or not keywords:
         return None
 
     hits: list[str] = []
     inspected = False
     patterns = [arg for keyword in keywords for arg in ("-e", keyword)]
-    for repo_name in ("micro-army", "web"):
+    for repo_name in (("micro-army", "web") if repos is None else repos):
         path = os.path.join(repo_root, repo_name)
         if not os.path.isdir(path):
             continue
@@ -170,19 +180,79 @@ def _parse_analysis(raw: str) -> dict:
         }
 
 
+async def _active_code_context() -> dict | None:
+    try:
+        info = await scope_profiles.get_active_profile_focus()
+    except Exception as exc:
+        logger.warning("code_analysis: failed to load active profile focus: %s", exc)
+        return None
+    if not info or not info.get("profile"):
+        return None
+    context = profile_code_context(
+        info["profile"],
+        label=info.get("label"),
+        scope_text=info.get("scope_text") or "",
+        in_scope=info.get("in_scope"),
+        out_of_scope=info.get("out_of_scope"),
+    )
+    if not context["profile"]:
+        return None
+    context.update(focus=info.get("focus"), focus_feature=info.get("focus_feature"))
+    return context
+
+
+def _profile_mismatch(context: dict, tagged_profile: str, action: str) -> dict:
+    return {
+        "affected_files": [],
+        "notes": (
+            f"Story is tagged for profile '{tagged_profile}' but active profile is "
+            f"'{context['profile']}'; {action} refused because the story belongs "
+            "to another profile's repository."
+        ),
+        "profile": context["profile"],
+        "story_profile": tagged_profile,
+        "profile_mismatch": True,
+        "error": "profile_mismatch",
+    }
+
+
+def _normalize_analysis_for_profile(
+    result_files: list[str], context: dict, repo_root: str | None
+) -> tuple[list[str], list[str]]:
+    # Analysis can return a scalar despite the requested JSON schema.
+    files = result_files if isinstance(result_files, list) else [str(result_files)]
+    resolved = resolve_affected_files(files, context, repo_root=repo_root)
+    return resolved["affected_files"], resolved["violations"]
+
+
 async def analyze_story(
     identifier: str, repo_context: str | None = None, *, require_storage: bool = False
 ) -> dict:
     story = await issue_client.get_issue(identifier)
     title = story.get("title") or ""
     text = f"{title}\n{story.get('description') or ''}"
+    tagged_profile = story_profile(title, story.get("labels"))
+    context = await _active_code_context()
+    if context and tagged_profile and tagged_profile != context["profile"]:
+        return {
+            "identifier": identifier,
+            "title": title,
+            "risk": "medium",
+            "effort": "M",
+            "standards": [],
+            "code_inspected": False,
+            **_profile_mismatch(context, tagged_profile, "analysis"),
+        }
 
     if repo_context is not None:
         code_evidence = repo_context
         code_inspected = True
     else:
         hits = await asyncio.to_thread(
-            _grep_repos, settings.code_analysis_cache_dir, _keywords(text)
+            _grep_repos,
+            settings.code_analysis_cache_dir,
+            _keywords(text),
+            context["repos"] if context else None,
         )
         code_evidence = "\n".join(hits or []) or "(no matching code found)"
         code_inspected = hits is not None
@@ -219,9 +289,11 @@ async def analyze_story(
         (standards_article.get("content") or "")[:6000] if standards_article else ""
     )
 
+    profile_prompt = format_profile_context_prompt(context) + "\n\n" if context else ""
     prompt = (
         "Story:\n"
         f"{text[:4000]}\n\n"
+        f"{profile_prompt}"
         "Coding & UI/mobile standards every change must follow:\n"
         f"{coding_standards or '(standards unavailable)'}\n\n"
         "Cluster / architecture context (where services run, roles, dependencies):\n"
@@ -239,6 +311,17 @@ async def analyze_story(
         **parsed,
         "code_inspected": code_inspected,
     }
+    if context:
+        files, violations = _normalize_analysis_for_profile(
+            result["affected_files"], context, settings.code_analysis_cache_dir
+        )
+        result.update(
+            affected_files=files,
+            profile=context["profile"],
+            story_profile=tagged_profile,
+            profile_mismatch=False,
+            profile_violations=violations,
+        )
 
     fields = {"analysis": result, "updated_at": datetime.now(timezone.utc).isoformat()}
     if require_storage:
@@ -433,6 +516,18 @@ async def review_story(draft_story: dict) -> dict:
     title = (draft_story.get("title") or "").strip()
     description = (draft_story.get("description") or "").strip()
     text = f"{title}\n{description}"
+    tagged_profile = story_profile(title, draft_story.get("labels"))
+    context = await _active_code_context()
+    if context and tagged_profile and tagged_profile != context["profile"]:
+        return {
+            "ui_suggestions": [],
+            "technical_suggestions": [],
+            "feasibility": "low",
+            "risk": "high",
+            "test_strategy": "",
+            **_profile_mismatch(context, tagged_profile, "review"),
+            **_planning_benefit_fields(text, title),
+        }
 
     articles = await _load_review_articles()
     standards_text = "\n\n".join(
@@ -441,12 +536,17 @@ async def review_story(draft_story: dict) -> dict:
     standards = standards_text or "(standards unavailable)"
 
     hits = await asyncio.to_thread(
-        _grep_repos, settings.code_analysis_cache_dir, _keywords(text)
+        _grep_repos,
+        settings.code_analysis_cache_dir,
+        _keywords(text),
+        context["repos"] if context else None,
     )
     code_evidence = "\n".join(hits or []) or "(no code evidence)"
 
+    profile_prompt = format_profile_context_prompt(context) + "\n\n" if context else ""
     prompt = (
         f"Draft story:\n{text[:4000]}\n\n"
+        f"{profile_prompt}"
         "Standards (coding, mobile-responsive, design, code-analysis-agent):\n"
         f"{standards}\n\n"
         "Code evidence from the real repositories:\n"
@@ -456,18 +556,36 @@ async def review_story(draft_story: dict) -> dict:
     system = await inject_lessons(AGENT_ID, _REVIEW_SYSTEM_PROMPT)
     raw = await pythia_client.generate_text(prompt, system=system)
     result = _parse_review(raw)
-    result["planning_benefit_quantified"] = has_quantified_planning_benefit(text)
-    if result["planning_benefit_quantified"]:
-        result["planning_benefit_warning"] = ""
-    else:
-        result["planning_benefit_warning"] = (
+    if context:
+        files, violations = _normalize_analysis_for_profile(
+            result["affected_files"], context, settings.code_analysis_cache_dir
+        )
+        result.update(
+            affected_files=files,
+            profile=context["profile"],
+            story_profile=tagged_profile,
+            profile_mismatch=False,
+            profile_violations=violations,
+        )
+    result.update(_planning_benefit_fields(text, title))
+    return result
+
+
+def _planning_benefit_fields(text: str, title: str) -> dict:
+    quantified = has_quantified_planning_benefit(text)
+    warning = ""
+    if not quantified:
+        warning = (
             "Planning benefit not quantified — add a 'Planning benefit:' line with a "
             "measurable outcome (e.g. 'cuts triage steps from 10 to 5' or 'reduces 20%')."
         )
         logger.info(
             "review_story: draft '%s' lacks a quantified Planning benefit", title
         )
-    return result
+    return {
+        "planning_benefit_quantified": quantified,
+        "planning_benefit_warning": warning,
+    }
 
 
 SUGGESTIONS_APP = "code-suggestions"

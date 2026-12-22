@@ -1391,7 +1391,7 @@ async def review_and_refine_story(draft: dict) -> dict:
     title = (draft.get("title") or "").strip()
     description = (draft.get("description") or "").strip()
     try:
-        review = await review_story({"title": title, "description": description})
+        review = await review_story({**draft, "title": title, "description": description})
     except Exception as exc:  # noqa: BLE001 — fail-soft on Apollo review
         logger.warning("Apollo review unavailable for draft '%s': %s", title, exc)
         return dict(draft)
@@ -1542,7 +1542,7 @@ async def create_story(
     if acceptance_criteria:
         description += "\n\n## Acceptance criteria\n" + acceptance_criteria
     refined = await review_and_refine_story(
-        {"title": title, "description": description}
+        {"title": title, "description": description, "labels": labels}
     )
     description = refined.get("description") or description
     if state == "Ready":
