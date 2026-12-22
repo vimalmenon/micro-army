@@ -5,6 +5,7 @@ import re
 
 import httpx
 
+from agent_lessons import inject_active_lessons
 from athena_client import UpstreamError, get_article
 from screenshot_client import get_screenshot
 from vision_client import analyze_image
@@ -90,6 +91,9 @@ severity must be one of "high", "medium", or "low".
 `component` must be one of the shared components listed in the component library (name it exactly), or an empty string when no shared component applies.
 standard must name the violated standard, or be "" when none applies.
 Return no prose and no markdown fence."""
+
+    prompt = await inject_active_lessons("ux-designer", prompt)
+    prompt = await inject_active_lessons("designer", prompt)
 
     try:
         raw = await analyze_image(data_url, prompt)

@@ -67,7 +67,10 @@ def _truncate_history(
 
 
 async def generate(
-    question: str, context: str, history: list[dict] | None = None
+    question: str,
+    context: str,
+    history: list[dict] | None = None,
+    system: str | None = None,
 ) -> str:
     """Generate an answer grounded in the provided context.
 
@@ -99,7 +102,7 @@ async def generate(
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.post(
             url,
-            json={"prompt": prompt, "system": SYSTEM_PROMPT},
+            json={"prompt": prompt, "system": system or SYSTEM_PROMPT},
             headers=correlation_headers(),
         )
 

@@ -13,6 +13,7 @@ from typing import Optional
 
 import httpx
 
+from agent_lessons import inject_active_lessons
 from config import settings
 from llm import generate
 from models import ScoredLead
@@ -140,6 +141,8 @@ async def _extract_from_results(
         results="\n".join(results),
     )
 
+    prompt = await inject_active_lessons("marketing", prompt)
+    prompt = await inject_active_lessons("lead-enricher", prompt)
     try:
         content = await generate(prompt)
         if content.startswith("```"):
