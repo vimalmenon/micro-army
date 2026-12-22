@@ -187,6 +187,69 @@ def normalize_ux_suggestion(item: dict) -> dict:
     evidence = item.get("evidence_screenshot_ids")
     if isinstance(evidence, str):
         evidence = [evidence]
+    raw_verification = item.get("verification")
+    verification = dict(raw_verification) if isinstance(raw_verification, dict) else {}
+    verdict = (
+        str(
+            item.get("verification_status")
+            or verification.get("verdict")
+            or verification.get("status")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    if verdict not in {"verified", "not_landed", "inconclusive", "pending"}:
+        verdict = ""
+    verification_evidence = (
+        item.get("verification_evidence_capture_ids")
+        or verification.get("evidence_capture_ids")
+        or []
+    )
+    if isinstance(verification_evidence, str):
+        verification_evidence = [verification_evidence]
+    verification_evidence = (
+        list(
+            dict.fromkeys(
+                str(value).strip()
+                for value in verification_evidence
+                if value and str(value).strip()
+            )
+        )
+        if isinstance(verification_evidence, list)
+        else []
+    )
+    baseline_id = str(
+        item.get("verification_baseline_capture_id")
+        or verification.get("baseline_capture_id")
+        or ""
+    ).strip()
+    post_id = str(
+        item.get("verification_post_capture_id")
+        or verification.get("post_capture_id")
+        or ""
+    ).strip()
+    reason = str(
+        item.get("verification_reason") or verification.get("reason") or ""
+    ).strip()
+    story_id = str(
+        item.get("verification_story_id") or verification.get("story_id") or ""
+    ).strip()
+    verified_at = str(
+        item.get("verification_updated_at") or verification.get("updated_at") or ""
+    ).strip()
+    if verdict:
+        verification = {
+            **verification,
+            "verdict": verdict,
+            "status": verdict,
+            "evidence_capture_ids": verification_evidence,
+            "baseline_capture_id": baseline_id,
+            "post_capture_id": post_id,
+            "reason": reason,
+            "story_id": story_id,
+            "updated_at": verified_at,
+        }
     return {
         "id": str(item.get("id") or "").strip(),
         "title": str(item.get("title") or "").strip() or "Untitled UX suggestion",
@@ -225,6 +288,15 @@ def normalize_ux_suggestion(item: dict) -> dict:
         "accepted_at": str(item.get("accepted_at") or item.get("consumed_at") or ""),
         "dismissed_by": str(item.get("dismissed_by") or ""),
         "dismissed_at": str(item.get("dismissed_at") or ""),
+        "verification_status": verdict,
+        "verified": verdict == "verified",
+        "verification": verification if verdict else {},
+        "verification_evidence_capture_ids": verification_evidence,
+        "verification_baseline_capture_id": baseline_id,
+        "verification_post_capture_id": post_id,
+        "verification_reason": reason,
+        "verification_story_id": story_id,
+        "verification_updated_at": verified_at,
     }
 
 
@@ -307,6 +379,59 @@ async def _put_suggestion(suggestion_id: str, item: dict, **updates) -> None:
     await put_item(UX_SUGGESTIONS_APP, suggestion_id, **(fields | updates))
 
 
+async def record_suggestion_verification(
+    suggestion_id: str,
+    *,
+    verdict: str = "",
+    reason: str = "",
+    evidence_capture_ids: list[str] | None = None,
+    baseline_capture_id: str = "",
+    post_capture_id: str = "",
+    story_id: str = "",
+    status: str | None = None,
+    updated_at: str | None = None,
+) -> dict:
+    """Persist post-ship verification evidence and verdict on a UX suggestion."""
+    allowed = {"verified", "not_landed", "inconclusive", "pending", ""}
+    verdict = (verdict or "").strip().lower()
+    if verdict not in allowed:
+        raise ValueError(f"invalid verification verdict: {verdict}")
+    status_value = (status or verdict).strip().lower()
+    if status_value not in allowed:
+        raise ValueError(f"invalid verification status: {status_value}")
+    item = await _get_suggestion(suggestion_id)
+    now = updated_at or _now()
+    captures = list(
+        dict.fromkeys(
+            str(value).strip() for value in (evidence_capture_ids or []) if value
+        )
+    )
+    verification = {
+        "verdict": verdict,
+        "status": status_value,
+        "evidence_capture_ids": captures,
+        "baseline_capture_id": baseline_capture_id.strip(),
+        "post_capture_id": post_capture_id.strip(),
+        "reason": reason.strip(),
+        "story_id": story_id.strip(),
+        "updated_at": now,
+    }
+    updates = {
+        "verification": verification,
+        "verification_status": status_value,
+        "verified": verdict == "verified",
+        "verification_evidence_capture_ids": captures,
+        "verification_baseline_capture_id": baseline_capture_id.strip(),
+        "verification_post_capture_id": post_capture_id.strip(),
+        "verification_reason": reason.strip(),
+        "verification_story_id": story_id.strip(),
+        "verification_updated_at": now,
+        "updated_at": now,
+    }
+    await _put_suggestion(suggestion_id, item, **updates)
+    return normalize_ux_suggestion({**item, "id": suggestion_id, **updates})
+
+
 def _clamp_limit(limit: int | str | None) -> int:
     try:
         value = int(limit) if limit is not None else DEFAULT_SUGGESTION_LIMIT
@@ -318,6 +443,11 @@ def _clamp_limit(limit: int | str | None) -> int:
 async def list_suggestions(
     status: str | None = STATUS_OPEN, profile: str | None = None
 ) -> list[dict]:
+    status = (status or "").strip().casefold()
+    if status in ("", "all", "any"):
+        status = None
+    if profile is not None:
+        profile = profile.strip().casefold()
     items = await _scan_app(UX_SUGGESTIONS_APP)
     normalized = (
         normalize_ux_suggestion(item) for item in items if isinstance(item, dict)
@@ -328,7 +458,7 @@ async def list_suggestions(
             for item in normalized
             if item["id"]
             and (status is None or item["status"] == status)
-            and (profile is None or item["profile"] == profile)
+            and (profile is None or item["profile"].casefold() == profile)
         ),
         key=lambda item: item["id"],
     )

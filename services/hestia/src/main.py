@@ -223,6 +223,7 @@ from profile_guardrail_models import (
     ProfileGuardrailReport,
 )
 from profile_guardrails import build_guardrail_report, list_run_audits
+import post_ship_verification
 from profile_progress import build_profile_progress
 from profile_progress_chat import (
     UnknownProfileError,
@@ -306,6 +307,7 @@ from screenshot_client import (
     delete_screenshot,
     get_screenshot,
     get_screenshot_image,
+    get_viewport_coverage,
     list_screenshots,
 )
 from secrets_routes import router as secrets_router
@@ -431,6 +433,7 @@ from sophia_models import (
     TelemetryEventRequest,
     TelemetryRecordResponse,
     UnifiedSearchRequest,
+    ViewportCoverageResponse,
 )
 from sophia_routes import router as sophia_router
 from starlette.middleware.gzip import GZipMiddleware
@@ -1478,6 +1481,22 @@ async def action_log():
     return {"actions": await list_action_log()}
 
 
+@app.get(
+    "/api/v1/ux/coverage",
+    response_model=ViewportCoverageResponse,
+    tags=["system"],
+    dependencies=[Depends(require_admin)],
+)
+async def ux_coverage_endpoint(profile: str = Query(..., min_length=1)):
+    try:
+        report = await get_viewport_coverage(profile.strip())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ViewportCoverageResponse(**report)
+
+
 @app.post(
     "/api/v1/screenshots",
     response_model=ScreenshotRecord,
@@ -1991,9 +2010,9 @@ async def internal_capture_suggestions(body: CaptureSuggestionsRequest):
     if not screenshot_id:
         raise HTTPException(status_code=400, detail="screenshot_id is required")
     try:
-        return CaptureSuggestionsResponse(
-            **await generate_capture_suggestions(screenshot_id)
-        )
+        result = await generate_capture_suggestions(screenshot_id)
+        await post_ship_verification.capture_finalize_pending(screenshot_id)
+        return CaptureSuggestionsResponse(**result)
     except Exception as exc:
         logger.error(
             "internal capture suggestions failed for %s: %s", screenshot_id, exc

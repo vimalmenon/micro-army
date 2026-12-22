@@ -78,6 +78,15 @@ def test_create_persists_canonical_suggestion(store, severity, priority):
         "accepted_at": "",
         "dismissed_by": "",
         "dismissed_at": "",
+        "verification_status": "",
+        "verified": False,
+        "verification": {},
+        "verification_evidence_capture_ids": [],
+        "verification_baseline_capture_id": "",
+        "verification_post_capture_id": "",
+        "verification_reason": "",
+        "verification_story_id": "",
+        "verification_updated_at": "",
     }
     assert datetime.fromisoformat(item["created_at"]).utcoffset() == timedelta(0)
     put.assert_awaited_once()
@@ -139,6 +148,27 @@ def test_list_filters_include_legacy_rows_and_exclude_extras(store):
         ux.list_ux_suggestions(status="accepted", profile="completeautomate")
     ) == [accepted]
     assert asyncio.run(ux.list_suggestions(status="accepted", profile="admin")) == []
+
+
+@pytest.mark.parametrize("status_filter", ["all", " ALL ", "any", ""])
+def test_list_all_suggestions_can_filter_by_profile(store, status_filter):
+    items, _, _ = store
+    statuses = {"open", "accepted", "dismissed"}
+    items.update(
+        {
+            status: {"id": status, "status": status, "profile": "vimalmenon"}
+            for status in statuses
+        },
+        other={"id": "other", "status": "accepted", "profile": "admin"},
+    )
+    all_items = asyncio.run(ux.list_suggestions(status=status_filter))
+    assert {item["id"] for item in all_items} == statuses | {"other"}
+    profile_items = asyncio.run(
+        ux.list_ux_suggestions(status=status_filter, profile=" VIMALMENON ")
+    )
+    assert len(profile_items) == 3
+    assert {item["status"] for item in profile_items} == statuses
+    assert {item["profile"] for item in profile_items} == {"vimalmenon"}
 
 
 def test_legacy_accept_is_idempotent_and_incomplete_accept_can_recover(
@@ -418,6 +448,16 @@ def test_routes_apply_verdicts_and_filter_results(
         params={"status": "accepted", "profile": "vimalmenon"},
     )
     assert [item["id"] for item in filtered.json()["items"]] == ["keep"]
+    all_statuses = client.get(
+        root,
+        headers=admin_headers,
+        params={"status": "all", "profile": "vimalmenon"},
+    )
+    assert all_statuses.status_code == 200
+    assert {item["status"] for item in all_statuses.json()["items"]} == {
+        "accepted",
+        "dismissed",
+    }
     assert client.get(
         root, headers=admin_headers, params={"status": "accepted", "profile": "admin"}
     ).json() == {"items": []}

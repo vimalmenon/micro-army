@@ -154,6 +154,15 @@ def test_normalize_ux_suggestion_defaults_and_ignores_extra_fields():
         "accepted_at": "",
         "dismissed_by": "",
         "dismissed_at": "",
+        "verification_status": "",
+        "verified": False,
+        "verification": {},
+        "verification_evidence_capture_ids": [],
+        "verification_baseline_capture_id": "",
+        "verification_post_capture_id": "",
+        "verification_reason": "",
+        "verification_story_id": "",
+        "verification_updated_at": "",
     }
 
 
