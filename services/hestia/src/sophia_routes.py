@@ -2210,6 +2210,7 @@ async def design_review_create(body: DesignReviewCreateRequest):
             decision=body.decision,
             rationale=body.rationale,
             author=body.author,
+            profile=body.profile,
         )
         return DesignReview(**item)
     except ValueError as exc:
@@ -2225,9 +2226,9 @@ async def design_review_create(body: DesignReviewCreateRequest):
     dependencies=[Depends(require_admin)],
     name="design_review_list",
 )
-async def design_review_list():
+async def design_review_list(profile: str | None = None):
     try:
-        items = await list_reviews()
+        items = await list_reviews(profile=profile)
         return DesignReviewListResponse(items=[DesignReview(**item) for item in items])
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
@@ -2243,11 +2244,14 @@ async def design_review_list():
 async def designer_review_run(body: DesignerReviewRunRequest | None = None):
     request = body or DesignerReviewRunRequest()
     try:
-        result = await run_designer_review(
-            limit=request.limit,
-            force=request.force,
-            screenshot_ids=request.screenshot_ids,
-        )
+        kwargs = {
+            "limit": request.limit,
+            "force": request.force,
+            "screenshot_ids": request.screenshot_ids,
+        }
+        if request.profile is not None:
+            kwargs["profile"] = request.profile
+        result = await run_designer_review(**kwargs)
         return DesignerReviewRunResponse(**result)
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))

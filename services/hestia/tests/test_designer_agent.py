@@ -33,6 +33,7 @@ def screenshot(screenshot_id="s1", **fields):
 def review(**fields):
     return {
         "id": "r1",
+        "profile": "admin",
         "target": "screenshot:s1",
         "version": 1,
         "updated_at": "2026-01-03T00:00:00Z",
@@ -216,7 +217,7 @@ def test_per_screenshot_failure_and_limit_clamping():
         for index in range(30)
     ]
 
-    async def suggest(identifier):
+    async def suggest(identifier, **kwargs):
         if identifier == "29":
             raise RuntimeError("vision failed")
         return {"suggestions": []}

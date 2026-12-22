@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timezone
 
 from design_review_store import create_review, list_reviews, update_review
+from design_profiles import profile_for_screenshot, require_profile, validate_design_profile
 from design_suggest import (
     UX_DESIGNER_ID,
     UX_DESIGNER_NAME,
@@ -42,6 +43,7 @@ def format_review_content(screenshot: dict, result: dict) -> tuple[str, str]:
     )
     lines = [
         f"Screenshot: {screenshot_label(screenshot)} ({screenshot_id})",
+        *([f"Profile: {profile}"] if (profile := screenshot.get("profile")) else []),
         (
             f"Website: {screenshot.get('website') or 'unknown'} · "
             f"Viewport: {screenshot.get('viewport') or 'unknown'} · "
@@ -104,21 +106,35 @@ def is_review_current(review: dict | None, screenshot: dict) -> bool:
     return str(review_updated) >= str(screenshot_created)
 
 
-def find_review_for_screenshot(reviews: list[dict], screenshot_id: str) -> dict | None:
+def find_review_for_screenshot(
+    reviews: list[dict], screenshot_id: str, profile: str | None = None
+) -> dict | None:
+    wanted = validate_design_profile(profile) if profile is not None else None
     return next(
         (
             review
             for review in reviews
             if review.get("target") in {review_target(screenshot_id), screenshot_id}
+            and (
+                wanted is None
+                or (review.get("profile") or "") == wanted
+            )
         ),
         None,
     )
 
 
 async def review_screenshot(
-    screenshot: dict, existing: dict | None = None, force: bool = False
+    screenshot: dict,
+    existing: dict | None = None,
+    force: bool = False,
+    profile: str | None = None,
 ) -> dict:
     screenshot_id = screenshot.get("id", "")
+    screenshot_profile = validate_design_profile(profile) or profile_for_screenshot(screenshot)
+    screenshot = {**screenshot, "profile": screenshot_profile}
+    if existing is not None and (existing.get("profile") or "") != screenshot_profile:
+        existing = None
     if existing is not None and not force and is_review_current(existing, screenshot):
         return {
             "screenshot_id": screenshot_id,
@@ -129,7 +145,7 @@ async def review_screenshot(
             "error": "",
         }
 
-    result = await generate_suggestions(screenshot_id)
+    result = await generate_suggestions(screenshot_id, profile=screenshot_profile)
     decision, rationale = format_review_content(screenshot, result)
     suggestion_count = len(result.get("suggestions") or [])
     label = screenshot_label(screenshot)
@@ -158,6 +174,7 @@ async def review_screenshot(
         decision=decision,
         rationale=rationale,
         author=AUTHOR,
+        profile=screenshot_profile,
     )
     return {
         "screenshot_id": screenshot_id,
@@ -173,11 +190,13 @@ async def run_designer_review(
     limit: int = DEFAULT_LIMIT,
     force: bool = False,
     screenshot_ids: list[str] | None = None,
+    profile: str | None = None,
 ) -> dict:
     if not isinstance(limit, int):
         limit = DEFAULT_LIMIT
     limit = max(1, min(limit, MAX_LIMIT))
-    reviews = await list_reviews()
+    requested_profile = require_profile(profile) if profile is not None else ""
+    reviews = await list_reviews(profile=requested_profile) if requested_profile else await list_reviews()
     results = []
     errors = []
     skipped = 0
@@ -210,11 +229,22 @@ async def run_designer_review(
         if force:
             selected = screenshots[:limit]
         else:
+            if requested_profile:
+                screenshots = [
+                    shot
+                    for shot in screenshots
+                    if (profile_for_screenshot(shot) == requested_profile)
+                ]
             pending = [
                 screenshot
                 for screenshot in screenshots
                 if not is_review_current(
-                    find_review_for_screenshot(reviews, screenshot.get("id", "")),
+                    find_review_for_screenshot(
+                        reviews,
+                        screenshot.get("id", ""),
+                        profile=requested_profile
+                        or profile_for_screenshot(screenshot),
+                    ),
                     screenshot,
                 )
             ]
@@ -222,11 +252,22 @@ async def run_designer_review(
             selected = pending[:limit]
         screenshots = selected
 
+    if requested_profile:
+        screenshots = [
+            shot
+            for shot in screenshots
+            if (profile_for_screenshot(shot) == requested_profile)
+        ]
     for screenshot in screenshots:
         screenshot_id = screenshot.get("id", "")
-        existing = find_review_for_screenshot(reviews, screenshot_id)
+        shot_profile = requested_profile or profile_for_screenshot(screenshot)
+        existing = find_review_for_screenshot(
+            reviews, screenshot_id, profile=shot_profile
+        )
         try:
-            result = await review_screenshot(screenshot, existing, force)
+            result = await review_screenshot(
+                screenshot, existing, force, profile=shot_profile or None
+            )
         except Exception as exc:
             error = str(exc)
             result = {
