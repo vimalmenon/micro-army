@@ -152,13 +152,26 @@ def skill_digest(skill: dict) -> str:
     )
 
 
-def _event(version: int, action: str, at: str, scope: str, scope_id: str) -> dict:
+def is_enhanced(skill: dict) -> bool:
+    """A skill is enhanced when it is active and has been revised past v1."""
+    return skill.get("status") == STATUS_ACTIVE and _version(skill.get("version")) > 1
+
+
+def _event(
+    version: int,
+    action: str,
+    at: str,
+    scope: str,
+    scope_id: str,
+    actor: str = "",
+) -> dict:
     return {
         "version": version,
         "action": action,
         "at": at,
         "scope": scope,
         "scope_id": scope_id,
+        "actor": actor,
     }
 
 
@@ -204,11 +217,15 @@ def _coerce_skills(
             scope_id = scope_id or agent
         version = _version(entry.get("version"))
         created_at = _strip(entry.get("created_at"))
+        created_by = _strip(entry.get("created_by")) or agent
+        updated_by = _strip(entry.get("updated_by")) or created_by
         history = entry.get("history")
         if isinstance(history, list):
             history = [
                 {
                     **event,
+                    "actor": _strip(event.get("actor"))
+                    or (created_by if event.get("action") == "created" else updated_by),
                     **{
                         field: _version(event[field])
                         for field in ("version", "from_version", "to_version")
@@ -220,7 +237,16 @@ def _coerce_skills(
             ]
         else:
             history = (
-                [_event(version, "created", created_at, scope, scope_id)]
+                [
+                    _event(
+                        version,
+                        "created",
+                        created_at,
+                        scope,
+                        scope_id,
+                        created_by,
+                    )
+                ]
                 if created_at
                 else []
             )
@@ -243,6 +269,8 @@ def _coerce_skills(
             "profile_id": profile,
             "created_at": created_at,
             "updated_at": _strip(entry.get("updated_at")) or created_at,
+            "created_by": created_by,
+            "updated_by": updated_by,
             "history": history,
         }
         skill["digest"] = _strip(entry.get("digest")) or skill_digest(skill)
@@ -279,8 +307,10 @@ async def add_skill(
     profile_id: str = "",
     version: int = 1,
     digest_run_id: str = "",
+    actor: str | None = None,
 ) -> dict:
     agent_id = _required(agent_id, "agent_id")
+    actor = _strip(actor) or agent_id
     name, content = _required(name, "skill name"), _required(content, "skill content")
     version = _positive_int(version, "version")
     scope, scope_id = normalize_scope(agent_id, scope, scope_id, profile_id)
@@ -301,7 +331,9 @@ async def add_skill(
         "profile_id": scope_id if scope in _PROFILE_SCOPES else "",
         "created_at": now,
         "updated_at": now,
-        "history": [_event(version, "created", now, scope, scope_id)],
+        "created_by": actor,
+        "updated_by": actor,
+        "history": [_event(version, "created", now, scope, scope_id, actor)],
     }
     if digest_run_id:
         skill["digest_run_id"] = digest_run_id
@@ -373,6 +405,87 @@ async def list_skills(
     )
 
 
+async def _find_skill(
+    agent_id: str, skill_id: str, profile_id: str, scope: str | None, scope_id: str
+) -> tuple[str, list[dict], dict]:
+    skill_id = _required(skill_id, "skill_id")
+    profile_id = _strip(profile_id)
+    targets = (
+        [normalize_scope(agent_id, scope, scope_id, profile_id)]
+        if scope is not None or _strip(scope_id)
+        else _targets(agent_id, profile_id)
+    )
+    for target_scope, target_id in targets:
+        key = scope_key(target_scope, target_id, agent_id)
+        skills = await _read_skills(key)
+        for skill in skills:
+            if skill["id"] == skill_id and _matches(
+                skill, target_scope, target_id, agent_id, profile_id
+            ):
+                return key, skills, skill
+    raise SkillNotFoundError(f"skill {skill_id} not found")
+
+
+def _revise_skill(skill: dict, action: str, actor: str, now: str, **details) -> None:
+    previous = skill["version"]
+    version = previous + 1
+    skill.update(updated_at=now, updated_by=actor, version=version)
+    skill["digest"] = skill_digest(skill)
+    skill["history"].append(
+        {
+            **_event(version, action, now, skill["scope"], skill["scope_id"], actor),
+            "from_version": previous,
+            "to_version": version,
+            **details,
+        }
+    )
+
+
+async def update_skill(
+    agent_id: str,
+    skill_id: str,
+    *,
+    name: str | None = None,
+    content: str | None = None,
+    description: str | None = None,
+    actor: str | None = None,
+    profile_id: str = "",
+    scope: str | None = None,
+    scope_id: str = "",
+) -> dict:
+    agent_id = _required(agent_id, "agent_id")
+    fields = {}
+    if name is not None:
+        fields["name"] = _required(name, "skill name")
+    if content is not None:
+        fields["content"] = _required(content, "skill content")
+    if description is not None:
+        fields["description"] = _strip(description)
+    if not fields:
+        raise ValueError("at least one of name, content, or description is required")
+
+    key, skills, skill = await _find_skill(
+        agent_id, skill_id, profile_id, scope, scope_id
+    )
+    changes = {
+        field: {"from": skill[field], "to": value}
+        for field, value in fields.items()
+        if skill[field] != value
+    }
+    now = _timestamp()
+    skill.update(fields)
+    _revise_skill(
+        skill,
+        "updated",
+        _strip(actor) or agent_id,
+        now,
+        changed_fields=list(changes),
+        changes=changes,
+    )
+    await _save_skills(key, skills, now)
+    return skill
+
+
 async def retire_skill(
     agent_id: str,
     skill_id: str,
@@ -380,43 +493,26 @@ async def retire_skill(
     profile_id: str = "",
     scope: str | None = None,
     scope_id: str = "",
+    actor: str | None = None,
 ) -> dict:
     agent_id = _required(agent_id, "agent_id")
-    skill_id = _required(skill_id, "skill_id")
-    profile_id = _strip(profile_id)
-    targets = (
-        [normalize_scope(agent_id, scope, scope_id, profile_id)]
-        if scope is not None
-        else _targets(agent_id, profile_id)
+    key, skills, skill = await _find_skill(
+        agent_id, skill_id, profile_id, scope, scope_id
     )
-    for target_scope, target_id in targets:
-        key = scope_key(target_scope, target_id, agent_id)
-        skills = await _read_skills(key)
-        for skill in skills:
-            if skill["id"] != skill_id or not _matches(
-                skill, target_scope, target_id, agent_id, profile_id
-            ):
-                continue
-            if skill["status"] == STATUS_RETIRED:
-                return skill
-            now, previous = _timestamp(), skill["version"]
-            version = previous + 1
-            skill.update(
-                status=STATUS_RETIRED, retired_at=now, updated_at=now, version=version
-            )
-            skill["digest"] = skill_digest(skill)
-            skill["history"].append(
-                {
-                    **_event(version, "retired", now, target_scope, target_id),
-                    "from_version": previous,
-                    "to_version": version,
-                    "from_status": STATUS_ACTIVE,
-                    "to_status": STATUS_RETIRED,
-                }
-            )
-            await _save_skills(key, skills, now)
-            return skill
-    raise SkillNotFoundError(f"skill {skill_id} not found")
+    if skill["status"] == STATUS_RETIRED:
+        return skill
+    now = _timestamp()
+    skill.update(status=STATUS_RETIRED, retired_at=now)
+    _revise_skill(
+        skill,
+        "retired",
+        _strip(actor) or agent_id,
+        now,
+        from_status=STATUS_ACTIVE,
+        to_status=STATUS_RETIRED,
+    )
+    await _save_skills(key, skills, now)
+    return skill
 
 
 def _normalize_kill_switch(doc: object) -> dict:
@@ -676,10 +772,7 @@ async def resolve_skills(
                 }
                 item["digest"] = skill_digest(item)
                 total_chars += 1 + len(format_skill_line(item))
-                if (
-                    total_chars > caps["max_total_chars"]
-                    or len(selected) >= MAX_SKILLS
-                ):
+                if total_chars > caps["max_total_chars"] or len(selected) >= MAX_SKILLS:
                     full = True
                     break
                 scope_chars += len(content)
@@ -695,8 +788,7 @@ async def resolve_skills(
         "profile_id": profile,
         "precedence": list(SCOPES),
         "precedence_labels": [
-            "profile+role" if scope == SCOPE_PROFILE_ROLE else scope
-            for scope in SCOPES
+            "profile+role" if scope == SCOPE_PROFILE_ROLE else scope for scope in SCOPES
         ],
         "groups": groups,
         "skills": selected,

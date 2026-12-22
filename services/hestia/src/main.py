@@ -68,10 +68,12 @@ from agent_skills import list_skills as list_agent_skills
 from agent_skills import resolve_skills as resolve_agent_skills
 from agent_skills import retire_skill as retire_agent_skill
 from agent_skills import set_skill_kill_switch
+from agent_skills import update_skill as update_agent_skill
 from agent_skills_models import (
     AgentSkill,
     AgentSkillAddRequest,
     AgentSkillListResponse,
+    AgentSkillUpdateRequest,
     EffectivePromptSnapshot,
     EffectivePromptSnapshotListResponse,
     ResolvedSkillsResponse,
@@ -761,7 +763,42 @@ async def add_agent_skill_endpoint(
             profile_id=body.profile_id or "",
             version=1 if body.version is None else body.version,
             digest_run_id=body.digest_run_id or "",
+            actor=body.actor,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentSkill(**skill)
+
+
+@app.patch(
+    "/api/v1/agent-skills/{agent_id}/{skill_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def update_agent_skill_endpoint(
+    agent_id: str,
+    skill_id: str,
+    body: AgentSkillUpdateRequest,
+    profile_id: str | None = None,
+    scope: str | None = None,
+    scope_id: str | None = None,
+) -> AgentSkill:
+    try:
+        skill = await update_agent_skill(
+            agent_id,
+            skill_id,
+            name=body.name,
+            content=body.content,
+            description=body.description,
+            actor=body.actor,
+            profile_id=profile_id or "",
+            scope=scope,
+            scope_id=scope_id or "",
+        )
+    except AgentSkillNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:

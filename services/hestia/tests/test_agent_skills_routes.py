@@ -24,6 +24,8 @@ SKILL = {
     "digest_run_id": "",
     "created_at": "2026-01-01T00:00:00+00:00",
     "updated_at": "2026-01-01T00:00:00+00:00",
+    "created_by": "po",
+    "updated_by": "po",
     "history": [],
 }
 RESOLVED = {
@@ -74,7 +76,9 @@ def test_list_add_and_retire_skills(client, admin_headers):
 
     body = {"name": "Write clearly", "content": "Use short sentences."}
     with patch("src.main.add_agent_skill", AsyncMock(return_value=SKILL)) as add:
-        response = client.post("/api/v1/agent-skills/po", headers=admin_headers, json=body)
+        response = client.post(
+            "/api/v1/agent-skills/po", headers=admin_headers, json=body
+        )
     assert response.status_code == 200
     assert response.json() == SKILL
     add.assert_awaited_once()
@@ -88,7 +92,9 @@ def test_list_add_and_retire_skills(client, admin_headers):
 
 
 def test_resolve_and_snapshot_routes(client, admin_headers):
-    with patch("src.main.resolve_agent_skills", AsyncMock(return_value=RESOLVED)) as resolve:
+    with patch(
+        "src.main.resolve_agent_skills", AsyncMock(return_value=RESOLVED)
+    ) as resolve:
         response = client.get(
             "/api/v1/agent-skills/po/resolved",
             headers=admin_headers,
@@ -96,7 +102,9 @@ def test_resolve_and_snapshot_routes(client, admin_headers):
         )
     assert response.status_code == 200
     assert response.json()["skills"][0]["name"] == "Write clearly"
-    resolve.assert_awaited_once_with("po", profile_id="vimalmenon", digest_run_id="run-1")
+    resolve.assert_awaited_once_with(
+        "po", profile_id="vimalmenon", digest_run_id="run-1"
+    )
 
     with patch(
         "src.main.list_effective_prompt_snapshots",
@@ -119,11 +127,18 @@ def test_kill_switch_routes(client, admin_headers):
     assert response.json()["roles"] == ["po"]
     assert response.json()["disabled"] is True
 
-    with patch("src.main.set_skill_kill_switch", AsyncMock(return_value=KILL_SWITCH)) as setter:
+    with patch(
+        "src.main.set_skill_kill_switch", AsyncMock(return_value=KILL_SWITCH)
+    ) as setter:
         response = client.post(
             "/api/v1/agent-skills/kill-switch",
             headers=admin_headers,
-            json={"scope": "role", "scope_id": "po", "disabled": True, "reason": "maintenance"},
+            json={
+                "scope": "role",
+                "scope_id": "po",
+                "disabled": True,
+                "reason": "maintenance",
+            },
         )
     assert response.status_code == 200
     setter.assert_awaited_once()
