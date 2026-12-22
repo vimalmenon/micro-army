@@ -28,16 +28,46 @@ def validate_url(url: str) -> str:
     return url
 
 
+VIEWPORT_DIMENSIONS = {
+    "mobile": (375, 812),
+    "tablet": (768, 1024),
+    "desktop": (1440, 900),
+}
+
+
+def viewport_dimensions(
+    viewport: str = "desktop",
+    width: int | None = None,
+    height: int | None = None,
+) -> tuple[int, int]:
+    if width is not None or height is not None:
+        if width is None or height is None or int(width) <= 0 or int(height) <= 0:
+            raise ValueError("viewport width and height must both be positive integers")
+        return int(width), int(height)
+    normalized = (viewport or "desktop").strip().lower()
+    if normalized in VIEWPORT_DIMENSIONS:
+        return VIEWPORT_DIMENSIONS[normalized]
+    if "x" in normalized:
+        try:
+            w_text, h_text = normalized.split("x", 1)
+            return int(w_text), int(h_text)
+        except ValueError:
+            pass
+    return VIEWPORT_DIMENSIONS["desktop"]
+
+
 def capture_png(
     url: str,
     *,
     full_page: bool = True,
     timeout_ms: int = 30000,
     viewport: str = "desktop",
+    width: int | None = None,
+    height: int | None = None,
 ) -> bytes:
     from playwright.sync_api import sync_playwright
 
-    width, height = (390, 844) if viewport == "mobile" else (1440, 900)
+    width, height = viewport_dimensions(viewport, width, height)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"]
@@ -102,6 +132,8 @@ def parse_args(argv=None):
     parser.add_argument("--scene", default="")
     parser.add_argument("--website", default="")
     parser.add_argument("--viewport", default="desktop")
+    parser.add_argument("--viewport-width", type=int, default=None)
+    parser.add_argument("--viewport-height", type=int, default=None)
     parser.add_argument("--scope", default="")
     parser.add_argument("--timeout-ms", type=int, default=30000)
     parser.add_argument("--no-full-page", dest="full_page", action="store_false")
@@ -119,6 +151,8 @@ def main(argv=None) -> int:
             full_page=args.full_page,
             timeout_ms=args.timeout_ms,
             viewport=args.viewport,
+            width=args.viewport_width,
+            height=args.viewport_height,
         )
         result = upload_png(
             png,

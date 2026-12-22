@@ -80,3 +80,59 @@ class ScreenshotSuggestionsResponse(BaseModel):
 
 class DeleteResponse(BaseModel):
     deleted: bool
+
+
+class ViewportSpec(BaseModel):
+    name: str
+    width: int
+    height: int
+
+
+class ViewportMatrixResponse(BaseModel):
+    profile: str
+    viewports: list[ViewportSpec] = []
+    viewport_names: list[str] = []
+
+
+class MatrixCaptureRequest(BaseModel):
+    url: str
+    scene: str = ""
+    scope: str = ""
+    website: str = ""
+    screen: str = ""
+
+
+class MatrixCaptureResponse(BaseModel):
+    profile: str
+    viewports: list[ViewportSpec] = []
+    screen: str = ""
+    source_url: str = ""
+    items: list[ScreenshotRecord] = []
+
+
+class ScreenViewportCoverage(BaseModel):
+    screen: str
+    screen_id: str = ""
+    scene: str = ""
+    source_url: str | None = None
+    viewports: dict[str, bool] = {}
+    missing_viewports: list[str] = []
+    captures: dict[str, dict] = {}
+
+
+class ViewportCoverageResponse(BaseModel):
+    profile: str
+    viewports: list[ViewportSpec] = []
+    viewport_names: list[str] = []
+    screens: list[ScreenViewportCoverage] = []
+    total_screens: int = 0
+    total_viewports: int = 0
+    total_cells: int = 0
+    captured_cells: int = 0
+    missing_cells: int = 0
+    coverage_pct: float = 0.0
+    missing_by_viewport: dict[str, list[str]] = {}
+    missing_screens_by_viewport: dict[str, list[str]] = {}
+    captured_by_viewport: dict[str, int] = {}
+    missing_viewports: list[dict] = []
+    complete: bool = False
