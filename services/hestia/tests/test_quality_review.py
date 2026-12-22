@@ -62,14 +62,23 @@ def test_create_story_persists_structured_criteria(
     monkeypatch.setattr(po, "create_issue", create_issue)
     monkeypatch.setattr(po, "classify_story_on_create", AsyncMock())
     monkeypatch.setattr(po, "review_and_refine_story", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        po,
+        "get_allocations",
+        AsyncMock(return_value={"admin": 20, "vimalmenon": 30, "completeautomate": 50}),
+    )
+    monkeypatch.setattr(po, "get_backlog", AsyncMock(return_value=[]))
     if write_fails:
         workflow["update_item_fields"].side_effect = httpx.ConnectError(
             "Clio unavailable"
         )
 
-    assert asyncio.run(
+    result = asyncio.run(
         po.create_story("T", "Context", acceptance_criteria="  Verify the result  ")
-    ) == {"identifier": IDENTIFIER}
+    )
+    assert result["identifier"] == IDENTIFIER
+    assert result["profile"] == "completeautomate"
+    assert result["profile_choice"]["source"] == "quota_deficit"
 
     assert (
         "## Acceptance criteria\n  Verify the result  "

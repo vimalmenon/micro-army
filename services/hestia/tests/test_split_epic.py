@@ -1,10 +1,9 @@
 import asyncio
-
-import httpx
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
 import grooming
+import httpx
 import issue_client
 import po
 import pytest
@@ -83,10 +82,10 @@ def test_split_creates_todo_children_and_keeps_parent_as_main_story(
         f"{grooming.DEFAULT_TEST_PLAN}",
         2,
         "P",
-        ["profile:admin"],
+        ["profile:completeautomate"],
     )
     assert second[0] == "Second"
-    assert second[2:] == (2, "P", ["profile:admin"])
+    assert second[2:] == (2, "P", ["profile:completeautomate"])
     assert second[1].startswith("## Acceptance criteria\n- Implement")
     assert "Second" in second[1]
     assert "focused test" in second[1]

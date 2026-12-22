@@ -49,6 +49,9 @@ SMALL_EFFORT = "S"
 MAX_SMALL_AFFECTED_FILES = 3
 MAX_SPLITS_PER_PASS = 10
 _SPLIT_PREVIEW: ContextVar[bool] = ContextVar("split_preview", default=False)
+_SPLIT_QUOTA_BACKLOG: ContextVar[list[dict] | None] = ContextVar(
+    "split_quota_backlog", default=None
+)
 
 
 @contextmanager
@@ -764,9 +767,15 @@ async def split_story(
             )
             allocations = dict(DEFAULT_ALLOCATIONS)
         try:
-            quota_backlog = await get_backlog()
+            context_backlog = _SPLIT_QUOTA_BACKLOG.get()
+            if context_backlog is not None:
+                quota_backlog = list(context_backlog)
+            else:
+                quota_backlog = await get_backlog()
         except Exception as exc:  # noqa: BLE001 — never block split creation
             logger.warning("grooming: could not read backlog for split quota: %s", exc)
+            quota_backlog = []
+        if not isinstance(quota_backlog, list):
             quota_backlog = []
         try:
             child_labels = [
@@ -1020,24 +1029,30 @@ async def run_split_pass(
         backlog = await get_backlog()
     results = []
     processed = 0
-    for story in backlog:
-        if (
-            not isinstance(story, dict)
-            or normalize_state(story.get("state")) != GROOMING_STATE
-        ):
-            continue
+    quota_backlog_token = _SPLIT_QUOTA_BACKLOG.set(list(backlog))
+    try:
+        for story in backlog:
+            if (
+                not isinstance(story, dict)
+                or normalize_state(story.get("state")) != GROOMING_STATE
+            ):
+                continue
 
-        identifier = str(story.get("identifier") or "")
-        if limit is not None and processed >= limit:
-            break
-        try:
-            outcome = await _split_with_claim(story)
-        except Exception as exc:
-            logger.error("split: story %s failed: %s", identifier, _fail_detail(exc))
-            outcome = {"identifier": identifier, "error": _fail_detail(exc)}
-        results.append(outcome)
-        if not outcome.get("skipped"):
-            processed += 1
+            identifier = str(story.get("identifier") or "")
+            if limit is not None and processed >= limit:
+                break
+            try:
+                outcome = await _split_with_claim(story)
+            except Exception as exc:
+                logger.error(
+                    "split: story %s failed: %s", identifier, _fail_detail(exc)
+                )
+                outcome = {"identifier": identifier, "error": _fail_detail(exc)}
+            results.append(outcome)
+            if not outcome.get("skipped"):
+                processed += 1
+    finally:
+        _SPLIT_QUOTA_BACKLOG.reset(quota_backlog_token)
 
     return {
         "total": len(results),
