@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import httpx
 import mnemosyne_client
+import profile_guardrails
 import scope_profiles
 import story_templates
 from agent_lessons import inject_active_lessons, inject_lessons
@@ -1118,6 +1119,13 @@ async def suggest_next(
     has_ux = bool(ux_stories)
     ux_ids = {s["identifier"] for s in ux_stories}
     if not active:
+        await profile_guardrails.capture_agent_run(
+            "product-owner",
+            active_profile or "",
+            focus=profile_focus,
+            focus_feature=profile_info.get("focus_feature"),
+            focus_source="profile" if profile_focus else "fallback",
+        )
         return {
             "recommendation": "No unstarted stories in the backlog.",
             "backlog": [],
@@ -1294,6 +1302,13 @@ async def suggest_next(
         allocation_weighted=allocation_weighted,
         sequencing_conflict=sequencing_conflict,
         ux_first=ux_first,
+    )
+    await profile_guardrails.capture_agent_run(
+        "product-owner",
+        active_profile or "",
+        focus=profile_focus or effective_focus,
+        focus_feature=profile_info.get("focus_feature"),
+        focus_source="profile" if profile_focus else "fallback",
     )
     return {
         "recommendation": recommendation,
