@@ -76,6 +76,16 @@ def _stub_upstream_secret_resolution(monkeypatch):
     monkeypatch.setattr(upstreams, "resolve_secret", lambda ref: {"ref": ref})
 
 
+@pytest.fixture(autouse=True)
+def _stub_delivery_outcome_writes(monkeypatch):
+    """Keep agent outcome capture hooks offline for unrelated tests."""
+    import delivery_outcomes
+
+    monkeypatch.setattr(
+        delivery_outcomes, "record_outcome", AsyncMock(return_value=None)
+    )
+
+
 @pytest.fixture
 def app():
     """Import the app fresh for each test."""
