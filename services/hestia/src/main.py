@@ -279,18 +279,19 @@ from scope_profile_schema import (
 from scope_profiles import (
     ActivationConfirmationRequired,
     ProfileVersionConflict,
+    UnknownScopeProfileError,
     activate_profile,
     clone_profile,
     create_profile,
     delete_profile,
     get_active_profile,
+    get_active_story_profile,
     get_allocations,
     get_profile,
     list_profiles,
     preview_profile_activation,
     seed_scope_profiles,
     update_profile,
-    UnknownScopeProfileError,
 )
 from scope_simulation import apply_simulation, get_simulation, simulate_scope_change
 from scope_timeline import build_profile_timeline
@@ -439,7 +440,7 @@ from ux_story_generator_models import UxStoryGeneratorResponse
 from shared.correlation import CorrelationIdMiddleware, correlation_headers
 from shared.log_config import setup_logging
 from shared.metrics import MetricsMiddleware, metrics_handler
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label, profile_labels
+from shared.profiles import profile_label, profile_labels
 from shared.qa_evidence import (
     QAResult,
     is_http_url,
@@ -2206,9 +2207,9 @@ async def _apply_grooming_split(
                 )
 
         parent_labels = list((parent or {}).get("labels") or [])
-        child_labels = profile_labels(parent_labels) or [
-            profile_label(DEFAULT_STORY_PROFILE)
-        ]
+        child_labels = profile_labels(parent_labels)[:1]
+        if not child_labels:
+            child_labels = [profile_label(await get_active_story_profile())]
         default_priority = (parent or {}).get("priority")
         seen_titles: set[str] = set()
         seen_existing: set[str] = set()

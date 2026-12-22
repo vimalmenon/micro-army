@@ -12,12 +12,13 @@ from itertools import chain
 from typing import Any, Awaitable, Callable, Iterable
 
 import mnemosyne_client
+import scope_profiles
 from config import settings
 from delivery_outcomes import capture_lifecycle_outcomes, capture_retro_digest
 from fail_soft import fail_soft_call
 
 from shared.issue_activity import extract_verbatim_bullets
-from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
+from shared.profiles import profile_label
 from shared.qa_evidence import QAResult, evidence_present, tally_qa_results
 
 logger = logging.getLogger(__name__)
@@ -717,7 +718,9 @@ def find_daily_retro_story(issues: list[dict], day: date) -> dict | None:
     return None
 
 
-async def publish_daily_retro(day: date, description: str) -> dict:
+async def publish_daily_retro(
+    day: date, description: str, profile: str | None = None
+) -> dict:
     """Create or update the per-day retro story without duplicating it."""
     issues = await mnemosyne_client.get_backlog()
     existing = find_daily_retro_story(issues, day)
@@ -739,10 +742,14 @@ async def publish_daily_retro(day: date, description: str) -> dict:
         logger.info("retro story updated for %s: %s", day.isoformat(), identifier)
         return {"action": "updated", "identifier": identifier}
 
+    requested_profile = profile.strip() if isinstance(profile, str) else ""
+    resolved_profile = (
+        requested_profile or await scope_profiles.get_active_story_profile()
+    )
     created = await mnemosyne_client.create_issue(
         retro_title(day),
         description=description,
-        labels=[profile_label(DEFAULT_STORY_PROFILE)],
+        labels=[profile_label(resolved_profile)],
     )
     identifier = created["identifier"]
     await mnemosyne_client.add_label(identifier, RETRO_LABEL)
