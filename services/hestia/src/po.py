@@ -30,6 +30,7 @@ from clio_client import (
 )
 from code_analysis import analysis_for_story, analysis_line, review_story
 from config import settings
+from delivery_outcomes import capture_qa_outcome
 from feature_classifier import (
     classify_story_on_create,
     list_story_features,
@@ -1391,7 +1392,9 @@ async def review_and_refine_story(draft: dict) -> dict:
     title = (draft.get("title") or "").strip()
     description = (draft.get("description") or "").strip()
     try:
-        review = await review_story({**draft, "title": title, "description": description})
+        review = await review_story(
+            {**draft, "title": title, "description": description}
+        )
     except Exception as exc:  # noqa: BLE001 — fail-soft on Apollo review
         logger.warning("Apollo review unavailable for draft '%s': %s", title, exc)
         return dict(draft)
@@ -1791,7 +1794,7 @@ async def submit_qa_review(
             await _audit(
                 f"story_qa_{verdict}", identifier, detail=detail, timestamp=now
             )
-    return {
+    review = {
         "identifier": identifier,
         "state": state,
         "verdict": verdict,
@@ -1800,6 +1803,8 @@ async def submit_qa_review(
         "reviewed_at": now,
         "reviewer": reviewer,
     }
+    await capture_qa_outcome(review, agent_id=QA_AGENT)
+    return review
 
 
 def _qa_finish_fields(item: dict, reviewed_at: str, agent: str | None = None) -> dict:

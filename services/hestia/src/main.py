@@ -33,6 +33,8 @@ from agent_lessons_models import (
     AgentLessonAddRequest,
     AgentLessonListResponse,
 )
+from agent_outcome_models import AgentOutcomeListResponse
+from agent_outcomes import list_outcomes
 from alert_center import acknowledge, get_alerts, mute, snooze
 from alert_routing import get_all_routing, update_routing
 from analytics_models import AnalyticsResponse
@@ -51,6 +53,7 @@ from cluster_nodes import get_cluster_nodes
 from cluster_schedules import list_cluster_cronjobs
 from config import settings
 from daily_digest import get_config, get_latest, run_digest, set_config
+from delivery_outcomes import capture_pr_outcomes
 from designer_agent import run_designer_review
 from event_schema import EventIngestRequest, EventIngestResponse
 from events_client import push_events
@@ -520,6 +523,38 @@ app.include_router(admin_router)
 
 
 @app.get(
+    "/api/v1/agent-outcomes",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agent_outcomes_endpoint(
+    agent_id: str | None = Query(None),
+    signal: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+) -> AgentOutcomeListResponse:
+    """Return the agent outcome log, newest first."""
+    try:
+        items = await list_outcomes(agent_id=agent_id, signal=signal, limit=limit)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return AgentOutcomeListResponse(items=items)
+
+
+@app.get(
+    "/api/v1/agent-outcomes/{agent_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agent_outcomes_by_agent_endpoint(
+    agent_id: str,
+    signal: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+) -> AgentOutcomeListResponse:
+    """Return the agent outcome log for one agent, newest first."""
+    return await list_agent_outcomes_endpoint(agent_id, signal, limit)
+
+
+@app.get(
     "/api/v1/agent-lessons/{agent_id}",
     tags=["agents"],
     dependencies=[Depends(require_admin)],
@@ -757,7 +792,9 @@ async def analytics():
 )
 async def release_notes():
     """Return recently merged pull requests across Complete Automate repos."""
-    return {"releases": await get_release_notes()}
+    releases = await get_release_notes()
+    await capture_pr_outcomes(releases)
+    return {"releases": releases}
 
 
 @app.post("/api/v1/logs/query", tags=["system"], dependencies=[Depends(require_admin)])

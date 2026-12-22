@@ -28,6 +28,7 @@ def workflow(monkeypatch):
         "update_state": AsyncMock(),
         "_record_story_dates": AsyncMock(),
         "_audit": AsyncMock(),
+        "capture_qa_outcome": AsyncMock(),
     }
     for name, mock in mocks.items():
         monkeypatch.setattr(po, name, mock)
@@ -164,6 +165,9 @@ def test_submit_review_persists_verdict_and_moves_story(
         )
     )
     links = [EVIDENCE] if verdict == "pass" else []
+    workflow["capture_qa_outcome"].assert_awaited_once_with(
+        result, agent_id="quality-analyst"
+    )
     assert result == {
         "identifier": IDENTIFIER,
         "state": state,
@@ -530,6 +534,7 @@ def test_specs_publication_keeps_submission_revoked_until_clio_confirms(
     monkeypatch.setattr(po.settings, "issue_store", "mnemosyne")
     issue = workflow["get_issue"].return_value
     issue["qa_submission_token"] = "old"
+
     def update_revision(identifier, *, qa_specs_revision, expected_qa_specs_revision):
         assert issue.get("qa_specs_revision") == expected_qa_specs_revision
         issue["qa_specs_revision"] = qa_specs_revision

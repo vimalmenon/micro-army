@@ -1,5 +1,6 @@
 """Daily retro aggregation and auth guard (scaffold for COM-2242; extended by COM-2237/2238)."""
 
+import asyncio
 import hmac
 import logging
 import os
@@ -12,6 +13,8 @@ from typing import Any, Awaitable, Callable, Iterable
 
 import mnemosyne_client
 from config import settings
+from delivery_outcomes import capture_lifecycle_outcomes, capture_retro_digest
+from fail_soft import fail_soft_call
 
 from shared.issue_activity import extract_verbatim_bullets
 from shared.profiles import DEFAULT_STORY_PROFILE, profile_label
@@ -672,7 +675,31 @@ async def run_retro_daily(
             if identifiers
             else []
         )
-    return build_retro_report(issues, history, comments, day)
+    report = build_retro_report(issues, history, comments, day)
+    if fetch_history is None:
+        known = set(identifiers)
+        extra_identifiers = [
+            identifier
+            for issue in issues
+            if isinstance(issue, Mapping)
+            and isinstance(identifier := issue.get("identifier"), str)
+            and identifier
+            and identifier not in known
+            and _iso_day(issue.get("updated_at")) == day
+        ]
+        if extra_identifiers:
+            extra = await fail_soft_call(
+                asyncio.wait_for,
+                mnemosyne_client.get_issue_history(identifiers=extra_identifiers),
+                0.5,
+                logger=logger,
+                message="Could not read additional lifecycle history",
+                level=logging.WARNING,
+            )
+            history = [*history, *(extra or [])]
+    await capture_lifecycle_outcomes(issues, history, day=day)
+    await capture_retro_digest(report)
+    return report
 
 
 def retro_title(day: date) -> str:
