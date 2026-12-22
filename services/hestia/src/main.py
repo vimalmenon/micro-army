@@ -218,7 +218,6 @@ from oracle import (
     propose_improvements,
     query_oracle,
     run_parameter_review,
-    sync_oracle_po,
     upsert_guideline,
 )
 from oracle_parameters import (
@@ -2108,19 +2107,6 @@ class BacklogCleanupRequest(BaseModel):
     dry_run: bool = False
     min_score: float = 0.75
     max_delete: int = 5
-
-
-@app.post(
-    "/api/v1/internal/oracle-po-sync",
-    tags=["internal"],
-    dependencies=[Depends(require_internal)],
-)
-async def internal_oracle_po_sync():
-    """Service-to-service Oracle<->PO sync trigger (used by Horae dispatch)."""
-    try:
-        return await sync_oracle_po()
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @app.post(

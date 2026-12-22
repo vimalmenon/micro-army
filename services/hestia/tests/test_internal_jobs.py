@@ -9,7 +9,6 @@ import scope_allocation_job as saj
 from scope_profiles import DEFAULT_ALLOCATIONS
 
 INTERNAL_PATHS = (
-    "/api/v1/internal/oracle-po-sync",
     "/api/v1/internal/scope-drift",
     "/api/v1/internal/backlog-cleanup",
     "/api/v1/internal/scope-allocation-proposal",
@@ -31,11 +30,10 @@ def test_internal_job_routes_registered(app):
 @pytest.mark.parametrize(
     ("path", "target"),
     (
-        (INTERNAL_PATHS[0], "sync_oracle_po"),
-        (INTERNAL_PATHS[1], "run_scope_drift_check"),
-        (INTERNAL_PATHS[2], "run_cleanup"),
-        (INTERNAL_PATHS[3], "run_allocation_proposal_job"),
-        (INTERNAL_PATHS[4], "run_profile_health_check"),
+        (INTERNAL_PATHS[0], "run_scope_drift_check"),
+        (INTERNAL_PATHS[1], "run_cleanup"),
+        (INTERNAL_PATHS[2], "run_allocation_proposal_job"),
+        (INTERNAL_PATHS[3], "run_profile_health_check"),
     ),
 )
 def test_internal_job_returns_result(client, headers, path, target):
@@ -53,8 +51,7 @@ def test_internal_job_requires_api_key(client, path):
 @pytest.mark.parametrize(
     ("path", "target"),
     (
-        (INTERNAL_PATHS[0], "sync_oracle_po"),
-        (INTERNAL_PATHS[3], "run_allocation_proposal_job"),
+        (INTERNAL_PATHS[2], "run_allocation_proposal_job"),
     ),
 )
 def test_internal_job_error_returns_502(client, headers, path, target):
@@ -99,7 +96,7 @@ def test_internal_scope_allocation_proposal_persists_without_applying(client, he
     ) as apply_allocations, patch(
         "scope_allocation_job.propose_allocations", new=spy
     ):
-        response = client.post(INTERNAL_PATHS[3], headers=headers)
+        response = client.post(INTERNAL_PATHS[2], headers=headers)
 
     assert response.status_code == 200
     result = response.json()
@@ -121,7 +118,7 @@ def test_main_allocation_job_imports_are_proposal_only():
     }
     assert names == {"list_proposals", "reject_proposal", "run_proposal_job"}
 
-    _, decorator, body = source.partition('@app.post(\n    "' + INTERNAL_PATHS[3] + '"')
+    _, decorator, body = source.partition('@app.post(\n    "' + INTERNAL_PATHS[2] + '"')
     assert decorator
     endpoint = body.partition("\n@app.")[0]
     assert not re.search(r"\bset_allocations\s*\(", endpoint)

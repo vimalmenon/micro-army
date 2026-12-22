@@ -8,7 +8,6 @@ NEVER_FIRES_ERROR = "cron expression never fires"
 SERVICE_COMMAND_ALLOWLIST: frozenset[str] = frozenset(
     {
         "classify_story_features",
-        "sync_oracle_po_report",
         "scope_drift_report",
         "scope_profile_health",
         "backlog_cleanup_report",

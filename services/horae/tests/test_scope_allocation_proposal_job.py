@@ -16,7 +16,7 @@ HK = "Asia/Hong_Kong"
 
 def test_scope_allocation_proposal_seed() -> None:
     proposal_jobs = [job for job in registry.SEED_JOBS if job["name"] == NAME]
-    assert len(registry.SEED_JOBS) == 22
+    assert len(registry.SEED_JOBS) == 21
     assert proposal_jobs == [
         {
             "name": NAME,
@@ -39,7 +39,6 @@ def test_scope_allocation_proposal_seed() -> None:
         if job["name"] != NAME
     } == {
         "story-classifier": ("0 */12 * * *", HK),
-        "oracle-po-sync": ("0 * * * *", HK),
         "scope-drift": ("0 6 * * *", HK),
         "scope-profile-health": ("30 6 * * *", HK),
         "backlog-cleanup": ("30 */6 * * *", HK),

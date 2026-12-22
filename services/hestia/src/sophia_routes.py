@@ -66,7 +66,6 @@ from marker_scan import (
     scan_suppressions,
 )
 from mnemosyne_client import IssueNotFoundError
-from oracle import sync_oracle_po
 from phases import is_valid_phase
 from po import (
     QA_AGENT,
@@ -274,7 +273,6 @@ from sophia_models import (
     SuggestNextResponse,
     SuggestStoryRequest,
     SuggestStoryResponse,
-    SyncResultResponse,
     ThreadListResponse,
     ThreadResponse,
     TopicSuggestRequest,
@@ -2093,21 +2091,6 @@ async def po_digest():
         raise HTTPException(status_code=502, detail=str(exc))
     return DigestResponse(**result)
 
-
-@router.post(
-    "/po/sync",
-    response_model=SyncResultResponse,
-    tags=["product-owner"],
-    dependencies=[Depends(require_admin)],
-)
-async def po_sync():
-    """Run one Oracle<->PO sync cycle: refresh Oracle knowledge from the PO backlog, recompute focus, return live scope + focus (COM-825)."""
-    try:
-        result = await sync_oracle_po()
-    except UpstreamError as exc:
-        logger.error("upstream error during oracle<->po sync: %s", exc)
-        raise HTTPException(status_code=502, detail=str(exc))
-    return SyncResultResponse(**result)
 
 
 @router.post(

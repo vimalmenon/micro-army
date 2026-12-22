@@ -10,17 +10,16 @@ def test_health(client) -> None:
 
 
 def test_list_jobs(client) -> None:
-    """The seeded registry contains twenty jobs."""
+    """The seeded registry contains twenty-one jobs."""
     response = client.get("/api/v1/jobs")
     assert response.status_code == 200
     items = response.json()["items"]
     assert isinstance(items, list)
-    assert len(items) == 22
+    assert len(items) == 21
     assert {item["name"] for item in items} == {
         "agent-lessons-digest",
         "agent-self-improvement-alerts",
         "story-classifier",
-        "oracle-po-sync",
         "scope-drift",
         "scope-profile-health",
         "backlog-cleanup",

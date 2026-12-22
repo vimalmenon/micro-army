@@ -33,7 +33,6 @@ PRODUCT_OWNER_API_ENDPOINTS: list[str] = [
     "POST /po/statuses/migrate",
     "POST /po/stories/reorder",
     "GET /po/specs",
-    "POST /po/sync",
     "GET /po/wiki",
     "GET /po/wiki/drift",
     "GET /po/digest",
