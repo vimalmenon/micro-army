@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 import httpx
 from agent_lessons import inject_lessons
+from agent_skills import inject_skills
 from alert_center import get_alerts
 from config import settings
 from issue_client import get_backlog
@@ -146,6 +147,7 @@ async def generate_digest(topics: list[str]) -> str:
         f"{sections}"
     )
     system = await inject_lessons(DIGEST_AGENT_ID, SYSTEM)
+    system = await inject_skills(DIGEST_AGENT_ID, system)
     return await generate_text(prompt, system)
 
 
