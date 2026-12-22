@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 from json import JSONDecodeError
 
 import httpx
-from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED, record_outcome
+from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED
+from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError
 from clio_client import put_item
 from config import settings

@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 import httpx
 import scope_profiles
 from agent_lessons import inject_lessons
-from agent_outcomes import SIGNAL_CORRECT, SIGNAL_INCORRECT, record_outcome
+from agent_outcomes import SIGNAL_CORRECT, SIGNAL_INCORRECT
+from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from config import settings

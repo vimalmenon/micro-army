@@ -1,180 +1,181 @@
 import asyncio
-from datetime import datetime, timedelta
-from hashlib import sha256
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
-import agent_outcomes as store
 import pytest
+from pydantic import ValidationError
+
+import agent_outcomes as outcomes
 from athena_client import UpstreamError
 
-PATH = "/api/v1/agent-outcomes"
+BASE = "/api/v1/agent-outcomes"
+STAMP = "2026-12-22T10:00:00+00:00"
+URL = "https://ci.example.com/run/1"
+FIELDS = {
+    "agent_id": "quality-analyst",
+    "source": "COM-1",
+    "signal": "qa_pass",
+    "story_id": "COM-1",
+    "timestamp": STAMP,
+    "evidence": "Tests passed",
+}
 
 
-@pytest.fixture
-def outcome_docs(monkeypatch):
-    docs = {}
-
-    async def put(app, key, **fields):
-        docs[app, key] = {"app": app, "id": key, **fields}
-
-    monkeypatch.setattr(
-        store, "get_item", AsyncMock(side_effect=lambda app, key: docs.get((app, key)))
-    )
-    monkeypatch.setattr(store, "put_item", AsyncMock(side_effect=put))
-    monkeypatch.setattr(
-        store,
-        "query_items",
-        AsyncMock(
-            side_effect=lambda app, **_: [
-                doc for (item_app, _), doc in docs.items() if app == item_app
-            ]
-        ),
-    )
-    return docs
+def test_absolute_links_filters_relative_and_deduplicates():
+    assert outcomes.absolute_links(
+        ["/relative", "javascript:alert(1)", URL, URL, None, 3]
+    ) == [URL]
 
 
-def test_record_round_trip_and_deduplicate(outcome_docs):
-    async def exercise():
-        evidence = "x" * 299 + " " + "extra"
-        first = await store.record_outcome(
-            " oracle ", " decision ", " correct ", evidence
+def test_outcome_id_is_keyed_by_agent_story_and_signal():
+    first = outcomes.outcome_id_for("quality-analyst", "COM-1", "qa_pass")
+    assert first == outcomes.outcome_id_for("quality-analyst", " COM-1 ", "qa_pass")
+    assert first != outcomes.outcome_id_for("quality-analyst", "COM-1", "qa_fail")
+    assert first != outcomes.outcome_id_for("product-owner", "COM-1", "qa_pass")
+    assert first != outcomes.outcome_id_for("quality-analyst", "COM-2", "qa_pass")
+
+
+def test_record_filters_links_and_deduplicates(monkeypatch):
+    get = AsyncMock(return_value=None)
+    put = AsyncMock()
+    monkeypatch.setattr(outcomes, "get_item_strict", get)
+    monkeypatch.setattr(outcomes, "put_item", put)
+    row = asyncio.run(
+        outcomes.record_outcome(
+            **FIELDS, evidence_url="/local", evidence_links=["/bad", URL, URL]
         )
-        repeat = await store.record_outcome("oracle", "decision", "correct", "new note")
-        assert repeat == first
-        store.put_item.assert_awaited_once()
-        expected_id = "out_" + sha256(b"oracle|decision|correct").hexdigest()[:16]
-        assert first == {
-            "id": expected_id,
-            "agent_id": "oracle",
-            "source": "decision",
-            "signal": "correct",
-            "timestamp": first["timestamp"],
-            "evidence": evidence[:300],
-        }
-        assert datetime.fromisoformat(first["timestamp"]).utcoffset() == timedelta(0)
-        assert outcome_docs["agent-outcomes", "oracle"] == {
-            "app": "agent-outcomes",
-            "id": "oracle",
-            "agent_id": "oracle",
-            "outcomes": [first],
-            "updated_at": first["timestamp"],
-        }
-
-        second = await store.record_outcome("oracle", "decision", "incorrect", " note ")
-        third = await store.record_outcome("oracle", "another", "correct")
-        fourth = await store.record_outcome("other", "decision", "correct")
-        assert second["evidence"] == "note"
-        assert len({row["id"] for row in (first, second, third, fourth)}) == 4
-        assert await store.list_outcomes(" oracle ") == [third, second, first]
-        assert await store.list_outcomes() == [fourth, third, second, first]
-
-    asyncio.run(exercise())
-
-
-def test_listing_sorts_clamps_and_skips_malformed_documents(outcome_docs):
-    example = {
-        "agent_id": "oracle",
-        "source": "decision",
-        "signal": "correct",
-        "evidence": None,
-    }
-    rows = [
-        {
-            **example,
-            "id": str(i),
-            "timestamp": (datetime(2026, 1, 1) + timedelta(seconds=i)).isoformat(),
-        }
-        for i in range(501)
-    ]
-    outcome_docs["agent-outcomes", "oracle"] = {
-        "outcomes": [None, *rows, {**rows[-1], "signal": "invalid"}, {"id": "bad"}]
-    }
-    outcome_docs["agent-outcomes", "broken"] = {"outcomes": {}}
-    outcome_docs["agent-outcomes", "other"] = None
-
-    latest = asyncio.run(store.list_outcomes(limit=0))
-    assert latest == [{**rows[-1], "evidence": ""}]
-    assert len(asyncio.run(store.list_outcomes(limit=900))) == 500
-    assert len(asyncio.run(store.list_outcomes())) == 100
-    assert asyncio.run(store.list_outcomes("missing")) == []
-    assert asyncio.run(store.list_outcomes("broken")) == []
-
-
-@pytest.mark.parametrize(
-    "args",
-    [(" ", "id", "correct"), ("oracle", " ", "correct"), ("oracle", "id", "bad")],
-)
-def test_record_validates_before_accessing_store(outcome_docs, args):
-    with pytest.raises(ValueError):
-        asyncio.run(store.record_outcome(*args))
-    store.get_item.assert_not_awaited()
-
-
-@pytest.mark.parametrize("operation", ["get_item", "put_item"])
-def test_record_logs_and_swallows_store_failure(outcome_docs, caplog, operation):
-    getattr(store, operation).side_effect = RuntimeError("Clio offline")
-    assert asyncio.run(store.record_outcome("oracle", "d1", "correct")) is None
-    assert (
-        "could not record agent outcome oracle/d1/correct: Clio offline" in caplog.text
     )
-    assert not outcome_docs
-    if operation == "get_item":
-        store.put_item.assert_not_awaited()
+    assert row["evidence_url"] == URL
+    assert row["evidence_links"] == [URL]
+    assert row["deduplicated"] is False
+    put.assert_awaited_once_with(
+        "agent-outcomes",
+        row["id"],
+        **{
+            key: value
+            for key, value in row.items()
+            if key not in {"id", "deduplicated"}
+        },
+    )
+    get.return_value = row
+    existing = asyncio.run(outcomes.record_outcome(**{**FIELDS, "evidence": "Retry"}))
+    assert existing == {**row, "deduplicated": True}
+    assert put.await_count == 1
 
 
-def test_record_times_out(outcome_docs, monkeypatch, caplog):
-    async def slow_read(*args):
-        await asyncio.sleep(1)
+def test_record_supports_positional_arguments_and_source_subject(monkeypatch):
+    get = AsyncMock(return_value=None)
+    put = AsyncMock()
+    monkeypatch.setattr(outcomes, "get_item_strict", get)
+    monkeypatch.setattr(outcomes, "put_item", put)
+    row = asyncio.run(
+        outcomes.record_outcome(
+            "code-analyst",
+            "https://github.com/vimalmenon/web/pull/1",
+            "pr_merged",
+            timestamp=STAMP,
+            evidence="Merged PR",
+        )
+    )
+    assert row["story_id"] is None
+    assert row["source"].endswith("/web/pull/1")
+    assert row["id"] == outcomes.outcome_id_for(
+        "code-analyst", "https://github.com/vimalmenon/web/pull/1", "pr_merged"
+    )
 
-    monkeypatch.setattr(store, "CAPTURE_TIMEOUT", 0.01)
-    store.get_item.side_effect = slow_read
-    assert asyncio.run(store.record_outcome("oracle", "d1", "correct")) is None
-    store.put_item.assert_not_awaited()
-    assert "could not record agent outcome" in caplog.text
+
+def test_invalid_record_does_not_read_store(monkeypatch):
+    get = AsyncMock()
+    monkeypatch.setattr(outcomes, "get_item_strict", get)
+    with pytest.raises(ValidationError):
+        asyncio.run(outcomes.record_outcome(**{**FIELDS, "timestamp": "yesterday"}))
+    with pytest.raises(ValidationError):
+        asyncio.run(outcomes.record_outcome(**{**FIELDS, "evidence": "  "}))
+    get.assert_not_awaited()
 
 
-def test_listing_distinguishes_invalid_input_and_upstream_failure(outcome_docs):
-    with pytest.raises(ValueError, match="agent_id is required"):
-        asyncio.run(store.list_outcomes(" "))
-    store.get_item.assert_not_awaited()
-    for agent_id, read in [(None, store.query_items), ("oracle", store.get_item)]:
-        read.side_effect = UpstreamError("Clio offline")
-        with pytest.raises(UpstreamError, match="Clio offline"):
-            asyncio.run(store.list_outcomes(agent_id))
+def test_record_propagates_store_read_failure(monkeypatch):
+    monkeypatch.setattr(
+        outcomes, "get_item_strict", AsyncMock(side_effect=UpstreamError("down"))
+    )
+    with pytest.raises(UpstreamError, match="down"):
+        asyncio.run(outcomes.record_outcome(**FIELDS))
 
 
-@pytest.mark.parametrize(
-    ("params", "args"),
-    [({}, (None, 100)), ({"agent_id": "oracle", "limit": 5}, ("oracle", 5))],
-)
-def test_admin_list_outcomes(client, admin_headers, params, args):
-    item = {
-        "id": "out_1",
-        "agent_id": "oracle",
-        "source": "decision",
-        "signal": "correct",
-        "timestamp": "2026-01-01T00:00:00+00:00",
-        "evidence": "good decision",
+def test_list_filters_then_sorts_by_instant_and_id_then_limits(monkeypatch):
+    prototype = {"id": "base", **FIELDS}
+    query = AsyncMock(
+        return_value=[
+            {**prototype, "id": "b"},
+            {**prototype, "id": "c", "timestamp": "2026-12-22T12:59:00+03:00"},
+            {**prototype, "id": "a"},
+            {
+                **prototype,
+                "id": "d",
+                "agent_id": "oracle",
+                "signal": "retro_digest",
+            },
+        ]
+    )
+    monkeypatch.setattr(outcomes, "query_items", query)
+    result = asyncio.run(outcomes.list_outcomes(agent_id="quality-analyst", limit=2))
+    # 12:59+03:00 is 09:59Z, older than the 10:00Z rows; a < b sorts first.
+    assert [item.id for item in result] == ["a", "b"]
+    query.assert_awaited_once_with("agent-outcomes", strict=True)
+
+
+def test_list_rejects_limit_and_invalid_clio_item(monkeypatch):
+    with pytest.raises(ValueError, match="limit"):
+        asyncio.run(outcomes.list_outcomes(limit=0))
+    monkeypatch.setattr(
+        outcomes, "query_items", AsyncMock(return_value=[{"id": "broken"}])
+    )
+    with pytest.raises(UpstreamError, match="invalid agent outcome"):
+        asyncio.run(outcomes.list_outcomes())
+
+
+def test_outcome_model_rejects_relative_evidence_links():
+    from agent_outcome_models import AgentOutcome
+
+    with pytest.raises(ValidationError):
+        AgentOutcome(
+            id="x",
+            agent_id="quality-analyst",
+            source="COM-1",
+            signal="qa_pass",
+            timestamp=STAMP,
+            evidence="ok",
+            evidence_links=["/relative"],
+        )
+
+
+@pytest.mark.parametrize("suffix", ["", "/quality-analyst"])
+def test_routes_require_admin(client, non_admin_headers, monkeypatch, suffix):
+    fetch = AsyncMock()
+    monkeypatch.setattr("src.main.list_outcomes", fetch)
+    assert client.get(BASE + suffix, headers=non_admin_headers).status_code == 403
+    fetch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("suffix", ["", "/quality-analyst"])
+def test_routes_validate_limit_and_return_items(
+    client, admin_headers, monkeypatch, suffix
+):
+    fetch = AsyncMock(return_value=[{"id": "test", **FIELDS}])
+    monkeypatch.setattr("src.main.list_outcomes", fetch)
+    path = BASE + suffix
+    assert (
+        client.get(path, headers=admin_headers, params={"limit": 201}).status_code
+        == 422
+    )
+    params = {
+        "signal": "qa_pass",
+        **({} if suffix else {"agent_id": "quality-analyst"}),
     }
-    with patch("src.main.list_outcomes", AsyncMock(return_value=[item])) as listing:
-        response = client.get(PATH, headers=admin_headers, params=params)
+    response = client.get(path, headers=admin_headers, params=params)
     assert response.status_code == 200
-    assert response.json() == {"items": [item], "total": 1}
-    listing.assert_awaited_once_with(*args)
-
-
-@pytest.mark.parametrize(
-    ("error", "status"),
-    [(ValueError("agent_id is required"), 400), (UpstreamError("Clio offline"), 502)],
-)
-def test_list_route_maps_errors(client, admin_headers, error, status):
-    with patch("src.main.list_outcomes", AsyncMock(side_effect=error)):
-        response = client.get(PATH, headers=admin_headers)
-    assert response.status_code == status
-    assert response.json() == {"detail": str(error)}
-
-
-def test_list_route_requires_admin(client, non_admin_headers):
-    with patch("src.main.list_outcomes", new_callable=AsyncMock) as listing:
-        assert client.get(PATH, headers=non_admin_headers).status_code == 403
-    listing.assert_not_awaited()
+    assert response.json()["items"][0]["id"] == "test"
+    fetch.assert_awaited_once_with(
+        agent_id="quality-analyst", signal="qa_pass", limit=50
+    )
+    fetch.side_effect = UpstreamError("Clio offline")
+    assert client.get(path, headers=admin_headers).status_code == 502

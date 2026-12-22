@@ -11,7 +11,8 @@ import httpx
 import issue_client
 import site_review
 from agent_lessons import inject_lessons
-from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED, record_outcome
+from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED
+from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError
 from clio_client import put_item
 from clio_client import query_items as _query_items

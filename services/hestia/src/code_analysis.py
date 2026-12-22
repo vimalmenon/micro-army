@@ -14,7 +14,8 @@ import issue_client
 import pythia_client
 import scope_profiles
 from agent_lessons import inject_lessons
-from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED, record_outcome
+from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED
+from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError, get_article
 from clio_client import get_item, put_item, query_items
 from code_markers import CODE_MARKERS, SUPPRESSION_MARKERS

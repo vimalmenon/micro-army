@@ -1,117 +1,142 @@
-"""Clio-backed verdicts from Hestia agent feedback."""
+"""Clio-backed outcome log for Hestia agents."""
 
 import asyncio
-import hashlib
 import logging
+from collections.abc import Iterable
 from datetime import datetime, timezone
+from hashlib import sha256
+from json import dumps
 
-from clio_client import get_item_strict as get_item
-from clio_client import put_item, query_items
+from agent_outcome_models import AgentOutcome
+from athena_client import UpstreamError
+from clio_client import get_item_strict, put_item, query_items
+from pydantic import ValidationError
 
-AGENT_OUTCOMES_APP = "agent-outcomes"
-SIGNAL_ACCEPTED = "accepted"
-SIGNAL_REJECTED = "rejected"
-SIGNAL_CORRECT = "correct"
-SIGNAL_INCORRECT = "incorrect"
-SIGNALS = (SIGNAL_ACCEPTED, SIGNAL_REJECTED, SIGNAL_CORRECT, SIGNAL_INCORRECT)
-MAX_EVIDENCE_CHARS = 300
-DEFAULT_LIST_LIMIT = 100
-MAX_LIST_LIMIT = 500
-CAPTURE_TIMEOUT = 2.0
+from shared.qa_evidence import is_http_url
+
+APP = "agent-outcomes"
+AGENT_OUTCOMES_APP = APP
+OUTCOMES_APP = APP
 
 logger = logging.getLogger(__name__)
 
 
-def _strip(value: object) -> str:
-    return value.strip() if isinstance(value, str) else ""
+def absolute_links(values: Iterable[object]) -> list[str]:
+    valid = (value for value in values if isinstance(value, str) and is_http_url(value))
+    return list(dict.fromkeys(valid))
 
 
-def _normalize_agent_id(agent_id: str) -> str:
-    key = _strip(agent_id)
-    if not key:
-        raise ValueError("agent_id is required")
-    return key
-
-
-def _coerce_outcomes(doc: object) -> list[dict]:
-    entries = doc.get("outcomes") if isinstance(doc, dict) else None
-    if not isinstance(entries, list):
-        return []
-
-    outcomes = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        outcome = {
-            field: _strip(entry.get(field))
-            for field in ("id", "agent_id", "source", "signal", "timestamp")
-        }
-        if all(outcome.values()) and outcome["signal"] in SIGNALS:
-            evidence = entry.get("evidence")
-            outcome["evidence"] = (
-                evidence[:MAX_EVIDENCE_CHARS] if isinstance(evidence, str) else ""
-            )
-            outcomes.append(outcome)
-    return outcomes
+def outcome_id_for(agent_id: str, subject: str, signal: str) -> str:
+    """Return the deterministic id for an agent+story(PR/retro)+signal outcome."""
+    identity = (agent_id.strip(), subject.strip(), signal.strip())
+    return sha256(dumps(identity).encode()).hexdigest()
 
 
 async def record_outcome(
+    agent_id: str,
+    source: str,
+    signal: str,
+    *,
+    story_id: str | None = None,
+    timestamp: str,
+    evidence: str,
+    evidence_url: str | None = None,
+    evidence_links: Iterable[object] | None = None,
+    details: dict | None = None,
+) -> dict:
+    """Record an idempotent outcome keyed by agent, story (or source), and signal."""
+    subject = (story_id or "").strip() or source.strip()
+    outcome_id = outcome_id_for(agent_id, subject, signal)
+    links = absolute_links((evidence_url, *(evidence_links or ())))
+    outcome = AgentOutcome(
+        id=outcome_id,
+        agent_id=agent_id,
+        source=source,
+        signal=signal,
+        story_id=story_id,
+        timestamp=timestamp,
+        evidence=evidence,
+        evidence_url=links[0] if links else None,
+        evidence_links=links,
+        details=details if details is not None else {},
+    )
+    existing = await get_item_strict(APP, outcome_id)
+    if existing is not None:
+        return AgentOutcome.model_validate(
+            {**existing, "deduplicated": True}
+        ).model_dump()
+    await put_item(
+        APP, outcome_id, **outcome.model_dump(exclude={"id", "deduplicated"})
+    )
+    return outcome.model_dump()
+
+
+record_agent_outcome = record_outcome
+
+
+def _timestamp(outcome: AgentOutcome) -> datetime:
+    value = datetime.fromisoformat(outcome.timestamp)
+    return value.replace(tzinfo=value.tzinfo or timezone.utc)
+
+
+async def list_outcomes(
+    *, agent_id: str | None = None, signal: str | None = None, limit: int = 50
+) -> list[AgentOutcome]:
+    if not 1 <= limit <= 200:
+        raise ValueError("limit must be between 1 and 200")
+    items = await query_items(APP, strict=True)
+    try:
+        outcomes = [
+            AgentOutcome.model_validate(item)
+            for item in items
+            if (agent_id is None or item.get("agent_id") == agent_id.strip())
+            and (signal is None or item.get("signal") == signal.strip())
+        ]
+    except ValidationError as exc:
+        raise UpstreamError("Clio returned an invalid agent outcome") from exc
+    outcomes.sort(key=lambda item: item.id)
+    outcomes.sort(key=_timestamp, reverse=True)
+    return outcomes[:limit]
+
+
+SIGNAL_ACCEPTED = "accepted"
+SIGNAL_REJECTED = "rejected"
+SIGNAL_CORRECT = "correct"
+SIGNAL_INCORRECT = "incorrect"
+FEEDBACK_SIGNALS = (SIGNAL_ACCEPTED, SIGNAL_REJECTED, SIGNAL_CORRECT, SIGNAL_INCORRECT)
+FEEDBACK_CAPTURE_TIMEOUT = 2.0
+
+
+async def record_feedback_outcome(
     agent_id: str, source: str, signal: str, evidence: str = ""
 ) -> dict | None:
-    key = _normalize_agent_id(agent_id)
-    source = _strip(source)
-    signal = _strip(signal)
-    if not source:
-        raise ValueError("source is required")
-    if signal not in SIGNALS:
+    """Fail-soft capture of an admin feedback verdict into the shared outcome log."""
+    if signal not in FEEDBACK_SIGNALS:
         raise ValueError("invalid outcome signal")
-
-    digest = hashlib.sha256(f"{key}|{source}|{signal}".encode()).hexdigest()
-    outcome_id = f"out_{digest[:16]}"
+    timestamp = datetime.now(timezone.utc).isoformat()
+    short_evidence = (
+        evidence.strip()[:300]
+        if isinstance(evidence, str) and evidence.strip()
+        else "admin verdict"
+    )
     try:
-        async with asyncio.timeout(CAPTURE_TIMEOUT):
-            outcomes = _coerce_outcomes(await get_item(AGENT_OUTCOMES_APP, key))
-            for outcome in outcomes:
-                if outcome["id"] == outcome_id:
-                    return outcome
-
-            now = datetime.now(timezone.utc).isoformat()
-            outcome = {
-                "id": outcome_id,
-                "agent_id": key,
-                "source": source,
-                "signal": signal,
-                "timestamp": now,
-                "evidence": _strip(evidence)[:MAX_EVIDENCE_CHARS],
-            }
-            # shortcut: whole-document writes can race; use conditional updates for concurrent writers.
-            await put_item(
-                AGENT_OUTCOMES_APP,
-                key,
-                agent_id=key,
-                outcomes=[*outcomes, outcome],
-                updated_at=now,
-            )
-            return outcome
+        return await asyncio.wait_for(
+            record_outcome(
+                agent_id=agent_id.strip(),
+                source=source.strip(),
+                signal=signal,
+                timestamp=timestamp,
+                evidence=short_evidence,
+                details={"origin": "admin-feedback"},
+            ),
+            timeout=FEEDBACK_CAPTURE_TIMEOUT,
+        )
     except Exception as exc:
         logger.warning(
             "could not record agent outcome %s/%s/%s: %s",
-            key,
+            agent_id,
             source,
             signal,
             str(exc) or type(exc).__name__,
         )
         return None
-
-
-async def list_outcomes(
-    agent_id: str | None = None, limit: int = DEFAULT_LIST_LIMIT
-) -> list[dict]:
-    if agent_id is None:
-        docs = await query_items(AGENT_OUTCOMES_APP, strict=True)
-        outcomes = [outcome for doc in docs for outcome in _coerce_outcomes(doc)]
-    else:
-        key = _normalize_agent_id(agent_id)
-        outcomes = _coerce_outcomes(await get_item(AGENT_OUTCOMES_APP, key))
-    outcomes.sort(key=lambda outcome: outcome["timestamp"], reverse=True)
-    return outcomes[: max(1, min(MAX_LIST_LIMIT, limit))]

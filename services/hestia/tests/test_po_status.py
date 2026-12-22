@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from agent_outcomes import outcome_id_for
 from athena_client import UpstreamError
 from po_status import (
     CAPTURE_STATUS_APP,
@@ -337,5 +338,10 @@ def test_create_story_reads_real_clio_response(clio_http, story_create):
         "consumed",
     )
     outcome_doc = outcome_write.kwargs["json"]
-    assert (outcome_doc["app"], outcome_doc["id"]) == ("agent-outcomes", "ux-designer")
-    assert outcome_doc["outcomes"][0]["source"] == "s1"
+    assert (outcome_doc["app"], outcome_doc["id"]) == (
+        "agent-outcomes",
+        outcome_id_for("ux-designer", "s1", "accepted"),
+    )
+    assert outcome_doc["agent_id"] == "ux-designer"
+    assert outcome_doc["source"] == "s1"
+    assert outcome_doc["signal"] == "accepted"

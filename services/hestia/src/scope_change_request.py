@@ -7,7 +7,8 @@ import uuid
 from datetime import datetime, timezone
 
 import scope_validation
-from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED, record_outcome
+from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED
+from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
 from fail_soft import fail_soft_call

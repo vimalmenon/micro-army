@@ -20,24 +20,33 @@ def test_apollo_accept_dismiss_and_reaccept(monkeypatch):
         suggestion.update(fields)
 
     async def save_outcomes(app, key, **fields):
-        docs[app, key] = fields
+        docs[app, key] = {"app": app, "id": key, **fields}
 
     save = AsyncMock(side_effect=save_suggestion)
     outcome_save = AsyncMock(side_effect=save_outcomes)
     create = AsyncMock(
         return_value={"identifier": "COM-42", "url": "https://linear/42"}
     )
-    capture = AsyncMock(wraps=agent_outcomes.record_outcome)
+    capture = AsyncMock(wraps=agent_outcomes.record_feedback_outcome)
     monkeypatch.setattr(code_analysis, "get_item", AsyncMock(return_value=suggestion))
     monkeypatch.setattr(code_analysis, "put_item", save)
     monkeypatch.setattr(code_analysis, "record_outcome", capture)
     monkeypatch.setattr(po, "create_story", create)
     monkeypatch.setattr(
         agent_outcomes,
-        "get_item",
+        "get_item_strict",
         AsyncMock(side_effect=lambda app, key: docs.get((app, key))),
     )
     monkeypatch.setattr(agent_outcomes, "put_item", outcome_save)
+    monkeypatch.setattr(
+        agent_outcomes,
+        "query_items",
+        AsyncMock(
+            side_effect=lambda app, *, strict: [
+                doc for (a, _), doc in docs.items() if a == app
+            ]
+        ),
+    )
 
     async def exercise():
         expected = {
@@ -54,7 +63,8 @@ def test_apollo_accept_dismiss_and_reaccept(monkeypatch):
         assert await code_analysis.accept_suggestion("s1") == expected
         assert suggestion["status"] == "accepted"
         assert [
-            row["signal"] for row in await agent_outcomes.list_outcomes("code-analyst")
+            row.signal
+            for row in await agent_outcomes.list_outcomes(agent_id="code-analyst")
         ] == ["rejected", "accepted"]
 
     asyncio.run(exercise())
@@ -72,7 +82,7 @@ def test_apollo_dismiss_survives_outcome_store_failure(monkeypatch, caplog):
     )
     save = AsyncMock()
     monkeypatch.setattr(code_analysis, "put_item", save)
-    monkeypatch.setattr(agent_outcomes, "get_item", AsyncMock(return_value=None))
+    monkeypatch.setattr(agent_outcomes, "get_item_strict", AsyncMock(return_value=None))
     monkeypatch.setattr(
         agent_outcomes, "put_item", AsyncMock(side_effect=RuntimeError("Clio offline"))
     )
@@ -84,7 +94,68 @@ def test_apollo_dismiss_survives_outcome_store_failure(monkeypatch, caplog):
     save.assert_awaited_once_with(
         code_analysis.SUGGESTIONS_APP, "s1", status="dismissed"
     )
-    assert "could not record agent outcome code-analyst/s1/rejected" in caplog.text
+    assert (
+        "could not record agent outcome code-analyst/s1/rejected: Clio offline"
+        in caplog.text
+    )
+
+
+@pytest.mark.parametrize(
+    ("evidence", "expected"), [(" x" + "x" * 300, "x" * 300), ("  ", "admin verdict")]
+)
+def test_feedback_adapter_normalizes_evidence_and_deduplicates(
+    monkeypatch, evidence, expected
+):
+    get = AsyncMock(return_value=None)
+    put = AsyncMock()
+    monkeypatch.setattr(agent_outcomes, "get_item_strict", get)
+    monkeypatch.setattr(agent_outcomes, "put_item", put)
+
+    async def exercise():
+        first = await agent_outcomes.record_feedback_outcome(
+            " oracle ", " d1 ", "correct", evidence
+        )
+        assert first["agent_id"] == "oracle"
+        assert first["source"] == "d1"
+        assert first["evidence"] == expected
+        assert first["details"] == {"origin": "admin-feedback"}
+        assert first["deduplicated"] is False
+        get.return_value = first
+        repeat = await agent_outcomes.record_feedback_outcome(
+            "oracle", "d1", "correct", "new note"
+        )
+        assert repeat == {**first, "deduplicated": True}
+
+    asyncio.run(exercise())
+    put.assert_awaited_once()
+
+
+def test_feedback_adapter_rejects_unknown_signal(monkeypatch):
+    get = AsyncMock()
+    monkeypatch.setattr(agent_outcomes, "get_item_strict", get)
+    with pytest.raises(ValueError, match="invalid outcome signal"):
+        asyncio.run(agent_outcomes.record_feedback_outcome("oracle", "d1", "unknown"))
+    get.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failure", ["read", "timeout"])
+def test_feedback_adapter_survives_read_failure(monkeypatch, caplog, failure):
+    async def read(*args):
+        if failure == "read":
+            raise RuntimeError("Clio offline")
+        await asyncio.Future()
+
+    put = AsyncMock()
+    monkeypatch.setattr(agent_outcomes, "get_item_strict", AsyncMock(side_effect=read))
+    monkeypatch.setattr(agent_outcomes, "put_item", put)
+    monkeypatch.setattr(agent_outcomes, "FEEDBACK_CAPTURE_TIMEOUT", 0.01)
+    assert (
+        asyncio.run(agent_outcomes.record_feedback_outcome("oracle", "d1", "correct"))
+        is None
+    )
+    put.assert_not_awaited()
+    error = "Clio offline" if failure == "read" else "TimeoutError"
+    assert f"could not record agent outcome oracle/d1/correct: {error}" in caplog.text
 
 
 @pytest.mark.parametrize("agent", [{"agent": "content-strategist"}, {}])
