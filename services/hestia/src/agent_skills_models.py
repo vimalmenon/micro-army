@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, SkipValidation
+from pydantic import BaseModel, Field, SkipValidation, model_validator
 
 SkillScope = Literal["profile_role", "role", "profile", "shared"]
 
@@ -23,7 +23,15 @@ class AgentSkill(BaseModel):
     digest_run_id: str = ""
     created_at: str = ""
     updated_at: str = ""
+    created_by: str = ""
+    updated_by: str = ""
     history: list[dict] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def default_attribution(self) -> "AgentSkill":
+        self.created_by = self.created_by or self.agent_id
+        self.updated_by = self.updated_by or self.created_by
+        return self
 
 
 class AgentSkillAddRequest(BaseModel):
@@ -35,6 +43,14 @@ class AgentSkillAddRequest(BaseModel):
     profile_id: str | None = None
     version: SkipValidation[int] | None = None
     digest_run_id: str | None = None
+    actor: str | None = None
+
+
+class AgentSkillUpdateRequest(BaseModel):
+    name: str | None = None
+    content: str | None = None
+    description: str | None = None
+    actor: str | None = None
 
 
 class AgentSkillListResponse(BaseModel):

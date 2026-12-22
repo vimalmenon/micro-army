@@ -55,6 +55,7 @@ def test_versioned_skill_round_trip(documents):
                 "at": skill["created_at"],
                 "scope": "role",
                 "scope_id": "po",
+                "actor": "po",
             },
             {
                 "version": 3,
@@ -62,6 +63,7 @@ def test_versioned_skill_round_trip(documents):
                 "at": retired["retired_at"],
                 "scope": "role",
                 "scope_id": "po",
+                "actor": "po",
                 "from_version": 2,
                 "to_version": 3,
                 "from_status": "active",
