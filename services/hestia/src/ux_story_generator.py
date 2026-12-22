@@ -15,6 +15,7 @@ from issue_client import get_backlog
 from po import suggest_next
 from pythia_client import generate_text
 from story_states import TERMINAL_STATES as _TERMINAL_STATES
+from ux_guardrails import enforce_ux_boundary
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ def parse_candidate(text: str) -> dict | None:
 
     if not isinstance(candidate, dict):
         return None
+    candidate = enforce_ux_boundary(candidate)
 
     title = str(candidate.get("title", "")).strip()
     if not title:
@@ -84,14 +86,9 @@ def parse_candidate(text: str) -> dict | None:
     description = candidate.get("description", "")
     description = description.strip() if isinstance(description, str) else ""
 
-    priority = candidate.get("priority", DEFAULT_PRIORITY)
-    if not isinstance(priority, int):
-        priority = DEFAULT_PRIORITY
-
     return {
         "title": title,
         "description": description,
-        "priority": priority,
     }
 
 
@@ -104,6 +101,8 @@ async def generate_ux_candidate(
     existing_titles = [item.get("title", "") for item in backlog[:120]]
     prompt = f"""
 You are a UX designer identifying one genuinely useful UX improvement.
+Make visual and experience recommendations only: no code-level decisions,
+no story creation, and no priority decisions.
 
 PO recommendation:
 {recommendation}
@@ -115,12 +114,11 @@ Existing story titles (do NOT duplicate):
 {json.dumps(existing_titles)}
 
 Return ONLY a JSON object in this exact shape:
-{{"title": "...", "description": "...", "priority": 3}}
+{{"title": "...", "description": "..."}}
 
 The title should start with "{UX_PREFIX}".
-Priority must be 2=High, 3=Medium, or 4=Low.
 If no genuinely new improvement is warranted, return:
-{{"title": "", "description": "", "priority": 3}}
+{{"title": "", "description": ""}}
 """.strip()
 
     if profile is None:
@@ -203,6 +201,7 @@ async def run_ux_story_generation() -> dict:
     open_suggestions = await fail_soft_call(
         po_status.list_suggestions,
         status=po_status.STATUS_OPEN,
+        profile=profile,
         default=[],
         logger=logger,
         message="could not load open UX suggestions for dedupe",
@@ -214,18 +213,15 @@ async def run_ux_story_generation() -> dict:
         )
 
     try:
-        priority = candidate["priority"]
         stored = await po_status.create_ux_suggestion(
             candidate["title"],
             candidate["description"],
             profile=profile,
             screen="",
             viewport="",
-            severity={1: "high", 2: "high", 3: "medium", 4: "low"}.get(
-                priority, "medium"
-            ),
+            severity="medium",
             evidence_screenshot_ids=[],
-            priority=priority,
+            priority=DEFAULT_PRIORITY,
             source="UX Designer",
         )
         suggestion_id = stored["id"]

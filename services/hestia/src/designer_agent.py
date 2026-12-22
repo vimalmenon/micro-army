@@ -3,15 +3,21 @@
 import logging
 from datetime import datetime, timezone
 
+from design_profiles import (
+    profile_for_screenshot,
+    require_profile,
+    validate_design_profile,
+)
 from design_review_store import create_review, list_reviews, update_review
-from design_profiles import profile_for_screenshot, require_profile, validate_design_profile
 from design_suggest import (
     UX_DESIGNER_ID,
     UX_DESIGNER_NAME,
     UX_PROMPT_CONTRACT,
     generate_suggestions,
 )
+from fail_soft import fail_soft_call
 from screenshot_client import get_screenshot, list_screenshots
+from ux_guardrails import record_ux_review_audit
 
 logger = logging.getLogger(__name__)
 
@@ -115,10 +121,7 @@ def find_review_for_screenshot(
             review
             for review in reviews
             if review.get("target") in {review_target(screenshot_id), screenshot_id}
-            and (
-                wanted is None
-                or (review.get("profile") or "") == wanted
-            )
+            and (wanted is None or (review.get("profile") or "") == wanted)
         ),
         None,
     )
@@ -131,7 +134,9 @@ async def review_screenshot(
     profile: str | None = None,
 ) -> dict:
     screenshot_id = screenshot.get("id", "")
-    screenshot_profile = validate_design_profile(profile) or profile_for_screenshot(screenshot)
+    screenshot_profile = validate_design_profile(profile) or profile_for_screenshot(
+        screenshot
+    )
     screenshot = {**screenshot, "profile": screenshot_profile}
     if existing is not None and (existing.get("profile") or "") != screenshot_profile:
         existing = None
@@ -147,8 +152,7 @@ async def review_screenshot(
 
     result = await generate_suggestions(screenshot_id, profile=screenshot_profile)
     decision, rationale = format_review_content(screenshot, result)
-    suggestion_count = len(result.get("suggestions") or [])
-    label = screenshot_label(screenshot)
+    suggestions = result.get("suggestions") or []
     if existing is not None:
         updated = await update_review(
             existing["id"],
@@ -157,31 +161,44 @@ async def review_screenshot(
             author=AUTHOR,
             status="proposed",
         )
-        return {
-            "screenshot_id": screenshot_id,
-            "action": "updated",
-            "review_id": updated.get("id", existing["id"]),
-            "version": int(
-                updated.get("version", int(existing.get("version", 1) or 1) + 1)
-            ),
-            "suggestion_count": suggestion_count,
-            "error": "",
-        }
+        action = "updated"
+        review_id = updated.get("id", existing["id"])
+        version = int(updated.get("version", int(existing.get("version", 1) or 1) + 1))
+    else:
+        created = await create_review(
+            f"Design review: {screenshot_label(screenshot)}",
+            target=review_target(screenshot_id),
+            decision=decision,
+            rationale=rationale,
+            author=AUTHOR,
+            profile=screenshot_profile,
+        )
+        action = "created"
+        review_id = created.get("id", "")
+        version = int(created.get("version", 1) or 1)
 
-    created = await create_review(
-        f"Design review: {label}",
-        target=review_target(screenshot_id),
+    await fail_soft_call(
+        record_ux_review_audit,
+        screenshot_profile,
+        screen=screenshot.get("screen")
+        or screenshot.get("scene")
+        or screenshot.get("name")
+        or "",
+        viewport=screenshot.get("viewport") or "desktop",
+        suggestion_ids=[item["id"] for item in suggestions if item.get("id")],
+        lessons_used=result.get("lessons_used") or [],
+        review_id=review_id,
+        screenshot_id=screenshot_id,
+        action=action,
         decision=decision,
-        rationale=rationale,
-        author=AUTHOR,
-        profile=screenshot_profile,
+        level=logging.WARNING,
     )
     return {
         "screenshot_id": screenshot_id,
-        "action": "created",
-        "review_id": created.get("id", ""),
-        "version": int(created.get("version", 1) or 1),
-        "suggestion_count": suggestion_count,
+        "action": action,
+        "review_id": review_id,
+        "version": version,
+        "suggestion_count": len(suggestions),
         "error": "",
     }
 
@@ -196,7 +213,11 @@ async def run_designer_review(
         limit = DEFAULT_LIMIT
     limit = max(1, min(limit, MAX_LIMIT))
     requested_profile = require_profile(profile) if profile is not None else ""
-    reviews = await list_reviews(profile=requested_profile) if requested_profile else await list_reviews()
+    reviews = (
+        await list_reviews(profile=requested_profile)
+        if requested_profile
+        else await list_reviews()
+    )
     results = []
     errors = []
     skipped = 0
@@ -242,8 +263,7 @@ async def run_designer_review(
                     find_review_for_screenshot(
                         reviews,
                         screenshot.get("id", ""),
-                        profile=requested_profile
-                        or profile_for_screenshot(screenshot),
+                        profile=requested_profile or profile_for_screenshot(screenshot),
                     ),
                     screenshot,
                 )

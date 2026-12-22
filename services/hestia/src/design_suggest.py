@@ -7,7 +7,12 @@ from urllib.parse import urlsplit
 import httpx
 import issue_client
 import po_status
-from agent_lessons import UX_MAX_LESSONS_PER_SCOPE, inject_active_lessons
+from agent_lessons import (
+    UX_MAX_LESSONS_PER_SCOPE,
+    clear_last_injected_lessons,
+    get_last_injected_lessons,
+    inject_active_lessons,
+)
 from athena_client import UpstreamError, get_article
 from design_profiles import (
     component_library_for_profile,
@@ -17,6 +22,7 @@ from design_profiles import (
 )
 from fail_soft import fail_soft_call
 from screenshot_client import get_screenshot
+from ux_guardrails import enforce_ux_boundary
 from vision_client import analyze_image
 
 from shared.profiles import DEFAULT_STORY_PROFILE, STORY_PROFILES
@@ -111,6 +117,7 @@ async def generate_suggestions(screenshot_id: str, profile: str | None = None) -
         "profile": resolved_profile,
         "standards_article": standards_article,
         "suggestions": [],
+        "lessons_used": [],
         "warnings": warnings,
     }
 
@@ -155,6 +162,7 @@ severity must be one of "high", "medium", or "low".
 standard must name the violated standard, or be "" when none applies.
 Return no prose and no markdown fence."""
 
+    clear_last_injected_lessons(UX_DESIGNER_ID, resolved_profile)
     prompt = await inject_active_lessons(
         UX_DESIGNER_ID,
         prompt,
@@ -162,6 +170,11 @@ Return no prose and no markdown fence."""
         limit=UX_MAX_LESSONS_PER_SCOPE * 3,
         max_per_scope=UX_MAX_LESSONS_PER_SCOPE,
     )
+    result["lessons_used"] = [
+        lesson["id"]
+        for lesson in get_last_injected_lessons(UX_DESIGNER_ID, resolved_profile)
+        if lesson.get("id")
+    ]
 
     try:
         raw = await analyze_image(data_url, prompt)
@@ -194,19 +207,21 @@ Return no prose and no markdown fence."""
         message="could not load backlog for UX suggestion dedupe",
         level=logging.WARNING,
     )
+    profile = resolved_profile or _screenshot_profile(rec)
     open_suggestions = await fail_soft_call(
         po_status.list_suggestions,
         status=po_status.STATUS_OPEN,
+        profile=profile,
         default=[],
         logger=logger,
         message="could not load open UX suggestions for dedupe",
         level=logging.WARNING,
     )
     existing = [*backlog, *open_suggestions]
-    profile = _screenshot_profile(rec)
     for item in parsed:
         if not isinstance(item, dict):
             continue
+        item = enforce_ux_boundary(item)
         title = str(item.get("title") or "").strip()
         if not title and not item.get("description"):
             continue
