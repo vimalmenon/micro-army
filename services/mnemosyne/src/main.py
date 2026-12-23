@@ -60,6 +60,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Starting mnemosyne...")
     if settings.store_backend == "dynamo":
         logger.info("Using DynamoDB store table=%s", settings.dynamo_table_name)
+    elif settings.store_backend == "postgres":
+        import pg_store
+
+        pg_store.init_schema()
+        logger.info("Using Postgres store")
     else:
         init_db()
     yield
@@ -300,6 +305,12 @@ def _dynamo_readyz_ping() -> None:
         raise RuntimeError(f"DynamoDB table {settings.dynamo_table_name} is {status}")
 
 
+def _postgres_readyz_ping() -> None:
+    import pg_store
+
+    pg_store.readyz_ping()
+
+
 @app.get("/health", response_model=HealthResponse, tags=["system"])
 def health() -> HealthResponse:
     if settings.store_backend == "dynamo":
@@ -317,6 +328,23 @@ def health() -> HealthResponse:
             status="ok",
             sqlite_path="dynamodb",
             wal_mode="dynamo",
+            counts=TableCounts(**counts),
+        )
+    if settings.store_backend == "postgres":
+        import pg_store
+
+        try:
+            counts = pg_store.table_counts()
+        except Exception as exc:
+            logger.error("Postgres health probe failed: %s", exc, exc_info=True)
+            raise HTTPException(
+                status_code=503, detail="postgres health probe failed"
+            ) from exc
+        return HealthResponse(
+            service="mnemosyne",
+            status="ok",
+            sqlite_path="postgres",
+            wal_mode="postgres",
             counts=TableCounts(**counts),
         )
     conn = get_connection()
@@ -340,14 +368,18 @@ async def livez() -> dict[str, str]:
 
 @app.get("/readyz", tags=["system"])
 async def readyz() -> dict[str, str]:
-    """Run the SQLite ping off the event loop and outside the shared sync pool.
+    """Run the store ping off the event loop and outside the shared sync pool.
 
     Wait at most 0.8 seconds on the dedicated executor so an NFS lock or
     checkpoint stall yields a fast 503 instead of a multi-second queue stall.
     """
     loop = asyncio.get_running_loop()
-    dynamo = settings.store_backend == "dynamo"
-    probe = _dynamo_readyz_ping if dynamo else readyz_ping
+    if settings.store_backend == "dynamo":
+        probe, label = _dynamo_readyz_ping, "dynamodb"
+    elif settings.store_backend == "postgres":
+        probe, label = _postgres_readyz_ping, "postgres"
+    else:
+        probe, label = readyz_ping, "sqlite"
     try:
         await asyncio.wait_for(
             loop.run_in_executor(_READYZ_EXECUTOR, probe),
@@ -356,17 +388,16 @@ async def readyz() -> dict[str, str]:
     except asyncio.TimeoutError as exc:
         logger.warning(
             "readyz %s probe timed out after %.1fs",
-            "dynamodb" if dynamo else "sqlite",
+            label,
             _READYZ_TIMEOUT_SECONDS,
         )
-        detail = "dynamodb probe timed out" if dynamo else "sqlite probe timed out"
-        raise HTTPException(status_code=503, detail=detail) from exc
+        raise HTTPException(status_code=503, detail=f"{label} probe timed out") from exc
     except sqlite3.Error as exc:
         logger.warning("readyz sqlite probe failed: %s", exc)
         raise HTTPException(status_code=503, detail="sqlite probe failed") from exc
     except Exception as exc:
-        logger.warning("readyz dynamodb probe failed: %s", exc)
-        raise HTTPException(status_code=503, detail="dynamodb probe failed") from exc
+        logger.warning("readyz %s probe failed: %s", label, exc)
+        raise HTTPException(status_code=503, detail=f"{label} probe failed") from exc
     return {"status": "ok"}
 
 
