@@ -745,6 +745,7 @@ def test_review_story_returns_structured_dict():
         "technical_suggestions",
         "test_strategy",
         "ui_suggestions",
+        "component_suggestions",
     }
     mock_gen.assert_awaited_once()
     assert "Draft story" in mock_gen.await_args.args[0]
