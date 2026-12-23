@@ -158,6 +158,10 @@ def _use_dynamo() -> bool:
     return settings.store_backend == "dynamo"
 
 
+def _use_postgres() -> bool:
+    return settings.store_backend == "postgres"
+
+
 def list_issues(
     state: str | None = None,
     limit: int = 50,
@@ -171,6 +175,12 @@ def list_issues(
         import dynamo_service
 
         return dynamo_service.list_issues(
+            state, limit, offset, cursor, label, compact=compact
+        )
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.list_issues(
             state, limit, offset, cursor, label, compact=compact
         )
 
@@ -255,6 +265,12 @@ def create_issue(
         return dynamo_service.create_issue(
             title, description, priority, parent_id, actor, labels
         )
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.create_issue(
+            title, description, priority, parent_id, actor, labels
+        )
     label_list = sorted(set(labels or ()))
     validate_profile_if_present(label_list)
     conn = get_connection()
@@ -316,6 +332,10 @@ def import_issues(issues: list[dict]) -> dict:
         import dynamo_service
 
         return dynamo_service.import_issues(issues)
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.import_issues(issues)
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -466,6 +486,10 @@ def get_issue(identifier: str) -> dict | None:
         import dynamo_service
 
         return dynamo_service.get_issue(identifier)
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.get_issue(identifier)
     conn = get_connection()
     try:
         row = conn.execute(
@@ -501,6 +525,20 @@ def update_issue(
         import dynamo_service
 
         return dynamo_service.update_issue(
+            identifier,
+            title,
+            description,
+            parent=parent,
+            invalidate_qa=invalidate_qa,
+            qa_specs_revision=qa_specs_revision,
+            expected_qa_specs_revision=expected_qa_specs_revision,
+            caller=caller,
+            source=source,
+        )
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.update_issue(
             identifier,
             title,
             description,
@@ -1002,6 +1040,12 @@ def update_state(
         return dynamo_service.update_state(
             identifier, state, actor, expected_state, expected_revision
         )
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.update_state(
+            identifier, state, actor, expected_state, expected_revision
+        )
     if state not in VALID_STATES:
         raise HTTPException(status_code=400, detail=f"invalid state '{state}'")
     in_flight = _in_flight_state_updates.get()
@@ -1034,6 +1078,17 @@ def record_qa_review(
         import dynamo_service
 
         return dynamo_service.record_qa_review(
+            identifier,
+            verdict,
+            findings,
+            evidence,
+            reviewer,
+            submission_token=submission_token,
+        )
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.record_qa_review(
             identifier,
             verdict,
             findings,
@@ -1139,6 +1194,10 @@ def update_priority(identifier: str, priority: int, actor: str = "elara") -> dic
         import dynamo_service
 
         return dynamo_service.update_priority(identifier, priority, actor)
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.update_priority(identifier, priority, actor)
     if not 0 <= priority <= 4:
         raise ValueError("priority must be between 0 and 4")
 
@@ -1178,6 +1237,10 @@ def delete_issue(identifier: str) -> dict:
         import dynamo_service
 
         return dynamo_service.delete_issue(identifier)
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.delete_issue(identifier)
     conn = get_connection()
     try:
         cursor = conn.execute(
@@ -1198,6 +1261,10 @@ def find_user_by_email(email: str) -> dict | None:
         import dynamo_service
 
         return dynamo_service.find_user_by_email(email)
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.find_user_by_email(email)
     conn = get_connection()
     try:
         row = conn.execute(
@@ -1226,6 +1293,10 @@ def update_assignee(identifier: str, email: str, actor: str = "elara") -> dict:
         import dynamo_service
 
         return dynamo_service.update_assignee(identifier, email, actor)
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.update_assignee(identifier, email, actor)
     user = find_user_by_email(email)
     if not user:
         raise ValueError(f"user {email} not found")
@@ -1273,6 +1344,10 @@ def get_activity(identifier: str) -> dict:
         import dynamo_service
 
         return dynamo_service.get_activity(identifier)
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.get_activity(identifier)
     conn = get_connection()
     try:
         conn.execute("BEGIN")
@@ -1294,6 +1369,10 @@ def add_comment(identifier: str, body: str, author: str) -> dict:
         import dynamo_service
 
         return dynamo_service.add_comment(identifier, body, author)
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.add_comment(identifier, body, author)
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1332,6 +1411,10 @@ def add_label(identifier: str, label: str, actor: str = "elara") -> None:
         import dynamo_service
 
         return dynamo_service.add_label(identifier, label, actor)
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.add_label(identifier, label, actor)
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1352,6 +1435,10 @@ def remove_label(identifier: str, label: str, actor: str = "elara") -> None:
         import dynamo_service
 
         return dynamo_service.remove_label(identifier, label, actor)
+    if _use_postgres():
+        import pg_service
+
+        return pg_service.remove_label(identifier, label, actor)
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
