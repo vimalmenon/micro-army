@@ -122,47 +122,78 @@ def _candidate_stories(backlog: list[dict]) -> list[dict]:
     return [story for story in backlog if is_deletable(story, parent_ids)]
 
 
+def _extract_profile_label(story: dict) -> str:
+    """Extract profile from labels (e.g., 'profile:admin' -> 'admin')."""
+    labels = story.get("labels") or []
+    for label in labels:
+        if isinstance(label, str) and label.startswith("profile:"):
+            return label[8:]  # len("profile:") == 8
+    return "default"
+
+
+def _bucket_by_profile(candidates: list[dict]) -> dict[str, list[dict]]:
+    """Group candidates by their profile label."""
+    buckets = {}
+    for story in candidates:
+        profile = _extract_profile_label(story)
+        if profile not in buckets:
+            buckets[profile] = []
+        buckets[profile].append(story)
+    return buckets
+
+
 def find_duplicate_groups(
     backlog: list[dict], min_score: float = DEFAULT_MIN_SCORE
 ) -> list[list[dict]]:
     """Find connected duplicate clusters among deletable leaf stories."""
     candidates = _candidate_stories(backlog)
-    parents = list(range(len(candidates)))
+    
+    # Bucket by profile to reduce O(n²) comparisons
+    buckets = _bucket_by_profile(candidates)
+    
+    all_groups = []
+    for profile, bucket in buckets.items():
+        if len(bucket) < 2:
+            continue
+            
+        parents = list(range(len(bucket)))
 
-    def find(index: int) -> int:
-        while parents[index] != index:
-            parents[index] = parents[parents[index]]
-            index = parents[index]
-        return index
+        def find(index: int) -> int:
+            while parents[index] != index:
+                parents[index] = parents[parents[index]]
+                index = parents[index]
+            return index
 
-    def union(left: int, right: int) -> None:
-        left_root = find(left)
-        right_root = find(right)
-        if left_root != right_root:
-            parents[right_root] = left_root
+        def union(left: int, right: int) -> None:
+            left_root = find(left)
+            right_root = find(right)
+            if left_root != right_root:
+                parents[right_root] = left_root
 
-    for left in range(len(candidates)):
-        for right in range(left + 1, len(candidates)):
-            left_title = candidates[left].get("title") or ""
-            right_title = candidates[right].get("title") or ""
-            score = _token_overlap_ratio(left_title, right_title)
-            if score >= min_score:
-                _is_duplicate_title(
-                    left_title,
-                    [right_title],
-                    threshold=min_score,
-                )
-                union(left, right)
+        for left in range(len(bucket)):
+            for right in range(left + 1, len(bucket)):
+                left_title = bucket[left].get("title") or ""
+                right_title = bucket[right].get("title") or ""
+                score = _token_overlap_ratio(left_title, right_title)
+                if score >= min_score:
+                    _is_duplicate_title(
+                        left_title,
+                        [right_title],
+                        threshold=min_score,
+                    )
+                    union(left, right)
 
-    grouped: dict[int, list[dict]] = {}
-    for index, story in enumerate(candidates):
-        grouped.setdefault(find(index), []).append(story)
+        grouped: dict[int, list[dict]] = {}
+        for index, story in enumerate(bucket):
+            grouped.setdefault(find(index), []).append(story)
 
-    groups = [group for group in grouped.values() if len(group) >= 2]
-    groups.sort(
+        bucket_groups = [group for group in grouped.values() if len(group) >= 2]
+        all_groups.extend(bucket_groups)
+
+    all_groups.sort(
         key=lambda group: min(str(story.get("identifier") or "") for story in group)
     )
-    return groups
+    return all_groups
 
 
 async def plan_cleanup(
