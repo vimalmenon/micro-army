@@ -9,7 +9,9 @@ class Settings:
             os.getenv("MNEMOSYNE_STORE_BACKEND")
             or os.getenv("MNEMOSYNE_STORE")
             or "sqlite"
-        ).strip().lower()
+        )
+        .strip()
+        .lower()
     )
     db_path: str = field(
         default_factory=lambda: os.getenv("MNEMOSYNE_DB_PATH", "/data/mnemosyne.db")
@@ -54,6 +56,12 @@ class Settings:
     )
     dynamo_endpoint_url: str | None = field(
         default_factory=lambda: os.getenv("DYNAMO_ENDPOINT_URL")
+    )
+    database_url: str = field(
+        default_factory=lambda: (
+            os.getenv("MNEMOSYNE_DATABASE_URL") or os.getenv("DATABASE_URL") or ""
+        ).strip(),
+        repr=False,
     )
 
     @property
