@@ -49,9 +49,11 @@ SYSTEM_PROMPT = (
     "For any change touching the admin frontend (React/TSX), you MUST evaluate UI quality: "
     "mobile-friendliness (mobile-first at 375px, no horizontal scroll, responsive grid), "
     "touch targets >= 44px, accessibility (semantic HTML, keyboard, ARIA, AA contrast), and "
-    "shared-component reuse — and list any violation as a standard plus a note; raise risk "
-    "when a UI change ignores these. Ground every field in the code shown. Return only the "
-    "JSON object, no prose, no markdown fences."
+    "shared-component reuse — every new component must be generic, composable, and fit the "
+    "shared barrel (apps/admin/src/components/ui/index.tsx). When a story introduces repeated "
+    "patterns, suggest new component extraction. List any violation as a standard plus a note; "
+    "raise risk when a UI change ignores these. Ground every field in the code shown. Return "
+    "only the JSON object, no prose, no markdown fences."
 )
 
 _STOPWORDS = {
@@ -415,11 +417,15 @@ _REVIEW_SYSTEM_PROMPT = (
     "context and code evidence, review the story from BOTH a UI/UX and a technical "
     "perspective and return a STRICT JSON object with exactly these keys: "
     '{"ui_suggestions": [str], "technical_suggestions": [str], '
+    '"component_suggestions": [str], '
     '"feasibility": "high|medium|low", "risk": "low|medium|high", '
     '"affected_files": [str], "test_strategy": str, "notes": str}. '
     "UI suggestions cover mobile-friendliness (mobile-first at 375px, no horizontal "
     "scroll), user-friendliness, and design consistency. Technical suggestions cover "
     "affected services/files, feasibility, risk, dependencies, and test strategy. "
+    "Component suggestions list new shared components to extract or existing ones to "
+    "extend for maximum reusability (every new component must be generic, composable, "
+    "and fit the shared barrel apps/admin/src/components/ui/index.tsx). "
     "You are REVIEW-ONLY: do NOT create stories and do NOT set priority. Return only "
     "the JSON object, no prose, no markdown fences."
 )
@@ -429,6 +435,7 @@ def _parse_review(raw: str) -> dict:
     defaults = {
         "ui_suggestions": [],
         "technical_suggestions": [],
+        "component_suggestions": [],
         "feasibility": "medium",
         "risk": "medium",
         "affected_files": [],
@@ -453,6 +460,9 @@ def _parse_review(raw: str) -> dict:
             ],
             "technical_suggestions": [
                 str(item) for item in (payload.get("technical_suggestions") or [])
+            ],
+            "component_suggestions": [
+                str(item) for item in (payload.get("component_suggestions") or [])
             ],
             "feasibility": (
                 payload.get("feasibility")

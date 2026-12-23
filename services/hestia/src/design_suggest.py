@@ -42,7 +42,9 @@ UX_PROMPT_CONTRACT = (
     "Source of truth: the design wiki standards (the design-standards article) "
     "and the shared component library (apps/admin/src/components/ui/index.tsx). "
     "Align every suggestion with them and name the standard or shared component "
-    "it relies on."
+    "it relies on. When a screen shows a repeated pattern that would benefit from "
+    "a new shared component, suggest it as a new component candidate with a name "
+    "and purpose."
 )
 
 

@@ -1417,6 +1417,11 @@ def _format_review_block(review: dict) -> str:
         lines.extend(["", "**Technical suggestions:**"])
         lines.extend(f"- {suggestion}" for suggestion in technical_suggestions)
 
+    component_suggestions = review.get("component_suggestions")
+    if isinstance(component_suggestions, list) and component_suggestions:
+        lines.extend(["", "**Component suggestions:**"])
+        lines.extend(f"- {suggestion}" for suggestion in component_suggestions)
+
     lines.extend(
         [
             "",
