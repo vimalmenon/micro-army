@@ -148,14 +148,30 @@ def find_duplicate_groups(
     """Find connected duplicate clusters among deletable leaf stories."""
     candidates = _candidate_stories(backlog)
     
-    # Bucket by profile to reduce O(n²) comparisons
+    # Bucket by profile to reduce comparisons
     buckets = _bucket_by_profile(candidates)
     
     all_groups = []
     for profile, bucket in buckets.items():
         if len(bucket) < 2:
             continue
-            
+        
+        # Pre-tokenize all titles once
+        tokenized = []
+        for story in bucket:
+            title = story.get("title") or ""
+            tokens = _normalize_title_tokens(title)
+            tokenized.append((story, tokens))
+        
+        # Build inverted index: token -> list of story indices
+        token_to_indices: dict[str, list[int]] = {}
+        for idx, (story, tokens) in enumerate(tokenized):
+            for token in tokens:
+                if token not in token_to_indices:
+                    token_to_indices[token] = []
+                token_to_indices[token].append(idx)
+        
+        # Union-Find for grouping duplicates
         parents = list(range(len(bucket)))
 
         def find(index: int) -> int:
@@ -170,21 +186,41 @@ def find_duplicate_groups(
             if left_root != right_root:
                 parents[right_root] = left_root
 
-        for left in range(len(bucket)):
-            for right in range(left + 1, len(bucket)):
-                left_title = bucket[left].get("title") or ""
-                right_title = bucket[right].get("title") or ""
-                score = _token_overlap_ratio(left_title, right_title)
-                if score >= min_score:
+        # For each story, find candidates that share at least one token
+        checked_pairs: set[tuple[int, int]] = set()
+        for idx, (story, tokens) in enumerate(tokenized):
+            # Find all stories that share at least one token
+            candidate_indices: set[int] = set()
+            for token in tokens:
+                for other_idx in token_to_indices.get(token, []):
+                    if other_idx > idx:  # Only check each pair once
+                        candidate_indices.add(other_idx)
+            
+            # Only compute full overlap for candidates that share tokens
+            for other_idx in candidate_indices:
+                pair = (idx, other_idx)
+                if pair in checked_pairs:
+                    continue
+                checked_pairs.add(pair)
+                
+                other_story, other_tokens = tokenized[other_idx]
+                # Compute overlap ratio using pre-tokenized sets
+                if len(tokens) < 2 or len(other_tokens) < 2:
+                    continue
+                overlap = len(tokens & other_tokens) / max(1, min(len(tokens), len(other_tokens)))
+                
+                if overlap >= min_score:
+                    left_title = story.get("title") or ""
+                    right_title = other_story.get("title") or ""
                     _is_duplicate_title(
                         left_title,
                         [right_title],
                         threshold=min_score,
                     )
-                    union(left, right)
+                    union(idx, other_idx)
 
         grouped: dict[int, list[dict]] = {}
-        for index, story in enumerate(bucket):
+        for index, (story, _) in enumerate(tokenized):
             grouped.setdefault(find(index), []).append(story)
 
         bucket_groups = [group for group in grouped.values() if len(group) >= 2]
