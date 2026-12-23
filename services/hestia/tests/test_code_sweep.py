@@ -118,6 +118,7 @@ def test_expired_lease_is_replaced_and_held_after_completion(store, inventory):
         "partial": False,
     }
     assert store[lease_key]["expires_at"] > time.time()
+    assert isinstance(store[lease_key]["expires_at"], int)
     saved = store[code_sweep.CODE_SWEEP_RUNS_APP, record["run_id"]]
     assert saved == {
         "app": code_sweep.CODE_SWEEP_RUNS_APP,

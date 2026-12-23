@@ -134,7 +134,8 @@ async def run_sweep(
         CODE_SWEEP_STATE_APP,
         LEASE_ID,
         owner=run_id,
-        expires_at=now_ts + max(float(budget_seconds), 0.0) + LEASE_GRACE_SECONDS,
+        # DynamoDB rejects float; epoch seconds as int
+        expires_at=int(now_ts + max(float(budget_seconds), 0.0) + LEASE_GRACE_SECONDS),
         started_at=started_at,
         updated_at=started_at,
     )
