@@ -10,12 +10,12 @@ def test_health(client) -> None:
 
 
 def test_list_jobs(client) -> None:
-    """The seeded registry contains twenty-one jobs."""
+    """The seeded registry contains twenty-two jobs."""
     response = client.get("/api/v1/jobs")
     assert response.status_code == 200
     items = response.json()["items"]
     assert isinstance(items, list)
-    assert len(items) == 21
+    assert len(items) == 22
     assert {item["name"] for item in items} == {
         "agent-lessons-digest",
         "agent-self-improvement-alerts",
@@ -28,6 +28,7 @@ def test_list_jobs(client) -> None:
         "mnemosyne-restore-check",
         "oracle-parameter-review",
         "scope-allocation-proposal",
+        "code-analysis-sweep",
         "site-review-home",
         "site-review-vimalmenon",
         "suggest-next-refresh",
@@ -66,6 +67,7 @@ def test_k8s_only_jobs_registered_with_manifest_metadata(client) -> None:
             "scope_allocation_proposal",
             "none",
         ),
+        ("code-analysis-sweep", "0 * * * *", hk, "code_analysis_sweep", "none"),
         ("site-review-home", "0 6 * * 1", hk, "site_review_home", "none"),
         ("site-review-vimalmenon", "0 6 * * 1", hk, "site_review_vimalmenon", "none"),
         ("suggest-next-refresh", "15 * * * *", hk, "suggest_next_refresh", "none"),
