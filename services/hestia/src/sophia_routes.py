@@ -60,6 +60,7 @@ from design_review_store import (
 )
 from designer_agent import run_designer_review
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from governance_drift import build_drift_report, load_snapshot, take_snapshot
 from marker_scan import (
     build_marker_counts,
     emit_marker_stories,
@@ -135,6 +136,7 @@ from push import (
     send_test_notification,
 )
 from qa_store import answer_question, create_question, list_questions
+from scope_audit import list_audit_events
 from scope_profile_schema import ProfileValidationError, validate_allocations
 from scope_profiles import (
     ALLOCATION_NAMES,
@@ -218,6 +220,9 @@ from sophia_models import (
     EnhanceRequest,
     FocusRequest,
     FocusResponse,
+    GovernanceDriftItem,
+    GovernanceDriftResponse,
+    GovernanceSnapshotResponse,
     IdeaRequest,
     InProgressItem,
     InProgressResponse,
@@ -1042,6 +1047,65 @@ async def po_set_focus(
     """Set the current user's PO focus area."""
     result = await set_focus(claims.sub if claims else "default", body.focus)
     return FocusResponse(**result)
+
+
+@router.get(
+    "/po/governance/drift",
+    response_model=GovernanceDriftResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_governance_drift() -> GovernanceDriftResponse:
+    """Return drift between current backlog and the latest governance snapshot."""
+    try:
+        snapshot = await load_snapshot()
+    except Exception as exc:  # noqa: BLE001
+        logger.error("governance snapshot load failed: %s", exc)
+        return GovernanceDriftResponse(has_snapshot=False)
+    if snapshot is None:
+        return GovernanceDriftResponse(has_snapshot=False)
+    try:
+        items = await get_backlog(compact=True)
+        audit_events = await list_audit_events(limit=200)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("governance drift upstream failed: %s", exc)
+        return GovernanceDriftResponse(
+            has_snapshot=True,
+            snapshot_id=snapshot.id,
+            snapshot_created_at=snapshot.created_at,
+        )
+    drift_items = build_drift_report(
+        snapshot.stories, items, audit_events, snapshot_created_at=snapshot.created_at
+    )
+    return GovernanceDriftResponse(
+        has_snapshot=True,
+        snapshot_id=snapshot.id,
+        snapshot_created_at=snapshot.created_at,
+        items=[GovernanceDriftItem(**item.model_dump()) for item in drift_items],
+    )
+
+
+@router.post(
+    "/po/governance/snapshot",
+    response_model=GovernanceSnapshotResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_governance_snapshot() -> GovernanceSnapshotResponse:
+    """Take a governance snapshot of the current backlog."""
+    try:
+        snapshot = await take_snapshot()
+    except Exception as exc:  # noqa: BLE001
+        logger.error("governance snapshot failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    logger.info(
+        "governance snapshot taken: %s (%d stories)", snapshot.id, len(snapshot.stories)
+    )
+    return GovernanceSnapshotResponse(
+        id=snapshot.id,
+        created_at=snapshot.created_at,
+        story_count=len(snapshot.stories),
+    )
 
 
 @router.get(

@@ -3316,3 +3316,26 @@ class ScopeChangeIntakeListResponse(BaseModel):
 
     items: list[ScopeChangeIntakeRequest] = Field(default_factory=list)
     total: int = 0
+
+
+class GovernanceDriftItem(BaseModel):
+    kind: Literal["added", "removed", "changed"]
+    story_id: str
+    field: str | None = None
+    old_value: Any = None
+    new_value: Any = None
+    timestamp: str
+    audit_ref: str | None = None
+
+
+class GovernanceDriftResponse(BaseModel):
+    has_snapshot: bool
+    snapshot_id: str | None = None
+    snapshot_created_at: str | None = None
+    items: list[GovernanceDriftItem] = []
+
+
+class GovernanceSnapshotResponse(BaseModel):
+    id: str
+    created_at: str
+    story_count: int
