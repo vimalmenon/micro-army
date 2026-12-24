@@ -632,6 +632,8 @@ class DuplicateSuggestion(BaseModel):
     priority: int | None = None
     url: str | None = None
     score: float
+    similarity: float = 0.0
+    reason: str = ""
 
 
 class DuplicateCheckRequest(BaseModel):
@@ -641,6 +643,7 @@ class DuplicateCheckRequest(BaseModel):
 
 class DuplicateCheckResponse(BaseModel):
     suggestions: list[DuplicateSuggestion]
+    duplicates_found: bool = False
 
 
 class CreateStoryRequest(BaseModel):

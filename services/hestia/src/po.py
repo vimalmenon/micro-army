@@ -33,6 +33,7 @@ from clio_client import (
 from code_analysis import analysis_for_story, analysis_line, review_story
 from config import settings
 from delivery_outcomes import capture_qa_outcome
+from duplicate_detector import find_similar_titles
 from feature_classifier import (
     classify_story_on_create,
     list_story_features,
@@ -769,17 +770,70 @@ def _normalize_title_tokens(title: str) -> set[str]:
 async def find_duplicate_stories(
     title: str, description: str = "", limit: int = 5
 ) -> dict:
-    """Find ranked backlog stories that substantially overlap a draft story."""
-    proposed = _normalize_title_tokens(f"{title} {description}")
-    if len(proposed) < _MIN_SHARED_TOKENS:
-        return {"suggestions": []}
+    """Find ranked backlog stories that substantially overlap a draft story.
 
+    Uses both token overlap scoring and fuzzy matching (Jaccard similarity,
+    substring containment) to detect duplicates.
+    """
+    from duplicate_detector import find_similar_titles
+
+    # Get all backlog stories
     backlog = await get_backlog()
+    existing_titles = [item.get("title") for item in backlog if item.get("title")]
+
+    # Use the fuzzy detector for better matching
+    fuzzy_matches = find_similar_titles(
+        title, existing_titles, threshold=0.4, max_results=limit * 2
+    )
+
+    # Also do token-based scoring for description overlap
+    proposed = _normalize_title_tokens(f"{title} {description}")
+    title_to_item = {item.get("title"): item for item in backlog if item.get("title")}
+
     scored = []
+    seen_identifiers = set()
+
+    # Process fuzzy matches first (they have better title matching)
+    for match in fuzzy_matches:
+        item = title_to_item.get(match["title"])
+        if not item or item.get("identifier") in seen_identifiers:
+            continue
+
+        # Calculate token overlap score for description
+        item_title = item.get("title")
+        existing = _normalize_title_tokens(
+            f"{item_title} {item.get('description') or ''}"
+        )
+        token_score = 0.0
+        if len(proposed) >= _MIN_SHARED_TOKENS and len(existing) >= _MIN_SHARED_TOKENS:
+            shared = proposed & existing
+            if len(shared) >= _MIN_SHARED_TOKENS:
+                token_score = round(len(shared) / min(len(proposed), len(existing)), 3)
+
+        # Combine scores: fuzzy similarity is primary, token overlap is secondary
+        combined_score = max(match["similarity"], token_score)
+
+        if combined_score >= _DUPLICATE_SCORE_THRESHOLD:
+            scored.append(
+                {
+                    "identifier": item.get("identifier"),
+                    "title": item.get("title"),
+                    "state": item.get("state") or "",
+                    "priority": item.get("priority"),
+                    "url": item.get("url"),
+                    "score": combined_score,
+                    "similarity": match["similarity"],
+                    "reason": match["reason"],
+                }
+            )
+            seen_identifiers.add(item.get("identifier"))
+
+    # Also check token-based matches that might have been missed
     for item in backlog:
         item_title = item.get("title")
-        if not item_title:
+        if not item_title or item.get("identifier") in seen_identifiers:
             continue
+
         existing = _normalize_title_tokens(
             f"{item_title} {item.get('description') or ''}"
         )
@@ -791,6 +845,7 @@ async def find_duplicate_stories(
         score = round(len(shared) / min(len(proposed), len(existing)), 3)
         if score < _DUPLICATE_SCORE_THRESHOLD:
             continue
+
         scored.append(
             {
                 "identifier": item.get("identifier"),
@@ -799,8 +854,11 @@ async def find_duplicate_stories(
                 "priority": item.get("priority"),
                 "url": item.get("url"),
                 "score": score,
+                "similarity": score,
+                "reason": "token_overlap",
             }
         )
+        seen_identifiers.add(item.get("identifier"))
 
     scored.sort(key=lambda item: (-item["score"], item.get("identifier") or ""))
     return {"suggestions": scored[:limit]}
@@ -1679,6 +1737,33 @@ async def _resolve_generation_profile(
     return resolved, context
 
 
+async def check_story_duplicates(title: str) -> list[dict]:
+    """Check for duplicate or near-duplicate titles in the backlog.
+
+    Returns a list of similar stories with their similarity scores.
+    """
+    backlog = await get_backlog(compact=True)
+    existing_titles = [story.get("title", "") for story in backlog if story.get("title")]
+    matches = find_similar_titles(title, existing_titles, threshold=0.5, max_results=5)
+
+    # Enrich matches with story identifiers
+    title_to_story = {story.get("title"): story for story in backlog}
+    enriched = []
+    for match in matches:
+        story = title_to_story.get(match["title"])
+        if story:
+            enriched.append(
+                {
+                    "identifier": story.get("identifier"),
+                    "title": match["title"],
+                    "similarity": match["similarity"],
+                    "reason": match["reason"],
+                    "state": story.get("state"),
+                }
+            )
+    return enriched
+
+
 async def create_story(
     title: str,
     description: str = "",
@@ -1690,6 +1775,18 @@ async def create_story(
     labels: list[str] | None = None,
 ) -> dict:
     """Create a story from an approved suggestion; it carries one profile:<name> label."""
+    # Check for duplicates before creating
+    duplicates = await check_story_duplicates(title)
+    if duplicates and duplicates[0]["similarity"] >= 0.9:
+        # High-confidence duplicate — warn but proceed (caller can abort if needed)
+        logger.warning(
+            "potential duplicate detected: %r matches %s (%.2f similarity, %s)",
+            title,
+            duplicates[0]["identifier"],
+            duplicates[0]["similarity"],
+            duplicates[0]["reason"],
+        )
+
     profile, context = await _resolve_generation_profile(profile, title, description)
     choice = context.get("profile_choice") or {
         "profile": profile,

@@ -1568,8 +1568,10 @@ async def po_check_duplicates(body: DuplicateCheckRequest):
     except UpstreamError as exc:
         logger.error("upstream error checking duplicates: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
+    suggestions = [DuplicateSuggestion(**s) for s in result["suggestions"]]
     return DuplicateCheckResponse(
-        suggestions=[DuplicateSuggestion(**s) for s in result["suggestions"]]
+        suggestions=suggestions,
+        duplicates_found=len(suggestions) > 0,
     )
 
 
