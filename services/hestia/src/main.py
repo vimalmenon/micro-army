@@ -267,6 +267,19 @@ from scope_change_duplicates import (
     DuplicateFlagNotFoundError,
     resolve_duplicate_flag,
 )
+from scope_change_intake import (
+    IntakeApprovalError,
+    IntakeSignOffRequiredError,
+    ReviewerNotAssignedError,
+    apply_scope_change_intake,
+    approve_scope_change_intake,
+    assign_reviewers,
+    create_scope_change_intake,
+    get_scope_change_intake_request,
+    list_scope_change_intake_requests,
+    reject_scope_change_intake,
+    transition_scope_change_intake,
+)
 from scope_change_lifecycle import (
     ReviewerRequiredError,
     TransitionConflictError,
@@ -291,24 +304,13 @@ from scope_change_request import (
     preview_change_request_impact,
     reject_change_request,
 )
-from scope_change_intake import (
-    IntakeApprovalError,
-    IntakeSignOffRequiredError,
-    ReviewerNotAssignedError,
-    apply_scope_change_intake,
-    approve_scope_change_intake,
-    assign_reviewers,
-    create_scope_change_intake,
-    get_scope_change_intake_request,
-    list_scope_change_intake_requests,
-    reject_scope_change_intake,
-    transition_scope_change_intake,
-)
 from scope_change_stories import (
     ScopeChangeNotApprovedError,
     create_stories_for_change_request,
 )
 from scope_drift import run_profile_drift_check, run_scope_drift_check
+from scope_events import list_scope_change_events
+from scope_events_models import ScopeChangeEvent, ScopeChangeEventListResponse
 from scope_profile_health import run_profile_health_check
 from scope_profile_schema import (
     SCOPE_PROFILE_SCHEMA,
@@ -423,10 +425,6 @@ from sophia_models import (
     ScopeApprovalRequest,
     ScopeAuditEvent,
     ScopeAuditEventListResponse,
-    ScopeChangeRequest,
-    ScopeChangeRequestCreate,
-    ScopeChangeRequestListResponse,
-    ScopeChangeRequestReview,
     ScopeChangeIntakeApplyRequest,
     ScopeChangeIntakeAssignReviewersRequest,
     ScopeChangeIntakeCreate,
@@ -434,6 +432,10 @@ from sophia_models import (
     ScopeChangeIntakeRequest,
     ScopeChangeIntakeReviewRequest,
     ScopeChangeIntakeTransitionRequest,
+    ScopeChangeRequest,
+    ScopeChangeRequestCreate,
+    ScopeChangeRequestListResponse,
+    ScopeChangeRequestReview,
     ScopeConflict,
     ScopeDriftDormantFeature,
     ScopeDriftResponse,
@@ -3921,6 +3923,27 @@ async def get_oracle_scope_audit(
         )
         return ScopeAuditEventListResponse(
             items=[ScopeAuditEvent(**event) for event in events]
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.get(
+    "/api/v1/scope-events",
+    response_model=ScopeChangeEventListResponse,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def get_scope_change_events(
+    limit: int = Query(50, ge=1, le=200),
+    profile: str | None = Query(None),
+) -> ScopeChangeEventListResponse:
+    """Return recent scope-change events and downstream propagation results."""
+    try:
+        events = await list_scope_change_events(limit, profile=profile)
+        return ScopeChangeEventListResponse(
+            items=[ScopeChangeEvent(**event) for event in events],
+            total=len(events),
         )
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc))

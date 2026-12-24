@@ -97,6 +97,14 @@ def _stub_guardrail_run_capture(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _stub_scope_event_writes(monkeypatch):
+    """Keep scope-change event persistence offline for unrelated tests."""
+    import scope_events
+
+    monkeypatch.setattr(scope_events, "put_item", AsyncMock(return_value={}))
+
+
+@pytest.fixture(autouse=True)
 def _stub_post_ship_verification(monkeypatch):
     """Keep post-ship verification hooks offline for unrelated tests."""
     import post_ship_verification

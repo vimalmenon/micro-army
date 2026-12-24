@@ -5,6 +5,7 @@ import difflib
 import logging
 from datetime import datetime, timezone
 
+import scope_events
 from clio_client import get_item, get_item_strict, put_item
 from oracle_scope import get_scope, set_scope
 from scope_audit import record_allocation_change, record_profile_change
@@ -638,6 +639,34 @@ async def update_profile(
         )
     except Exception as exc:  # audit is best-effort; the edit already persisted
         logger.error("profile edit audit write failed: %s", exc)
+    changed_fields = [
+        field
+        for field in (
+            "label",
+            "scope_text",
+            "in_scope",
+            "out_of_scope",
+            "business_intent",
+        )
+        if field in payload
+    ]
+    try:
+        await scope_events.emit_scope_change(
+            profile=name,
+            scope_kind="profile",
+            from_version=from_version,
+            to_version=to_version,
+            action="profile_updated",
+            actor=actor,
+            changed_fields=changed_fields,
+            scope_snapshot={
+                "scope_text": profile.get("scope_text", ""),
+                "in_scope": profile.get("in_scope", []),
+                "out_of_scope": profile.get("out_of_scope", []),
+            },
+        )
+    except Exception as exc:  # event emission is best-effort; edit already persisted
+        logger.error("profile update event emission failed: %s", exc)
     return profile
 
 
@@ -693,10 +722,29 @@ async def activate_profile(
         updated_by=f"activate:{name}",
         validate=False,
     )
+    previous_active = collection["active_profile"]
     collection["active_profile"] = name
     profile["last_applied_at"] = _now()
     profile["last_applied_by"] = actor
     await _save_collection(collection)
+    try:
+        await scope_events.emit_scope_change(
+            profile=name,
+            scope_kind="profile",
+            from_version=0,
+            to_version=int(new_scope.get("version") or 0),
+            action="profile_activated",
+            actor=actor,
+            reason=f"activated profile {name} (was {previous_active})",
+            changed_fields=["active_profile", "scope"],
+            scope_snapshot={
+                "scope_text": profile.get("scope_text", ""),
+                "in_scope": profile.get("in_scope", []),
+                "out_of_scope": profile.get("out_of_scope", []),
+            },
+        )
+    except Exception as exc:  # event emission is best-effort; activation persisted
+        logger.error("profile activation event emission failed: %s", exc)
     return {
         "active_profile": name,
         "profile": profile,

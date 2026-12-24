@@ -18,6 +18,47 @@ TELEMETRY_FRESH = "fresh"
 TELEMETRY_STALE = "stale"
 TELEMETRY_NO_DATA = "no_data"
 
+_ANALYTICS_SCOPE_CONTEXT: dict | None = None
+_ANALYTICS_SCOPE_GENERATION = 0
+
+
+async def refresh_scope_context(event: dict) -> dict:
+    """Refresh/invalidate analytics scope context on a scope-change event (COM-822)."""
+    global _ANALYTICS_SCOPE_CONTEXT, _ANALYTICS_SCOPE_GENERATION
+    scope = event.get("scope") if isinstance(event.get("scope"), dict) else {}
+    _ANALYTICS_SCOPE_GENERATION += 1
+    _ANALYTICS_SCOPE_CONTEXT = {
+        "target": "analytics",
+        "status": "refreshed",
+        "event_id": str(event.get("id") or ""),
+        "profile": str(event.get("profile") or ""),
+        "scope_version": int(event.get("version") or 0),
+        "action": str(event.get("action") or ""),
+        "scope_text": str(scope.get("scope_text") or ""),
+        "in_scope": [str(item) for item in (scope.get("in_scope") or [])],
+        "out_of_scope": [str(item) for item in (scope.get("out_of_scope") or [])],
+        "refreshed_at": datetime.now(timezone.utc).isoformat(),
+        "generation": _ANALYTICS_SCOPE_GENERATION,
+    }
+    return dict(_ANALYTICS_SCOPE_CONTEXT)
+
+
+def get_scope_context() -> dict | None:
+    """Return the analytics scope context last refreshed by a scope event."""
+    return (
+        dict(_ANALYTICS_SCOPE_CONTEXT) if _ANALYTICS_SCOPE_CONTEXT is not None else None
+    )
+
+
+def get_scope_generation() -> int:
+    return _ANALYTICS_SCOPE_GENERATION
+
+
+def clear_scope_context() -> None:
+    global _ANALYTICS_SCOPE_CONTEXT, _ANALYTICS_SCOPE_GENERATION
+    _ANALYTICS_SCOPE_CONTEXT = None
+    _ANALYTICS_SCOPE_GENERATION = 0
+
 
 def _merge_series(series: list[dict]) -> list[dict]:
     """Sum values across Prometheus series at each timestamp."""
