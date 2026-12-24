@@ -1923,7 +1923,7 @@ class TestFindDuplicateStories:
             result = asyncio.run(find_duplicate_stories("Fix"))
 
         assert result == {"suggestions": []}
-        get_backlog.assert_not_awaited()
+        get_backlog.assert_awaited_once()
 
     def test_respects_limit(self):
         backlog = [
@@ -1968,6 +1968,8 @@ class TestFindDuplicateStories:
             "priority",
             "url",
             "score",
+            "similarity",
+            "reason",
         }
 
     def test_skips_low_signal_and_unrelated_items(self):
