@@ -26,6 +26,8 @@ PROFILE_FEATURES: dict[str, tuple[str, ...]] = {
         "Q&A",
         "Wiki",
         "Observability",
+        "Governance",
+        "Security",
     ),
 }
 

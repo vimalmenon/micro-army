@@ -2929,6 +2929,21 @@ class FeatureCatalogListResponse(BaseModel):
     items: list[FeatureCatalogEntry] = []
 
 
+class FeatureCatalogUpsertRequest(BaseModel):
+    """Create or update a feature catalog entry (self-improving PO)."""
+
+    key: str
+    name: str | None = None
+    description: str | None = None
+    status: str | None = None
+    owning_agent: str | None = None
+    canonical_feature_key: str | None = None
+    aliases: list[str] | None = None
+    docs_slug: str | None = None
+    routes: list[str] | None = None
+    api_endpoints: list[str] | None = None
+
+
 class IntentInfo(BaseModel):
     key: str
     label: str

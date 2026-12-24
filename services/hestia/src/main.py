@@ -127,7 +127,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, Response
-from feature_catalog import build_feature_catalog
+from feature_catalog import build_feature_catalog, upsert_feature_catalog_entry
 from feature_classifier import (
     classify_backlog,
     feature_stories,
@@ -363,6 +363,7 @@ from sophia_models import (
     DigestLatestResponse,
     FeatureCatalogEntry,
     FeatureCatalogListResponse,
+    FeatureCatalogUpsertRequest,
     FocusAreaActivateRequest,
     FocusAreaAddRequest,
     FocusAreaClearRequest,
@@ -3244,6 +3245,40 @@ async def get_feature(key: str):
         if entry["key"] == key:
             return FeatureCatalogEntry(**entry)
     raise HTTPException(status_code=404, detail=f"feature {key} not found")
+
+
+@app.post(
+    "/api/v1/features",
+    response_model=FeatureCatalogEntry,
+    tags=["features"],
+    dependencies=[Depends(require_admin)],
+)
+async def upsert_feature(body: FeatureCatalogUpsertRequest):
+    """Create or update a feature catalog entry (self-improving PO).
+
+    Lets the Product Owner define a new category (e.g. Governance) and have it
+    surface in the feature catalog and story classification without a code
+    change.
+    """
+    fields = body.model_dump(exclude_none=True)
+    key = fields.pop("key")
+    try:
+        stored = await upsert_feature_catalog_entry({"id": key, **fields})
+        return FeatureCatalogEntry(
+            key=key,
+            name=stored.get("name") or key,
+            description=stored.get("description") or "",
+            status=stored.get("status") or "live",
+            owning_agent=stored.get("owning_agent") or "",
+            canonical_feature_key=stored.get("canonical_feature_key"),
+            aliases=stored.get("aliases") or [],
+            docs_slug=stored.get("docs_slug"),
+            routes=stored.get("routes") or [],
+            api_endpoints=stored.get("api_endpoints") or [],
+            source="manual",
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 # ─── Oracle (business decision-maker) ────────

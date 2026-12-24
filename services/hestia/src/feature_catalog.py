@@ -39,6 +39,8 @@ FEATURE_ROUTES: dict[str, list[str]] = {
     ],
     "seo": ["/seo"],
     "content-strategy": ["/content-strategy"],
+    "governance": ["/governance"],
+    "security": ["/security"],
 }
 
 FEATURE_API_ENDPOINTS: dict[str, list[str]] = {
@@ -68,6 +70,8 @@ FEATURE_API_ENDPOINTS: dict[str, list[str]] = {
         "POST /api/v1/site-suggestions/{id}/create-story",
         "POST /api/v1/site-suggestions/{id}/dismiss",
     ],
+    "governance": ["GET /api/v1/features", "POST /api/v1/features"],
+    "security": ["GET /api/v1/features", "POST /api/v1/features"],
 }
 
 FEATURE_DESCRIPTIONS: dict[str, str] = {
@@ -83,6 +87,8 @@ FEATURE_DESCRIPTIONS: dict[str, str] = {
     "observability": "Cluster health, alerts, metrics, logs, and release notes.",
     "seo": "SEO agent — reviews the sites and proposes search-visibility improvements.",
     "content-strategy": "Content Strategist — reviews the sites and proposes content improvements.",
+    "governance": "Governance and compliance — policies, audits, and regulatory requirements.",
+    "security": "Security — vulnerability management, access control, and security hardening.",
 }
 
 FEATURE_OWNING_AGENTS: dict[str, str] = {
@@ -98,6 +104,8 @@ FEATURE_OWNING_AGENTS: dict[str, str] = {
     "observability": "Observability",
     "seo": "SEO Agent",
     "content-strategy": "Content Strategist Agent",
+    "governance": "Governance Officer",
+    "security": "Security Officer",
 }
 
 FEATURE_DOC_SLUGS: dict[str, str] = {
@@ -113,6 +121,8 @@ FEATURE_DOC_SLUGS: dict[str, str] = {
     "observability": "observability",
     "seo": "seo",
     "content-strategy": "content-strategy",
+    "governance": "governance",
+    "security": "security",
 }
 
 
@@ -136,6 +146,21 @@ KOKORO_FEATURE_ENTRY: dict[str, object] = {
 STATIC_FEATURE_ENTRIES: dict[str, dict[str, object]] = {
     "kokoro": KOKORO_FEATURE_ENTRY,
 }
+
+
+async def upsert_feature_catalog_entry(entry: dict) -> dict:
+    """Create or update a feature catalog record (self-improving PO).
+
+    Persists the given fields to the FEATURE_CATALOG_APP store and drops the
+    catalog cache so the change is visible on the next build. Returns the
+    stored record.
+    """
+    key = entry.get("id") or entry.get("key")
+    if not key:
+        raise ValueError("feature catalog entry needs a key")
+    stored = await put_item(FEATURE_CATALOG_APP, key, **entry)
+    invalidate_feature_catalog_cache()
+    return stored
 
 
 async def seed_feature_catalog() -> int:

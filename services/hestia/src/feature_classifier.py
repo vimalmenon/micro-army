@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+import time
 from datetime import datetime, timezone
 
 from agent_lessons import inject_lessons
@@ -45,6 +46,8 @@ FEATURE_KEYS: dict[str, dict[str, object]] = {
     "observability": {"name": "Observability", "aliases": []},
     "seo": {"name": "SEO", "aliases": []},
     "content-strategy": {"name": "Content Strategy", "aliases": ["content strategist"]},
+    "governance": {"name": "Governance", "aliases": ["compliance", "policy"]},
+    "security": {"name": "Security", "aliases": ["audit"]},
 }
 
 SLUG_BY_FEATURE: dict[str, str] = {
@@ -57,6 +60,39 @@ CANONICAL_FEATURES: list[str] = [str(entry["name"]) for entry in FEATURE_KEYS.va
 validate_profile_features(CANONICAL_FEATURES)
 
 _ON_CREATE_CLASSIFY_TIMEOUT = 15.0
+
+# Feature catalog store that holds manually-added (self-improving) categories.
+FEATURE_CATALOG_APP = "feature-catalog"
+
+_dynamic_feature_cache: tuple[float, list[str]] | None = None
+_DYNAMIC_FEATURE_TTL_SECONDS = 300.0
+
+
+async def _load_dynamic_features() -> list[str]:
+    """Return feature names added through the self-improving PO API.
+
+    Reads the feature-catalog store for manually-added entries whose canonical
+    feature key is not already in the hardcoded list, and returns their names so
+    ``classify_story`` can recognise them. Cached briefly to avoid a Clio read
+    per classification.
+    """
+    global _dynamic_feature_cache
+    now = time.monotonic()
+    if _dynamic_feature_cache is not None and now < _dynamic_feature_cache[0]:
+        return _dynamic_feature_cache[1]
+    try:
+        items = await query_items(FEATURE_CATALOG_APP)
+        known = {feature.casefold() for feature in CANONICAL_FEATURES}
+        names: list[str] = []
+        for item in items:
+            name = item.get("canonical_feature_key") or item.get("name")
+            if isinstance(name, str) and name and name.casefold() not in known:
+                names.append(name)
+        _dynamic_feature_cache = (now + _DYNAMIC_FEATURE_TTL_SECONDS, names)
+        return names
+    except Exception:
+        logger.warning("failed to load dynamic features", exc_info=True)
+        return (_dynamic_feature_cache[1] if _dynamic_feature_cache else [])
 
 
 def match_feature(text: str | None) -> str | None:
@@ -127,7 +163,10 @@ profile_for_story = suggested_profile_for_story
 
 async def classify_story(story: dict) -> str:
     """Classify a story into one canonical feature area."""
-    features = "\n".join(f"- {feature}" for feature in CANONICAL_FEATURES)
+    dynamic = await _load_dynamic_features()
+    features = "\n".join(
+        f"- {feature}" for feature in [*CANONICAL_FEATURES, *dynamic]
+    )
     prompt = (
         "Classify this Linear story into exactly one of the canonical feature "
         'areas below, or return exactly "unclassified". Do not invent or explain '
@@ -144,7 +183,7 @@ async def classify_story(story: dict) -> str:
     reply = await generate_text(prompt, system=system)
     normalized = reply.strip().strip("\"'").strip()
 
-    for feature in CANONICAL_FEATURES:
+    for feature in [*CANONICAL_FEATURES, *dynamic]:
         if normalized.casefold() == feature.casefold():
             return feature
     if normalized.casefold() == "unclassified":
@@ -177,7 +216,8 @@ async def classify_story_on_create(
                 ),
                 timeout=_ON_CREATE_CLASSIFY_TIMEOUT,
             )
-        if feature in CANONICAL_FEATURES:
+        known = set(CANONICAL_FEATURES) | set(await _load_dynamic_features())
+        if feature in known:
             suggestion = profile_suggestion(
                 {"title": title, "description": description, "labels": labels or []},
                 feature,
