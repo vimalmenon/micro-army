@@ -482,7 +482,8 @@ class TestPoCreateStory:
 
         assert resp.status_code == 200
         assert resp.json()["identifier"] == "COM-157"
-        assert create_mock.await_args.args[-1] == "vimalmenon"
+        assert create_mock.await_args.args[-2] == "vimalmenon"
+        assert create_mock.await_args.args[-1] == []
 
     def test_profile_is_optional(self, client):
         with patch(
@@ -493,7 +494,8 @@ class TestPoCreateStory:
 
         assert resp.status_code == 200
         create_mock.assert_awaited_once()
-        assert create_mock.await_args.args[-1] is None
+        assert create_mock.await_args.args[-2] is None
+        assert create_mock.await_args.args[-1] == []
 
     def test_rejects_an_unknown_profile(self, client):
         with patch("sophia_routes.create_story", new=AsyncMock()) as create_mock:
