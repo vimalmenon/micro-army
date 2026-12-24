@@ -2930,7 +2930,114 @@ async def assign_story_to_epic(identifier: str, epic_identifier: str) -> dict:
         raise ValueError(f"story {story_id} already has an epic")
 
     await update_issue(story_id, parent_id=epic_id)
+    await _audit("story_epic_assign", story_id, detail=f"epic={epic_id}")
     return {"identifier": story_id, "epic_identifier": epic_id}
+
+
+async def bulk_update_priority(
+    identifiers: list[str], priority: int, *, actor: str = "admin"
+) -> dict:
+    """Set priority on many backlog stories in one call.
+
+    Each identifier is processed independently; a single failure does not abort
+    the rest. Every successful update is recorded in the governance audit log
+    with the same ``story_priority`` action as the single-story endpoint.
+    """
+    if not isinstance(identifiers, list) or not identifiers:
+        raise ValueError("at least one story identifier is required")
+    if (
+        not isinstance(priority, int)
+        or isinstance(priority, bool)
+        or priority < 0
+        or priority > 4
+    ):
+        raise ValueError("priority must be 0-4")
+    seen: list[str] = []
+    for raw in identifiers:
+        text = str(raw or "").strip()
+        if text and text not in seen:
+            seen.append(text)
+    if not seen:
+        raise ValueError("at least one story identifier is required")
+    updated: list[dict] = []
+    failed: list[dict] = []
+    for identifier in seen:
+        try:
+            await _ensure_editable(identifier)
+            result = await update_priority(identifier, priority)
+            await _audit(
+                "story_priority",
+                identifier,
+                detail=f"priority={priority}",
+            )
+            updated.append(
+                {
+                    "identifier": identifier,
+                    "priority": (
+                        result.get("priority", priority)
+                        if isinstance(result, dict)
+                        else priority
+                    ),
+                }
+            )
+        except UpstreamError as exc:
+            failed.append({"identifier": identifier, "error": str(exc)})
+        except ValueError as exc:
+            failed.append({"identifier": identifier, "error": str(exc)})
+        except Exception as exc:  # noqa: BLE001 — best-effort per story
+            failed.append({"identifier": identifier, "error": str(exc)})
+    return {
+        "updated": updated,
+        "failed": failed,
+        "priority": priority,
+        "actor": actor,
+    }
+
+
+async def bulk_assign_epic(
+    identifiers: list[str], epic_identifier: str, *, actor: str = "admin"
+) -> dict:
+    """Assign many backlog stories to the same epic in one call.
+
+    Each identifier is processed independently; a single failure does not abort
+    the rest. Every successful assignment is recorded in the governance audit
+    log with the same ``story_epic_assign`` action as the single-story endpoint.
+    """
+    if not isinstance(identifiers, list) or not identifiers:
+        raise ValueError("at least one story identifier is required")
+    epic_id = str(epic_identifier or "").strip()
+    if not epic_id:
+        raise ValueError("epic identifier is required")
+    seen: list[str] = []
+    for raw in identifiers:
+        text = str(raw or "").strip()
+        if text and text not in seen:
+            seen.append(text)
+    if not seen:
+        raise ValueError("at least one story identifier is required")
+    updated: list[dict] = []
+    failed: list[dict] = []
+    for identifier in seen:
+        try:
+            await assign_story_to_epic(identifier, epic_id)
+            await _audit(
+                "story_epic_assign",
+                identifier,
+                detail=f"epic={epic_id}",
+            )
+            updated.append({"identifier": identifier, "epic_identifier": epic_id})
+        except UpstreamError as exc:
+            failed.append({"identifier": identifier, "error": str(exc)})
+        except ValueError as exc:
+            failed.append({"identifier": identifier, "error": str(exc)})
+        except Exception as exc:  # noqa: BLE001 — best-effort per story
+            failed.append({"identifier": identifier, "error": str(exc)})
+    return {
+        "updated": updated,
+        "failed": failed,
+        "epic_identifier": epic_id,
+        "actor": actor,
+    }
 
 
 def _story_dict(item: dict) -> dict:

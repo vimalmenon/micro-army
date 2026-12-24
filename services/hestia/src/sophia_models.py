@@ -752,6 +752,42 @@ class PriorityResponse(BaseModel):
     priority: int | None = None
 
 
+class BulkPriorityRequest(BaseModel):
+    identifiers: list[str]
+    priority: int
+
+
+class BulkPriorityStoryResult(BaseModel):
+    identifier: str
+    priority: int | None = None
+    error: str | None = None
+
+
+class BulkPriorityResponse(BaseModel):
+    updated: list[BulkPriorityStoryResult] = Field(default_factory=list)
+    failed: list[BulkPriorityStoryResult] = Field(default_factory=list)
+    priority: int
+    actor: str = ""
+
+
+class BulkAssignEpicRequest(BaseModel):
+    identifiers: list[str]
+    epic_identifier: str = Field(..., min_length=1)
+
+
+class BulkAssignEpicStoryResult(BaseModel):
+    identifier: str
+    epic_identifier: str = ""
+    error: str | None = None
+
+
+class BulkAssignEpicResponse(BaseModel):
+    updated: list[BulkAssignEpicStoryResult] = Field(default_factory=list)
+    failed: list[BulkAssignEpicStoryResult] = Field(default_factory=list)
+    epic_identifier: str
+    actor: str = ""
+
+
 class ReorderStoryRequest(BaseModel):
     identifier: str
     before_identifier: str | None = None

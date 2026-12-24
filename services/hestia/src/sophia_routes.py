@@ -79,6 +79,8 @@ from po import (
     build_coverage_gaps,
     build_roadmap,
     build_traceability,
+    bulk_assign_epic,
+    bulk_update_priority,
     burn_down,
     complete_story,
     create_story,
@@ -169,6 +171,10 @@ from sophia_models import (
     BacklogItem,
     BacklogResponse,
     BackRequest,
+    BulkAssignEpicRequest,
+    BulkAssignEpicResponse,
+    BulkPriorityRequest,
+    BulkPriorityResponse,
     BurndownResponse,
     CaptureSourceStatus,
     CaptureStatusResponse,
@@ -2110,6 +2116,44 @@ async def po_set_priority(identifier: str, body: PriorityRequest):
         logger.error("story priority update failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return PriorityResponse(**result)
+
+
+@router.post(
+    "/po/stories/bulk-priority",
+    response_model=BulkPriorityResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_bulk_set_priority(body: BulkPriorityRequest) -> BulkPriorityResponse:
+    """Set priority on many backlog stories in one call (governance audited)."""
+    if body.priority < 0 or body.priority > 4:
+        raise HTTPException(status_code=400, detail="priority must be 0-4")
+    try:
+        result = await bulk_update_priority(body.identifiers, body.priority)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        logger.error("bulk priority update failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return BulkPriorityResponse(**result)
+
+
+@router.post(
+    "/po/stories/bulk-assign-epic",
+    response_model=BulkAssignEpicResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_bulk_assign_epic(body: BulkAssignEpicRequest) -> BulkAssignEpicResponse:
+    """Assign many backlog stories to the same epic in one call (governance audited)."""
+    try:
+        result = await bulk_assign_epic(body.identifiers, body.epic_identifier)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        logger.error("bulk epic assign failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return BulkAssignEpicResponse(**result)
 
 
 @router.post(
