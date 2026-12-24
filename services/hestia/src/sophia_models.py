@@ -646,6 +646,32 @@ class DuplicateCheckResponse(BaseModel):
     duplicates_found: bool = False
 
 
+class DuplicateStoryInfo(BaseModel):
+    identifier: str
+    title: str
+    state: str = ""
+    priority: int | None = None
+
+
+class DuplicatePair(BaseModel):
+    story_a: DuplicateStoryInfo
+    story_b: DuplicateStoryInfo
+    similarity: float
+    shared_tokens: list[str]
+
+
+class DuplicateCluster(BaseModel):
+    stories: list[DuplicateStoryInfo]
+
+
+class DuplicateScanResponse(BaseModel):
+    pairs: list[DuplicatePair]
+    clusters: list[list[DuplicateStoryInfo]]
+    total_active: int
+    total_duplicates: int
+    error: str | None = None
+
+
 class CreateStoryRequest(BaseModel):
     title: str
     description: str = ""
