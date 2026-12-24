@@ -20,6 +20,25 @@ def test_rag_answer_and_error(client):
         assert client.post("/rag/answer", json={"question": "q"}).status_code == 502
 
 
+def test_query_endpoint_and_error(client):
+    mock_answer = AsyncMock(return_value={"answer": "a", "sources": [], "actions": []})
+    with patch("main.rag.answer", new=mock_answer):
+        response = client.post(
+            "/query",
+            json={
+                "question": "q",
+                "history": [{"question": "prev", "answer": "prior"}],
+            },
+        )
+    assert response.status_code == 200
+    assert response.json() == {"answer": "a", "sources": [], "actions": []}
+    mock_answer.assert_awaited_once_with(
+        "q", history=[{"question": "prev", "answer": "prior"}]
+    )
+    with patch("main.rag.answer", new=AsyncMock(side_effect=UpstreamError("bad"))):
+        assert client.post("/query", json={"question": "q"}).status_code == 502
+
+
 def test_ask_loads_and_persists(client):
     with (
         patch(

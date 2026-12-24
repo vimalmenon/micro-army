@@ -36,6 +36,10 @@ def _headers(request: Request) -> dict[str, str]:
 
 
 async def _proxy_rag(path: str, request: Request) -> Response:
+    if not settings.rag_orchestrator_enabled:
+        raise HTTPException(
+            status_code=503, detail="rag-orchestrator disabled by feature flag"
+        )
     url = f"{settings.rag_svc_url.rstrip('/')}/rag/{path}"
     try:
         async with httpx.AsyncClient(
@@ -95,6 +99,14 @@ async def test_integration_upstream(integration_id: str) -> dict[str, Any]:
     result instead of raising.
     """
     tested_at = datetime.now(timezone.utc).isoformat()
+    if not settings.rag_orchestrator_enabled:
+        return {
+            "integration_id": integration_id,
+            "success": False,
+            "message": "rag-orchestrator disabled by feature flag",
+            "details": {},
+            "tested_at": tested_at,
+        }
     url = (
         f"{settings.rag_svc_url.rstrip('/')}/rag/"
         f"integrations/{quote(integration_id, safe='')}/test"

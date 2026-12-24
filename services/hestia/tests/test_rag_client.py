@@ -84,3 +84,27 @@ def test_non_200_raises_upstream_error():
             asyncio.run(rag_client.ask_logs("q"))
         with pytest.raises(UpstreamError, match="503"):
             asyncio.run(rag_client.generate_text("p"))
+
+
+def test_query_calls_query_endpoint():
+    response = _response(200, {"answer": "a", "sources": [], "actions": []})
+    client = _client(response)
+    with patch("rag_client.httpx.AsyncClient", return_value=client):
+        result = asyncio.run(rag_client.query("q", history=[]))
+    assert result == response.json.return_value
+    assert client.request.await_args.args == (
+        "POST",
+        "http://rag-orchestrator.microservices.svc.cluster.local:8000/query",
+    )
+
+
+def test_disabled_feature_flag_short_circuits(monkeypatch):
+    from config import settings
+
+    monkeypatch.setattr(settings, "rag_orchestrator_enabled", False)
+    with patch("rag_client.httpx.AsyncClient") as factory:
+        with pytest.raises(UpstreamError, match="feature flag"):
+            asyncio.run(rag_client.query("q"))
+        with pytest.raises(UpstreamError, match="feature flag"):
+            asyncio.run(rag_client.generate_text("p"))
+    factory.assert_not_called()
