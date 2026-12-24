@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 
 import pythia_client
 from agent_lessons import inject_lessons
@@ -11,6 +12,42 @@ from rag_client import answer as rag_answer
 logger = logging.getLogger(__name__)
 
 INTENT_AGENT_ID = "intent-router"
+
+_SCOPE_CONTEXT: dict | None = None
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def refresh_scope_context(event: dict) -> dict:
+    """Refresh cached scope context from a scope-change event (COM-822)."""
+    global _SCOPE_CONTEXT
+    scope = event.get("scope") if isinstance(event.get("scope"), dict) else {}
+    _SCOPE_CONTEXT = {
+        "target": "intent_routing",
+        "status": "refreshed",
+        "event_id": str(event.get("id") or ""),
+        "profile": str(event.get("profile") or ""),
+        "scope_version": int(event.get("version") or 0),
+        "action": str(event.get("action") or ""),
+        "scope_text": str(scope.get("scope_text") or ""),
+        "in_scope": [str(item) for item in (scope.get("in_scope") or [])],
+        "out_of_scope": [str(item) for item in (scope.get("out_of_scope") or [])],
+        "refreshed_at": _now(),
+    }
+    return dict(_SCOPE_CONTEXT)
+
+
+def get_scope_context() -> dict | None:
+    """Return the scope context last refreshed by a scope-change event."""
+    return dict(_SCOPE_CONTEXT) if _SCOPE_CONTEXT is not None else None
+
+
+def clear_scope_context() -> None:
+    global _SCOPE_CONTEXT
+    _SCOPE_CONTEXT = None
+
 
 Handler = Callable[[str, list[dict] | None], Awaitable[dict]]
 
@@ -171,8 +208,15 @@ async def classify_intent(message: str) -> dict:
         return {"intent": keyword_intent, "method": "keyword"}
 
     keys = ", ".join(item["key"] for item in INTENT_CATALOG if item["key"] != "general")
+    context = _SCOPE_CONTEXT
+    scope_line = (
+        f"Active scope profile: {context.get('profile') or 'default'} "
+        f"(version {context.get('scope_version') or 0}).\n"
+        if context
+        else ""
+    )
     prompt = (
-        "Classify the message into exactly one intent key. "
+        f"{scope_line}Classify the message into exactly one intent key. "
         f"Choose one of: {keys}, general. "
         "Reply with exactly one key and no explanation.\n\n"
         f"Message: {message}"

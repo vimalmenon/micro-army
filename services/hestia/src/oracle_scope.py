@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timezone
 
 import scope_audit
+import scope_events
 from athena_client import UpstreamError  # noqa: F401
 from clio_client import get_item as get_item_soft
 from clio_client import get_item_strict, put_item
@@ -374,6 +375,32 @@ async def set_scope(
         )
     except Exception as exc:  # audit is best-effort; the scope change already persisted
         logger.error("scope change audit write failed: %s", exc)
+
+    changed_fields = []
+    if current["scope_text"] != scope_text:
+        changed_fields.append("scope_text")
+    if current["in_scope"] != proposed_in:
+        changed_fields.append("in_scope")
+    if current["out_of_scope"] != proposed_out:
+        changed_fields.append("out_of_scope")
+    try:
+        await scope_events.emit_scope_change(
+            profile=name or profile or "",
+            scope_kind="profile" if (name or profile) else "scope",
+            from_version=current["version"],
+            to_version=new_version,
+            action=action,
+            actor=updated_by,
+            reason=reason,
+            changed_fields=changed_fields,
+            scope_snapshot={
+                "scope_text": scope_text,
+                "in_scope": list(proposed_in),
+                "out_of_scope": list(proposed_out),
+            },
+        )
+    except Exception as exc:  # event emission is best-effort after persistence
+        logger.error("scope change event emission failed: %s", exc)
     return result
 
 
