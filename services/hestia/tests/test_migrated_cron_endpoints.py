@@ -70,12 +70,12 @@ def test_weight_check_requires_internal_key(client, headers, admin_headers):
 
 @pytest.mark.parametrize(
     ("outcome", "error"),
-    [(204, None), (503, "hermes returned 503"), (None, "connection unavailable")],
+    [(204, None), (503, "notifications service returned 503"), (None, "connection unavailable")],
 )
 def test_send_weight_check_reminder(monkeypatch, outcome, error):
     from src.main import send_weight_check_reminder, settings
 
-    monkeypatch.setattr(settings, "hermes_svc_url", "http://hermes:8000/")
+    monkeypatch.setattr(settings, "notifications_svc_url", "http://notifications:8000/")
     post = AsyncMock(
         return_value=httpx.Response(outcome) if outcome is not None else None,
         side_effect=httpx.ConnectError(error) if outcome is None else None,
@@ -95,9 +95,10 @@ def test_send_weight_check_reminder(monkeypatch, outcome, error):
 
     client.assert_called_once_with(timeout=10.0)
     post.assert_awaited_once_with(
-        "http://hermes:8000/send-html",
+        "http://notifications:8000/notify",
         json={
-            "text": "⚖️ <b>Weekly weight check reminder</b>\nPlease log this week's weight."
+            "channel": "telegram",
+            "template": "⚖️ <b>Weekly weight check reminder</b>\nPlease log this week's weight.",
         },
         headers={},
     )

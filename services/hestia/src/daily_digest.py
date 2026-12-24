@@ -187,20 +187,20 @@ async def get_latest() -> dict | None:
 
 
 async def send_digest(text: str) -> None:
-    """Send the digest to Telegram through Hermes."""
-    url = f"{settings.hermes_svc_url.rstrip('/')}/send-html"
+    """Send the digest to Telegram through the notifications service."""
+    url = f"{settings.notifications_svc_url.rstrip('/')}/notify"
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.post(
                 url,
-                json={"text": text},
+                json={"channel": "telegram", "template": text},
                 headers=correlation_headers(),
             )
         if response.status_code != 200:
-            logger.warning("hermes send digest returned %s", response.status_code)
+            logger.warning("notifications send digest returned %s", response.status_code)
     except httpx.HTTPError as exc:
-        logger.warning("failed to send digest through Hermes: %s", exc)
+        logger.warning("failed to send digest through notifications service: %s", exc)
 
 
 async def run_digest() -> dict:

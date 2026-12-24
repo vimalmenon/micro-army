@@ -115,6 +115,11 @@ class Settings:
             "HERMES_SVC_URL", "http://hermes.microservices.svc.cluster.local:8000"
         )
     )
+    notifications_svc_url: str = field(
+        default_factory=lambda: os.getenv(
+            "NOTIFICATIONS_SVC_URL", "http://notifications.microservices.svc.cluster.local:8000"
+        )
+    )
     argus_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "ARGUS_SVC_URL", "http://argus.microservices.svc.cluster.local:8000"
