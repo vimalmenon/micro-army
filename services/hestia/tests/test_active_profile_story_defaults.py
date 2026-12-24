@@ -508,7 +508,8 @@ def test_create_story_route_omitted_profile_forwards_none(client):
     ) as create:
         response = client.post("/po/create-story", json={"title": "New"})
     assert response.status_code == 200
-    assert create.await_args.args[-1] is None
+    assert create.await_args.args[6] is None
+    assert create.await_args.args[7] == []
 
 
 def test_create_from_input_route_omitted_profile_forwards_none(client):
