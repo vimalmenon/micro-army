@@ -50,6 +50,12 @@ from content_store import delete_item as store_delete_item
 from content_store import get_item as store_get_item
 from content_store import list_items as store_list_items
 from content_store import update_item as store_update_item
+from cross_epic_dependencies import (
+    create_cross_epic_dependency,
+    get_cross_epic_dependency,
+    list_cross_epic_dependencies,
+    update_cross_epic_dependency,
+)
 from design_review_store import (
     create_review,
     delete_review,
@@ -204,6 +210,10 @@ from sophia_models import (
     CreateStoryRequest,
     CreateStoryResponse,
     CreateUserRequest,
+    CrossEpicDependency,
+    CrossEpicDependencyCreate,
+    CrossEpicDependencyListResponse,
+    CrossEpicDependencyUpdate,
     CustomNotificationRequest,
     CustomNotificationResponse,
     DecisionRequest,
@@ -891,6 +901,101 @@ async def po_traceability():
         logger.error("upstream error building traceability: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return TraceabilityResponse(**result)
+
+
+@router.post(
+    "/po/cross-epic-dependencies",
+    response_model=CrossEpicDependency,
+    status_code=201,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    name="po_create_cross_epic_dependency",
+)
+async def po_create_cross_epic_dependency(body: CrossEpicDependencyCreate):
+    """Create a cross-epic dependency record and return the stored record."""
+    try:
+        return await create_cross_epic_dependency(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 — map storage failures to 502
+        logger.error("failed to create cross-epic dependency: %s", exc)
+        raise HTTPException(
+            status_code=502, detail="Could not create cross-epic dependency."
+        ) from exc
+
+
+@router.get(
+    "/po/cross-epic-dependencies",
+    response_model=CrossEpicDependencyListResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    name="po_list_cross_epic_dependencies",
+)
+async def po_list_cross_epic_dependencies():
+    """List stored cross-epic dependency records."""
+    try:
+        items = await list_cross_epic_dependencies()
+    except Exception as exc:  # noqa: BLE001 — map storage failures to 502
+        logger.error("failed to list cross-epic dependencies: %s", exc)
+        raise HTTPException(
+            status_code=502, detail="Could not list cross-epic dependencies."
+        ) from exc
+    return CrossEpicDependencyListResponse(items=items, total=len(items))
+
+
+@router.get(
+    "/po/cross-epic-dependencies/{dependency_id}",
+    response_model=CrossEpicDependency,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    name="po_get_cross_epic_dependency",
+)
+async def po_get_cross_epic_dependency(dependency_id: str):
+    """Return one stored cross-epic dependency record by id."""
+    try:
+        record = await get_cross_epic_dependency(dependency_id)
+    except Exception as exc:  # noqa: BLE001 — map storage failures to 502
+        logger.error("failed to read cross-epic dependency %s: %s", dependency_id, exc)
+        raise HTTPException(
+            status_code=502, detail="Could not read cross-epic dependency."
+        ) from exc
+    if record is None:
+        raise HTTPException(status_code=404, detail="cross-epic dependency not found")
+    return record
+
+
+@router.put(
+    "/po/cross-epic-dependencies/{dependency_id}",
+    response_model=CrossEpicDependency,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    include_in_schema=False,
+)
+@router.patch(
+    "/po/cross-epic-dependencies/{dependency_id}",
+    response_model=CrossEpicDependency,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+    name="po_update_cross_epic_dependency",
+)
+async def po_update_cross_epic_dependency(
+    dependency_id: str, body: CrossEpicDependencyUpdate
+):
+    """Update an existing cross-epic dependency record and return the updated record."""
+    try:
+        record = await update_cross_epic_dependency(dependency_id, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 — map storage failures to 502
+        logger.error(
+            "failed to update cross-epic dependency %s: %s", dependency_id, exc
+        )
+        raise HTTPException(
+            status_code=502, detail="Could not update cross-epic dependency."
+        ) from exc
+    if record is None:
+        raise HTTPException(status_code=404, detail="cross-epic dependency not found")
+    return record
 
 
 @router.get(
@@ -2202,7 +2307,6 @@ async def po_digest():
         logger.error("upstream error building digest: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
     return DigestResponse(**result)
-
 
 
 @router.post(

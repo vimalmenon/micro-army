@@ -3426,3 +3426,138 @@ class GovernanceSnapshotResponse(BaseModel):
     id: str
     created_at: str
     story_count: int
+
+
+# ─── Cross-epic dependency records (COM-258) ───
+
+CrossEpicDependencyStatus = Literal["open", "in_progress", "blocked", "resolved"]
+
+_DEPENDENCY_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("source_epic", ("source", "from_epic")),
+    ("target_epic", ("target", "to_epic")),
+)
+
+
+def _map_dependency_aliases(data: Any) -> Any:
+    if not isinstance(data, dict):
+        return data
+    mapped = dict(data)
+    for canonical, aliases in _DEPENDENCY_ALIASES:
+        if canonical not in mapped:
+            for alias in aliases:
+                if alias in mapped:
+                    mapped[canonical] = mapped.pop(alias)
+                    break
+        for alias in aliases:
+            mapped.pop(alias, None)
+    return mapped
+
+
+class CrossEpicDependencyCreate(BaseModel):
+    """Request payload to create a cross-epic dependency record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_epic: str = Field(..., min_length=1, max_length=200)
+    target_epic: str = Field(..., min_length=1, max_length=200)
+    source_story: str | None = Field(default=None, max_length=200)
+    target_story: str | None = Field(default=None, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    status: CrossEpicDependencyStatus = "open"
+    owner: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_aliases(cls, value: Any) -> Any:
+        return _map_dependency_aliases(value)
+
+    @model_validator(mode="after")
+    def _validate_dependency(self) -> "CrossEpicDependencyCreate":
+        self.source_epic = self.source_epic.strip()
+        self.target_epic = self.target_epic.strip()
+        if not self.source_epic:
+            raise ValueError("source_epic must not be empty")
+        if not self.target_epic:
+            raise ValueError("target_epic must not be empty")
+        if self.source_epic == self.target_epic:
+            raise ValueError("source_epic and target_epic must differ")
+        for name in ("source_story", "target_story", "owner"):
+            value = getattr(self, name)
+            if isinstance(value, str):
+                setattr(self, name, value.strip() or None)
+        self.description = self.description.strip()
+        return self
+
+
+class CrossEpicDependencyUpdate(BaseModel):
+    """Request payload to update a cross-epic dependency record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_epic: str | None = Field(default=None, max_length=200)
+    target_epic: str | None = Field(default=None, max_length=200)
+    source_story: str | None = Field(default=None, max_length=200)
+    target_story: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    status: CrossEpicDependencyStatus | None = None
+    owner: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_aliases(cls, value: Any) -> Any:
+        return _map_dependency_aliases(value)
+
+    @model_validator(mode="after")
+    def _validate_update(self) -> "CrossEpicDependencyUpdate":
+        fields = self.model_fields_set
+        if not fields:
+            raise ValueError("at least one field must be provided")
+        for name in ("source_epic", "target_epic"):
+            if name in fields:
+                value = getattr(self, name)
+                if value is None or not value.strip():
+                    raise ValueError(f"{name} must not be empty")
+                setattr(self, name, value.strip())
+        if (
+            "source_epic" in fields
+            and "target_epic" in fields
+            and self.source_epic == self.target_epic
+        ):
+            raise ValueError("source_epic and target_epic must differ")
+        if "status" in fields and self.status is None:
+            raise ValueError("status must not be null")
+        for name in ("source_story", "target_story", "owner"):
+            if name in fields:
+                value = getattr(self, name)
+                if isinstance(value, str):
+                    setattr(self, name, value.strip() or None)
+        if "description" in fields:
+            if self.description is None:
+                self.description = ""
+            else:
+                self.description = self.description.strip()
+        return self
+
+
+class CrossEpicDependency(BaseModel):
+    """A stored cross-epic dependency record."""
+
+    id: str
+    source_epic: str
+    target_epic: str
+    source_story: str | None = None
+    target_story: str | None = None
+    description: str = ""
+    status: CrossEpicDependencyStatus = "open"
+    owner: str | None = None
+    created_at: str
+    updated_at: str
+    created_by: str | None = None
+    updated_by: str | None = None
+
+
+class CrossEpicDependencyListResponse(BaseModel):
+    """List of cross-epic dependency records."""
+
+    items: list[CrossEpicDependency] = []
+    total: int = 0
