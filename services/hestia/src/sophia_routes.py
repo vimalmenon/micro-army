@@ -56,6 +56,7 @@ from cross_epic_dependencies import (
     list_cross_epic_dependencies,
     update_cross_epic_dependency,
 )
+from duplicate_detector import run_duplicate_scan
 from design_review_store import (
     create_review,
     delete_review,
@@ -232,6 +233,9 @@ from sophia_models import (
     DriftResponse,
     DuplicateCheckRequest,
     DuplicateCheckResponse,
+    DuplicatePair,
+    DuplicateScanResponse,
+    DuplicateStoryInfo,
     DuplicateSuggestion,
     EnhanceRequest,
     FocusRequest,
@@ -1747,6 +1751,44 @@ async def po_check_duplicates(body: DuplicateCheckRequest):
     return DuplicateCheckResponse(
         suggestions=suggestions,
         duplicates_found=len(suggestions) > 0,
+    )
+
+
+@router.get(
+    "/po/duplicates/scan",
+    response_model=DuplicateScanResponse,
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_scan_duplicates():
+    """Scan active backlog stories for duplicate/near-duplicate titles and descriptions.
+
+    Returns pairs of suspected duplicates with similarity scores, plus clusters
+    of related stories. Used by the PO dashboard to surface a review queue
+    before grooming sessions.
+    """
+    try:
+        result = await run_duplicate_scan()
+    except Exception as exc:
+        logger.error("upstream error scanning duplicates: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    if result.get("error"):
+        logger.error("duplicate scan returned error: %s", result["error"])
+        raise HTTPException(status_code=502, detail=result["error"])
+
+    pairs = [DuplicatePair(**p) for p in result["pairs"]]
+    clusters = [
+        [DuplicateStoryInfo(**story) for story in cluster]
+        for cluster in result["clusters"]
+    ]
+
+    return DuplicateScanResponse(
+        pairs=pairs,
+        clusters=clusters,
+        total_active=result["total_active"],
+        total_duplicates=result["total_duplicates"],
+        error=None,
     )
 
 
