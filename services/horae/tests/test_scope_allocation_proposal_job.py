@@ -47,6 +47,7 @@ def test_scope_allocation_proposal_seed() -> None:
         "mnemosyne-restore-check": ("0 4 * * 0", HK),
         "oracle-parameter-review": ("0 3 * * *", HK),
         "code-analysis-sweep": ("0 * * * *", HK),
+        "dependency-map-drift": ("0 7 * * *", HK),
         "site-review-home": ("0 6 * * 1", HK),
         "site-review-vimalmenon": ("0 6 * * 1", HK),
         "suggest-next-refresh": ("15 * * * *", HK),
