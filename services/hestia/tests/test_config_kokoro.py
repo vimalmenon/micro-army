@@ -27,7 +27,7 @@ def test_existing_service_url_defaults(monkeypatch):
     assert settings.rag_svc_url == "http://rag-orchestrator.microservices.svc.cluster.local:8000"
     assert settings.dynamo_svc_url == "http://clio.microservices.svc.cluster.local:8000"
     assert settings.pythia_svc_url == "http://pythia.microservices.svc.cluster.local:8000"
-    assert settings.athena_svc_url == "http://athena.microservices.svc.cluster.local:8000"
+    assert settings.athena_svc_url == "http://athena.athena.svc.cluster.local:8000"
     assert settings.clio_svc_url == "http://clio.microservices.svc.cluster.local:8000"
 
 

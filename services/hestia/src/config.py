@@ -22,7 +22,7 @@ class Settings:
     )
     athena_svc_url: str = field(
         default_factory=lambda: os.getenv(
-            "ATHENA_SVC_URL", "http://athena.microservices.svc.cluster.local:8000"
+            "ATHENA_SVC_URL", "http://athena.athena.svc.cluster.local:8000"
         )
     )
     kokoro_svc_url: str = field(
