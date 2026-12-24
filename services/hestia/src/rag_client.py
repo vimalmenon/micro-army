@@ -12,6 +12,8 @@ from shared.correlation import correlation_headers
 async def _request(
     method: str, path: str, allow_404: bool = False, **kwargs
 ) -> httpx.Response:
+    if not settings.rag_orchestrator_enabled:
+        raise UpstreamError("rag-orchestrator disabled by feature flag")
     url = f"{settings.rag_svc_url.rstrip('/')}{path}"
     async with httpx.AsyncClient(timeout=60.0) as client:
         response = await client.request(
@@ -26,8 +28,14 @@ async def _request(
 
 
 async def answer(question: str, history: list[dict] | None = None) -> dict:
+    """Cut over to rag-orchestrator's canonical POST /query endpoint (COM-811)."""
+    return await query(question, history=history)
+
+
+async def query(question: str, history: list[dict] | None = None) -> dict:
+    """Canonical RAG query against rag-orchestrator's POST /query (COM-811)."""
     response = await _request(
-        "POST", "/rag/answer", json={"question": question, "history": history or []}
+        "POST", "/query", json={"question": question, "history": history or []}
     )
     return response.json()
 

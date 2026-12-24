@@ -7,6 +7,7 @@ conversation documents in Clio.
 ## Endpoints
 
 - `GET /health`
+- `POST /query` — canonical internal RAG query (retrieval + prompt assembly + Pythia generation)
 - `POST /rag/answer`, `/rag/ask`, `/rag/ask-logs`
 - `GET /rag/ask/threads`, `/rag/ask/threads/{id}`
 - `GET /rag/ask/conversations`, `/rag/ask/conversations/{id}`

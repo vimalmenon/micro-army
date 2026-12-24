@@ -10,6 +10,14 @@ class Settings:
             "http://rag-orchestrator.microservices.svc.cluster.local:8000",
         )
     )
+    # Feature flag gating the rag-orchestrator cutover (COM-811). When false
+    # Hestia refuses RAG calls instead of routing them to rag-orchestrator.
+    rag_orchestrator_enabled: bool = field(
+        default_factory=lambda: os.getenv("RAG_ORCHESTRATOR_ENABLED", "true")
+        .strip()
+        .lower()
+        in ("1", "true", "yes", "on")
+    )
     dynamo_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "DYNAMO_SVC_URL", "http://clio.microservices.svc.cluster.local:8000"
@@ -117,7 +125,8 @@ class Settings:
     )
     notifications_svc_url: str = field(
         default_factory=lambda: os.getenv(
-            "NOTIFICATIONS_SVC_URL", "http://notifications.microservices.svc.cluster.local:8000"
+            "NOTIFICATIONS_SVC_URL",
+            "http://notifications.microservices.svc.cluster.local:8000",
         )
     )
     argus_svc_url: str = field(

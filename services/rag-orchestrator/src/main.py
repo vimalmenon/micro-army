@@ -72,6 +72,22 @@ async def answer(body: AnswerRequest):
     return AnswerResponse(**result)
 
 
+@app.post("/query", response_model=AnswerResponse)
+async def query(body: AnswerRequest):
+    """Canonical internal RAG query endpoint (COM-811).
+
+    Retrieval, prompt assembly, and Pythia generation all happen inside
+    rag-orchestrator; callers send a question and optional history.
+    """
+    try:
+        result = await rag.answer(
+            body.question, history=[turn.model_dump() for turn in body.history]
+        )
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return AnswerResponse(**result)
+
+
 @app.post("/rag/ask", response_model=AskResponse)
 async def ask(body: AskRequest):
     history = [turn.model_dump() for turn in body.history]

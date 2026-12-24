@@ -65,6 +65,31 @@ def test_rag_proxy_unavailable_returns_502(client, admin_headers):
     assert result.json()["detail"] == "rag-orchestrator is unavailable"
 
 
+def test_rag_proxy_disabled_feature_flag_returns_503(
+    client, admin_headers, monkeypatch
+):
+    from config import settings
+
+    monkeypatch.setattr(settings, "rag_orchestrator_enabled", False)
+    with patch("rag_proxy.httpx.AsyncClient") as factory:
+        result = client.get("/rag/health", headers=admin_headers)
+    assert result.status_code == 503
+    assert "feature flag" in result.json()["detail"]
+    factory.assert_not_called()
+
+
+def test_integration_upstream_disabled_flag_fails_soft(monkeypatch):
+    import asyncio
+    from config import settings
+
+    monkeypatch.setattr(settings, "rag_orchestrator_enabled", False)
+    with patch("rag_proxy.httpx.AsyncClient") as factory:
+        result = asyncio.run(rag_proxy.test_integration_upstream("int-1"))
+    assert result["success"] is False
+    assert "feature flag" in result["message"]
+    factory.assert_not_called()
+
+
 def _route_for_method(method):
     matches = [
         route
