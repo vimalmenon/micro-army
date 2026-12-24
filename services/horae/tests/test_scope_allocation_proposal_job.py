@@ -16,7 +16,7 @@ HK = "Asia/Hong_Kong"
 
 def test_scope_allocation_proposal_seed() -> None:
     proposal_jobs = [job for job in registry.SEED_JOBS if job["name"] == NAME]
-    assert len(registry.SEED_JOBS) == 22
+    assert len(registry.SEED_JOBS) == 23
     assert proposal_jobs == [
         {
             "name": NAME,

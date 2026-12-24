@@ -309,6 +309,7 @@ from scope_change_stories import (
     create_stories_for_change_request,
 )
 from scope_drift import run_profile_drift_check, run_scope_drift_check
+from dependency_map_drift import run_dependency_map_drift_check
 from scope_events import list_scope_change_events
 from scope_events_models import ScopeChangeEvent, ScopeChangeEventListResponse
 from scope_profile_health import run_profile_health_check
@@ -2142,6 +2143,19 @@ async def internal_scope_drift():
     """Service-to-service scope drift check trigger (used by Horae dispatch)."""
     try:
         return await run_scope_drift_check()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/dependency-map-drift",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_dependency_map_drift():
+    """Service-to-service dependency map drift check trigger (used by Horae dispatch)."""
+    try:
+        return await run_dependency_map_drift_check()
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc))
 

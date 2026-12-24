@@ -23,6 +23,7 @@ SERVICE_COMMAND_ENDPOINTS: dict[str, tuple[str | None, str | None]] = {
     "oracle_parameter_review": ("POST", "/api/v1/internal/oracle-parameter-review"),
     "scope_allocation_proposal": ("POST", "/api/v1/internal/scope-allocation-proposal"),
     "code_analysis_sweep": ("POST", "/api/v1/internal/code-analysis/sweep"),
+    "dependency_map_drift": ("POST", "/api/v1/internal/dependency-map-drift"),
     "site_review_home": ("POST", "/api/v1/internal/site-review-home"),
     "site_review_vimalmenon": ("POST", "/api/v1/internal/site-review-vimalmenon"),
     "suggest_next_refresh": ("POST", "/api/v1/internal/suggest-next-refresh"),
