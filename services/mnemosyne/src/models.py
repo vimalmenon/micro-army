@@ -345,6 +345,22 @@ class UserResponse(BaseModel):
     email: str
 
 
+class AuditEntryResponse(BaseModel):
+    id: str
+    story_id: str
+    field: str
+    old_value: str | None = None
+    new_value: str | None = None
+    actor: str
+    source: str
+    created_at: str
+
+
+class AuditListResponse(BaseModel):
+    items: list[AuditEntryResponse]
+    total: int
+
+
 BACKLOG_SNAPSHOT_APP = "po"
 BACKLOG_SNAPSHOT_ID = "focus-first-backlog"
 
