@@ -2476,6 +2476,7 @@ class CodeFinding(BaseModel):
 class CodeFindingListResponse(BaseModel):
     items: list[CodeFinding] = []
 
+
 class CodeFindingApproveResponse(CodeFinding):
     identifier: str = ""
 
@@ -3303,12 +3304,62 @@ class ScopeChangeIntakeRequest(BaseModel):
     focus_areas: list[str] = Field(default_factory=list)
     rationale: str
     acceptance_criteria: str
-    status: Literal["pending_approval", "approved", "applied", "rejected"]
+    status: Literal[
+        "pending_approval", "under_review", "approved", "applied", "rejected"
+    ]
     submitted_by: str
     correlation_id: str | None = None
     created_at: str
     updated_at: str
     is_admin_submission: bool = False
+    reviewer: str | None = None
+    reviewers: list[str] = Field(default_factory=list)
+    required_approvals: int = 1
+    approval_status: str = "pending"
+    approvals: list[dict] = Field(default_factory=list)
+    sign_off: dict | None = None
+    approved_by: str | None = None
+    approved_at: str | None = None
+    rejected_by: str | None = None
+    rejected_at: str | None = None
+    rejection_rationale: str = ""
+    applied_by: str | None = None
+    applied_at: str | None = None
+    history: list[dict] = Field(default_factory=list)
+
+
+class ScopeChangeIntakeAssignReviewersRequest(BaseModel):
+    """Request body to assign reviewers to an intake request."""
+
+    reviewers: list[str] = Field(default_factory=list)
+    reviewer: str | None = None
+    actor: str = "admin"
+    required_approvals: int | None = None
+    note: str | None = None
+
+
+class ScopeChangeIntakeReviewRequest(BaseModel):
+    """Request body for a reviewer approval or rejection decision."""
+
+    reviewer: str | None = None
+    rationale: str | None = None
+    note: str | None = None
+    actor: str | None = None
+
+
+class ScopeChangeIntakeTransitionRequest(BaseModel):
+    """Request body for a generic intake workflow transition."""
+
+    to_status: str
+    reviewer: str | None = None
+    rationale: str | None = None
+    actor: str | None = None
+
+
+class ScopeChangeIntakeApplyRequest(BaseModel):
+    """Request body for applying an approved intake request."""
+
+    actor: str = "admin"
 
 
 class ScopeChangeIntakeListResponse(BaseModel):
