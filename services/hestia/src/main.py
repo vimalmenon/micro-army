@@ -292,9 +292,17 @@ from scope_change_request import (
     reject_change_request,
 )
 from scope_change_intake import (
+    IntakeApprovalError,
+    IntakeSignOffRequiredError,
+    ReviewerNotAssignedError,
+    apply_scope_change_intake,
+    approve_scope_change_intake,
+    assign_reviewers,
     create_scope_change_intake,
     get_scope_change_intake_request,
     list_scope_change_intake_requests,
+    reject_scope_change_intake,
+    transition_scope_change_intake,
 )
 from scope_change_stories import (
     ScopeChangeNotApprovedError,
@@ -419,9 +427,13 @@ from sophia_models import (
     ScopeChangeRequestCreate,
     ScopeChangeRequestListResponse,
     ScopeChangeRequestReview,
+    ScopeChangeIntakeApplyRequest,
+    ScopeChangeIntakeAssignReviewersRequest,
     ScopeChangeIntakeCreate,
     ScopeChangeIntakeListResponse,
     ScopeChangeIntakeRequest,
+    ScopeChangeIntakeReviewRequest,
+    ScopeChangeIntakeTransitionRequest,
     ScopeConflict,
     ScopeDriftDormantFeature,
     ScopeDriftResponse,
@@ -4528,7 +4540,9 @@ async def create_scope_change_intake_request(
     """
     # Derive submitter from authenticated context (server-side, not trusted from client)
     auth_context = getattr(request.state, "auth_context", None) or {}
-    submitted_by = auth_context.get("sub") or auth_context.get("email") or body.requester
+    submitted_by = (
+        auth_context.get("sub") or auth_context.get("email") or body.requester
+    )
     is_admin = auth_context.get("is_admin", False)
     correlation_id = getattr(request.state, "correlation_id", None)
 
@@ -4593,6 +4607,141 @@ async def get_scope_change_intake_request_endpoint(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail="intake request not found")
+    return ScopeChangeIntakeRequest(**result)
+
+
+def _raise_intake_workflow_error(exc: Exception) -> None:
+    if isinstance(exc, ReviewerRequiredError):
+        raise HTTPException(status_code=400, detail=exc.to_detail()) from exc
+    if isinstance(exc, TransitionConflictError):
+        raise HTTPException(status_code=409, detail=exc.to_detail()) from exc
+    if isinstance(exc, (ReviewerNotAssignedError, IntakeApprovalError)):
+        detail = exc.to_detail() if hasattr(exc, "to_detail") else str(exc)
+        raise HTTPException(status_code=400, detail=detail) from exc
+    if isinstance(exc, ValueError):
+        status_code = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    if isinstance(exc, UpstreamError):
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    logger.error("scope change intake workflow failed: %s", exc)
+    raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/scope/change-requests/intake/{request_id}/reviewers",
+    response_model=ScopeChangeIntakeRequest,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+@app.post(
+    "/api/v1/scope/change-requests/intake/{request_id}/assign-reviewer",
+    response_model=ScopeChangeIntakeRequest,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def assign_scope_change_intake_reviewers_endpoint(
+    request_id: str, body: ScopeChangeIntakeAssignReviewersRequest
+) -> ScopeChangeIntakeRequest:
+    """Assign reviewers and start the review step."""
+    reviewers = list(body.reviewers or [])
+    if body.reviewer and body.reviewer.strip():
+        reviewers.append(body.reviewer.strip())
+    try:
+        result = await assign_reviewers(
+            request_id,
+            reviewers,
+            actor=body.actor or "admin",
+            required_approvals=body.required_approvals,
+            note=body.note,
+        )
+    except Exception as exc:
+        _raise_intake_workflow_error(exc)
+    return ScopeChangeIntakeRequest(**result)
+
+
+@app.post(
+    "/api/v1/scope/change-requests/intake/{request_id}/approve",
+    response_model=ScopeChangeIntakeRequest,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def approve_scope_change_intake_request_endpoint(
+    request_id: str, body: ScopeChangeIntakeReviewRequest
+) -> ScopeChangeIntakeRequest:
+    """Record a reviewer approval sign-off on an intake request."""
+    try:
+        result = await approve_scope_change_intake(
+            request_id,
+            reviewer=body.reviewer,
+            rationale=body.rationale or body.note or "",
+            actor=body.actor,
+        )
+    except Exception as exc:
+        _raise_intake_workflow_error(exc)
+    return ScopeChangeIntakeRequest(**result)
+
+
+@app.post(
+    "/api/v1/scope/change-requests/intake/{request_id}/reject",
+    response_model=ScopeChangeIntakeRequest,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def reject_scope_change_intake_request_endpoint(
+    request_id: str, body: ScopeChangeIntakeReviewRequest
+) -> ScopeChangeIntakeRequest:
+    """Record a reviewer rejection on an intake request."""
+    try:
+        result = await reject_scope_change_intake(
+            request_id,
+            reviewer=body.reviewer,
+            rationale=body.rationale or body.note or "",
+            actor=body.actor,
+        )
+    except Exception as exc:
+        _raise_intake_workflow_error(exc)
+    return ScopeChangeIntakeRequest(**result)
+
+
+@app.post(
+    "/api/v1/scope/change-requests/intake/{request_id}/transition",
+    response_model=ScopeChangeIntakeRequest,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def transition_scope_change_intake_request_endpoint(
+    request_id: str, body: ScopeChangeIntakeTransitionRequest
+) -> ScopeChangeIntakeRequest:
+    """Transition an intake request through the approval workflow."""
+    try:
+        result = await transition_scope_change_intake(
+            request_id,
+            body.to_status,
+            reviewer=body.reviewer,
+            rationale=body.rationale or "",
+            actor=body.actor,
+        )
+    except Exception as exc:
+        _raise_intake_workflow_error(exc)
+    return ScopeChangeIntakeRequest(**result)
+
+
+@app.post(
+    "/api/v1/scope/change-requests/intake/{request_id}/apply",
+    response_model=ScopeChangeIntakeRequest,
+    dependencies=[Depends(require_admin)],
+    tags=["oracle"],
+)
+async def apply_scope_change_intake_request_endpoint(
+    request_id: str, body: ScopeChangeIntakeApplyRequest | None = None
+) -> ScopeChangeIntakeRequest:
+    """Apply an approved intake request; blocked until sign-off is recorded."""
+    try:
+        result = await apply_scope_change_intake(
+            request_id, actor=(body.actor if body else "admin") or "admin"
+        )
+    except Exception as exc:
+        _raise_intake_workflow_error(exc)
     return ScopeChangeIntakeRequest(**result)
 
 
