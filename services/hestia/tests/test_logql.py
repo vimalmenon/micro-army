@@ -7,7 +7,7 @@ ERROR_FILTER = r'|~ "(?i)error|failed|crash|panic|exception|traceback"'
 
 class TestBuildLogql:
     def test_detects_service_name(self):
-        assert build_logql("why is athena slow?") == '{namespace="microservices", app="athena"}'
+        assert build_logql("why is athena slow?") == '{namespace="athena", app="athena"}'
 
     def test_service_detection_is_case_insensitive(self):
         assert build_logql("PYTHIA is down") == '{namespace="microservices", app="pythia-api"}'
@@ -17,7 +17,7 @@ class TestBuildLogql:
 
     def test_error_filter_appended_for_service_errors(self):
         ql = build_logql("what errors did athena hit?")
-        assert ql == f'{{namespace="microservices", app="athena"}} {ERROR_FILTER}'
+        assert ql == f'{{namespace="athena", app="athena"}} {ERROR_FILTER}'
 
     def test_error_filter_appended_without_service(self):
         ql = build_logql("is there a panic anywhere?")

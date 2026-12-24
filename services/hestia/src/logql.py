@@ -34,6 +34,9 @@ _ERROR_FILTER = r'|~ "(?i)error|failed|crash|panic|exception|traceback"'
 # k8s app labels that differ from the service's common name.
 _APP_LABELS = {"pythia": "pythia-api"}
 
+# k8s namespaces that differ from the default "microservices".
+_NAMESPACES = {"athena": "athena"}
+
 
 def build_logql(question: str) -> str:
     """Build a valid LogQL instant query from a question (v1 heuristic).
@@ -52,7 +55,8 @@ def build_logql(question: str) -> str:
 
     if app:
         label = _APP_LABELS.get(app, app)
-        selector = f'{{namespace="microservices", app="{label}"}}'
+        namespace = _NAMESPACES.get(app, "microservices")
+        selector = f'{{namespace="{namespace}", app="{label}"}}'
     else:
         selector = '{namespace="microservices"}'
 
