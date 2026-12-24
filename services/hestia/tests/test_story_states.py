@@ -6,12 +6,29 @@ import re
 import pytest
 from story_states import (
     ACTIVE_STATES,
+    ARCHIVED_STATE,
+    BACKLOG_STATE,
+    BLOCKED_STATE,
+    CANCELED_STATE,
     DELETABLE_STATES,
+    DONE_STATE,
+    DUPLICATE_STATE,
+    GROOMABLE_STATES,
+    GROOMING_STATE,
     IN_FLIGHT_STATES,
+    IN_PROGRESS_STATE,
     INTAKE_STATES,
+    IN_REVIEW_STATE,
     OPEN_STATES,
+    PENDING_STATE,
+    READY_STATE,
+    STATE_CONSTANTS,
     STORY_STATES,
     TERMINAL_STATES,
+    TODO_STATE,
+    is_deletable,
+    is_groomable,
+    is_in_flight,
     normalize_state,
 )
 
@@ -76,6 +93,68 @@ def test_normalize_state_maps_legacy_variants():
 def test_normalize_state_is_identity_on_canonical():
     for state in STORY_STATES:
         assert normalize_state(state) == state
+
+
+def test_canonical_state_constants_match_vocabulary():
+    assert (
+        BACKLOG_STATE,
+        TODO_STATE,
+        PENDING_STATE,
+        GROOMING_STATE,
+        READY_STATE,
+        IN_PROGRESS_STATE,
+        IN_REVIEW_STATE,
+        BLOCKED_STATE,
+        DONE_STATE,
+        CANCELED_STATE,
+        DUPLICATE_STATE,
+        ARCHIVED_STATE,
+    ) == STORY_STATES
+    assert STATE_CONSTANTS == STORY_STATES
+    assert GROOMABLE_STATES == frozenset({TODO_STATE, GROOMING_STATE})
+
+
+def test_derived_sets_are_immutable_frozensets():
+    for value in (
+        TERMINAL_STATES,
+        ACTIVE_STATES,
+        IN_FLIGHT_STATES,
+        DELETABLE_STATES,
+        GROOMABLE_STATES,
+        OPEN_STATES,
+        INTAKE_STATES,
+    ):
+        assert isinstance(value, frozenset)
+    assert GROOMABLE_STATES == {TODO_STATE, GROOMING_STATE}
+
+
+@pytest.mark.parametrize(
+    "state, deletable, in_flight, groomable",
+    [
+        (BACKLOG_STATE, True, False, False),
+        (TODO_STATE, True, True, True),
+        (PENDING_STATE, False, False, False),
+        (GROOMING_STATE, False, False, True),
+        (READY_STATE, True, False, False),
+        (IN_PROGRESS_STATE, False, True, False),
+        (IN_REVIEW_STATE, False, True, False),
+        (BLOCKED_STATE, False, False, False),
+        (DONE_STATE, False, False, False),
+        (CANCELED_STATE, False, False, False),
+        (DUPLICATE_STATE, False, False, False),
+        (ARCHIVED_STATE, False, False, False),
+        ("bogus", False, False, False),
+        ("", False, False, False),
+        (None, False, False, False),
+    ],
+)
+def test_state_predicate_truth_tables(state, deletable, in_flight, groomable):
+    assert is_deletable(state) is deletable
+    assert is_in_flight(state) is in_flight
+    assert is_groomable(state) is groomable
+    assert is_deletable({"state": state}) is deletable
+    assert is_in_flight({"state": state}) is in_flight
+    assert is_groomable({"state": state}) is groomable
 
 
 def _parse_frontend_story_states(ts_path: pathlib.Path) -> set[str]:

@@ -34,7 +34,17 @@ from pythia_client import generate_text
 from readiness import readiness_checklist, story_acceptance_criteria
 from scope_allocation import select_creation_profile
 from scope_profiles import DEFAULT_ALLOCATIONS, get_allocations
-from story_states import STORY_STATES, normalize_state
+from story_states import (
+    ARCHIVED_STATE,
+    BACKLOG_STATE,
+    BLOCKED_STATE,
+    GROOMING_STATE,
+    PENDING_STATE,
+    READY_STATE,
+    STORY_STATES,
+    TODO_STATE,
+    normalize_state,
+)
 from story_structure import validate_story_structure
 
 from shared.profiles import profile_label, profile_labels
@@ -42,9 +52,6 @@ from shared.profiles import profile_label, profile_labels
 logger = logging.getLogger(__name__)
 
 GROOMING_AGENT_ID = "story-groomer"
-TODO_STATE = "Todo"
-GROOMING_STATE = "Grooming"
-BLOCKED_STATE = "Blocked"
 SMALL_EFFORT = "S"
 MAX_SMALL_AFFECTED_FILES = 3
 MAX_SPLITS_PER_PASS = 10
@@ -248,7 +255,6 @@ def _clarification_question_parts(
 
 def format_clarification_comment(questions: list) -> str:
     """Render the Blocked clarification comment as numbered questions/options.
-
     Structured questions (dicts or model objects with ``text`` and ``options``
     carrying ``label``/``recommended``) become a numbered list (1., 2., ...)
     with numbered options and a ``(Recommended)`` marker on the recommended
@@ -274,8 +280,8 @@ def format_clarification_comment(questions: list) -> str:
     return (
         "Grooming clarification needed before this story can be sized or split:\n\n"
         f"Open questions:\n{bullets}\n\n"
-        "Moved to Blocked by the grooming pass. Please answer the open questions "
-        "and move the story back to Todo to resume grooming."
+        f"Moved to {BLOCKED_STATE} by the grooming pass. Please answer the open questions "
+        f"and move the story back to {TODO_STATE} to resume grooming."
     )
 
 
@@ -317,7 +323,7 @@ def classify_story(
         decision, new_state = "blocked", BLOCKED_STATE
         reason = "needs clarification: " + "; ".join(q["text"] for q in questions)
     elif not isinstance(analysis, dict):
-        # Split-pass children stay in Todo until Apollo analyzes them.
+        # Split-pass children stay in the todo state until Apollo analyzes them.
         decision = "unchanged"
         reason = "analysis unavailable: leaving story unchanged"
     elif small:
@@ -326,7 +332,7 @@ def classify_story(
             reason = "small: effort S and <=3 affected files"
         else:
             decision, new_state = "groomed", TODO_STATE
-            reason = "groomed: small story returned to Todo"
+            reason = f"groomed: small story returned to {TODO_STATE}"
     else:
         # Clarification checks have already verified the sizing fields.
         effort = str(analysis.get("effort") or "").strip().upper()
@@ -469,11 +475,11 @@ async def run_grooming_pass() -> dict:
                     blocker_states=blocker_states,
                 )
                 if checklist["ready"]:
-                    await update_state(identifier, "Ready")
-                    result.new_state = "Ready"
+                    await update_state(identifier, READY_STATE)
+                    result.new_state = READY_STATE
                     result.decision = "promoted"
                     result.reason = "ready: DoR passed and story is small"
-                    story["state"] = "Ready"
+                    story["state"] = READY_STATE
             if result.decision == "blocked" and result.questions:
                 await add_comment(
                     identifier, format_clarification_comment(result.questions)
@@ -531,7 +537,6 @@ async def run_grooming_pass() -> dict:
 
 
 SPLIT_EPIC_LABEL = "split-epic"
-ARCHIVED_STATE = "Archived"
 _SPLIT_APP = "grooming-split"
 _SPLIT_LEASE_SECONDS = 600
 
@@ -738,7 +743,7 @@ async def split_story(
     progress: dict | None = None,
     siblings: list[dict] | None = None,
 ) -> dict:
-    """Create small Todo children; PO groups them under the unchanged main story."""
+    """Create small child stories in the todo state; PO groups them under the unchanged main story."""
     identifier = str(parent.get("identifier") or "")
     state = normalize_state(parent.get("state"))
     raw_labels = list(parent.get("labels") or [])
@@ -836,8 +841,8 @@ async def split_story(
             await _checkpoint_split(identifier, progress["split_owner"])
         if existing is None or normalize_state(existing.get("state")) in {
             "",
-            "Backlog",
-            "Pending",
+            BACKLOG_STATE,
+            PENDING_STATE,
             "Triage",
         }:
             await update_state(child_id, TODO_STATE)
@@ -847,7 +852,9 @@ async def split_story(
                 identifier, progress["split_owner"], prepared=prepared
             )
         created.append(child_id)
-        logger.info("split: prepared child %s of %s in Todo", child_id, identifier)
+        logger.info(
+            "split: prepared child %s of %s in %s", child_id, identifier, TODO_STATE
+        )
 
     outcome = {
         "identifier": identifier,
@@ -886,7 +893,7 @@ async def _split_with_claim(story: dict) -> dict:
             return _skipped_split(identifier, "split in progress")
         current, siblings = await _split_family(identifier)
         if not current or normalize_state(current.get("state")) != GROOMING_STATE:
-            return _skipped_split(identifier, "parent no longer in Grooming")
+            return _skipped_split(identifier, f"parent no longer in {GROOMING_STATE}")
         if progress.get("split_done"):
             if siblings:
                 return _skipped_split(

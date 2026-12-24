@@ -70,7 +70,20 @@ from scope_profiles import (
     record_profile_usage,
 )
 from story_attribution import profile_from_labels
-from story_states import ACTIVE_STATES, TERMINAL_STATES, normalize_state
+from story_states import (
+    ACTIVE_STATES,
+    ARCHIVED_STATE,
+    BACKLOG_STATE,
+    BLOCKED_STATE,
+    CANCELED_STATE,
+    DONE_STATE,
+    IN_PROGRESS_STATE,
+    IN_REVIEW_STATE,
+    READY_STATE,
+    TERMINAL_STATES,
+    TODO_STATE,
+    normalize_state,
+)
 from story_structure import (
     StoryStructure,
     has_real_acceptance_criteria,
@@ -89,7 +102,7 @@ PO_AGENT_ID = "product-owner"
 
 # States that mean a story is no longer actionable.
 _DONE_STATES = set(TERMINAL_STATES)
-_UNPICKABLE_STATES = _DONE_STATES | {"Blocked"}
+_UNPICKABLE_STATES = _DONE_STATES | {BLOCKED_STATE}
 
 # Coding pickup (finisher step 2 via suggest_next) may only surface stories
 # explicitly promoted to Ready. Todo/Backlog/Pending/Grooming are never
@@ -97,7 +110,7 @@ _UNPICKABLE_STATES = _DONE_STATES | {"Blocked"}
 # not re-picked here. The gate lives in the coding-pickup path (suggest_next),
 # NOT in _active_stories, because _active_stories also backs the proposal/focus/
 # drift functions that need the full non-terminal backlog.
-CODING_PICKUP_STATES: frozenset[str] = frozenset({"Ready"})
+CODING_PICKUP_STATES: frozenset[str] = frozenset({READY_STATE})
 ANALYSIS_TOP_N = 5
 _analysis_refresh_calls = 0
 
@@ -128,7 +141,7 @@ def get_analysis_call_count() -> int:
 # Non-terminal workflow states a story can be transitioned between via the UI.
 _ACTIVE_STATES = set(ACTIVE_STATES)
 
-REVIEW_STATE = "In Review"
+REVIEW_STATE = IN_REVIEW_STATE
 QA_AGENT = "quality-analyst"
 QA_VERDICTS = {"pass", "fail"}
 
@@ -256,12 +269,12 @@ def weighted_pick(
 # so no story actually changes status — this map documents that and lets us
 # normalize any legacy status a story might still carry.
 LEGACY_STATE_MAP: dict[str, str] = {
-    "Backlog": "Backlog",
-    "Todo": "Todo",
-    "In Progress": "In Progress",
-    "Done": "Done",
-    "Canceled": "Canceled",
-    "Archived": "Archived",
+    BACKLOG_STATE: BACKLOG_STATE,
+    TODO_STATE: TODO_STATE,
+    IN_PROGRESS_STATE: IN_PROGRESS_STATE,
+    DONE_STATE: DONE_STATE,
+    CANCELED_STATE: CANCELED_STATE,
+    ARCHIVED_STATE: ARCHIVED_STATE,
 }
 
 _TEMPLATE_SECTIONS: list[tuple[str, str]] = [
@@ -299,9 +312,9 @@ def build_state_attribution_fields(
     state = normalize_state(state_name)
     if agent not in _AGENT_VALUES:
         return {}
-    if state == "In Progress":
+    if state == IN_PROGRESS_STATE:
         return build_attribution_fields("picked_by_agent", agent, timestamp)
-    if state in {"Done", "Canceled", "Archived"}:
+    if state in {DONE_STATE, CANCELED_STATE, ARCHIVED_STATE}:
         return build_attribution_fields("finished_by_agent", agent, timestamp)
     return {}
 
@@ -513,12 +526,12 @@ async def backfill_agent_attribution() -> dict:
     homelab: list[str] = []
     ambiguous: list[str] = []
     worked_states = {
-        "Ready",
-        "In Progress",
+        READY_STATE,
+        IN_PROGRESS_STATE,
         REVIEW_STATE,
-        "Done",
-        "Canceled",
-        "Archived",
+        DONE_STATE,
+        CANCELED_STATE,
+        ARCHIVED_STATE,
     }
     for item in items:
         identifier = item.get("identifier")
@@ -528,12 +541,12 @@ async def backfill_agent_attribution() -> dict:
         state = item.get("state") or ""
         if "agent:macbook" in labels:
             await _record_agent(identifier, "picked_by_agent", "macbook")
-            if state in ("Done", "Canceled", "Archived"):
+            if state in (DONE_STATE, CANCELED_STATE, ARCHIVED_STATE):
                 await _record_agent(identifier, "finished_by_agent", "macbook")
             macbook.append(identifier)
         elif state in worked_states:
             await _record_agent(identifier, "picked_by_agent", "homelab")
-            if state in ("Done", "Canceled", "Archived"):
+            if state in (DONE_STATE, CANCELED_STATE, ARCHIVED_STATE):
                 await _record_agent(identifier, "finished_by_agent", "homelab")
             homelab.append(identifier)
         else:
@@ -1743,7 +1756,9 @@ async def check_story_duplicates(title: str) -> list[dict]:
     Returns a list of similar stories with their similarity scores.
     """
     backlog = await get_backlog(compact=True)
-    existing_titles = [story.get("title", "") for story in backlog if story.get("title")]
+    existing_titles = [
+        story.get("title", "") for story in backlog if story.get("title")
+    ]
     matches = find_similar_titles(title, existing_titles, threshold=0.5, max_results=5)
 
     # Enrich matches with story identifiers
@@ -1807,7 +1822,7 @@ async def create_story(
         {"title": title, "description": description, "labels": story_labels}
     )
     description = refined.get("description") or description
-    if state == "Ready":
+    if state == READY_STATE:
         _check_ready(
             readiness_checklist(
                 {
@@ -1834,7 +1849,9 @@ async def create_story(
                 title, description, priority, parent_id, story_labels
             )
     else:
-        created = await create_issue(title, description, priority, parent_id, story_labels)
+        created = await create_issue(
+            title, description, priority, parent_id, story_labels
+        )
     if acceptance_criteria.strip():
         await _try_write_spec_fields(
             created["identifier"], {"acceptance_criteria": acceptance_criteria.strip()}
@@ -1889,7 +1906,7 @@ async def pick_story(
     if normalize_state(story.get("state")) == REVIEW_STATE:
         raise UpstreamError("story is In Review awaiting QA sign-off; cannot pick")
     await _require_ready(identifier, story)
-    await update_state(identifier, "Ready")
+    await update_state(identifier, READY_STATE)
     await _auto_assign_story(identifier, assignee_email)
     await _record_agent(identifier, "picked_by_agent", agent)
     await _audit("story_pick", identifier)
@@ -1897,7 +1914,7 @@ async def pick_story(
         await record_active_profile_usage("po_pick")
     except Exception as exc:  # noqa: BLE001  telemetry is best-effort
         logger.error("po: scope profile usage recording failed: %s", exc)
-    return {"identifier": identifier, "state": "Ready"}
+    return {"identifier": identifier, "state": READY_STATE}
 
 
 def _has_acceptance_criteria(story: dict, specs: dict) -> bool:
@@ -1950,7 +1967,7 @@ async def submit_qa_review(
         # A submission token identifies a revision; it does not authenticate a Clio verdict.
         saved = story if versioned else item
         has_review = bool(saved.get("qa_verdict"))
-        state = "Done" if verdict == "pass" else "In Progress"
+        state = DONE_STATE if verdict == "pass" else IN_PROGRESS_STATE
         current_state = normalize_state(story.get("state"))
         if current_state != REVIEW_STATE and not (
             has_review and current_state == state
@@ -2123,7 +2140,7 @@ async def complete_story(identifier: str, agent: str | None = None) -> dict:
             if (
                 not token
                 or story.get("qa_verdict") != "pass"
-                or normalize_state(story.get("state")) != "Done"
+                or normalize_state(story.get("state")) != DONE_STATE
                 or not story.get("qa_reviewed_at")
             ):
                 raise UpstreamError(
@@ -2140,7 +2157,7 @@ async def complete_story(identifier: str, agent: str | None = None) -> dict:
             await post_ship_verification.capture_story_completion(
                 identifier, story=story
             )
-            return {"identifier": identifier, "state": "Done"}
+            return {"identifier": identifier, "state": DONE_STATE}
         story = await _ensure_editable(identifier)
         if normalize_state(story.get("state")) != REVIEW_STATE:
             raise UpstreamError("story must be In Review with QA sign-off before Done")
@@ -2154,8 +2171,8 @@ async def complete_story(identifier: str, agent: str | None = None) -> dict:
             item.get("qa_evidence") or [],
             item.get("qa_reviewer") or QA_AGENT,
         )
-        if result.get("state") != "Done":
-            await update_state(identifier, "Done")
+        if result.get("state") != DONE_STATE:
+            await update_state(identifier, DONE_STATE)
         await _record_story_dates(
             identifier, completed_at=_now_iso(), start_if_missing=True
         )
@@ -2163,7 +2180,7 @@ async def complete_story(identifier: str, agent: str | None = None) -> dict:
             await _record_agent(identifier, "finished_by_agent", agent)
         await _audit("story_complete", identifier)
         await post_ship_verification.capture_story_completion(identifier)
-    return {"identifier": identifier, "state": "Done"}
+    return {"identifier": identifier, "state": DONE_STATE}
 
 
 async def pick_main_story(
@@ -2235,7 +2252,7 @@ async def pick_main_story(
 
     for story in eligible:
         story_id = story["identifier"]
-        await update_state(story_id, "Ready")
+        await update_state(story_id, READY_STATE)
         await _auto_assign_story(story_id, assignee_email)
         await _record_agent(story_id, "picked_by_agent", agent)
         await _audit("main_story_pick", story_id)
@@ -2244,7 +2261,7 @@ async def pick_main_story(
         "identifier": identifier,
         "branch": branch,
         "children": child_ids,
-        "state": "Ready",
+        "state": READY_STATE,
     }
 
 
@@ -2300,7 +2317,7 @@ def _check_ready(checklist: dict) -> None:
 async def transition_story(identifier: str, state: str) -> dict:
     """Move a story to a non-terminal workflow state (Pending/Ready/Blocked/...)."""
     state = (state or "").strip()
-    if state == "Done":
+    if state == DONE_STATE:
         try:
             story = await _ensure_editable(identifier)
             specs = await _load_story_specs_item(identifier) or {}
@@ -2315,7 +2332,7 @@ async def transition_story(identifier: str, state: str) -> dict:
         raise UpstreamError(f"unsupported transition state: {state}")
     async with _get_review_lock(identifier):
         story = await _ensure_editable(identifier)
-        if state == "In Progress" and _is_placeholder_only_acceptance_criteria(
+        if state == IN_PROGRESS_STATE and _is_placeholder_only_acceptance_criteria(
             story, await _load_story_specs_item(identifier) or {}
         ):
             raise UpstreamError(
@@ -2323,7 +2340,7 @@ async def transition_story(identifier: str, state: str) -> dict:
                 f"replace them with real acceptance criteria before moving to {state}"
             )
         if state == REVIEW_STATE:
-            if normalize_state(story.get("state")) != "In Progress":
+            if normalize_state(story.get("state")) != IN_PROGRESS_STATE:
                 raise UpstreamError(
                     "story must be In Progress before moving to In Review"
                 )
@@ -2345,7 +2362,7 @@ async def transition_story(identifier: str, state: str) -> dict:
                 fields,
                 remove_fields=remove_fields,
             )
-        if state == "Ready":
+        if state == READY_STATE:
             await _require_ready(identifier, story)
         await update_state(identifier, state)
         await _audit("story_transition", identifier, detail=f"state={state}")
@@ -2664,7 +2681,7 @@ async def decide_next(identifier: str, title: str, decision: str = "pick") -> di
         try:
             story = await _ensure_editable(identifier)
             await _require_ready(identifier, story)
-            await update_state(identifier, "Ready")
+            await update_state(identifier, READY_STATE)
         except UpstreamError as exc:
             logger.warning("failed to move %s to Ready: %s", identifier, exc)
     await record_decision(label, decision, "next-story suggestion")
@@ -3091,7 +3108,7 @@ def _started_main_story_ids(items: list[dict]) -> set[str]:
         if isinstance(item, dict)
         and item.get("parent")
         and item["parent"] != item.get("identifier")
-        and item.get("state") in {"In Progress", REVIEW_STATE, "Ready"}
+        and item.get("state") in {IN_PROGRESS_STATE, REVIEW_STATE, READY_STATE}
     }
 
 
@@ -3192,7 +3209,7 @@ def _prioritize_nearly_done_epics(
     for parent, children in children_by_parent.items():
         states = [normalize_state(child.get("state")) for child in children]
         total = len(children)
-        done_count = states.count("Done")
+        done_count = states.count(DONE_STATE)
         open_count = sum(state not in _DONE_STATES for state in states)
         completion_ratio = done_count / total if total else 0.0
         epic_keys[parent] = (open_count, -done_count, -completion_ratio)
