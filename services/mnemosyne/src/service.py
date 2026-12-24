@@ -644,6 +644,24 @@ def update_issue(
 
         if parent is not None and new_parent != old_parent:
             _write_history(conn, identifier, "parent", old_parent, new_parent, "elara")
+            # Write governance audit entry (fail-soft)
+            try:
+                import governance_audit
+                governance_audit.write_audit_entry(
+                    story_id=identifier,
+                    field="parent",
+                    old_value=old_parent,
+                    new_value=new_parent,
+                    actor="elara",
+                    source="api",
+                )
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).error(
+                    "governance audit write failed for %s.parent: %s",
+                    identifier,
+                    exc,
+                )
 
         if begin_edit or invalidate_qa or new_description != row["description"]:
             _reset_qa_review(conn, identifier)
@@ -1005,6 +1023,24 @@ def _update_state_impl(
                 _derive_started_at_from_children(conn, identifier, children)
             _invalidate_qa_review(conn, identifier, row["state"], state)
             _write_history(conn, identifier, "state", row["state"], state, actor)
+            # Write governance audit entry (fail-soft)
+            try:
+                import governance_audit
+                governance_audit.write_audit_entry(
+                    story_id=identifier,
+                    field="state",
+                    old_value=row["state"],
+                    new_value=state,
+                    actor=actor,
+                    source="api",
+                )
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).error(
+                    "governance audit write failed for %s.state: %s",
+                    identifier,
+                    exc,
+                )
 
         conn.commit()
         if (
@@ -1211,20 +1247,39 @@ def update_priority(identifier: str, priority: int, actor: str = "elara") -> dic
         if not row:
             raise ValueError(f"issue {identifier} not found")
 
+        old_priority = row["priority"]
         conn.execute(
             "UPDATE issues SET priority=? WHERE id=?",
             (priority, identifier),
         )
 
-        if row["priority"] != priority:
+        if old_priority != priority:
             _write_history(
                 conn,
                 identifier,
                 "priority",
-                row["priority"],
+                old_priority,
                 priority,
                 actor,
             )
+            # Write governance audit entry (fail-soft)
+            try:
+                import governance_audit
+                governance_audit.write_audit_entry(
+                    story_id=identifier,
+                    field="priority",
+                    old_value=str(old_priority) if old_priority is not None else None,
+                    new_value=str(priority),
+                    actor=actor,
+                    source="api",
+                )
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).error(
+                    "governance audit write failed for %s.priority: %s",
+                    identifier,
+                    exc,
+                )
 
         conn.commit()
         return {"identifier": identifier, "priority": priority}

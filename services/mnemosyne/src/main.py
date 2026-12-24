@@ -19,6 +19,8 @@ from models import (
     BACKLOG_SNAPSHOT_ID,
     ActivityResponse,
     AssigneeUpdateRequest,
+    AuditEntryResponse,
+    AuditListResponse,
     BackupStatus,
     CommentCreateRequest,
     CommentListResponse,
@@ -712,3 +714,27 @@ def find_user_by_email(email: str) -> UserResponse:
     if user is None:
         raise HTTPException(404, "user not found")
     return UserResponse(**user)
+
+
+@app.get(
+    "/api/v1/issues/{identifier}/audit",
+    response_model=AuditListResponse,
+    dependencies=[Depends(auth.require_api_key)],
+)
+async def list_governance_audit(
+    identifier: str,
+    actor: str | None = None,
+    limit: int = 50,
+) -> AuditListResponse:
+    """List governance audit entries for a story (newest-first, limit 50)."""
+    import governance_audit
+
+    entries = await governance_audit.list_audit_entries(
+        story_id=identifier,
+        actor=actor,
+        limit=limit,
+    )
+    return AuditListResponse(
+        items=[AuditEntryResponse(**entry) for entry in entries],
+        total=len(entries),
+    )
