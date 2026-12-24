@@ -15,7 +15,7 @@ def test_list_jobs(client) -> None:
     assert response.status_code == 200
     items = response.json()["items"]
     assert isinstance(items, list)
-    assert len(items) == 22
+    assert len(items) == 23
     assert {item["name"] for item in items} == {
         "agent-lessons-digest",
         "agent-self-improvement-alerts",
@@ -29,6 +29,7 @@ def test_list_jobs(client) -> None:
         "oracle-parameter-review",
         "scope-allocation-proposal",
         "code-analysis-sweep",
+        "dependency-map-drift",
         "site-review-home",
         "site-review-vimalmenon",
         "suggest-next-refresh",
