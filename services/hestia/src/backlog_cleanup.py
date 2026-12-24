@@ -2,9 +2,9 @@
 
 Conservative by design — the cleanup is DESTRUCTIVE (deletes stories), so every
 guard defaults to the safe side:
-- Only Backlog/Todo/Ready leaf stories (parent is set and no child parent ids)
-  are ever deletion candidates.
-- Never touches In Progress / Done / Canceled / Blocked / Archived / Duplicate / epics (parent is None).
+- Only deletable leaf stories (state in the shared DELETABLE_STATES set; parent is
+  set and no child parent ids) are ever deletion candidates.
+- Never touches in-flight, terminal or epic stories (parent is None).
 - Only deletes HIGH-confidence duplicates (token overlap >= min_score) and only the
   non-canonical copy (keeps the lowest identifier as canonical).
 - Deletions are capped (max_delete) and dry-run-first (dry_run=True default).
@@ -15,7 +15,7 @@ import logging
 import oracle
 from issue_client import delete_issue, get_backlog, update_priority
 from po import _is_duplicate_title, _normalize_title_tokens, get_focus
-from story_states import DELETABLE_STATES
+from story_states import DELETABLE_STATES, is_deletable as is_deletable_state
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +110,7 @@ def _focus_match_tokens(text: str) -> set[str]:
 def is_deletable(story: dict, parent_ids: set[str] | None = None) -> bool:
     """Return whether a story passes the conservative deletion guard."""
     return (
-        story.get("state") in DELETABLE_STATES
+        is_deletable_state(story.get("state"))
         and bool(story.get("parent"))
         and (parent_ids is None or str(story.get("identifier") or "") not in parent_ids)
     )
@@ -147,22 +147,22 @@ def find_duplicate_groups(
 ) -> list[list[dict]]:
     """Find connected duplicate clusters among deletable leaf stories."""
     candidates = _candidate_stories(backlog)
-    
+
     # Bucket by profile to reduce comparisons
     buckets = _bucket_by_profile(candidates)
-    
+
     all_groups = []
     for profile, bucket in buckets.items():
         if len(bucket) < 2:
             continue
-        
+
         # Pre-tokenize all titles once
         tokenized = []
         for story in bucket:
             title = story.get("title") or ""
             tokens = _normalize_title_tokens(title)
             tokenized.append((story, tokens))
-        
+
         # Build inverted index: token -> list of story indices
         token_to_indices: dict[str, list[int]] = {}
         for idx, (story, tokens) in enumerate(tokenized):
@@ -170,7 +170,7 @@ def find_duplicate_groups(
                 if token not in token_to_indices:
                     token_to_indices[token] = []
                 token_to_indices[token].append(idx)
-        
+
         # Union-Find for grouping duplicates
         parents = list(range(len(bucket)))
 
@@ -195,20 +195,22 @@ def find_duplicate_groups(
                 for other_idx in token_to_indices.get(token, []):
                     if other_idx > idx:  # Only check each pair once
                         candidate_indices.add(other_idx)
-            
+
             # Only compute full overlap for candidates that share tokens
             for other_idx in candidate_indices:
                 pair = (idx, other_idx)
                 if pair in checked_pairs:
                     continue
                 checked_pairs.add(pair)
-                
+
                 other_story, other_tokens = tokenized[other_idx]
                 # Compute overlap ratio using pre-tokenized sets
                 if len(tokens) < 2 or len(other_tokens) < 2:
                     continue
-                overlap = len(tokens & other_tokens) / max(1, min(len(tokens), len(other_tokens)))
-                
+                overlap = len(tokens & other_tokens) / max(
+                    1, min(len(tokens), len(other_tokens))
+                )
+
                 if overlap >= min_score:
                     left_title = story.get("title") or ""
                     right_title = other_story.get("title") or ""

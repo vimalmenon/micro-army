@@ -13,6 +13,7 @@ from po import get_focus
 from pythia_client import generate_text
 from release_notes import get_release_notes
 from service_health import check_all_services
+from story_states import TODO_STATE
 
 from shared.correlation import correlation_headers
 
@@ -104,11 +105,9 @@ async def _collect(topics: list[str]) -> dict[str, str]:
         )
 
     if "backlog" in topics:
-        # "Todo" is the canonical story state; the vocabulary is defined in story_states.py
-        # and mirrored in the admin frontend apps/admin/src/lib/po.ts (STORY_STATE).
-        backlog = [item for item in await get_backlog() if item.get("state") == "Todo"][
-            :8
-        ]
+        backlog = [
+            item for item in await get_backlog() if item.get("state") == TODO_STATE
+        ][:8]
         collected["backlog"] = (
             ", ".join(
                 f"{item.get('identifier', '')} {item.get('title', '')}"
@@ -198,7 +197,9 @@ async def send_digest(text: str) -> None:
                 headers=correlation_headers(),
             )
         if response.status_code != 200:
-            logger.warning("notifications send digest returned %s", response.status_code)
+            logger.warning(
+                "notifications send digest returned %s", response.status_code
+            )
     except httpx.HTTPError as exc:
         logger.warning("failed to send digest through notifications service: %s", exc)
 

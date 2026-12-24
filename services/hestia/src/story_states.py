@@ -1,4 +1,4 @@
-"""Canonical story-state vocabulary (COM-957).
+"""Canonical story-state vocabulary (COM-957, COM-1121).
 
 Single source of truth for the workflow statuses a story can be in.
 The eight non-terminal states plus the four terminal states together form the
@@ -14,31 +14,53 @@ both po.ts and this module together. Keep the API/DB state string values
 identical, e.g. 'In Progress', 'In Review'.
 """
 
-STORY_STATES: tuple[str, ...] = (
-    "Backlog",
-    "Todo",
-    "Pending",
-    "Grooming",
-    "Ready",
-    "In Progress",
-    "In Review",
-    "Blocked",
-    "Done",
-    "Canceled",
-    "Duplicate",
-    "Archived",
+from collections.abc import Mapping
+
+BACKLOG_STATE = "Backlog"
+TODO_STATE = "Todo"
+PENDING_STATE = "Pending"
+GROOMING_STATE = "Grooming"
+READY_STATE = "Ready"
+IN_PROGRESS_STATE = "In Progress"
+IN_REVIEW_STATE = "In Review"
+BLOCKED_STATE = "Blocked"
+DONE_STATE = "Done"
+CANCELED_STATE = "Canceled"
+DUPLICATE_STATE = "Duplicate"
+ARCHIVED_STATE = "Archived"
+
+STATE_CONSTANTS: tuple[str, ...] = (
+    BACKLOG_STATE,
+    TODO_STATE,
+    PENDING_STATE,
+    GROOMING_STATE,
+    READY_STATE,
+    IN_PROGRESS_STATE,
+    IN_REVIEW_STATE,
+    BLOCKED_STATE,
+    DONE_STATE,
+    CANCELED_STATE,
+    DUPLICATE_STATE,
+    ARCHIVED_STATE,
 )
 
+STORY_STATES: tuple[str, ...] = STATE_CONSTANTS
+
 TERMINAL_STATES: frozenset[str] = frozenset(
-    {"Done", "Canceled", "Duplicate", "Archived"}
+    {DONE_STATE, CANCELED_STATE, DUPLICATE_STATE, ARCHIVED_STATE}
 )
 ACTIVE_STATES: frozenset[str] = frozenset(STORY_STATES) - TERMINAL_STATES
-IN_FLIGHT_STATES: frozenset[str] = frozenset({"In Progress", "In Review", "Todo"})
-DELETABLE_STATES: frozenset[str] = frozenset({"Backlog", "Todo", "Ready"})
+IN_FLIGHT_STATES: frozenset[str] = frozenset(
+    {IN_PROGRESS_STATE, IN_REVIEW_STATE, TODO_STATE}
+)
+DELETABLE_STATES: frozenset[str] = frozenset({BACKLOG_STATE, TODO_STATE, READY_STATE})
+GROOMABLE_STATES: frozenset[str] = frozenset({TODO_STATE, GROOMING_STATE})
 INTAKE_STATES = ACTIVE_STATES
 # Open, actionable leaf stories eligible for allocation counting — excludes the
 # pre-start Pending/Ready stages and stories awaiting QA.
-OPEN_STATES: frozenset[str] = frozenset({"Todo", "Backlog", "In Progress", "Blocked"})
+OPEN_STATES: frozenset[str] = frozenset(
+    {TODO_STATE, BACKLOG_STATE, IN_PROGRESS_STATE, BLOCKED_STATE}
+)
 
 
 def normalize_state(state: object) -> str:
@@ -54,3 +76,24 @@ def normalize_state(state: object) -> str:
         if text.lower() == canonical.lower():
             return canonical
     return text
+
+
+def _state_text(value: object) -> str:
+    if isinstance(value, Mapping):
+        return str(value.get("state") or "")
+    return str(value or "")
+
+
+def is_deletable(state: object) -> bool:
+    """Return True when the state is a deletable leaf state."""
+    return _state_text(state) in DELETABLE_STATES
+
+
+def is_in_flight(state: object) -> bool:
+    """Return True when the state is considered in-flight work."""
+    return _state_text(state) in IN_FLIGHT_STATES
+
+
+def is_groomable(state: object) -> bool:
+    """Return True when the state is eligible for the grooming pass."""
+    return _state_text(state) in GROOMABLE_STATES
