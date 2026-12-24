@@ -2323,13 +2323,13 @@ async def internal_in_progress_refresh() -> dict:
 
 
 async def send_weight_check_reminder() -> dict:
-    """Send the weekly weight check reminder through Hermes."""
-    url = f"{settings.hermes_svc_url.rstrip('/')}/send-html"
+    """Send the weekly weight check reminder through the notifications service."""
+    url = f"{settings.notifications_svc_url.rstrip('/')}/notify"
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.post(
                 url,
-                json={"text": WEIGHT_CHECK_REMINDER_TEXT},
+                json={"channel": "telegram", "template": WEIGHT_CHECK_REMINDER_TEXT},
                 headers=correlation_headers(),
             )
     except Exception as exc:
@@ -2337,7 +2337,7 @@ async def send_weight_check_reminder() -> dict:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     if not response.is_success:
         raise HTTPException(
-            status_code=502, detail=f"hermes returned {response.status_code}"
+            status_code=502, detail=f"notifications service returned {response.status_code}"
         )
     return {"status": "sent", "reminder": "weekly-weight-check"}
 
