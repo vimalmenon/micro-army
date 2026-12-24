@@ -3258,3 +3258,42 @@ class IntegrationListResponse(BaseModel):
     """List of integration records with an items wrapper."""
 
     items: list[IntegrationRead] = Field(default_factory=list)
+
+
+# ─── Scope change intake (COM-966) ───
+
+
+class ScopeChangeIntakeCreate(BaseModel):
+    """Request body for creating a scope change intake request."""
+
+    requester: str = Field(..., min_length=1, max_length=200)
+    profile_id: str = Field(..., min_length=1, max_length=100)
+    change_type: Literal["add", "modify", "remove"]
+    focus_areas: list[str] = Field(default_factory=list)
+    rationale: str = Field(..., min_length=1, max_length=5000)
+    acceptance_criteria: str = Field(..., min_length=1, max_length=5000)
+
+
+class ScopeChangeIntakeRequest(BaseModel):
+    """A persisted scope change intake request."""
+
+    id: str
+    requester: str
+    profile_id: str
+    change_type: Literal["add", "modify", "remove"]
+    focus_areas: list[str] = Field(default_factory=list)
+    rationale: str
+    acceptance_criteria: str
+    status: Literal["pending_approval", "approved", "applied", "rejected"]
+    submitted_by: str
+    correlation_id: str | None = None
+    created_at: str
+    updated_at: str
+    is_admin_submission: bool = False
+
+
+class ScopeChangeIntakeListResponse(BaseModel):
+    """List response for scope change intake requests."""
+
+    items: list[ScopeChangeIntakeRequest] = Field(default_factory=list)
+    total: int = 0

@@ -291,6 +291,11 @@ from scope_change_request import (
     preview_change_request_impact,
     reject_change_request,
 )
+from scope_change_intake import (
+    create_scope_change_intake,
+    get_scope_change_intake_request,
+    list_scope_change_intake_requests,
+)
 from scope_change_stories import (
     ScopeChangeNotApprovedError,
     create_stories_for_change_request,
@@ -413,6 +418,9 @@ from sophia_models import (
     ScopeChangeRequestCreate,
     ScopeChangeRequestListResponse,
     ScopeChangeRequestReview,
+    ScopeChangeIntakeCreate,
+    ScopeChangeIntakeListResponse,
+    ScopeChangeIntakeRequest,
     ScopeConflict,
     ScopeDriftDormantFeature,
     ScopeDriftResponse,
@@ -4464,6 +4472,93 @@ async def create_oracle_scope_change_stories(
         logger.error("scope change story creation failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return ScopeChangeStoryConversionResponse(**result)
+
+
+# ─── Scope change intake (COM-966) ───
+
+
+@app.post(
+    "/api/v1/scope/change-requests/intake",
+    response_model=ScopeChangeIntakeRequest,
+    tags=["oracle"],
+)
+async def create_scope_change_intake_request(
+    body: ScopeChangeIntakeCreate,
+    request: Request,
+) -> ScopeChangeIntakeRequest:
+    """Create a structured scope change intake request.
+
+    Non-admin submitters are always queued as pending_approval. Admin submitters
+    also start as pending_approval for audit trail, but can approve/apply later.
+    """
+    # Derive submitter from authenticated context (server-side, not trusted from client)
+    auth_context = getattr(request.state, "auth_context", None) or {}
+    submitted_by = auth_context.get("sub") or auth_context.get("email") or body.requester
+    is_admin = auth_context.get("is_admin", False)
+    correlation_id = getattr(request.state, "correlation_id", None)
+
+    try:
+        result = await create_scope_change_intake(
+            requester=body.requester,
+            profile_id=body.profile_id,
+            change_type=body.change_type,
+            focus_areas=body.focus_areas,
+            rationale=body.rationale,
+            acceptance_criteria=body.acceptance_criteria,
+            submitted_by=submitted_by,
+            correlation_id=correlation_id,
+            is_admin=is_admin,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("scope change intake creation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeChangeIntakeRequest(**result)
+
+
+@app.get(
+    "/api/v1/scope/change-requests/intake",
+    response_model=ScopeChangeIntakeListResponse,
+    tags=["oracle"],
+)
+async def list_scope_change_intake_requests_endpoint(
+    profile_id: str | None = None,
+    status: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> ScopeChangeIntakeListResponse:
+    """List scope change intake requests with optional filters."""
+    try:
+        result = await list_scope_change_intake_requests(
+            profile_id=profile_id,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+    except Exception as exc:
+        logger.error("scope change intake list failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ScopeChangeIntakeListResponse(**result)
+
+
+@app.get(
+    "/api/v1/scope/change-requests/intake/{request_id}",
+    response_model=ScopeChangeIntakeRequest,
+    tags=["oracle"],
+)
+async def get_scope_change_intake_request_endpoint(
+    request_id: str,
+) -> ScopeChangeIntakeRequest:
+    """Get a single scope change intake request by ID."""
+    try:
+        result = await get_scope_change_intake_request(request_id)
+    except Exception as exc:
+        logger.error("scope change intake get failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="intake request not found")
+    return ScopeChangeIntakeRequest(**result)
 
 
 # ─── Oracle scope profiles (COM-819) ───
