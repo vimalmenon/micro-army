@@ -1606,6 +1606,7 @@ async def po_create_story(body: CreateStoryRequest):
             body.acceptance_criteria,
             body.state,
             body.profile,
+            body.labels,
         )
     except NotReadyError as exc:
         logger.warning("story not ready: %s", exc)

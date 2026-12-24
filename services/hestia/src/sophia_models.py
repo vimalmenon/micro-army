@@ -651,6 +651,7 @@ class CreateStoryRequest(BaseModel):
     parent: str | None = None
     state: str | None = None
     profile: str | None = None
+    labels: list[str] = []
 
     @field_validator("profile")
     @classmethod

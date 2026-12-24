@@ -1687,6 +1687,7 @@ async def create_story(
     acceptance_criteria: str = "",
     state: str | None = None,
     profile: str | None = None,
+    labels: list[str] | None = None,
 ) -> dict:
     """Create a story from an approved suggestion; it carries one profile:<name> label."""
     profile, context = await _resolve_generation_profile(profile, title, description)
@@ -1695,7 +1696,8 @@ async def create_story(
         "reason": "explicit profile requested",
         "source": "explicit",
     }
-    labels = [profile_label(profile)]
+    # Merge the mandatory profile label with any caller-supplied category labels.
+    story_labels = [profile_label(profile), *(labels or [])]
     if state:
         state = normalize_state(state)
         if state == REVIEW_STATE:
@@ -1705,7 +1707,7 @@ async def create_story(
     if acceptance_criteria:
         description += "\n\n## Acceptance criteria\n" + acceptance_criteria
     refined = await review_and_refine_story(
-        {"title": title, "description": description, "labels": labels}
+        {"title": title, "description": description, "labels": story_labels}
     )
     description = refined.get("description") or description
     if state == "Ready":
@@ -1732,10 +1734,10 @@ async def create_story(
                     f"split in progress for parent {parent_id}; retry later"
                 )
             created = await create_issue(
-                title, description, priority, parent_id, labels
+                title, description, priority, parent_id, story_labels
             )
     else:
-        created = await create_issue(title, description, priority, parent_id, labels)
+        created = await create_issue(title, description, priority, parent_id, story_labels)
     if acceptance_criteria.strip():
         await _try_write_spec_fields(
             created["identifier"], {"acceptance_criteria": acceptance_criteria.strip()}
