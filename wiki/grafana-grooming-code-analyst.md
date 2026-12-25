@@ -307,6 +307,32 @@ When grooming stories, check if they require instrumentation:
 - **Cache implementation?** → Add cache hit/miss metrics
 - **Error handling change?** → Update error tracking metrics
 
+## Epic Hierarchy Rule
+
+**Critical:** An epic (story with `epic` or `split-epic` label) can only contain stories, not other epics.
+
+When creating epics during grooming:
+- ✅ Create stories under the epic
+- ❌ Do not create sub-epics under an epic
+
+The validator enforces this with `epic_cannot_have_epic_child` violation. If you need hierarchical grouping, create multiple top-level epics instead of nesting epics.
+
+**Example:**
+```
+✅ Correct:
+- Epic: "Monitoring Infrastructure" (label: epic)
+  - Story: "Add Prometheus instrumentation to Hestia"
+  - Story: "Create Grafana dashboard for API metrics"
+  - Story: "Set up alerting rules for SLA violations"
+
+❌ Incorrect:
+- Epic: "Monitoring Infrastructure" (label: epic)
+  - Epic: "Prometheus Setup" (label: epic)  ← VIOLATION
+    - Story: "Add Prometheus instrumentation to Hestia"
+```
+
+See [Story Structure](./story-structure.md) for validator details.
+
 ## References
 
 - [Story Structure](./story-structure.md)

@@ -291,6 +291,33 @@ def create_issue(
 ) -> dict:
     label_list = sorted(set(labels or ()))
     validate_profile_if_present(label_list)
+    
+    # Enforce epic hierarchy: epics cannot have epic children
+    if parent_id and label_list:
+        is_epic_label = any(
+            label.lower() in {"epic", "split-epic"} for label in label_list
+        )
+        if is_epic_label:
+            # Check if parent is an epic
+            with pg_store.get_connection() as conn:
+                parent_row = conn.execute(
+                    "SELECT id FROM issues WHERE id = %s", (parent_id,)
+                ).fetchone()
+                if parent_row:
+                    parent_labels = conn.execute(
+                        "SELECT label FROM issue_labels WHERE issue_id = %s",
+                        (parent_id,),
+                    ).fetchall()
+                    parent_is_epic = any(
+                        row["label"].lower() in {"epic", "split-epic"}
+                        for row in parent_labels
+                    )
+                    if parent_is_epic:
+                        raise ValueError(
+                            f"Epic {parent_id} cannot have epic child. "
+                            "Epics can only contain stories, not other epics."
+                        )
+    
     with pg_store.get_connection() as conn:
         number = _lock_issue_sequence(conn) + 1
         conn.execute("UPDATE seq SET value=%s WHERE id='issue-seq'", (number,))
