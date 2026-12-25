@@ -2247,6 +2247,19 @@ async def internal_ux_story_generator():
 
 
 @app.post(
+    "/api/v1/internal/ux-designer",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_ux_designer():
+    """Service-to-service UX designer review (COM-16 CronJob)."""
+    try:
+        return await run_designer_review()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
     "/api/v1/internal/designer-review",
     response_model=DesignerReviewRunResponse,
     tags=["internal"],
