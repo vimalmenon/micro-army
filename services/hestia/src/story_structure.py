@@ -120,6 +120,21 @@ def _has_acceptance_criteria(value: object) -> bool:
     return has_real_acceptance_criteria(value)
 
 
+def _is_epic(story: StoryStructure | Mapping[str, Any]) -> bool:
+    """Check if a story is an epic (has 'epic' or 'split-epic' label)."""
+    if isinstance(story, StoryStructure):
+        # StoryStructure doesn't have labels field, check extra fields
+        labels = getattr(story, "__pydantic_extra__", {}).get("labels", [])
+    else:
+        labels = story.get("labels", [])
+    if not isinstance(labels, list):
+        return False
+    return any(
+        isinstance(label, str) and label.lower() in {"epic", "split-epic"}
+        for label in labels
+    )
+
+
 def validate_story_structure(
     story: StoryStructure | Mapping[str, Any],
     *,
@@ -184,6 +199,9 @@ def validate_story_structure(
                 )
             )
 
+        # Check if this story is an epic
+        is_parent_epic = _is_epic(story)
+
         seen_child_ids: set[str] = set()
         for child in children:
             child_id = child.identifier.strip()
@@ -213,6 +231,19 @@ def validate_story_structure(
                         message=(
                             f"Invalid linkage for child {child.identifier!r}; "
                             f"expected a distinct child of {story.identifier!r}."
+                        ),
+                    )
+                )
+
+            # Epic cannot have another epic as child
+            if is_parent_epic and _is_epic(child):
+                violations.append(
+                    StoryStructureViolation(
+                        code="epic_cannot_have_epic_child",
+                        field="sub_stories",
+                        message=(
+                            f"Epic {story.identifier!r} cannot have epic child "
+                            f"{child.identifier!r}. Epics can only contain stories."
                         ),
                     )
                 )

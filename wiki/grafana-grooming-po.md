@@ -99,6 +99,32 @@ When grooming stories, check if they impact monitored areas:
 - **Cache implementation?** → Add cache performance metrics
 - **New service?** → Create service-specific dashboard
 
+## Epic Hierarchy Rule
+
+**Critical:** An epic (story with `epic` or `split-epic` label) can only contain stories, not other epics.
+
+When creating epics during grooming:
+- ✅ Create stories under the epic
+- ❌ Do not create sub-epics under an epic
+
+The validator enforces this with `epic_cannot_have_epic_child` violation. If you need hierarchical grouping, create multiple top-level epics instead of nesting epics.
+
+**Example:**
+```
+✅ Correct:
+- Epic: "User Authentication" (label: epic)
+  - Story: "Implement OAuth2 flow"
+  - Story: "Add MFA support"
+  - Story: "Write integration tests"
+
+❌ Incorrect:
+- Epic: "User Authentication" (label: epic)
+  - Epic: "OAuth2 Implementation" (label: epic)  ← VIOLATION
+    - Story: "Implement OAuth2 flow"
+```
+
+See [Story Structure](./story-structure.md) for validator details.
+
 ## References
 
 - [Story Structure](./story-structure.md)

@@ -3,6 +3,7 @@
 ## The rule
 
 - **Main-story grouping:** Every story is either a main story or a sub-story linked to a main-story parent via `parent`. The validator flags stories with neither a parent nor sub-stories as `unparented_story` (counted as `unparented` in the compliance response) and rejects duplicate child identifiers. Group orphan stories under a main-story wrapper.
+- **Epic hierarchy:** An epic (story with `epic` or `split-epic` label) can only contain stories, not other epics. The validator rejects `epic_cannot_have_epic_child` when an epic has a child that is also an epic. During grooming, when an epic is created, it must create stories under it, not more epics.
 - **Acceptance criteria:** Every main story must have acceptance criteria, either in structured story specs (`acceptance_criteria`) or in a legacy `## Acceptance criteria` or `## 2. Acceptance Criteria` section in the description. Missing criteria are reported as `missing_acceptance_criteria`.
 - **In Review gate:** The lifecycle is `Ready -> In Progress -> In Review -> Done`. Implementers submit work to `In Review` only when acceptance criteria are present and do not self-certify. Only an evidence-backed QA pass moves the story to `Done`; a QA failure returns it to `In Progress` with findings.
 
