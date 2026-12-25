@@ -263,77 +263,175 @@ async def list_story_features() -> dict[str, str]:
     return result
 
 
-async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> dict:
-    """Classify bounded, unmapped Linear story leaves, including terminal stories.
+_EPIC_LABELS = frozenset({"epic", "split-epic"})
 
-    Idempotent (skips already-persisted stories), fail-soft per story (a
-    classify or persist error is logged and skipped so it is retried next run —
-    never marks a story ``unclassified`` on a transient upstream failure), and
-    bounded by ``CLASSIFY_BATCH`` so a run only does a fixed number of LLM
-    classifications. Active stories sort before terminal (Done/Canceled/
-    Duplicate) stories so the relevant set is classified first; Archived stories
-    and epics are excluded.
+
+def _is_epic(story: dict, parent_ids: set) -> bool:
+    """Return True when a story is an epic: it has children or an epic label."""
+    identifier = story.get("identifier")
+    if not isinstance(identifier, str) or not identifier:
+        return False
+    if identifier in parent_ids:
+        return True
+    labels = story.get("labels") or []
+    return bool(
+        isinstance(labels, list)
+        and any(
+            isinstance(label, str) and label.strip().lower() in _EPIC_LABELS
+            for label in labels
+        )
+    )
+
+
+async def _persist_feature(
+    identifier: str, story: dict, feature: str
+) -> None:
+    """Persist a resolved feature for one story (epic or inherited child)."""
+    try:
+        suggestion = profile_suggestion(story, feature)
+        await put_item(
+            FEATURES_APP,
+            identifier,
+            feature=feature,
+            title=story.get("title") or "",
+            suggested_profile=suggestion["profile"] or "",
+            profile_source=suggestion["source"] or "",
+            updated_at=datetime.now(timezone.utc).isoformat(),
+        )
+    except Exception:
+        logger.exception("failed to persist feature for story %s", identifier)
+
+
+async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> dict:
+    """Classify stories at epic level, propagating each epic's category to its children.
+
+    Categorisation is driven by epics: an epic is classified once, and every child
+    story inherits the same category (feature) as its parent epic, so a whole epic
+    is labelled consistently. Standalone leaf stories (no parent, no children) are
+    classified individually as before. Archived stories and already-mapped stories
+    are skipped; the run is bounded by ``CLASSIFY_BATCH`` LLM classifications so a
+    run only does a fixed number of classifier calls (one per unmapped epic/leaf).
+    Active epics sort before terminal ones.
     """
     backlog = await get_backlog()
     mapping = await list_story_features()
     parent_ids = {story.get("parent") for story in backlog if story.get("parent")}
-    leaves = [
+
+    children_by_parent: dict[str, list[dict]] = {}
+    for story in backlog:
+        parent = story.get("parent")
+        if isinstance(parent, str) and parent.strip():
+            children_by_parent.setdefault(parent, []).append(story)
+
+    epics = [
         story
         for story in backlog
-        if story.get("identifier") not in parent_ids
+        if _is_epic(story, parent_ids) and (story.get("state") or "") != "Archived"
+    ]
+    epics.sort(key=lambda story: (story.get("state") or "") in TERMINAL_STATES)
+
+    # Standalone leaves: no parent, not an epic — classified individually.
+    standalone = [
+        story
+        for story in backlog
+        if not _is_epic(story, parent_ids)
+        and not (story.get("parent") and str(story.get("parent")).strip())
         and (story.get("state") or "") != "Archived"
     ]
-    unmapped = [story for story in leaves if story.get("identifier") not in mapping]
-    unmapped.sort(key=lambda story: (story.get("state") or "") in TERMINAL_STATES)
+    standalone.sort(key=lambda story: (story.get("state") or "") in TERMINAL_STATES)
+
     limit = batch if batch is not None else settings.classify_batch
-    selected = unmapped[:limit]
     classified = 0
     unclassified = 0
     by_feature: dict[str, int] = {}
     profile_suggestions: dict[str, str] = {}
+    inherited = 0
 
-    for story in selected:
+    async def _record(story: dict, feature: str) -> None:
+        nonlocal classified, unclassified
         identifier = story.get("identifier")
         if not identifier:
+            return
+        if feature == "unclassified":
+            unclassified += 1
+            return
+        classified += 1
+        by_feature[feature] = by_feature.get(feature, 0) + 1
+        suggestion = profile_suggestion(story, feature)
+        if suggestion["suggested_profile"]:
+            profile_suggestions[identifier] = suggestion["suggested_profile"]
+
+    async def _resolve_epic(epic: dict) -> str | None:
+        """Return the feature for an epic, classifying it once if unmapped."""
+        identifier = epic.get("identifier")
+        if identifier and identifier in mapping:
+            return mapping[identifier]
+        return await classify_story(epic)
+
+    # 1. Epics first — classify once, then propagate to children.
+    budget = limit
+    for epic in epics:
+        if budget <= 0:
+            break
+        identifier = epic.get("identifier")
+        if not identifier:
+            continue
+        try:
+            feature = await _resolve_epic(epic)
+        except Exception:
+            logger.exception("failed to classify epic %s", identifier)
+            continue
+
+        if feature is None:
+            continue
+        if identifier not in mapping:
+            budget -= 1
+            await _record(epic, feature)
+            if not dry_run:
+                await _persist_feature(identifier, epic, feature)
+
+        # Propagate the epic's category to every child story. Children always
+        # inherit the epic's category — even when they were individually mapped
+        # before — so a whole epic is labelled consistently. Overwrites any
+        # stale per-leaf mapping that disagrees with the epic.
+        for child in children_by_parent.get(identifier, []):
+            child_id = child.get("identifier")
+            if not child_id:
+                continue
+            if child_id in mapping and mapping[child_id] == feature:
+                continue
+            inherited += 1
+            await _record(child, feature)
+            if not dry_run:
+                await _persist_feature(child_id, child, feature)
+
+    # 2. Standalone leaves (no epic parent).
+    for story in standalone:
+        if budget <= 0:
+            break
+        identifier = story.get("identifier")
+        if not identifier:
+            continue
+        if identifier in mapping:
             continue
         try:
             feature = await classify_story(story)
         except Exception:
             logger.exception("failed to classify story %s", identifier)
             continue
-
-        if feature == "unclassified":
-            unclassified += 1
-        else:
-            classified += 1
-            by_feature[feature] = by_feature.get(feature, 0) + 1
-            suggestion = profile_suggestion(story, feature)
-            if suggestion["suggested_profile"]:
-                profile_suggestions[identifier] = suggestion["suggested_profile"]
-
+        budget -= 1
+        await _record(story, feature)
         if dry_run:
             continue
-
-        try:
-            suggestion = profile_suggestion(story, feature)
-            await put_item(
-                FEATURES_APP,
-                identifier,
-                feature=feature,
-                title=story.get("title") or "",
-                suggested_profile=suggestion["profile"] or "",
-                profile_source=suggestion["source"] or "",
-                updated_at=datetime.now(timezone.utc).isoformat(),
-            )
-        except Exception:
-            logger.exception("failed to persist feature for story %s", identifier)
+        await _persist_feature(identifier, story, feature)
 
     return {
         "classified": classified,
         "unclassified": unclassified,
+        "inherited": inherited,
         "by_feature": by_feature,
-        "skipped_mapped": len(leaves) - len(unmapped),
-        "batch_full": len(unmapped) > limit,
+        "skipped_mapped": len(backlog) - len(epics) - len(standalone),
+        "batch_full": len(epics) + len(standalone) > limit,
         "profile_suggestions": profile_suggestions,
     }
 
