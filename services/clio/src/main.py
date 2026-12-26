@@ -13,6 +13,7 @@ from botocore.exceptions import ClientError
 from config import settings
 from dynamo_client import DynamoClient
 from fastapi import FastAPI, HTTPException, Path
+from pg_store import PgStore
 from models import (
     DeleteResponse,
     HealthResponse,
@@ -34,7 +35,10 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting clio...")
-    DynamoClient()
+    if _use_postgres_backend():
+        logger.info("clio using PostgreSQL KV backend")
+    else:
+        DynamoClient()
     yield
     logger.info("Shutting down clio...")
 
@@ -51,7 +55,20 @@ app.add_middleware(MetricsMiddleware)
 app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 
-dynamo = DynamoClient()
+def _use_postgres_backend() -> bool:
+    """Return True when Clio is configured to use the PostgreSQL KV store."""
+    backend = (getattr(settings, "store_backend", "dynamo") or "dynamo").strip().lower()
+    return backend in {"postgres", "postgresql", "pg"}
+
+
+def build_store():
+    """Create the configured KV store (DynamoDB by default, Postgres optional)."""
+    if _use_postgres_backend():
+        return PgStore()
+    return DynamoClient()
+
+
+dynamo = build_store()
 
 
 def _build_key(app: str, id: str | None = None) -> dict:
