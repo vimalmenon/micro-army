@@ -14,6 +14,7 @@ def test_agent_registry_entry_fields_are_snake_case():
         "reports_to",
         "created_at",
         "updated_at",
+        "objectives",
     }
     assert all(
         name == name.lower() and "-" not in name
@@ -46,6 +47,7 @@ def test_agent_registry_entry_instantiates_and_serializes_to_json():
         "reports_to": "oracle",
         "created_at": created,
         "updated_at": updated,
+        "objectives": [],
     }
     encoded = entry.model_dump_json()
     assert json.loads(encoded) == {
@@ -55,6 +57,7 @@ def test_agent_registry_entry_instantiates_and_serializes_to_json():
         "reports_to": "oracle",
         "created_at": "2026-01-01T00:00:00Z",
         "updated_at": "2026-01-02T00:00:00Z",
+        "objectives": [],
     }
     assert AgentRegistryEntry.model_validate_json(encoded) == entry
 
