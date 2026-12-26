@@ -257,6 +257,14 @@ async def _discover_agents() -> set[str]:
                 discovered.add(agent_id)
     except Exception as exc:  # noqa: BLE001 — discovery is best effort
         logger.debug("agent discovery from lessons failed: %s", exc)
+    try:
+        outcomes = await list_outcomes(limit=MAX_SUMMARY_OUTCOMES)
+        for outcome in outcomes:
+            agent_id = _strip(_field(outcome, "agent_id"))
+            if agent_id:
+                discovered.add(agent_id)
+    except Exception as exc:  # noqa: BLE001 — discovery is best effort
+        logger.debug("agent discovery from outcomes failed: %s", exc)
     return discovered
 
 
