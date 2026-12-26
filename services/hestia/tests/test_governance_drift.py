@@ -24,6 +24,7 @@ def app(app, monkeypatch):
         "seed_profile_scopes",
         "migrate_focus_store",
         "seed_parameters",
+        "seed_qa_wiki_articles",
     ):
         monkeypatch.setattr(f"src.main.{name}", AsyncMock())
     return app

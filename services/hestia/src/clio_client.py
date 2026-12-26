@@ -17,7 +17,12 @@ class ClioConflictError(UpstreamError):
 
 
 async def put_wiki_article(
-    article_id: str, title: str, content: str, tags: list[str] | None = None
+    article_id: str,
+    title: str,
+    content: str,
+    tags: list[str] | None = None,
+    *,
+    author: str = "elara",
 ) -> dict:
     """Upsert a wiki article into Clio (app='wiki'), returning the saved item.
 
@@ -32,7 +37,7 @@ async def put_wiki_article(
         "content": content,
         "tags": tags or [],
         "files": [],
-        "author": "elara",
+        "author": author,
         "created_at": now,
         "updated_at": now,
     }

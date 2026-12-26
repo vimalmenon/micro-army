@@ -238,6 +238,26 @@ class TestPutWikiArticle:
         assert captured["url"].endswith("/vimal/item")
         assert captured["json"]["app"] == "wiki"
         assert captured["json"]["id"] == "product/roadmap"
+        assert captured["json"]["author"] == "elara"
+
+    def test_author_can_be_overridden_for_owned_articles(self):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {}
+        captured = {}
+        with patch("clio_client.httpx.AsyncClient") as mock_client:
+            post_mock = AsyncMock(return_value=mock_resp)
+            mock_client.return_value.__aenter__.return_value.post = post_mock
+
+            async def _capture():
+                await put_wiki_article(
+                    "qa-standards", "QA", "body", ["qa"], author="quality-analyst"
+                )
+                captured["json"] = post_mock.call_args.kwargs["json"]
+
+            asyncio.run(_capture())
+
+        assert captured["json"]["author"] == "quality-analyst"
 
     def test_non_200_raises(self):
         mock_resp = MagicMock()
