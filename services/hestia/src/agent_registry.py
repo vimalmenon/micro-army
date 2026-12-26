@@ -31,6 +31,10 @@ from shared.profiles import STORY_PROFILES
 
 AGENT_REGISTRY_APP = "agents"
 REGISTRY_APP = AGENT_REGISTRY_APP
+# qa is a Q&A feature, not an agent — keep it in ROLE_CATALOG for backward
+# compatibility but exclude it from the registry migration.
+MIGRATION_EXCLUDED_AGENT_IDS = frozenset({"qa"})
+MIGRATION_TIMESTAMP_FIELDS = frozenset({"created_at", "updated_at"})
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +190,25 @@ def default_registry() -> dict[str, AgentRegistryRecord]:
         agent_id: record
         for agent_id in ROLE_CATALOG
         if (record := default_record(agent_id)) is not None
+    }
+
+
+def migration_agent_ids() -> list[str]:
+    """Return the 11 existing agents migrated to the registry (excludes qa)."""
+    return sorted(
+        agent_id
+        for agent_id in ROLE_CATALOG
+        if agent_id not in MIGRATION_EXCLUDED_AGENT_IDS
+    )
+
+
+def migration_records() -> dict[str, AgentRegistryRecord]:
+    """Build the default registry records for all migrated legacy agents."""
+    defaults = default_registry()
+    return {
+        agent_id: defaults[agent_id]
+        for agent_id in migration_agent_ids()
+        if agent_id in defaults
     }
 
 
@@ -462,4 +485,93 @@ async def seed_default_registry(
         "total_defaults": len(defaults),
         "seeded": seeded,
         "skipped": skipped,
+    }
+
+
+def _record_is_migrated(doc: dict[str, Any], record: AgentRegistryRecord) -> bool:
+    """Return True when a stored document already has the full migrated schema."""
+    expected = serialize_record(record)
+    for key, value in expected.items():
+        if key in MIGRATION_TIMESTAMP_FIELDS:
+            continue
+        if doc.get(key) != value:
+            return False
+    return True
+
+
+async def migrate_existing_agents(
+    *, dry_run: bool = False, overwrite: bool = False
+) -> dict[str, Any]:
+    """Migrate the 11 legacy agents from ROLE_CATALOG into the registry store.
+
+    Existing Clio documents are upgraded in place: custom name/role/reports_to
+    (and any new-schema fields already present) are preserved while missing
+    schema fields are filled from the legacy defaults. Records that already
+    match the full schema are skipped unless ``overwrite=True``.
+    """
+    records = migration_records()
+    targets = sorted(records)
+    validate_registry(list(records.values()))
+    migrated: list[str] = []
+    skipped: list[str] = []
+    failed: list[dict[str, str]] = []
+
+    for agent_id in targets:
+        default = records[agent_id]
+        try:
+            doc = await get_item(AGENT_REGISTRY_APP, agent_id)
+        except Exception as exc:  # noqa: BLE001 — fail soft per agent
+            logger.warning("agent registry migration read failed for %s: %s", agent_id, exc)
+            failed.append({"agent_id": agent_id, "error": "read_failed"})
+            continue
+        if doc is not None and not isinstance(doc, dict):
+            logger.warning("agent registry migration found malformed record %s", agent_id)
+            failed.append({"agent_id": agent_id, "error": "malformed_record"})
+            continue
+        if overwrite or doc is None:
+            record = default
+        else:
+            normalized = record_from_document(doc, fallback_id=agent_id)
+            if normalized is None:
+                logger.warning("agent registry migration could not normalize %s", agent_id)
+                failed.append({"agent_id": agent_id, "error": "malformed_record"})
+                continue
+            if _record_is_migrated(doc, normalized):
+                skipped.append(agent_id)
+                continue
+            record = normalized
+        rehydrated = record_from_document(serialize_record(record), fallback_id=agent_id)
+        if rehydrated != record:
+            logger.warning("agent registry migration round-trip failed for %s", agent_id)
+            failed.append(
+                {"agent_id": agent_id, "error": "round_trip_validation_failed"}
+            )
+            continue
+        if dry_run:
+            migrated.append(agent_id)
+            continue
+        fields = {**serialize_record(record), "updated_at": _now()}
+        if (
+            isinstance(doc, dict)
+            and isinstance(doc.get("created_at"), str)
+            and doc["created_at"]
+        ):
+            fields["created_at"] = doc["created_at"]
+        try:
+            await put_item(AGENT_REGISTRY_APP, agent_id, **fields)
+            migrated.append(agent_id)
+        except Exception as exc:  # noqa: BLE001 — fail soft per agent
+            logger.warning("agent registry migration write failed for %s: %s", agent_id, exc)
+            failed.append({"agent_id": agent_id, "error": "write_failed"})
+
+    return {
+        "dry_run": dry_run,
+        "overwrite": overwrite,
+        "total": len(targets),
+        "agent_ids": targets,
+        "excluded": sorted(MIGRATION_EXCLUDED_AGENT_IDS),
+        "migrated": migrated,
+        "skipped": skipped,
+        "failed": failed,
+        "validated": len(targets) - len(failed),
     }

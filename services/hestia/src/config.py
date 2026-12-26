@@ -171,6 +171,16 @@ class Settings:
     agent_self_improvement_agents: str = field(
         default_factory=lambda: os.getenv("AGENT_SELF_IMPROVEMENT_AGENTS", "")
     )
+    # Upgrade the 11 legacy agents into the configurable registry on startup
+    # (COM-37). Idempotent and fail-soft; disable with env=false.
+    agent_registry_migrate_on_startup: bool = field(
+        default_factory=lambda: os.getenv(
+            "AGENT_REGISTRY_MIGRATE_ON_STARTUP", "true"
+        )
+        .strip()
+        .lower()
+        in ("1", "true", "yes", "on")
+    )
     grafana_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "GRAFANA_SVC_URL", "http://prometheus-grafana.monitoring.svc.cluster.local"

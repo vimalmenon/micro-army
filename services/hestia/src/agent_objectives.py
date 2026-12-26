@@ -19,6 +19,10 @@ SOURCES = (SOURCE_PROFILE_INTENT, SOURCE_ROLE_DEFAULT, SOURCE_OVERRIDE)
 ACTOR_SYSTEM = "system"
 _CLIO_ERRORS = (UpstreamError, httpx.HTTPError, JSONDecodeError)
 
+# Legacy hardcoded role catalog. Kept for backward compatibility (existing
+# consumers, objective derivation fallbacks and the qa Q&A feature) while the
+# 11 active agents are migrated into the configurable registry in
+# agent_registry.py (COM-32 / COM-37).
 ROLE_CATALOG: dict[str, dict] = {
     "sophia": {
         "name": "Ask Sophia",

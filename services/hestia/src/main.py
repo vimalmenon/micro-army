@@ -105,6 +105,7 @@ from agent_registry import (
     delete_agent_record,
     get_agent_record,
     list_agent_records,
+    migrate_existing_agents,
     save_agent_record,
     seed_default_registry,
 )
@@ -629,6 +630,17 @@ async def lifespan(app: FastAPI):
         await seed_parameters()
     except Exception as exc:
         logger.warning("oracle parameter seeding failed: %s", exc)
+    if settings.agent_registry_migrate_on_startup:
+        try:
+            migration = await migrate_existing_agents()
+            logger.info(
+                "agent registry migration: migrated=%d skipped=%d failed=%d",
+                len(migration.get("migrated", [])),
+                len(migration.get("skipped", [])),
+                len(migration.get("failed", [])),
+            )
+        except Exception as exc:  # fail-soft: hestia must boot even if Clio is down
+            logger.warning("agent registry migration failed: %s", exc)
     yield
     await stop_probe_runner()
     logger.info("Shutting down hestia...")
@@ -1640,6 +1652,20 @@ async def internal_agent_registry_seed_endpoint(
 ) -> dict:
     try:
         return await seed_default_registry(dry_run=dry_run, overwrite=overwrite)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/internal/agent-registry/migrate",
+    tags=["system"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_agent_registry_migrate_endpoint(
+    dry_run: bool = False, overwrite: bool = False
+) -> dict:
+    try:
+        return await migrate_existing_agents(dry_run=dry_run, overwrite=overwrite)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
