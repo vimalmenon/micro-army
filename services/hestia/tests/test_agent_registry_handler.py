@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import sophia_routes
 from fastapi.testclient import TestClient
-from sophia_models import AgentRegistryEntry, AgentRegistryListResponse
+from sophia_models import Agent, AgentRegistryEntry, AgentRegistryListResponse
 
 
 def make_entry() -> AgentRegistryEntry:
@@ -113,3 +113,68 @@ def test_build_agent_registry_derives_profile_aware_objectives():
     derive.assert_called_once_with(
         "product-owner", profile_data, profile_name="completeautomate"
     )
+
+
+def test_build_agent_registry_filters_agents_disabled_for_profile():
+    def agent(agent_id: str, name: str, reports_to: str = "oracle"):
+        return type(
+            "A",
+            (),
+            {
+                "id": agent_id,
+                "name": name,
+                "role": "Role",
+                "reports_to": reports_to,
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-02T00:00:00Z",
+            },
+        )()
+
+    agents = [
+        agent("product-owner", "Product Owner"),
+        agent("seo", "SEO Agent"),
+    ]
+    enabled = [sophia_routes.default_record("product-owner")]
+    with patch.object(
+        sophia_routes, "build_agents", AsyncMock(return_value=agents)
+    ), patch.object(
+        sophia_routes,
+        "resolve_profile",
+        AsyncMock(return_value=("admin", {})),
+    ), patch.object(
+        sophia_routes,
+        "list_agent_records",
+        AsyncMock(return_value=enabled),
+    ) as list_records:
+        entries = asyncio.run(sophia_routes.build_agent_registry(profile="admin"))
+
+    assert [entry.id for entry in entries] == ["product-owner"]
+    list_records.assert_awaited_once_with(profile="admin")
+
+
+def test_list_agents_filters_by_profile():
+    agents = [
+        Agent(
+            id="product-owner",
+            name="Product Owner",
+            role="Role",
+            reports_to="oracle",
+        ),
+        Agent(
+            id="seo",
+            name="SEO Agent",
+            role="Role",
+            reports_to="product-owner",
+        ),
+    ]
+    with patch.object(
+        sophia_routes, "build_agents", AsyncMock(return_value=agents)
+    ), patch.object(
+        sophia_routes,
+        "list_agent_records",
+        AsyncMock(return_value=[sophia_routes.default_record("product-owner")]),
+    ) as list_records:
+        response = asyncio.run(sophia_routes.list_agents(profile="admin"))
+
+    assert [item.id for item in response.items] == ["product-owner"]
+    list_records.assert_awaited_once_with(profile="admin")

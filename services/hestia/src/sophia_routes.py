@@ -12,7 +12,7 @@ import rag_client
 import script_pipeline
 from anomaly_scan import run_scan
 from agent_objectives import derive_objectives, resolve_profile
-from agent_registry import default_record
+from agent_registry import default_record, list_agent_records
 from athena_client import UpstreamError, get_article, list_articles, search_articles
 from auth.cognito import CognitoClaims
 from auth.dependencies import (
@@ -637,8 +637,19 @@ async def build_agent_registry(
             objectives_map[agent.id] = []
 
     entries: list[AgentRegistryEntry] = []
+    enabled_ids: set[str] | None = None
+    if profile:
+        try:
+            enabled_ids = {
+                record.agent_id
+                for record in await list_agent_records(profile=profile)
+            }
+        except Exception as exc:  # noqa: BLE001 — registry listing fails soft
+            logger.warning("failed to resolve enabled agents for profile %s: %s", profile, exc)
     for agent in agents:
         defaults = default_record(agent.id)
+        if enabled_ids is not None and agent.id not in enabled_ids:
+            continue
         entries.append(
             AgentRegistryEntry(
                 id=agent.id,
@@ -3273,9 +3284,18 @@ async def refresh_suggest_snapshot(limit: int = SUGGEST_SNAPSHOT_LIMIT) -> dict:
 
 
 @router.get("/agents", response_model=AgentListResponse)
-async def list_agents() -> AgentListResponse:
-    """List agents in the team org chart."""
+async def list_agents(profile: str | None = None) -> AgentListResponse:
+    """List agents in the team org chart, optionally enabled for a profile."""
     items = await build_agents()
+    if profile:
+        try:
+            enabled = {
+                record.agent_id
+                for record in await list_agent_records(profile=profile)
+            }
+            items = [item for item in items if item.id in enabled]
+        except Exception as exc:  # noqa: BLE001 — registry listing fails soft
+            logger.warning("failed to filter agents for profile %s: %s", profile, exc)
     logger.info("agents listed: count=%d", len(items))
     return AgentListResponse(items=items)
 
