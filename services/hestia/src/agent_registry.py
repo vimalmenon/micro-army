@@ -147,13 +147,22 @@ def default_record(agent_id: str) -> AgentRegistryRecord | None:
     responsibilities = list(
         ROLE_RESPONSIBILITIES.get(key) or entry.get("responsibilities") or ()
     )
+    # Profile-aware defaults: SEO/Content Strategist/Marketing for completeautomate/vimalmenon only
+    # Blog Writer/YouTube Script for vimalmenon only
+    # All others for all profiles
+    if key in ("seo", "content-strategist", "marketing"):
+        profile_enabled = ["completeautomate", "vimalmenon"]
+    elif key in ("blog-writer", "youtube-script"):
+        profile_enabled = ["vimalmenon"]
+    else:
+        profile_enabled = list(STORY_PROFILES)
     return AgentRegistryRecord(
         agent_id=key,
         name=entry["name"],
         role=entry["role"],
         responsibilities=responsibilities,
         parent_id=ROLE_HIERARCHY.get(key),
-        profile_enabled=list(STORY_PROFILES),
+        profile_enabled=profile_enabled,
         objectives=_seed_objectives(key, responsibilities),
         lessons_enabled=True,
     )
@@ -291,8 +300,14 @@ async def get_agent_record(
     return default_record(key) if include_defaults else None
 
 
-async def list_agent_records(*, include_defaults: bool = True) -> list[AgentRegistryRecord]:
-    """List registry records, merging stored records over legacy defaults."""
+async def list_agent_records(
+    *, include_defaults: bool = True, profile: str | None = None
+) -> list[AgentRegistryRecord]:
+    """List registry records, merging stored records over legacy defaults.
+
+    When ``profile`` is provided, only records with that profile in
+    ``profile_enabled`` are returned.
+    """
     try:
         items = await query_items(AGENT_REGISTRY_APP)
     except Exception as exc:  # noqa: BLE001 — registry listing fails soft
@@ -307,7 +322,13 @@ async def list_agent_records(*, include_defaults: bool = True) -> list[AgentRegi
         default_registry() if include_defaults else {}
     )
     merged.update(stored)
-    return [merged[key] for key in sorted(merged)]
+    records = [merged[key] for key in sorted(merged)]
+    if profile:
+        key = _strip(profile).lower()
+        records = [
+            record for record in records if key in record.profile_enabled
+        ]
+    return records
 
 
 async def save_agent_record(record: AgentRegistryRecord | dict[str, Any]) -> AgentRegistryRecord:
