@@ -157,6 +157,15 @@ class Settings:
             os.getenv("DASHSCOPE_VISION_TIMEOUT_SECONDS", "30")
         )
     )
+    # Budget for the agent-lessons / kill-switch clio lookup during prompt
+    # injection (COM-30). With clio on local PostgreSQL (COM-25/COM-29) the
+    # 230ms cross-region DynamoDB latency is gone, so the tight 0.5s default is
+    # kept instead of bumping to 2s. Override via env if latency changes.
+    prompt_lookup_timeout: float = field(
+        default_factory=lambda: float(
+            os.getenv("PROMPT_LOOKUP_TIMEOUT_SECONDS", "0.5")
+        )
+    )
     grafana_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "GRAFANA_SVC_URL", "http://prometheus-grafana.monitoring.svc.cluster.local"

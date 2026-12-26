@@ -1,4 +1,5 @@
 import asyncio
+import time
 from copy import deepcopy
 from datetime import datetime
 from unittest.mock import AsyncMock
@@ -723,6 +724,44 @@ def test_injection_fails_open(monkeypatch, caplog, times_out):
     assert asyncio.run(store.inject_lessons("oracle", " BASE ")) == " BASE "
     assert "Could not inject lessons for oracle" in caplog.text
     assert ("TimeoutError" if times_out else "lookup failed") in caplog.text
+
+
+def test_prompt_lookup_timeout_stays_tight_after_pg_cutover(monkeypatch):
+    """COM-30: local PG removed cross-region latency, so keep the 0.5s budget."""
+    import config
+
+    monkeypatch.delenv("PROMPT_LOOKUP_TIMEOUT_SECONDS", raising=False)
+    assert store.PROMPT_LOOKUP_TIMEOUT == 0.5
+    assert config.Settings().prompt_lookup_timeout == 0.5
+
+    monkeypatch.setenv("PROMPT_LOOKUP_TIMEOUT_SECONDS", "2")
+    assert config.Settings().prompt_lookup_timeout == 2.0
+
+
+def test_inject_lessons_completes_under_budget_with_local_pg_latency(
+    monkeypatch, caplog
+):
+    """COM-30: a local-PG-paced lessons lookup finishes well within 0.5s."""
+
+    async def local_pg_lookup(agent_id, limit, **kwargs):
+        await asyncio.sleep(0.02)  # same-cluster PostgreSQL paced response
+        return [
+            {
+                "id": "lesson-1",
+                "text": "Prefer local PostgreSQL lessons lookup",
+                "scope": "role",
+                "scope_id": agent_id,
+            }
+        ]
+
+    monkeypatch.setattr(store, "lessons_for_agent", local_pg_lookup)
+    start = time.perf_counter()
+    result = asyncio.run(store.inject_lessons("feature-classifier", "BASE"))
+    elapsed = time.perf_counter() - start
+
+    assert "Prefer local PostgreSQL lessons lookup" in result
+    assert elapsed < store.PROMPT_LOOKUP_TIMEOUT
+    assert "TimeoutError" not in caplog.text
 
 
 def test_code_analysis_review_appends_stored_lessons(documents, monkeypatch):

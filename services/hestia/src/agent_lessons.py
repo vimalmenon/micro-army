@@ -11,6 +11,7 @@ import httpx
 from athena_client import UpstreamError
 from clio_client import get_item_strict as get_item
 from clio_client import put_item
+from config import settings
 from fail_soft import fail_soft_call
 
 AGENT_LESSONS_APP = "agent-lessons"
@@ -32,7 +33,10 @@ SCOPE_PROFILE = "profile"
 SCOPE_ROLE = "role"
 SCOPE_SHARED = "shared"
 SCOPES = SCOPE_PRECEDENCE = (SCOPE_PROFILE, SCOPE_ROLE, SCOPE_SHARED)
-PROMPT_LOOKUP_TIMEOUT = 0.5
+# COM-30: clio moved to local PostgreSQL (COM-25/COM-29), removing the 230ms
+# cross-region DynamoDB latency, so the 0.5s lessons-lookup budget stays tight
+# (no 2s bump needed). Tunable via PROMPT_LOOKUP_TIMEOUT_SECONDS if needed.
+PROMPT_LOOKUP_TIMEOUT = settings.prompt_lookup_timeout
 
 logger = logging.getLogger(__name__)
 _last_injected_lessons: ContextVar[dict[tuple[str, str], list[dict]]] = ContextVar(

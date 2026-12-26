@@ -37,6 +37,10 @@ class Settings:
         default_factory=lambda: int(os.getenv("HISTORY_MAX_CHARS_PER_TURN", "2000"))
     )
     log_limit: int = field(default_factory=lambda: int(os.getenv("LOG_LIMIT", "50")))
+    # COM-30: lessons lookup stays tight at 0.5s after clio moved to local PostgreSQL.
+    prompt_lookup_timeout: float = field(
+        default_factory=lambda: float(os.getenv("PROMPT_LOOKUP_TIMEOUT_SECONDS", "0.5"))
+    )
 
 
 settings = Settings()

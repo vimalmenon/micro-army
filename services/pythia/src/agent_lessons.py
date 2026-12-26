@@ -18,7 +18,9 @@ LESSONS_HEADING = (
 )
 MAX_LESSONS = 5
 MAX_LESSON_CHARS = 500
-PROMPT_LOOKUP_TIMEOUT = 0.5
+# COM-30: clio is on local PostgreSQL (COM-25/COM-29), so keep the tight 0.5s
+# lessons-lookup budget instead of bumping to 2s. Env override via settings.
+PROMPT_LOOKUP_TIMEOUT = settings.prompt_lookup_timeout
 
 
 def _text(value: object) -> str:

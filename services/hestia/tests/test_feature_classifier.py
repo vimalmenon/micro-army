@@ -154,6 +154,50 @@ class TestClassifyStoryOnCreate:
 
 
 class TestClassifyStory:
+    def test_lessons_lookup_fast_local_pg_has_no_timeout_error(self, monkeypatch, caplog):
+        """COM-30: feature-classifier uses fast local-PG lessons without TimeoutError."""
+        import agent_lessons as lessons
+
+        async def fast_lookup(*args, **kwargs):
+            await asyncio.sleep(0.01)
+            return [
+                {
+                    "id": "lesson-fc",
+                    "text": "Prefer local PostgreSQL lessons lookup",
+                    "scope": "role",
+                    "scope_id": "feature-classifier",
+                }
+            ]
+
+        monkeypatch.setattr(lessons, "lessons_for_agent", fast_lookup)
+        generate = AsyncMock(return_value="Product Owner")
+        with patch("feature_classifier.generate_text", new=generate):
+            result = asyncio.run(classify_story({"identifier": "COM-30"}))
+
+        assert result == "Product Owner"
+        assert "Prefer local PostgreSQL lessons lookup" in generate.await_args.kwargs["system"]
+        assert "TimeoutError" not in caplog.text
+
+    def test_lessons_lookup_timeout_fails_open_for_classifier(self, monkeypatch, caplog):
+        """COM-30: even a slow lookup never raises TimeoutError out of classify_story."""
+        import agent_lessons as lessons
+
+        async def slow_lookup(*args, **kwargs):
+            await asyncio.sleep(5)
+            return []
+
+        monkeypatch.setattr(lessons, "lessons_for_agent", slow_lookup)
+        monkeypatch.setattr(lessons, "PROMPT_LOOKUP_TIMEOUT", 0.01)
+        with patch(
+            "feature_classifier.generate_text",
+            new=AsyncMock(return_value="Product Owner"),
+        ):
+            result = asyncio.run(classify_story({"identifier": "COM-30"}))
+
+        assert result == "Product Owner"
+        assert "Could not inject lessons for feature-classifier" in caplog.text
+        assert "TimeoutError" in caplog.text
+
     @pytest.mark.parametrize(
         ("reply", "feature"),
         [("SEO", "SEO"), ("Content Strategist", "Content Strategy")],
