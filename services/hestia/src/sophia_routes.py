@@ -12,6 +12,7 @@ import rag_client
 import script_pipeline
 from anomaly_scan import run_scan
 from agent_objectives import derive_objectives, resolve_profile
+from agent_registry import default_record
 from athena_client import UpstreamError, get_article, list_articles, search_articles
 from auth.cognito import CognitoClaims
 from auth.dependencies import (
@@ -635,18 +636,30 @@ async def build_agent_registry(
             logger.warning("failed to derive objectives for agent %s: %s", agent.id, exc)
             objectives_map[agent.id] = []
 
-    return [
-        AgentRegistryEntry(
-            id=agent.id,
-            name=agent.name,
-            role=agent.role,
-            reports_to=agent.reports_to,
-            created_at=_registry_datetime(agent.created_at, now),
-            updated_at=_registry_datetime(agent.updated_at, now),
-            objectives=objectives_map.get(agent.id, []),
+    entries: list[AgentRegistryEntry] = []
+    for agent in agents:
+        defaults = default_record(agent.id)
+        entries.append(
+            AgentRegistryEntry(
+                id=agent.id,
+                name=agent.name,
+                role=agent.role,
+                reports_to=agent.reports_to,
+                created_at=_registry_datetime(agent.created_at, now),
+                updated_at=_registry_datetime(agent.updated_at, now),
+                objectives=objectives_map.get(agent.id, []),
+                agent_id=agent.id,
+                responsibilities=defaults.responsibilities if defaults else [],
+                parent_id=(
+                    agent.reports_to
+                    if agent.reports_to is not None
+                    else (defaults.parent_id if defaults else None)
+                ),
+                profile_enabled=defaults.profile_enabled if defaults else [],
+                lessons_enabled=defaults.lessons_enabled if defaults else True,
+            )
         )
-        for agent in agents
-    ]
+    return entries
 
 
 # ─── Q&A ────────────────────────────────────────

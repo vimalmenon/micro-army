@@ -3213,6 +3213,12 @@ class AgentRegistryEntry(BaseModel):
     created_at: datetime
     updated_at: datetime
     objectives: list[dict[str, Any]] = []
+    # COM-32 configurable registry schema (backward-compatible additions)
+    agent_id: str | None = None
+    responsibilities: list[str] = []
+    parent_id: str | None = None
+    profile_enabled: list[str] = []
+    lessons_enabled: bool = True
 
 
 class AgentRegistryListResponse(BaseModel):
