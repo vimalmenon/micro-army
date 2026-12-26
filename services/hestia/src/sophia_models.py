@@ -391,6 +391,37 @@ class StorySpecs(BaseModel):
     qa_submission_token: str | None = None
     qa_story_description: str | None = None
 
+    @field_validator(
+        "acceptance_criteria",
+        "test_notes",
+        "copilot_prompt",
+        "failure_handling",
+        "qa_findings",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_str_field(cls, value):
+        """Clio may store these as lists; coerce to a newline-joined string."""
+        if value is None:
+            return ""
+        if isinstance(value, list):
+            return "\n".join(str(item).strip() for item in value if str(item).strip())
+        if isinstance(value, str):
+            return value
+        return str(value)
+
+    @field_validator("qa_story_description", mode="before")
+    @classmethod
+    def _coerce_optional_str_field(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, list):
+            joined = "\n".join(str(item).strip() for item in value if str(item).strip())
+            return joined or None
+        if isinstance(value, str):
+            return value
+        return str(value)
+
     @field_validator("blocked_by", mode="before")
     @classmethod
     def parse_blocked_by(cls, value):

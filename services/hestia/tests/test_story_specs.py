@@ -514,3 +514,122 @@ def test_identical_specs_publish_is_noop_no_history_no_issue_mutation(monkeypatc
     assert result["qa_submission_token"] == "token-abc:rev-1"
     assert result["acceptance_criteria"] == "No-op criteria"
     assert result["test_notes"] == "No-op notes"
+
+
+def test_story_specs_accepts_acceptance_criteria_as_list():
+    """COM-48: Clio may return acceptance_criteria as a list; model must coerce to str."""
+    from sophia_models import StorySpecs
+
+    specs = StorySpecs(
+        identifier="COM-48",
+        acceptance_criteria=["First criterion", "Second criterion", ""],
+    )
+    assert specs.acceptance_criteria == "First criterion\nSecond criterion"
+
+
+def test_story_specs_accepts_all_str_fields_as_lists():
+    """COM-48: all str fields defensively coerce lists to newline-joined strings."""
+    from sophia_models import StorySpecs
+
+    specs = StorySpecs(
+        identifier="COM-48",
+        acceptance_criteria=["AC1", "AC2"],
+        test_notes=["Note 1", "Note 2"],
+        copilot_prompt=["Prompt 1", "Prompt 2"],
+        failure_handling=["Handle 1", "Handle 2"],
+        qa_findings=["Finding 1", "Finding 2"],
+        qa_story_description=["Desc 1", "Desc 2"],
+    )
+    assert specs.acceptance_criteria == "AC1\nAC2"
+    assert specs.test_notes == "Note 1\nNote 2"
+    assert specs.copilot_prompt == "Prompt 1\nPrompt 2"
+    assert specs.failure_handling == "Handle 1\nHandle 2"
+    assert specs.qa_findings == "Finding 1\nFinding 2"
+    assert specs.qa_story_description == "Desc 1\nDesc 2"
+
+
+def test_story_specs_accepts_str_fields_as_strings():
+    """COM-48: string inputs still work unchanged."""
+    from sophia_models import StorySpecs
+
+    specs = StorySpecs(
+        identifier="COM-48",
+        acceptance_criteria="Single criterion",
+        test_notes="Single note",
+        copilot_prompt="Single prompt",
+        failure_handling="Single handling",
+        qa_findings="Single finding",
+        qa_story_description="Single description",
+    )
+    assert specs.acceptance_criteria == "Single criterion"
+    assert specs.test_notes == "Single note"
+    assert specs.copilot_prompt == "Single prompt"
+    assert specs.failure_handling == "Single handling"
+    assert specs.qa_findings == "Single finding"
+    assert specs.qa_story_description == "Single description"
+
+
+def test_story_specs_accepts_none_for_str_fields():
+    """COM-48: None coerces to '' for required str fields, None for optional ones."""
+    from sophia_models import StorySpecs
+
+    specs = StorySpecs(
+        identifier="COM-48",
+        acceptance_criteria=None,
+        test_notes=None,
+        copilot_prompt=None,
+        failure_handling=None,
+        qa_findings=None,
+        qa_story_description=None,
+    )
+    assert specs.acceptance_criteria == ""
+    assert specs.test_notes == ""
+    assert specs.copilot_prompt == ""
+    assert specs.failure_handling == ""
+    assert specs.qa_findings == ""
+    assert specs.qa_story_description is None
+
+
+def test_po_list_story_specs_coerces_list_acceptance_criteria(client, headers, monkeypatch):
+    """COM-48: GET /po/specs returns 200 when Clio returns acceptance_criteria as a list."""
+    specs = [
+        {
+            "identifier": "COM-48",
+            "acceptance_criteria": ["AC1", "AC2"],
+            "test_notes": "",
+            "copilot_prompt": "",
+            "blocked_by": [],
+            "rollback_steps": [],
+            "test_evidence": [],
+            "failure_handling": "",
+            "blocked_questions": [],
+        }
+    ]
+    with patch("sophia_routes.list_story_specs", new=AsyncMock(return_value=specs)):
+        resp = client.get("/po/specs", headers=headers)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data) == 1
+    assert data[0]["identifier"] == "COM-48"
+    assert data[0]["acceptance_criteria"] == "AC1\nAC2"
+
+
+def test_po_get_story_specs_coerces_list_acceptance_criteria(client, headers, monkeypatch):
+    """COM-48: GET /po/story/{id}/specs returns 200 when Clio returns a list."""
+    specs = {
+        "identifier": "COM-48",
+        "acceptance_criteria": ["AC1", "AC2"],
+        "test_notes": "",
+        "copilot_prompt": "",
+        "blocked_by": [],
+        "rollback_steps": [],
+        "test_evidence": [],
+        "failure_handling": "",
+        "blocked_questions": [],
+    }
+    with patch("sophia_routes.get_story_specs", new=AsyncMock(return_value=specs)):
+        resp = client.get("/po/story/COM-48/specs", headers=headers)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["identifier"] == "COM-48"
+    assert data["acceptance_criteria"] == "AC1\nAC2"
