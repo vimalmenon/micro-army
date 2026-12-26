@@ -87,6 +87,14 @@ from agent_self_improvement import (
     check_agent_self_improvement_and_notify,
 )
 from agent_self_improvement_daily import run_daily_self_improvement
+from agent_hierarchy import (
+    get_agent_ancestors,
+    get_agent_children,
+    get_agent_descendants,
+    get_hierarchy_summary,
+    get_hierarchy_tree,
+    get_inherited_requirements,
+)
 from agent_registry import (
     AgentRegistryRecord,
     get_agent_record,
@@ -1461,6 +1469,62 @@ async def internal_agent_self_improvement_daily_endpoint(
 async def list_agent_registry_records_endpoint() -> dict:
     records = await list_agent_records()
     return {"items": [record.model_dump() for record in records]}
+
+
+@app.get(
+    "/api/v1/agent-registry/hierarchy",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_agent_hierarchy_endpoint() -> dict:
+    """Return the full hierarchy tree from the registry."""
+    return {"tree": await get_hierarchy_tree(), "summary": await get_hierarchy_summary()}
+
+
+@app.get(
+    "/api/v1/agent-registry/hierarchy/{agent_id}/children",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_agent_children_endpoint(agent_id: str) -> dict:
+    """Return direct children of an agent."""
+    children = await get_agent_children(agent_id)
+    return {"agent_id": agent_id, "children": children, "count": len(children)}
+
+
+@app.get(
+    "/api/v1/agent-registry/hierarchy/{agent_id}/ancestors",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_agent_ancestors_endpoint(agent_id: str) -> dict:
+    """Return the ancestor chain for an agent."""
+    ancestors = await get_agent_ancestors(agent_id)
+    return {"agent_id": agent_id, "ancestors": ancestors, "count": len(ancestors)}
+
+
+@app.get(
+    "/api/v1/agent-registry/hierarchy/{agent_id}/descendants",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_agent_descendants_endpoint(agent_id: str) -> dict:
+    """Return all descendants of an agent."""
+    descendants = await get_agent_descendants(agent_id)
+    return {"agent_id": agent_id, "descendants": descendants, "count": len(descendants)}
+
+
+@app.get(
+    "/api/v1/agent-registry/hierarchy/{agent_id}/requirements",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_agent_requirements_endpoint(
+    agent_id: str, include_own: bool = True
+) -> dict:
+    """Return inherited requirements for an agent."""
+    requirements = await get_inherited_requirements(agent_id, include_own=include_own)
+    return {"agent_id": agent_id, "requirements": requirements, "count": len(requirements)}
 
 
 @app.get(
