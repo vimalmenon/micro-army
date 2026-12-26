@@ -43,6 +43,8 @@ by PostgreSQL after COM-25..COM-29). Saved documents include legacy mirrors
   - all other agents: all `STORY_PROFILES` (`admin`, `completeautomate`, `vimalmenon`)
 - `GET /api/v1/agent-registry/records?profile=<name>` returns only agents enabled
   for that profile (case-insensitive, whitespace-trimmed).
+- `GET /api/v1/agents?profile=<name>` and `GET /api/v1/agent-registry?profile=<name>`
+  also filter out agents disabled for that profile.
 - Admin UI (`apps/admin/src/pages/Agents.tsx`) filters the directory, org chart
   counts and Blog Writer/YouTube Script tabs by the active profile from
   `useActiveProfile()`; agents without `profile_enabled` remain visible.
