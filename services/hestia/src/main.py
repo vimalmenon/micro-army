@@ -400,6 +400,20 @@ from site_suggestions import (
     list_site_suggestions,
     run_site_review,
 )
+from qa_gap_models import (
+    QaGap,
+    QaGapListResponse,
+    QaGapScanResponse,
+    QaGapTriageRequest,
+)
+from qa_gaps import (
+    QaGapNotFoundError,
+    QaGapValidationError,
+    get_gap as get_qa_gap,
+    list_gaps as list_qa_gaps,
+    run_gap_scan as run_qa_gap_scan,
+    triage_gap as triage_qa_gap,
+)
 from sophia_models import (
     ActionRunRequest,
     ActivityEventItem,
@@ -2362,6 +2376,85 @@ async def dismiss_site_suggestion_endpoint(suggestion_id: str):
         return await dismiss_suggestion(suggestion_id)
     except SuggestionNotFoundError as exc:
         raise HTTPException(status_code=404, detail="suggestion not found") from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/qa/gaps",
+    response_model=QaGapListResponse,
+    tags=["quality-assurance"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_qa_gaps_endpoint(
+    category: str | None = None,
+    status: str | None = None,
+    severity: str | None = None,
+    subject_type: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    """List QA gap register findings with optional filters (register-only)."""
+    try:
+        result = await list_qa_gaps(
+            category=category,
+            status=status,
+            severity=severity,
+            subject_type=subject_type,
+            limit=limit,
+            offset=offset,
+        )
+        return QaGapListResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/qa/gaps/scan",
+    response_model=QaGapScanResponse,
+    tags=["quality-assurance"],
+    dependencies=[Depends(require_admin)],
+)
+async def scan_qa_gaps_endpoint():
+    """Run QA gap detectors and log findings to the register only (no story filing)."""
+    try:
+        result = await run_qa_gap_scan()
+        return QaGapScanResponse(**result)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/qa/gaps/{gap_id}",
+    response_model=QaGap,
+    tags=["quality-assurance"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_qa_gap_endpoint(gap_id: str):
+    try:
+        gap = await get_qa_gap(gap_id)
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if gap is None:
+        raise HTTPException(status_code=404, detail="gap not found")
+    return QaGap(**gap)
+
+
+@app.post(
+    "/api/v1/qa/gaps/{gap_id}/triage",
+    response_model=QaGap,
+    tags=["quality-assurance"],
+    dependencies=[Depends(require_admin)],
+)
+async def triage_qa_gap_endpoint(gap_id: str, body: QaGapTriageRequest):
+    """Human (product owner) triage of a gap register entry."""
+    try:
+        result = await triage_qa_gap(gap_id, body.action, body.note, body.actor)
+        return QaGap(**result)
+    except QaGapNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="gap not found") from exc
+    except QaGapValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
