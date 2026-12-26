@@ -391,3 +391,128 @@ def test_routes_surface_upstream_failures(client, admin_headers, documents):
     assert response.status_code == 502
     assert response.json()["detail"] == "Clio failed to save derived agent objectives"
     assert documents == {}
+
+
+def test_hierarchy_root():
+    """Oracle is the root of the hierarchy."""
+    assert store.get_root() == "oracle"
+    assert store.get_parent("oracle") is None
+
+
+def test_hierarchy_parent_child():
+    """Test parent-child relationships."""
+    # Product Owner reports to Oracle
+    assert store.get_parent("product-owner") == "oracle"
+    
+    # Code Analyst, Quality Analyst, SEO, UX Designer report to Product Owner
+    assert store.get_parent("code-analyst") == "product-owner"
+    assert store.get_parent("quality-analyst") == "product-owner"
+    assert store.get_parent("seo") == "product-owner"
+    assert store.get_parent("ux-designer") == "product-owner"
+    
+    # Sophia, Blog Writer, YouTube Script, Marketing, Content Strategist, Q&A report to Oracle
+    assert store.get_parent("sophia") == "oracle"
+    assert store.get_parent("blog-writer") == "oracle"
+    assert store.get_parent("youtube-script") == "oracle"
+    assert store.get_parent("marketing") == "oracle"
+    assert store.get_parent("content-strategist") == "oracle"
+    assert store.get_parent("qa") == "oracle"
+
+
+def test_hierarchy_children():
+    """Test get_children returns direct children."""
+    # Oracle's children
+    oracle_children = store.get_children("oracle")
+    assert "product-owner" in oracle_children
+    assert "sophia" in oracle_children
+    assert "blog-writer" in oracle_children
+    assert "youtube-script" in oracle_children
+    assert "marketing" in oracle_children
+    assert "content-strategist" in oracle_children
+    assert "qa" in oracle_children
+    assert len(oracle_children) == 7
+    
+    # Product Owner's children
+    po_children = store.get_children("product-owner")
+    assert "code-analyst" in po_children
+    assert "quality-analyst" in po_children
+    assert "seo" in po_children
+    assert "ux-designer" in po_children
+    assert len(po_children) == 4
+    
+    # Leaf agents have no children
+    assert store.get_children("code-analyst") == []
+    assert store.get_children("sophia") == []
+
+
+def test_hierarchy_ancestors():
+    """Test get_ancestors returns path to root."""
+    # Oracle has no ancestors
+    assert store.get_ancestors("oracle") == []
+    
+    # Product Owner's ancestor is Oracle
+    assert store.get_ancestors("product-owner") == ["oracle"]
+    
+    # Code Analyst's ancestors are Product Owner, then Oracle
+    ancestors = store.get_ancestors("code-analyst")
+    assert ancestors == ["product-owner", "oracle"]
+    
+    # Quality Analyst's ancestors are Product Owner, then Oracle
+    ancestors = store.get_ancestors("quality-analyst")
+    assert ancestors == ["product-owner", "oracle"]
+
+
+def test_hierarchy_descendants():
+    """Test get_descendants returns all descendants."""
+    # Oracle has all other agents as descendants
+    oracle_descendants = store.get_descendants("oracle")
+    assert "product-owner" in oracle_descendants
+    assert "code-analyst" in oracle_descendants
+    assert "quality-analyst" in oracle_descendants
+    assert "seo" in oracle_descendants
+    assert "ux-designer" in oracle_descendants
+    assert "sophia" in oracle_descendants
+    assert "blog-writer" in oracle_descendants
+    assert "youtube-script" in oracle_descendants
+    assert "marketing" in oracle_descendants
+    assert "content-strategist" in oracle_descendants
+    assert "qa" in oracle_descendants
+    assert len(oracle_descendants) == 11
+    
+    # Product Owner has 4 descendants
+    po_descendants = store.get_descendants("product-owner")
+    assert "code-analyst" in po_descendants
+    assert "quality-analyst" in po_descendants
+    assert "seo" in po_descendants
+    assert "ux-designer" in po_descendants
+    assert len(po_descendants) == 4
+    
+    # Leaf agents have no descendants
+    assert store.get_descendants("code-analyst") == []
+    assert store.get_descendants("sophia") == []
+
+
+def test_hierarchy_unknown_agent():
+    """Test hierarchy functions raise AgentNotFoundError for unknown agents."""
+    with pytest.raises(store.AgentNotFoundError):
+        store.get_parent("unknown-agent")
+    
+    with pytest.raises(store.AgentNotFoundError):
+        store.get_children("unknown-agent")
+    
+    with pytest.raises(store.AgentNotFoundError):
+        store.get_ancestors("unknown-agent")
+    
+    with pytest.raises(store.AgentNotFoundError):
+        store.get_descendants("unknown-agent")
+
+
+def test_hierarchy_alias_resolution():
+    """Test hierarchy functions resolve agent aliases."""
+    # "po" is an alias for "product-owner"
+    assert store.get_parent("po") == "oracle"
+    assert store.get_children("po") == store.get_children("product-owner")
+    
+    # "apollo" is an alias for "code-analyst"
+    assert store.get_parent("apollo") == "product-owner"
+    assert store.get_ancestors("apollo") == ["product-owner", "oracle"]
