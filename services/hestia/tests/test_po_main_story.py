@@ -344,3 +344,51 @@ def test_main_story_merge_ready(states, ready, done, pending):
         "done_children": done,
         "pending": pending,
     }
+
+
+def test_epic_qa_checklist_result_returns_checklist(monkeypatch):
+    from po import epic_qa_checklist_result
+
+    backlog = [
+        {"identifier": "EPIC-1", "description": "## Acceptance Criteria\n\n- Epic AC"},
+        {"identifier": "C-1", "parent": "EPIC-1", "state": "Done", "description": "## Acceptance Criteria\n\n- AC1"},
+        {"identifier": "C-2", "parent": "EPIC-1", "state": "Done", "description": "## Acceptance Criteria\n\n- AC2"},
+    ]
+    monkeypatch.setattr("po.get_backlog", AsyncMock(return_value=backlog))
+    monkeypatch.setattr("po._load_story_specs_item", AsyncMock(return_value={}))
+
+    result = asyncio.run(epic_qa_checklist_result("EPIC-1"))
+    assert result["ready"] is True
+    assert result["total_children"] == 2
+    assert result["done_children"] == 2
+
+
+def test_epic_qa_checklist_result_not_found(monkeypatch):
+    from po import epic_qa_checklist_result
+
+    monkeypatch.setattr("po.get_backlog", AsyncMock(return_value=[]))
+    with pytest.raises(UpstreamError, match="epic NOT-FOUND not found"):
+        asyncio.run(epic_qa_checklist_result("NOT-FOUND"))
+
+
+def test_epic_qa_checklist_endpoint_returns_checklist(client, headers, monkeypatch):
+    backlog = [
+        {"identifier": "EPIC-1", "description": "## Acceptance Criteria\n\n- Epic AC"},
+        {"identifier": "C-1", "parent": "EPIC-1", "state": "Done", "description": "## Acceptance Criteria\n\n- AC1"},
+    ]
+    monkeypatch.setattr("po.get_backlog", AsyncMock(return_value=backlog))
+    monkeypatch.setattr("po._load_story_specs_item", AsyncMock(return_value={}))
+
+    resp = client.get("/po/story/EPIC-1/epic-qa-checklist", headers=headers)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ready"] is True
+    assert data["total_children"] == 1
+    assert data["done_children"] == 1
+
+
+def test_epic_qa_checklist_endpoint_not_found(client, headers, monkeypatch):
+    monkeypatch.setattr("po.get_backlog", AsyncMock(return_value=[]))
+
+    resp = client.get("/po/story/NOT-FOUND/epic-qa-checklist", headers=headers)
+    assert resp.status_code == 404

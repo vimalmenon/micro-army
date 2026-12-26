@@ -48,6 +48,7 @@ ROLE_CATALOG: dict[str, dict] = {
             "Verify every completed story against its structured acceptance criteria",
             "Require clickable evidence (tests/coverage, CI runs, live tag read-back) before sign-off",
             "Send failed reviews back to In Progress with actionable findings",
+            "Validate epic-level QA criteria: all child stories Done with individually verified AC, epic-level AC collectively satisfied, no cross-story regressions or gaps, epic rollup closure to Done",
         ),
     },
     "code-analyst": {
