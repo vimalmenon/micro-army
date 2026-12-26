@@ -9,6 +9,7 @@ import main as athena_main
 import pydantic
 import pytest
 from models import (
+    ArticleResponse,
     CreateArticleRequest,
     HealthResponse,
     KnowledgeEntry,
@@ -241,3 +242,35 @@ class TestKnowledgeListResponse:
 
     def test_empty_list_serializes_as_empty_items(self) -> None:
         assert KnowledgeListResponse().model_dump() == {"items": []}
+
+
+def test_article_response_from_migrated_wiki_item():
+    """COM-50: migrated DynamoDB wiki items map losslessly via ArticleResponse.from_dynamo."""
+    item = {
+        "app": "wiki",
+        "id": "ai-team",
+        "title": "AI Team",
+        "content": "# AI Team\n\nOracle, Sophia, Product Owner.",
+        "tags": ["ai", "agents", "team"],
+        "files": [{"name": "org.png", "size": 42}],
+        "author": "elara",
+        "created_at": "2026-12-07T23:58:56Z",
+        "updated_at": "2026-12-08T01:02:03+00:00",
+    }
+    article = ArticleResponse.from_dynamo(item)
+    assert article.model_dump() == item
+
+
+def test_article_response_from_migrated_wiki_item_defaults():
+    article = ArticleResponse.from_dynamo(
+        {"app": "wiki", "id": "legacy", "title": "Legacy", "content": "Body"}
+    )
+    assert article.app == "wiki"
+    assert article.id == "legacy"
+    assert article.title == "Legacy"
+    assert article.content == "Body"
+    assert article.tags == []
+    assert article.files == []
+    assert article.author == "unknown"
+    assert article.created_at == ""
+    assert article.updated_at == ""
