@@ -315,6 +315,8 @@ async def get_agent_record(
     except Exception as exc:  # noqa: BLE001 — registry read fails soft
         logger.warning("agent registry read failed for %s: %s", key, exc)
         doc = None
+    if isinstance(doc, dict) and doc.get("deleted") is True:
+        return None
     record = record_from_document(doc, fallback_id=key) if doc else None
     if record is not None:
         return record
@@ -335,13 +337,21 @@ async def list_agent_records(
         logger.warning("agent registry list failed: %s", exc)
         items = []
     stored: dict[str, AgentRegistryRecord] = {}
+    deleted_ids: set[str] = set()
     for item in items or []:
+        if isinstance(item, dict) and item.get("deleted") is True:
+            raw_id = _strip(item.get("agent_id")) or _strip(item.get("id"))
+            if raw_id:
+                deleted_ids.add(_canonical_agent_id(raw_id))
+            continue
         record = record_from_document(item)
         if record is not None:
             stored[record.agent_id] = record
     merged: dict[str, AgentRegistryRecord] = (
         default_registry() if include_defaults else {}
     )
+    for deleted_id in deleted_ids:
+        merged.pop(deleted_id, None)
     merged.update(stored)
     records = [merged[key] for key in sorted(merged)]
     if profile:
@@ -350,6 +360,50 @@ async def list_agent_records(
             record for record in records if key in record.profile_enabled
         ]
     return records
+
+
+async def delete_agent_record(agent_id: str) -> bool:
+    """Soft-delete an agent registry record and detach its direct children.
+
+    Default records are derived from the legacy catalog, so deletion writes a
+    tombstone document in Clio; list/get readers ignore tombstoned records
+    until the id is saved again.
+    """
+    key = _canonical_agent_id(agent_id)
+    if not key:
+        return False
+    records = await list_agent_records(include_defaults=True)
+    by_id = {record.agent_id: record for record in records}
+    record = by_id.get(key)
+    if record is None:
+        return False
+    now = _now()
+    await put_item(
+        AGENT_REGISTRY_APP,
+        key,
+        id=key,
+        agent_id=key,
+        name=record.name,
+        role=record.role,
+        deleted=True,
+        deleted_at=now,
+        updated_at=now,
+    )
+    children = [item for item in records if item.parent_id == key]
+    for child in children:
+        updated = child.model_copy(update={"parent_id": record.parent_id})
+        await put_item(
+            AGENT_REGISTRY_APP,
+            child.agent_id,
+            **serialize_record(updated),
+            updated_at=now,
+        )
+    logger.info(
+        "deleted agent registry record %s (reparented %d children)",
+        key,
+        len(children),
+    )
+    return True
 
 
 async def save_agent_record(record: AgentRegistryRecord | dict[str, Any]) -> AgentRegistryRecord:

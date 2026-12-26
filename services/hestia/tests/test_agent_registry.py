@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, patch
 import agent_registry as registry
 import pytest
 from agent_objectives import ROLE_CATALOG, ROLE_HIERARCHY
+from agent_registry import AgentRegistryRecord
+from athena_client import UpstreamError
 from config import settings
 from pydantic import ValidationError
 from shared.profiles import STORY_PROFILES
@@ -420,3 +422,37 @@ def test_agent_registry_endpoints(client, admin_headers, monkeypatch):
     assert (
         client.post("/api/v1/internal/agent-registry/seed", json={}).status_code == 401
     )
+
+    with patch(
+        "src.main.delete_agent_record", AsyncMock(return_value=True)
+    ) as delete:
+        removed = client.delete(
+            "/api/v1/agent-registry/records/product-owner", headers=admin_headers
+        )
+    assert removed.status_code == 200
+    assert removed.json() == {"deleted": True, "agent_id": "product-owner"}
+    delete.assert_awaited_once_with("product-owner")
+
+    with patch("src.main.delete_agent_record", AsyncMock(return_value=False)):
+        missing = client.delete(
+            "/api/v1/agent-registry/records/ghost", headers=admin_headers
+        )
+    assert missing.status_code == 404
+
+    with patch(
+        "src.main.delete_agent_record",
+        AsyncMock(side_effect=ValueError("has children")),
+    ):
+        invalid = client.delete(
+            "/api/v1/agent-registry/records/oracle", headers=admin_headers
+        )
+    assert invalid.status_code == 400
+
+    with patch(
+        "src.main.delete_agent_record",
+        AsyncMock(side_effect=UpstreamError("clio down")),
+    ):
+        failed = client.delete(
+            "/api/v1/agent-registry/records/oracle", headers=admin_headers
+        )
+    assert failed.status_code == 502
