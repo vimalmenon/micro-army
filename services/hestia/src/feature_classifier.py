@@ -343,9 +343,10 @@ async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> d
     limit = batch if batch is not None else settings.classify_batch
     classified = 0
     unclassified = 0
+    skipped_mapped = 0
+    inherited = 0
     by_feature: dict[str, int] = {}
     profile_suggestions: dict[str, str] = {}
-    inherited = 0
 
     async def _record(story: dict, feature: str) -> None:
         nonlocal classified, unclassified
@@ -361,44 +362,41 @@ async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> d
         if suggestion["suggested_profile"]:
             profile_suggestions[identifier] = suggestion["suggested_profile"]
 
-    async def _resolve_epic(epic: dict) -> str | None:
-        """Return the feature for an epic, classifying it once if unmapped."""
-        identifier = epic.get("identifier")
-        if identifier and identifier in mapping:
-            return mapping[identifier]
-        return await classify_story(epic)
-
     # 1. Epics first — classify once, then propagate to children.
     budget = limit
+    batch_full = False
     for epic in epics:
-        if budget <= 0:
-            break
         identifier = epic.get("identifier")
         if not identifier:
             continue
-        try:
-            feature = await _resolve_epic(epic)
-        except Exception:
-            logger.exception("failed to classify epic %s", identifier)
-            continue
-
-        if feature is None:
-            continue
-        if identifier not in mapping:
+        if identifier in mapping:
+            # Already-mapped epic: reuse its category with no LLM call.
+            feature = mapping[identifier]
+            skipped_mapped += 1
+        else:
+            if budget <= 0:
+                batch_full = True
+                break
+            try:
+                feature = await classify_story(epic)
+            except Exception:
+                logger.exception("failed to classify epic %s", identifier)
+                continue
             budget -= 1
             await _record(epic, feature)
             if not dry_run:
                 await _persist_feature(identifier, epic, feature)
 
-        # Propagate the epic's category to every child story. Children always
-        # inherit the epic's category — even when they were individually mapped
-        # before — so a whole epic is labelled consistently. Overwrites any
-        # stale per-leaf mapping that disagrees with the epic.
+        # Propagate the epic's category to every child story. Inheritance is a
+        # pure copy (no LLM call), so it is not charged against the batch budget.
+        # Children inherit even when individually mapped before, so a whole epic
+        # is labelled consistently; only an already-matching child is skipped.
         for child in children_by_parent.get(identifier, []):
             child_id = child.get("identifier")
             if not child_id:
                 continue
             if child_id in mapping and mapping[child_id] == feature:
+                skipped_mapped += 1
                 continue
             inherited += 1
             await _record(child, feature)
@@ -407,13 +405,15 @@ async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> d
 
     # 2. Standalone leaves (no epic parent).
     for story in standalone:
-        if budget <= 0:
-            break
         identifier = story.get("identifier")
         if not identifier:
             continue
         if identifier in mapping:
+            skipped_mapped += 1
             continue
+        if budget <= 0:
+            batch_full = True
+            break
         try:
             feature = await classify_story(story)
         except Exception:
@@ -430,8 +430,8 @@ async def classify_backlog(dry_run: bool = False, batch: int | None = None) -> d
         "unclassified": unclassified,
         "inherited": inherited,
         "by_feature": by_feature,
-        "skipped_mapped": len(backlog) - len(epics) - len(standalone),
-        "batch_full": len(epics) + len(standalone) > limit,
+        "skipped_mapped": skipped_mapped,
+        "batch_full": batch_full,
         "profile_suggestions": profile_suggestions,
     }
 
