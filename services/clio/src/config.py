@@ -28,6 +28,15 @@ def _default_database_url() -> str:
     return ""
 
 
+def _default_dual_write() -> bool:
+    """Return True if dual-write mode is enabled (COM-28)."""
+    for key in ("CLIO_DUAL_WRITE", "DUAL_WRITE"):
+        value = (os.getenv(key) or "").strip().lower()
+        if value in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
 @dataclass
 class Settings:
     aws_access_key_id: str = field(default_factory=lambda: os.getenv("AWS_ACCESS_KEY_ID", ""))
@@ -38,6 +47,7 @@ class Settings:
     store_backend: str = field(default_factory=_default_store_backend)
     database_url: str = field(default_factory=_default_database_url)
     pg_table_name: str = field(default_factory=lambda: os.getenv("CLIO_PG_TABLE", "vimal"))
+    dual_write: bool = field(default_factory=_default_dual_write)
     service_port: int = field(default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000")))
 
     @property

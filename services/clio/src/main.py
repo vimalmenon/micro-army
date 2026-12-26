@@ -12,6 +12,7 @@ from backfill_story_structure import STORY_APP
 from botocore.exceptions import ClientError
 from config import settings
 from dynamo_client import DynamoClient
+from dual_write_store import DualWriteStore
 from fastapi import FastAPI, HTTPException, Path
 from pg_store import PgStore
 from models import (
@@ -35,10 +36,13 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting clio...")
-    if _use_postgres_backend():
+    if getattr(settings, "dual_write", False):
+        logger.info("clio using dual-write mode (DynamoDB + PostgreSQL)")
+    elif _use_postgres_backend():
         logger.info("clio using PostgreSQL KV backend")
     else:
         DynamoClient()
+        logger.info("clio using DynamoDB KV backend")
     yield
     logger.info("Shutting down clio...")
 
@@ -62,7 +66,13 @@ def _use_postgres_backend() -> bool:
 
 
 def build_store():
-    """Create the configured KV store (DynamoDB by default, Postgres optional)."""
+    """Create the configured KV store (DynamoDB by default, Postgres optional, dual-write for migration)."""
+    # Dual-write mode for migration (COM-28)
+    if getattr(settings, "dual_write", False):
+        primary = "postgres" if _use_postgres_backend() else "dynamo"
+        return DualWriteStore(primary=primary)
+    
+    # Single backend mode
     if _use_postgres_backend():
         return PgStore()
     return DynamoClient()
