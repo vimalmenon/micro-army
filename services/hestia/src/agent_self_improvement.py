@@ -28,8 +28,8 @@ ADMIN_URL = "https://admin.completeautomate.com/agents?tab=self-improvement"
 DIGEST_STALE_HOURS = 30.0
 HISTORY_DAYS = 14
 MAX_SUMMARY_OUTCOMES = 200
-POSITIVE_SIGNALS = frozenset({"accepted", "correct"})
-NEGATIVE_SIGNALS = frozenset({"rejected", "incorrect"})
+POSITIVE_SIGNALS = frozenset({"accepted", "correct", "suggestion_verified"})
+NEGATIVE_SIGNALS = frozenset({"rejected", "incorrect", "suggestion_not_landed"})
 
 logger = logging.getLogger(__name__)
 
