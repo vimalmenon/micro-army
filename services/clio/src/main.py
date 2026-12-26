@@ -12,6 +12,7 @@ from backfill_story_structure import STORY_APP
 from botocore.exceptions import ClientError
 from config import settings
 from dynamo_client import DynamoClient
+from pg_store import PgStore
 from fastapi import FastAPI, HTTPException, Path
 from models import (
     DeleteResponse,
@@ -34,7 +35,13 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting clio...")
-    DynamoClient()
+    # Initialize the selected storage backend
+    if settings.storage_backend == "postgres":
+        PgStore()
+        logger.info("Using PostgreSQL storage backend")
+    else:
+        DynamoClient()
+        logger.info("Using DynamoDB storage backend")
     yield
     logger.info("Shutting down clio...")
 
@@ -51,7 +58,11 @@ app.add_middleware(MetricsMiddleware)
 app.add_middleware(CorrelationIdMiddleware)
 app.add_route("/metrics", metrics_handler, include_in_schema=False)
 
-dynamo = DynamoClient()
+# Initialize the storage backend based on config
+if settings.storage_backend == "postgres":
+    storage = PgStore()
+else:
+    storage = DynamoClient()
 
 
 def _build_key(app: str, id: str | None = None) -> dict:
@@ -67,7 +78,7 @@ STORY_PARTITION = STORY_APP
 async def read_story_comment_and_qa_text(story_id: str) -> dict[str, Any]:
     """Read verbatim comment bodies and QA verdict text from the story partition."""
     try:
-        result = dynamo.query(
+        result = storage.query(
             settings.dynamo_table_name,
             key_condition_expression="app = :app",
             expression_attr_values={":app": STORY_PARTITION},
@@ -140,7 +151,7 @@ async def propagate_parent_started_at(
             if not isinstance(parent_ref, str) or not parent_ref.strip():
                 return False
             parent_id = parent_ref.strip()
-            parent = dynamo.get_item(
+            parent = storage.get_item(
                 settings.dynamo_table_name, {"app": STORY_PARTITION, "id": parent_id}
             )
             if inspect.isawaitable(parent):
@@ -152,7 +163,7 @@ async def propagate_parent_started_at(
         if not parent_id:
             return False
         key = {"app": str(parent.get("app") or STORY_PARTITION), "id": parent_id}
-        result = dynamo.update_item(
+        result = storage.update_item(
             settings.dynamo_table_name,
             key=key,
             update_expression="SET started_at = :started_at",
@@ -188,7 +199,7 @@ def build_unparented_stories_backfill(
     items = (
         stories
         if stories is not None
-        else dynamo.query(
+        else storage.query(
             settings.dynamo_table_name,
             key_condition_expression="app = :app",
             expression_attr_values={":app": STORY_PARTITION},
@@ -218,7 +229,7 @@ def build_backfill_updates(
     items = (
         stories
         if stories is not None
-        else dynamo.query(
+        else storage.query(
             settings.dynamo_table_name,
             key_condition_expression="app = :app",
             expression_attr_values={":app": STORY_PARTITION},
@@ -263,7 +274,7 @@ async def apply_backfill_updates(
         now = datetime.now(timezone.utc).isoformat()
         key = {"app": str(story.get("app") or STORY_PARTITION), "id": story_id}
         try:
-            result = dynamo.update_item(
+            result = storage.update_item(
                 settings.dynamo_table_name,
                 key=key,
                 update_expression=(
@@ -310,7 +321,7 @@ async def apply_unparented_stories_backfill(
         now = datetime.now(timezone.utc).isoformat()
         key = {"app": str(story.get("app") or STORY_PARTITION), "id": story_id}
         try:
-            result = dynamo.update_item(
+            result = storage.update_item(
                 settings.dynamo_table_name,
                 key=key,
                 update_expression=(
@@ -362,7 +373,7 @@ async def backfill_terminal_started_at(story: dict) -> dict:
     identifiers = {value for value in (story_id, identifier) if value}
 
     try:
-        result = dynamo.query(
+        result = storage.query(
             settings.dynamo_table_name,
             key_condition_expression="app = :app",
             expression_attr_values={":app": STORY_PARTITION},
@@ -393,7 +404,7 @@ async def backfill_terminal_started_at(story: dict) -> dict:
     if story_id:
         key = {"app": str(story.get("app") or STORY_PARTITION), "id": str(story_id)}
         try:
-            update = dynamo.update_item(
+            update = storage.update_item(
                 settings.dynamo_table_name,
                 key=key,
                 update_expression="SET started_at = :started_at",
@@ -446,7 +457,7 @@ def get_item(
     id: str | None = None,
 ):
     key = _build_key(app, id)
-    item = dynamo.get_item(table, key)
+    item = storage.get_item(table, key)
     if item is None:
         raise HTTPException(
             status_code=404, detail=f"Item with key {key} not found in {table}"
@@ -459,7 +470,7 @@ def put_item(
     table: str,
     item: dict,
 ):
-    result = dynamo.put_item(table, item)
+    result = storage.put_item(table, item)
     return ItemResponse(item=result)
 
 
@@ -469,7 +480,7 @@ def update_item(
     body: UpdateRequest,
 ):
     try:
-        result = dynamo.update_item(
+        result = storage.update_item(
             table,
             key=body.key,
             update_expression=body.update_expression,
@@ -495,7 +506,7 @@ def delete_item(
     id: str | None = None,
 ):
     key = _build_key(app, id)
-    dynamo.delete_item(table, key)
+    storage.delete_item(table, key)
     return DeleteResponse(deleted=True)
 
 
@@ -507,7 +518,7 @@ def query_items(
     table: str,
     body: QueryRequest,
 ):
-    items = dynamo.query(
+    items = storage.query(
         table,
         key_condition_expression=body.key_condition_expression,
         expression_attr_values=body.expression_attr_values,
@@ -546,7 +557,7 @@ def scan_items(
     query = _partition_key_query(body)
     if query is not None:
         key_condition_expression, expression_attr_values = query
-        items = dynamo.query(
+        items = storage.query(
             table,
             key_condition_expression=key_condition_expression,
             expression_attr_values=expression_attr_values,
@@ -556,7 +567,7 @@ def scan_items(
             limit=body.limit,
         )
     else:
-        items = dynamo.scan(
+        items = storage.scan(
             table,
             filter_expression=body.filter_expression,
             expression_attr_values=body.expression_attr_values,

@@ -313,7 +313,7 @@ def test_backfill_apply_updates_empty_and_missing_acceptance_criteria(monkeypatc
         {"app": "story", "id": "S-4", "acceptance_criteria": "   "},
     ]
     update = AsyncMock(return_value={"Attributes": {}})
-    monkeypatch.setattr(main.dynamo, "update_item", update)
+    monkeypatch.setattr(main.storage, "update_item", update)
 
     applied = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
 
@@ -336,7 +336,7 @@ def test_backfill_apply_skips_populated_records_without_writing(monkeypatch):
         {"app": "story", "id": "S-3", "acceptance_criteria": ("Checked",)},
     ]
     update = AsyncMock(return_value={"Attributes": {}})
-    monkeypatch.setattr(main.dynamo, "update_item", update)
+    monkeypatch.setattr(main.storage, "update_item", update)
 
     applied = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
 
@@ -348,7 +348,7 @@ def test_backfill_apply_skips_populated_records_without_writing(monkeypatch):
 def test_backfill_updated_at_parses_as_valid_iso_timestamp(monkeypatch):
     stories = [{"app": "story", "id": "S-1", "acceptance_criteria": ""}]
     update = AsyncMock(return_value={"Attributes": {}})
-    monkeypatch.setattr(main.dynamo, "update_item", update)
+    monkeypatch.setattr(main.storage, "update_item", update)
     before = datetime.now(timezone.utc)
 
     applied = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
@@ -367,7 +367,7 @@ def test_backfill_dry_run_performs_no_writes(monkeypatch, caplog):
         {"app": "story", "id": "S-2"},
     ]
     update = AsyncMock(return_value={"Attributes": {}})
-    monkeypatch.setattr(main.dynamo, "update_item", update)
+    monkeypatch.setattr(main.storage, "update_item", update)
 
     with caplog.at_level(logging.INFO, logger=main.__name__):
         applied = asyncio.run(main.apply_backfill_updates(apply=False, stories=stories))
@@ -395,7 +395,7 @@ def test_backfill_second_pass_applies_zero_updates(monkeypatch):
         return {"Attributes": story}
 
     update = AsyncMock(side_effect=apply_update)
-    monkeypatch.setattr(main.dynamo, "update_item", update)
+    monkeypatch.setattr(main.storage, "update_item", update)
 
     first_pass = asyncio.run(main.apply_backfill_updates(apply=True, stories=stories))
     assert first_pass == 2

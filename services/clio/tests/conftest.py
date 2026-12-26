@@ -7,15 +7,17 @@ import pytest
 from fastapi.testclient import TestClient
 
 from config import Settings
-from main import app, dynamo
+from main import app, storage
 
 
 @pytest.fixture(autouse=True)
-def reset_dynamo_singleton():
-    """Reset the DynamoClient singleton between tests."""
+def reset_storage_singletons():
+    """Reset the storage singletons between tests."""
     from dynamo_client import DynamoClient
+    from pg_store import PgStore
 
     DynamoClient._instance = None
+    PgStore._instance = None
     yield
 
 
@@ -48,10 +50,10 @@ def mock_dynamo_client() -> Generator[MagicMock, None, None]:
 @pytest.fixture
 def client(mock_dynamo_client: MagicMock) -> TestClient:
     """FastAPI TestClient with a mocked DynamoClient singleton."""
-    # Re-create the singleton so main.dynamo points to our mock
+    # Re-create the singleton so main.storage points to our mock
     import main as main_module
 
-    main_module.dynamo = mock_dynamo_client
+    main_module.storage = mock_dynamo_client
 
     with TestClient(app) as c:
         yield c
