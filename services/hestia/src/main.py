@@ -62,7 +62,12 @@ from agent_improvement_trends import build_improvement_trends
 from agent_objectives import get_effective_objectives
 from agent_objectives import refresh_objectives as refresh_agent_objectives
 from agent_objectives import set_objectives as set_agent_objectives
+from agent_objective_inheritance import (
+    get_objectives_with_inheritance,
+    set_objective_inheritance,
+)
 from agent_objectives_models import (
+    AgentObjectivesInheritanceRequest,
     AgentObjectivesRefreshRequest,
     AgentObjectivesResponse,
     AgentObjectivesSetRequest,
@@ -1115,6 +1120,54 @@ async def set_agent_objectives_endpoint(
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return AgentObjectivesResponse(**result)
+
+
+@app.get(
+    "/api/v1/agent-objectives/{agent_id}/inheritance",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+@app.get(
+    "/api/v1/agent-objectives/{agent_id}/inherited",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_agent_objectives_inheritance_endpoint(
+    agent_id: str, profile: str | None = None
+) -> dict:
+    """Return own, inherited and effective objectives for an agent."""
+    try:
+        return await get_objectives_with_inheritance(agent_id, profile=profile)
+    except (AgentObjectiveAgentNotFoundError, AgentObjectiveUnknownProfileError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/agent-objectives/{agent_id}/inheritance",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+@app.put(
+    "/api/v1/agent-objectives/{agent_id}/inheritance",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def set_agent_objectives_inheritance_endpoint(
+    agent_id: str, body: AgentObjectivesInheritanceRequest
+) -> dict:
+    """Enable or disable objective inheritance for an agent."""
+    try:
+        return await set_objective_inheritance(agent_id, body.inherits_objectives)
+    except AgentObjectiveAgentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/agent-objectives/{agent_id}/refresh", tags=["agents"])

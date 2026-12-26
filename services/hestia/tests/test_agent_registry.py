@@ -21,6 +21,7 @@ def test_agent_registry_record_schema_fields():
         "profile_enabled",
         "objectives",
         "lessons_enabled",
+        "inherits_objectives",
     }
 
 

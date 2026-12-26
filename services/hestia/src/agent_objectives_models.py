@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 ObjectiveSource = Literal["profile_intent", "role_default", "override"]
 
@@ -59,3 +59,11 @@ class AgentObjectivesRefreshRequest(BaseModel):
     profile_id: str | None = None
     actor: str | None = None
     reason: str | None = None
+
+
+class AgentObjectivesInheritanceRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    inherits_objectives: bool = Field(
+        validation_alias=AliasChoices("inherits_objectives", "inherit_objectives")
+    )
