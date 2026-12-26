@@ -87,6 +87,7 @@ def test_validate_target() -> None:
         "oracle_parameter_review",
         "scope_allocation_proposal",
         "code_analysis_sweep",
+        "qa_feature_scan",
         "site_review_home",
         "site_review_vimalmenon",
         "suggest_next_refresh",

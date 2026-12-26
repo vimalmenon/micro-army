@@ -78,6 +78,12 @@ from marker_scan import (
 )
 from mnemosyne_client import IssueNotFoundError
 from phases import is_valid_phase
+from qa_feature_models import (
+    QaAnalyzeRequest,
+    QaFeatureDocListResponse,
+    QaFeatureScanResponse,
+)
+from qa_feature_scanner import analyze_qa_features, list_feature_docs
 from po import (
     QA_AGENT,
     NotReadyError,
@@ -2830,6 +2836,42 @@ async def code_analyze(body: CodeAnalyzeRequest):
     except UpstreamError as exc:
         logger.error("code analysis failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+# ─── QA feature scanner (COM-53) ──────────────────
+
+
+@router.post(
+    "/api/v1/qa/analyze",
+    response_model=QaFeatureScanResponse,
+    tags=["qa"],
+    dependencies=[Depends(require_admin)],
+)
+async def qa_feature_analyze(body: QaAnalyzeRequest | None = None):
+    """Scan features/routes/endpoints in the profile scope and document business logic."""
+    payload = body or QaAnalyzeRequest()
+    try:
+        result = await analyze_qa_features(payload.profile, feature=payload.feature)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return QaFeatureScanResponse(**result)
+
+
+@router.get(
+    "/api/v1/qa/features",
+    response_model=QaFeatureDocListResponse,
+    tags=["qa"],
+    dependencies=[Depends(require_admin)],
+)
+async def qa_feature_docs(profile: str | None = None):
+    """List stored QA business-logic documentation per feature."""
+    try:
+        docs = await list_feature_docs(profile)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return QaFeatureDocListResponse(items=docs, count=len(docs))
 
 
 @router.get(

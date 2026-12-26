@@ -153,6 +153,7 @@ from capture_suggestions import generate_capture_suggestions, get_capture_sugges
 from cluster_nodes import get_cluster_nodes
 from cluster_schedules import list_cluster_cronjobs
 from code_sweep import run_sweep
+from qa_feature_scanner import run_qa_feature_scan
 from config import settings
 from daily_digest import get_config, get_latest, run_digest, set_config
 from delivery_outcomes import capture_pr_outcomes
@@ -2657,6 +2658,27 @@ async def internal_code_analysis_sweep():
     except Exception as exc:
         logger.error("internal code analysis sweep failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@app.post(
+    "/api/v1/internal/qa/analyze",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+@app.post(
+    "/api/v1/internal/qa/feature-scan",
+    tags=["internal"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_qa_feature_scan(profile: str | None = None):
+    """Service-to-service QA feature scanner trigger (Horae dispatch)."""
+    try:
+        return await run_qa_feature_scan(profile)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.error("internal QA feature scan failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post(

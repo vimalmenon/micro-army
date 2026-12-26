@@ -48,6 +48,7 @@ These Kubernetes-only jobs are seeded as registry mirrors.
 | `oracle-parameter-review` | `0 3 * * *` | `Asia/Hong_Kong` | `none` |
 | `scope-allocation-proposal` | `0 5 * * *` | `Asia/Hong_Kong` | `none` |
 | `code-analysis-sweep` | `0 * * * *` | `Asia/Hong_Kong` | `none` |
+| `qa-feature-scan` | `30 4 * * *` | `Asia/Hong_Kong` | `none` |
 | `site-review-home` | `0 6 * * 1` | `Asia/Hong_Kong` | `none` |
 | `site-review-vimalmenon` | `0 6 * * 1` | `Asia/Hong_Kong` | `none` |
 | `suggest-next-refresh` | `15 * * * *` | `Asia/Hong_Kong` | `none` |
