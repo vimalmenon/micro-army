@@ -19,3 +19,23 @@ Clio is cluster-internal. Forward its port, then open [Swagger UI](http://localh
 ```bash
 kubectl -n microservices port-forward service/clio 8000:8000
 ```
+
+## PostgreSQL backend (optional)
+
+Clio runs on DynamoDB by default. Set `CLIO_BACKEND=postgres` (or
+`STORE_BACKEND` / `KV_BACKEND`) together with `CLIO_DATABASE_URL` (or
+`DATABASE_URL`) to select the `pg_store` backend. It uses the same route
+signatures and KV table shape:
+
+```sql
+CREATE TABLE IF NOT EXISTS vimal (
+  app TEXT NOT NULL,
+  id TEXT NOT NULL,
+  data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  PRIMARY KEY (app, id)
+);
+```
+
+`CLIO_PG_TABLE` overrides the default table name (`vimal`). The pg_store
+mirrors `get_item`, `put_item`, `update_item`, `delete_item`, `query` and
+`scan`, including Dynamo-style condition/update expressions.
