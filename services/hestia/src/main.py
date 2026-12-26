@@ -292,6 +292,7 @@ from profile_progress_chat import (
     list_profile_progress_feeds,
 )
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from qa_wiki import seed_qa_wiki_articles
 from rag_proxy import router as rag_proxy_router
 from release_notes import get_release_notes
 from scope_allocation import compute_quota, select_creation_profile
@@ -642,6 +643,10 @@ async def lifespan(app: FastAPI):
             )
         except Exception as exc:  # fail-soft: hestia must boot even if Clio is down
             logger.warning("agent registry migration failed: %s", exc)
+    try:
+        await seed_qa_wiki_articles()
+    except Exception as exc:  # fail-soft: hestia boots even if Clio is down
+        logger.warning("qa wiki seeding failed: %s", exc)
     yield
     await stop_probe_runner()
     logger.info("Shutting down hestia...")

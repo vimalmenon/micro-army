@@ -34,6 +34,7 @@ def test_lifespan_invokes_registry_loader(monkeypatch):
         "seed_profile_scopes",
         "migrate_focus_store",
         "seed_parameters",
+        "seed_qa_wiki_articles",
     ):
         monkeypatch.setattr(main, name, AsyncMock())
 
@@ -41,6 +42,7 @@ def test_lifespan_invokes_registry_loader(monkeypatch):
         loader.assert_called_once_with()
         main.seed_profile_scopes.assert_awaited_once_with()
         main.migrate_focus_store.assert_awaited_once_with()
+        main.seed_qa_wiki_articles.assert_awaited_once_with()
         assert main.app.state.upstreams == []
 
 
@@ -90,6 +92,7 @@ def test_unknown_secret_failure_warns_and_continues(monkeypatch, tmp_path, caplo
         "seed_profile_scopes",
         "migrate_focus_store",
         "seed_parameters",
+        "seed_qa_wiki_articles",
     ):
         monkeypatch.setattr(main, name, AsyncMock())
 
