@@ -11,6 +11,7 @@ import intent_router
 import rag_client
 import script_pipeline
 from anomaly_scan import run_scan
+from agent_objectives import derive_objectives, resolve_profile
 from athena_client import UpstreamError, get_article, list_articles, search_articles
 from auth.cognito import CognitoClaims
 from auth.dependencies import (
@@ -603,10 +604,37 @@ def _registry_datetime(value: object, fallback: datetime) -> datetime:
 async def build_agent_registry(
     app: str = AGENTS_APP,
     agent_ids: Sequence[str] | None = None,
+    profile: str | None = None,
 ) -> list[AgentRegistryEntry]:
-    """Read agent registry entries from Clio KV keyed by app + id."""
+    """Read agent registry entries from Clio KV keyed by app + id.
+
+    Includes derived objectives for each agent, profile-aware when profile is provided.
+    """
     agents = await build_agents(app=app, agent_ids=agent_ids)
     now = datetime.now(timezone.utc)
+
+    # Resolve the requested profile (if any) so objectives can vary by profile.
+    profile_name = ""
+    profile_data: dict | None = None
+    if profile:
+        try:
+            profile_name, profile_data = await resolve_profile(profile)
+        except Exception as exc:
+            logger.warning("failed to resolve profile %s for agent registry: %s", profile, exc)
+            profile_name = profile
+
+    # Derive objectives for each agent (profile-aware)
+    objectives_map: dict[str, list[dict]] = {}
+    for agent in agents:
+        try:
+            objectives = derive_objectives(
+                agent.id, profile_data, profile_name=profile_name
+            )
+            objectives_map[agent.id] = objectives
+        except Exception as exc:
+            logger.warning("failed to derive objectives for agent %s: %s", agent.id, exc)
+            objectives_map[agent.id] = []
+
     return [
         AgentRegistryEntry(
             id=agent.id,
@@ -615,6 +643,7 @@ async def build_agent_registry(
             reports_to=agent.reports_to,
             created_at=_registry_datetime(agent.created_at, now),
             updated_at=_registry_datetime(agent.updated_at, now),
+            objectives=objectives_map.get(agent.id, []),
         )
         for agent in agents
     ]
@@ -3240,10 +3269,10 @@ async def list_agents() -> AgentListResponse:
 
 @router.get("/agents/registry", response_model=AgentRegistryListResponse)
 @router.get("/agent-registry", response_model=AgentRegistryListResponse)
-async def list_agent_registry() -> AgentRegistryListResponse:
-    """List agent registry entries from Clio KV."""
-    items = await build_agent_registry()
-    logger.info("agent registry listed: count=%d", len(items))
+async def list_agent_registry(profile: str | None = None) -> AgentRegistryListResponse:
+    """List agent registry entries from Clio KV with profile-aware objectives."""
+    items = await build_agent_registry(profile=profile)
+    logger.info("agent registry listed: count=%d, profile=%s", len(items), profile)
     return AgentRegistryListResponse(items=items)
 
 

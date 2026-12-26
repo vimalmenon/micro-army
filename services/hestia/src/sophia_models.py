@@ -3203,7 +3203,7 @@ class Agent(BaseModel):
 
 
 class AgentRegistryEntry(BaseModel):
-    """An agent registry entry with ISO datetime timestamps."""
+    """An agent registry entry with ISO datetime timestamps and objectives."""
 
     id: str
     name: str
@@ -3211,6 +3211,7 @@ class AgentRegistryEntry(BaseModel):
     reports_to: str | None = None
     created_at: datetime
     updated_at: datetime
+    objectives: list[dict[str, Any]] = []
 
 
 class AgentRegistryListResponse(BaseModel):
