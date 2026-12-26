@@ -32,8 +32,10 @@ by PostgreSQL after COM-25..COM-29). Saved documents include legacy mirrors
   `reports_to`), and falls back to the default when missing.
 - `list_agent_records()` merges stored records over the defaults, so all
   existing agents remain visible before seeding.
-- `seed_default_registry(dry_run=False, overwrite=False)` writes the 11 default
-  records into Clio; existing records are skipped unless `overwrite=True`.
+- `seed_default_registry(dry_run=False, overwrite=False)` writes the default
+  records (including the legacy `qa` fallback) into Clio; existing records are
+  skipped unless `overwrite=True`. The COM-37 migration endpoint writes the 11
+  active agents (excluding `qa`) — see `com-37-agent-registry-migration.md`.
 
 ## Profile-aware enablement (COM-35)
 

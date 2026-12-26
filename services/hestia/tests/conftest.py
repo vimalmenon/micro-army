@@ -22,6 +22,9 @@ def _disable_health_probe_runner(monkeypatch):
     from config import settings
 
     monkeypatch.setattr(settings, "health_probe_enabled", False)
+    # Keep TestClient startup offline: agent registry migration is exercised
+    # directly in test_agent_registry_migration.py.
+    monkeypatch.setattr(settings, "agent_registry_migrate_on_startup", False)
 
 
 @pytest.fixture
