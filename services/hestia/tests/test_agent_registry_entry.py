@@ -15,6 +15,11 @@ def test_agent_registry_entry_fields_are_snake_case():
         "created_at",
         "updated_at",
         "objectives",
+        "agent_id",
+        "responsibilities",
+        "parent_id",
+        "profile_enabled",
+        "lessons_enabled",
     }
     assert all(
         name == name.lower() and "-" not in name
@@ -48,6 +53,11 @@ def test_agent_registry_entry_instantiates_and_serializes_to_json():
         "created_at": created,
         "updated_at": updated,
         "objectives": [],
+        "agent_id": None,
+        "responsibilities": [],
+        "parent_id": None,
+        "profile_enabled": [],
+        "lessons_enabled": True,
     }
     encoded = entry.model_dump_json()
     assert json.loads(encoded) == {
@@ -58,6 +68,11 @@ def test_agent_registry_entry_instantiates_and_serializes_to_json():
         "created_at": "2026-01-01T00:00:00Z",
         "updated_at": "2026-01-02T00:00:00Z",
         "objectives": [],
+        "agent_id": None,
+        "responsibilities": [],
+        "parent_id": None,
+        "profile_enabled": [],
+        "lessons_enabled": True,
     }
     assert AgentRegistryEntry.model_validate_json(encoded) == entry
 

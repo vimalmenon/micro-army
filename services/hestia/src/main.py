@@ -86,6 +86,13 @@ from agent_self_improvement import (
     check_agent_self_improvement_and_notify,
 )
 from agent_self_improvement_daily import run_daily_self_improvement
+from agent_registry import (
+    AgentRegistryRecord,
+    get_agent_record,
+    list_agent_records,
+    save_agent_record,
+    seed_default_registry,
+)
 from agent_skills import AgentNotFoundError as AgentSkillAgentNotFoundError
 from agent_skills import SkillNotFoundError as AgentSkillNotFoundError
 from agent_skills import add_skill as add_agent_skill
@@ -1443,6 +1450,60 @@ async def internal_agent_self_improvement_daily_endpoint(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/agent-registry/records",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agent_registry_records_endpoint() -> dict:
+    records = await list_agent_records()
+    return {"items": [record.model_dump() for record in records]}
+
+
+@app.get(
+    "/api/v1/agent-registry/records/{agent_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_agent_registry_record_endpoint(agent_id: str) -> dict:
+    record = await get_agent_record(agent_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"unknown agent '{agent_id}'")
+    return record.model_dump()
+
+
+@app.put(
+    "/api/v1/agent-registry/records/{agent_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def put_agent_registry_record_endpoint(
+    agent_id: str, body: AgentRegistryRecord
+) -> dict:
+    payload = {**body.model_dump(), "agent_id": agent_id}
+    try:
+        record = await save_agent_record(AgentRegistryRecord.model_validate(payload))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return record.model_dump()
+
+
+@app.post(
+    "/api/v1/internal/agent-registry/seed",
+    tags=["system"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_agent_registry_seed_endpoint(
+    dry_run: bool = False, overwrite: bool = False
+) -> dict:
+    try:
+        return await seed_default_registry(dry_run=dry_run, overwrite=overwrite)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get(
