@@ -110,3 +110,9 @@ class AgentLessonsDigestRunRequest(BaseModel):
     agents: list[str] | None = None
     max_lessons: int = 3
     dry_run: bool = False
+
+
+class AgentSelfImprovementDailyRequest(BaseModel):
+    agents: list[str] | None = None
+    max_lessons: int = 3
+    dry_run: bool = False

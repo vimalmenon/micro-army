@@ -53,7 +53,7 @@ These Kubernetes-only jobs are seeded as registry mirrors.
 | `suggest-next-refresh` | `15 * * * *` | `Asia/Hong_Kong` | `none` |
 | `ux-story-generator` | `0 */3 * * *` | `Asia/Hong_Kong` | `none` |
 | `daily-digest` | `0 4 * * *` | `UTC` | `none` |
-| `agent-lessons-digest` | `0 5 * * *` | `Asia/Hong_Kong` | `none` |
+| `agent-self-improvement-daily` | `0 2 * * *` | `Asia/Hong_Kong` | `none` |
 | `agent-self-improvement-alerts` | `30 * * * *` | `Asia/Hong_Kong` | `none` |
 | `health-alert-check` | `*/15 * * * *` | `Asia/Hong_Kong` | `none` |
 | `story-finisher` | `*/15 * * * *` | `Asia/Hong_Kong` | `telegram` |

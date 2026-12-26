@@ -53,7 +53,7 @@ def test_scope_allocation_proposal_seed() -> None:
         "suggest-next-refresh": ("15 * * * *", HK),
         "ux-story-generator": ("0 */3 * * *", HK),
         "daily-digest": ("0 4 * * *", "UTC"),
-        "agent-lessons-digest": ("0 5 * * *", HK),
+        "agent-self-improvement-daily": ("0 2 * * *", HK),
         "agent-self-improvement-alerts": ("30 * * * *", HK),
         "health-alert-check": ("*/15 * * * *", HK),
         "story-finisher": ("*/15 * * * *", HK),

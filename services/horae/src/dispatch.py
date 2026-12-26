@@ -30,6 +30,10 @@ SERVICE_COMMAND_ENDPOINTS: dict[str, tuple[str | None, str | None]] = {
     "ux_story_generator": ("POST", "/api/v1/internal/ux-story-generator"),
     "daily_digest": ("POST", "/api/v1/digest/generate"),
     "agent_lessons_digest": ("POST", "/api/v1/internal/agent-lessons/digest"),
+    "agent_self_improvement_daily": (
+        "POST",
+        "/api/v1/internal/agent-self-improvement/daily",
+    ),
     "agent_self_improvement_alerts": (
         "POST",
         "/api/v1/internal/agent-self-improvement/alerts/check",

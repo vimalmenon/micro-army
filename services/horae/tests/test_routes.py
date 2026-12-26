@@ -17,7 +17,7 @@ def test_list_jobs(client) -> None:
     assert isinstance(items, list)
     assert len(items) == 23
     assert {item["name"] for item in items} == {
-        "agent-lessons-digest",
+        "agent-self-improvement-daily",
         "agent-self-improvement-alerts",
         "story-classifier",
         "scope-drift",
@@ -75,10 +75,10 @@ def test_k8s_only_jobs_registered_with_manifest_metadata(client) -> None:
         ("ux-story-generator", "0 */3 * * *", hk, "ux_story_generator", "none"),
         ("daily-digest", "0 4 * * *", "UTC", "daily_digest", "none"),
         (
-            "agent-lessons-digest",
-            "0 5 * * *",
+            "agent-self-improvement-daily",
+            "0 2 * * *",
             hk,
-            "agent_lessons_digest",
+            "agent_self_improvement_daily",
             "none",
         ),
         (

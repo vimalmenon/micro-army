@@ -166,6 +166,11 @@ class Settings:
             os.getenv("PROMPT_LOOKUP_TIMEOUT_SECONDS", "0.5")
         )
     )
+    # Comma-separated agent ids for the daily self-improvement digest (COM-43).
+    # Empty = process all enabled agents from the role catalog.
+    agent_self_improvement_agents: str = field(
+        default_factory=lambda: os.getenv("AGENT_SELF_IMPROVEMENT_AGENTS", "")
+    )
     grafana_svc_url: str = field(
         default_factory=lambda: os.getenv(
             "GRAFANA_SVC_URL", "http://prometheus-grafana.monitoring.svc.cluster.local"
