@@ -119,6 +119,22 @@ ROLE_CATALOG: dict[str, dict] = {
         ),
     },
 }
+
+# Agent hierarchy: maps agent_id to parent_id. Oracle is the root (no parent).
+ROLE_HIERARCHY: dict[str, str | None] = {
+    "oracle": None,  # Root
+    "product-owner": "oracle",
+    "code-analyst": "product-owner",
+    "quality-analyst": "product-owner",
+    "seo": "product-owner",
+    "ux-designer": "product-owner",
+    "sophia": "oracle",
+    "blog-writer": "oracle",
+    "youtube-script": "oracle",
+    "marketing": "oracle",
+    "content-strategist": "oracle",
+    "qa": "oracle",
+}
 AGENT_ALIASES = {
     "po": "product-owner",
     "apollo": "code-analyst",
@@ -186,6 +202,55 @@ def resolve_agent(agent_id: str) -> tuple[str, dict]:
     if canonical not in ROLE_CATALOG:
         raise AgentNotFoundError(f"unknown agent '{name}'")
     return canonical, ROLE_CATALOG[canonical]
+
+
+def get_parent(agent_id: str) -> str | None:
+    """Return the parent agent_id, or None if the agent is the root (Oracle)."""
+    canonical, _ = resolve_agent(agent_id)
+    return ROLE_HIERARCHY.get(canonical)
+
+
+def get_children(agent_id: str) -> list[str]:
+    """Return the list of direct child agent_ids."""
+    canonical, _ = resolve_agent(agent_id)
+    return [child for child, parent in ROLE_HIERARCHY.items() if parent == canonical]
+
+
+def get_root() -> str:
+    """Return the root agent_id (Oracle)."""
+    for agent_id, parent in ROLE_HIERARCHY.items():
+        if parent is None:
+            return agent_id
+    raise ValueError("No root agent found in hierarchy")
+
+
+def get_ancestors(agent_id: str) -> list[str]:
+    """Return the list of ancestor agent_ids from parent to root."""
+    canonical, _ = resolve_agent(agent_id)
+    ancestors = []
+    current = canonical
+    visited = set()
+    while True:
+        parent = ROLE_HIERARCHY.get(current)
+        if parent is None or parent in visited:
+            break
+        ancestors.append(parent)
+        visited.add(parent)
+        current = parent
+    return ancestors
+
+
+def get_descendants(agent_id: str) -> list[str]:
+    """Return all descendant agent_ids (children, grandchildren, etc.)."""
+    canonical, _ = resolve_agent(agent_id)
+    descendants = []
+    queue = [canonical]
+    while queue:
+        current = queue.pop(0)
+        children = [child for child, parent in ROLE_HIERARCHY.items() if parent == current]
+        descendants.extend(children)
+        queue.extend(children)
+    return descendants
 
 
 async def resolve_profile(profile: str | None) -> tuple[str, dict]:
