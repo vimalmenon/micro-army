@@ -67,6 +67,19 @@ from agent_objectives_models import (
 )
 from agent_outcome_models import AgentOutcomeListResponse
 from agent_outcomes import list_outcomes
+from agent_performance import (
+    build_agent_performance,
+    build_performance_summary,
+    list_performance_events,
+    record_performance_event,
+)
+from agent_performance_models import (
+    AgentPerformanceListResponse,
+    AgentPerformanceMetrics,
+    PerformanceEventListResponse,
+    PerformanceEventRequest,
+    PerformanceEventResponse,
+)
 from agent_self_improvement import (
     build_agent_summary,
     check_agent_self_improvement_and_notify,
@@ -666,6 +679,128 @@ async def list_agent_outcomes_by_agent_endpoint(
 ) -> AgentOutcomeListResponse:
     """Return the agent outcome log for one agent, newest first."""
     return await list_agent_outcomes_endpoint(agent_id, signal, limit)
+
+
+@app.get(
+    "/api/v1/agents/performance",
+    response_model=AgentPerformanceListResponse,
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+@app.get(
+    "/api/v1/agent-performance",
+    response_model=AgentPerformanceListResponse,
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agent_performance_endpoint(
+    agents: str | None = Query(None),
+    profile: str | None = Query(None),
+) -> AgentPerformanceListResponse:
+    """Return role-specific performance metrics for all (or selected) agents."""
+    names = (
+        [part.strip() for part in agents.split(",") if part.strip()]
+        if agents
+        else None
+    )
+    try:
+        return AgentPerformanceListResponse(
+            **await build_performance_summary(names, profile)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/agents/performance/{agent_id}",
+    response_model=AgentPerformanceMetrics,
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+@app.get(
+    "/api/v1/agent-performance/{agent_id}",
+    response_model=AgentPerformanceMetrics,
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_agent_performance_endpoint(
+    agent_id: str,
+    profile: str | None = Query(None),
+) -> AgentPerformanceMetrics:
+    """Return role-specific performance metrics for one agent."""
+    try:
+        return AgentPerformanceMetrics(
+            **await build_agent_performance(agent_id, profile)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/agents/performance/{agent_id}/events",
+    response_model=PerformanceEventResponse,
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+@app.post(
+    "/api/v1/agent-performance/{agent_id}/events",
+    response_model=PerformanceEventResponse,
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def record_agent_performance_event_endpoint(
+    agent_id: str,
+    body: PerformanceEventRequest,
+) -> PerformanceEventResponse:
+    """Record a role-specific performance metric event for an agent."""
+    try:
+        event = await record_performance_event(
+            agent_id,
+            metric_key=body.metric_key,
+            value=body.value,
+            profile=body.profile,
+            details=body.details,
+            timestamp=body.timestamp,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return PerformanceEventResponse(**event)
+
+
+@app.get(
+    "/api/v1/agents/performance/{agent_id}/events",
+    response_model=PerformanceEventListResponse,
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+@app.get(
+    "/api/v1/agent-performance/{agent_id}/events",
+    response_model=PerformanceEventListResponse,
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agent_performance_events_endpoint(
+    agent_id: str,
+    metric_key: str | None = Query(None),
+    profile: str | None = Query(None),
+) -> PerformanceEventListResponse:
+    """List stored role-specific performance events for an agent."""
+    try:
+        items = await list_performance_events(
+            agent_id=agent_id, metric_key=metric_key, profile=profile
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return PerformanceEventListResponse(
+        items=[PerformanceEventResponse(**item) for item in items],
+        count=len(items),
+    )
 
 
 @app.get(
