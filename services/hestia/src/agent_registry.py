@@ -26,7 +26,7 @@ from agent_objectives import (
     ROLE_RESPONSIBILITIES,
 )
 from clio_client import get_item, put_item, query_items
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from shared.profiles import STORY_PROFILES
 
 AGENT_REGISTRY_APP = "agents"
@@ -51,7 +51,7 @@ def _now() -> str:
 class AgentRegistryRecord(BaseModel):
     """Configurable agent registry record (COM-32 schema)."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     agent_id: str = Field(min_length=1)
     name: str = Field(min_length=1)
@@ -63,6 +63,10 @@ class AgentRegistryRecord(BaseModel):
     )
     objectives: list[dict[str, Any]] = Field(default_factory=list)
     lessons_enabled: bool = True
+    inherits_objectives: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("inherits_objectives", "inherit_objectives"),
+    )
 
     @field_validator("agent_id", "name", "role", mode="before")
     @classmethod
@@ -109,6 +113,13 @@ class AgentRegistryRecord(BaseModel):
     def _strict_bool(cls, value: object) -> bool:
         if not isinstance(value, bool):
             raise ValueError("lessons_enabled must be a boolean")
+        return value
+
+    @field_validator("inherits_objectives", mode="before")
+    @classmethod
+    def _strict_inherits(cls, value: object) -> bool:
+        if not isinstance(value, bool):
+            raise ValueError("inherits_objectives must be a boolean")
         return value
 
     @field_validator("objectives", mode="before")
@@ -165,6 +176,7 @@ def default_record(agent_id: str) -> AgentRegistryRecord | None:
         profile_enabled=profile_enabled,
         objectives=_seed_objectives(key, responsibilities),
         lessons_enabled=True,
+        inherits_objectives=True,
     )
 
 
@@ -228,6 +240,14 @@ def record_from_document(
     if not isinstance(lessons_enabled, bool):
         lessons_enabled = base.lessons_enabled if base is not None else True
 
+    raw_inherits = doc.get("inherits_objectives", doc.get("inherit_objectives"))
+    if isinstance(raw_inherits, bool):
+        inherits_objectives = raw_inherits
+    else:
+        inherits_objectives = (
+            base.inherits_objectives if base is not None else True
+        )
+
     try:
         return AgentRegistryRecord(
             agent_id=key,
@@ -238,6 +258,7 @@ def record_from_document(
             profile_enabled=profile_enabled,
             objectives=objectives,
             lessons_enabled=lessons_enabled,
+            inherits_objectives=inherits_objectives,
         )
     except Exception as exc:  # noqa: BLE001 — skip malformed stored records
         logger.warning("skipping malformed agent registry record %s: %s", key, exc)
