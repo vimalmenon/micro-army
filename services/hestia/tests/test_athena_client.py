@@ -100,16 +100,28 @@ class TestGetArticle:
 
         assert result == article
 
-    def test_get_article_non_200_raises_upstream_error(self):
+    def test_get_article_non_200_returns_empty_article(self):
         with patch("athena_client.httpx.AsyncClient") as mock_http:
             mock_resp = MagicMock()
             mock_resp.status_code = 404
+            mock_resp.text = "not found"
             mock_http.return_value.__aenter__.return_value.get = AsyncMock(
                 return_value=mock_resp
             )
 
-            with pytest.raises(UpstreamError):
-                asyncio.run(get_article("missing"))
+            result = asyncio.run(get_article("missing"))
+
+        assert result == {"title": "", "content": "", "tags": []}
+
+    def test_get_article_connection_error_returns_empty_article(self):
+        with patch("athena_client.httpx.AsyncClient") as mock_http:
+            mock_http.return_value.__aenter__.return_value.get = AsyncMock(
+                side_effect=httpx.ConnectError("Connection refused")
+            )
+
+            result = asyncio.run(get_article("ai-team"))
+
+        assert result == {"title": "", "content": "", "tags": []}
 
 
 class TestListKnowledge:

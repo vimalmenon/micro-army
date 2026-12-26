@@ -56,18 +56,22 @@ async def search_articles(query: str, limit: int) -> list[dict]:
 
 
 async def get_article(article_id: str) -> dict:
-    """Fetch a single wiki article by id."""
-    url = f"{settings.athena_svc_url.rstrip('/')}/wiki/{quote(article_id, safe='')}"
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.get(url, headers=correlation_headers())
+    """Fetch a single wiki article by id, returning empty on upstream failure."""
+    try:
+        url = f"{settings.athena_svc_url.rstrip('/')}/wiki/{quote(article_id, safe='')}"
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(url, headers=correlation_headers())
 
-    if resp.status_code != 200:
-        logger.error(
-            "athena get article returned %s: %s", resp.status_code, resp.text[:300]
-        )
-        raise UpstreamError(f"athena get article returned {resp.status_code}")
+        if resp.status_code != 200:
+            logger.warning(
+                "athena get article returned %s: %s", resp.status_code, resp.text[:300]
+            )
+            return {"title": "", "content": "", "tags": []}
 
-    return resp.json()
+        return resp.json()
+    except Exception as exc:
+        logger.warning("athena get article failed for %s: %s", article_id, exc)
+        return {"title": "", "content": "", "tags": []}
 
 
 async def list_knowledge() -> KnowledgeListResponse:
