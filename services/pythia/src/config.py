@@ -10,6 +10,10 @@ class Settings:
         )
     )
     service_port: int = field(default_factory=lambda: int(os.getenv("SERVICE_PORT", "8000")))
+    # COM-30: lessons lookup stays tight at 0.5s after clio moved to local PostgreSQL.
+    prompt_lookup_timeout: float = field(
+        default_factory=lambda: float(os.getenv("PROMPT_LOOKUP_TIMEOUT_SECONDS", "0.5"))
+    )
     llm_api_key: str = field(default_factory=lambda: os.getenv("LLM_API_KEY", ""))
     llm_model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", "deepseek/deepseek-chat"))
     llm_base_url: str = field(default_factory=lambda: os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1"))
