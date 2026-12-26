@@ -52,6 +52,7 @@ from agent_lessons_models import (
     AgentLessonPromoteRequest,
     AgentLessonRollbackRequest,
     AgentLessonsDigestRunRequest,
+    AgentSelfImprovementDailyRequest,
     LessonKillSwitchRequest,
     LessonKillSwitchResponse,
 )
@@ -84,6 +85,7 @@ from agent_self_improvement import (
     build_agent_summary,
     check_agent_self_improvement_and_notify,
 )
+from agent_self_improvement_daily import run_daily_self_improvement
 from agent_skills import AgentNotFoundError as AgentSkillAgentNotFoundError
 from agent_skills import SkillNotFoundError as AgentSkillNotFoundError
 from agent_skills import add_skill as add_agent_skill
@@ -1412,6 +1414,27 @@ async def internal_agent_lessons_digest_endpoint(
     payload = body or AgentLessonsDigestRunRequest()
     try:
         return await run_lessons_digests(
+            payload.agents,
+            max_lessons=payload.max_lessons,
+            dry_run=payload.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/internal/agent-self-improvement/daily",
+    tags=["system"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_agent_self_improvement_daily_endpoint(
+    body: AgentSelfImprovementDailyRequest | None = None,
+) -> dict:
+    payload = body or AgentSelfImprovementDailyRequest()
+    try:
+        return await run_daily_self_improvement(
             payload.agents,
             max_lessons=payload.max_lessons,
             dry_run=payload.dry_run,

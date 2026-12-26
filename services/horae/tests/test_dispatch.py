@@ -84,6 +84,11 @@ def test_resolve_target_new_k8s_service_commands(monkeypatch) -> None:
             "/api/v1/internal/agent-lessons/digest",
         ),
         (
+            "agent_self_improvement_daily",
+            "POST",
+            "/api/v1/internal/agent-self-improvement/daily",
+        ),
+        (
             "agent_self_improvement_alerts",
             "POST",
             "/api/v1/internal/agent-self-improvement/alerts/check",
