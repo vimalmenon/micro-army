@@ -35,6 +35,20 @@ by PostgreSQL after COM-25..COM-29). Saved documents include legacy mirrors
 - `seed_default_registry(dry_run=False, overwrite=False)` writes the 11 default
   records into Clio; existing records are skipped unless `overwrite=True`.
 
+## Profile-aware enablement (COM-35)
+
+- Default `profile_enabled` values are profile-aware:
+  - `seo`, `content-strategist`, `marketing`: `completeautomate`, `vimalmenon`
+  - `blog-writer`, `youtube-script`: `vimalmenon`
+  - all other agents: all `STORY_PROFILES` (`admin`, `completeautomate`, `vimalmenon`)
+- `GET /api/v1/agent-registry/records?profile=<name>` returns only agents enabled
+  for that profile (case-insensitive, whitespace-trimmed).
+- Admin UI (`apps/admin/src/pages/Agents.tsx`) filters the directory, org chart
+  counts and Blog Writer/YouTube Script tabs by the active profile from
+  `useActiveProfile()`; agents without `profile_enabled` remain visible.
+- `listAgentRegistryRecords(profile)` in `apps/admin/src/lib/agents.ts` calls the
+  filtered endpoint.
+
 ## API
 
 - `GET /api/v1/agent-registry/records` — list merged registry records (admin)

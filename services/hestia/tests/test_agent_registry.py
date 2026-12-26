@@ -70,7 +70,8 @@ def test_default_registry_covers_legacy_catalog_and_hierarchy():
         assert record.parent_id == ROLE_HIERARCHY.get(agent_id)
         assert record.responsibilities
         assert record.objectives
-        assert record.profile_enabled == list(STORY_PROFILES)
+        assert record.profile_enabled  # non-empty
+        assert all(profile in STORY_PROFILES for profile in record.profile_enabled)
         assert record.lessons_enabled is True
     assert defaults["oracle"].parent_id is None
     assert defaults["product-owner"].parent_id == "oracle"
@@ -176,6 +177,35 @@ def test_validate_registry_rejects_unknown_parent_self_parent_and_cycles():
     b = registry.AgentRegistryRecord(agent_id="b", name="B", role="R", parent_id="a")
     with pytest.raises(ValueError, match="cycle"):
         registry.validate_registry([a, b])
+
+
+def test_list_agent_records_filters_by_profile(monkeypatch):
+    monkeypatch.setattr(registry, "query_items", AsyncMock(return_value=[]))
+    all_records = asyncio.run(registry.list_agent_records())
+    assert len(all_records) == len(ROLE_CATALOG)
+
+    admin_only = asyncio.run(registry.list_agent_records(profile="admin"))
+    assert all("admin" in record.profile_enabled for record in admin_only)
+    admin_ids = [record.agent_id for record in admin_only]
+    assert "seo" not in admin_ids
+    assert "product-owner" in admin_ids
+
+    completeautomate_only = asyncio.run(registry.list_agent_records(profile="completeautomate"))
+    completeautomate_ids = [record.agent_id for record in completeautomate_only]
+    assert "seo" in completeautomate_ids
+    assert "product-owner" in completeautomate_ids
+    assert "blog-writer" not in completeautomate_ids
+
+    vimalmenon_only = asyncio.run(registry.list_agent_records(profile="vimalmenon"))
+    vimalmenon_ids = [record.agent_id for record in vimalmenon_only]
+    assert "blog-writer" in vimalmenon_ids
+    assert "seo" in vimalmenon_ids
+
+    empty = asyncio.run(registry.list_agent_records(profile="nonexistent"))
+    assert empty == []
+
+    whitespace = asyncio.run(registry.list_agent_records(profile="  ADMIN  "))
+    assert len(whitespace) == len(admin_only)
 
 
 def test_get_agent_record_reads_store_falls_back_to_defaults(monkeypatch):
@@ -316,7 +346,7 @@ def test_agent_registry_endpoints(client, admin_headers, monkeypatch):
     with patch(
         "src.main.list_agent_records",
         AsyncMock(return_value=[record]),
-    ):
+    ) as list_records:
         response = client.get("/api/v1/agent-registry/records", headers=admin_headers)
     assert response.status_code == 200
     items = response.json()["items"]
@@ -326,6 +356,19 @@ def test_agent_registry_endpoints(client, admin_headers, monkeypatch):
     assert items[0]["responsibilities"]
     assert items[0]["profile_enabled"]
     assert items[0]["lessons_enabled"] is True
+    list_records.assert_awaited_once_with(profile=None)
+
+    with patch(
+        "src.main.list_agent_records",
+        AsyncMock(return_value=[]),
+    ) as list_records:
+        filtered = client.get(
+            "/api/v1/agent-registry/records?profile=completeautomate",
+            headers=admin_headers,
+        )
+    assert filtered.status_code == 200
+    assert filtered.json()["items"] == []
+    list_records.assert_awaited_once_with(profile="completeautomate")
 
     with patch("src.main.get_agent_record", AsyncMock(return_value=record)):
         found = client.get(

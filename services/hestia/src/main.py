@@ -1466,8 +1466,10 @@ async def internal_agent_self_improvement_daily_endpoint(
     tags=["agents"],
     dependencies=[Depends(require_admin)],
 )
-async def list_agent_registry_records_endpoint() -> dict:
-    records = await list_agent_records()
+async def list_agent_registry_records_endpoint(
+    profile: str | None = None,
+) -> dict:
+    records = await list_agent_records(profile=profile)
     return {"items": [record.model_dump() for record in records]}
 
 
