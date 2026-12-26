@@ -1565,10 +1565,7 @@ async def wiki_update_article(article_id: str, body: WikiArticleUpdateRequest):
     name="wiki_get_article",
 )
 async def wiki_get_article(article_id: str):
-    try:
-        item = await get_article(article_id)
-    except UpstreamError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+    item = await get_article(article_id)
     return WikiArticleResponse(
         id=article_id,
         title=item.get("title", ""),

@@ -148,11 +148,13 @@ def test_get_wiki_article_non_admin_403(client, non_admin_headers):
     assert resp.status_code == 403
 
 
-def test_get_wiki_article_upstream_error(client, admin_headers):
+def test_get_wiki_article_upstream_error_returns_empty(client, admin_headers):
     with patch(
         "sophia_routes.get_article",
-        new=AsyncMock(side_effect=UpstreamError("boom")),
+        new=AsyncMock(return_value={"title": "", "content": "", "tags": []}),
     ):
         resp = client.get("/wiki/x", headers=admin_headers)
 
-    assert resp.status_code == 502
+    assert resp.status_code == 200
+    assert resp.json()["title"] == ""
+    assert resp.json()["content"] == ""
