@@ -202,7 +202,7 @@ class TestClassifyStory:
 
 
 class TestClassifyBacklog:
-    def test_classifies_active_and_terminal_leaves_and_skips_mapped(self):
+    def test_classifies_epic_and_inherits_to_children(self):
         put_item = AsyncMock()
 
         with (
@@ -211,24 +211,86 @@ class TestClassifyBacklog:
             ),
             patch(
                 "feature_classifier.list_story_features",
-                new=AsyncMock(return_value={"COM-101": "Product Owner"}),
+                new=AsyncMock(return_value={}),
             ),
             patch(
                 "feature_classifier.classify_story",
-                new=AsyncMock(side_effect=["Oracle", "Wiki"]),
+                new=AsyncMock(return_value="Product Owner"),
             ),
             patch("feature_classifier.put_item", new=put_item),
         ):
             result = asyncio.run(classify_backlog())
 
-        assert result["classified"] == 2
-        assert result["skipped_mapped"] == 1
+        # The epic plus its three children all get the epic's category.
+        assert result["classified"] == 4
+        assert result["inherited"] == 3
+        assert result["skipped_mapped"] == 0
         assert result["batch_full"] is False
-        assert put_item.await_count == 2
+        assert result["by_feature"] == {"Product Owner": 4}
         assert [call.args[1] for call in put_item.await_args_list] == [
+            "COM-100",
+            "COM-101",
             "COM-102",
             "COM-103",
         ]
+
+    def test_overwrites_stale_child_mapping(self):
+        put_item = AsyncMock()
+
+        with (
+            patch(
+                "feature_classifier.get_backlog", new=AsyncMock(return_value=_backlog())
+            ),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(return_value={"COM-101": "Wiki"}),
+            ),
+            patch(
+                "feature_classifier.classify_story",
+                new=AsyncMock(return_value="Oracle"),
+            ),
+            patch("feature_classifier.put_item", new=put_item),
+        ):
+            result = asyncio.run(classify_backlog())
+
+        assert result["classified"] == 4
+        assert result["inherited"] == 3
+        # COM-101's stale "Wiki" mapping is overwritten to the epic's category.
+        com101 = [c for c in put_item.await_args_list if c.args[1] == "COM-101"]
+        assert len(com101) == 1
+        assert com101[0].kwargs["feature"] == "Oracle"
+
+    def test_reuses_mapped_epic_and_skips_matching_children(self):
+        put_item = AsyncMock()
+        classify_story = AsyncMock()
+
+        with (
+            patch(
+                "feature_classifier.get_backlog", new=AsyncMock(return_value=_backlog())
+            ),
+            patch(
+                "feature_classifier.list_story_features",
+                new=AsyncMock(
+                    return_value={
+                        "COM-100": "Product Owner",
+                        "COM-101": "Product Owner",
+                        "COM-102": "Product Owner",
+                    }
+                ),
+            ),
+            patch("feature_classifier.classify_story", new=classify_story),
+            patch("feature_classifier.put_item", new=put_item),
+        ):
+            result = asyncio.run(classify_backlog())
+
+        # Mapped epic + matching children are skipped with no LLM call; only the
+        # unmapped child (COM-103) inherits the epic's category.
+        assert result["classified"] == 1
+        assert result["inherited"] == 1
+        assert result["skipped_mapped"] == 3
+        assert result["batch_full"] is False
+        classify_story.assert_not_awaited()
+        assert [call.args[1] for call in put_item.await_args_list] == ["COM-103"]
 
     def test_classifies_standalone_leaf_and_child(self):
         backlog = [
@@ -273,18 +335,28 @@ class TestClassifyBacklog:
         ):
             result = asyncio.run(classify_backlog())
 
-        assert result["classified"] == 2
+        # Epic + its child inherit "Oracle"; the standalone leaf is "Wiki".
+        assert result["classified"] == 3
+        assert result["inherited"] == 1
+        assert result["by_feature"] == {"Oracle": 2, "Wiki": 1}
         assert {call.args[1] for call in put_item.await_args_list} == {
+            "COM-200",
             "COM-201",
             "COM-202",
         }
 
-    def test_batch_cap_classifies_only_one_story(self):
+    def test_batch_cap_stops_after_budget_exhausted(self):
+        backlog = [
+            {"identifier": "COM-101", "parent": "COM-100", "state": "Todo"},
+            {"identifier": "COM-100", "parent": None, "state": "Backlog"},
+            {"identifier": "COM-201", "parent": "COM-200", "state": "Todo"},
+            {"identifier": "COM-200", "parent": None, "state": "Backlog"},
+        ]
         put_item = AsyncMock()
 
         with (
             patch(
-                "feature_classifier.get_backlog", new=AsyncMock(return_value=_backlog())
+                "feature_classifier.get_backlog", new=AsyncMock(return_value=backlog)
             ),
             patch(
                 "feature_classifier.list_story_features",
@@ -292,43 +364,21 @@ class TestClassifyBacklog:
             ),
             patch(
                 "feature_classifier.classify_story",
-                new=AsyncMock(return_value="Product Owner"),
+                new=AsyncMock(return_value="Oracle"),
             ),
             patch("feature_classifier.put_item", new=put_item),
         ):
             result = asyncio.run(classify_backlog(batch=1))
 
-        assert result["classified"] == 1
+        # batch=1 allows one LLM classification: the first epic only. Its child
+        # inherits (free, no LLM), the second epic is left for the next run.
+        assert result["classified"] == 2
+        assert result["inherited"] == 1
         assert result["batch_full"] is True
-        put_item.assert_awaited_once()
-
-    def test_classify_once_skips_all_mapped_leaves(self):
-        put_item = AsyncMock()
-
-        with (
-            patch(
-                "feature_classifier.get_backlog", new=AsyncMock(return_value=_backlog())
-            ),
-            patch(
-                "feature_classifier.list_story_features",
-                new=AsyncMock(
-                    return_value={
-                        "COM-101": "Product Owner",
-                        "COM-102": "Oracle",
-                        "COM-103": "Wiki",
-                    }
-                ),
-            ),
-            patch("feature_classifier.classify_story", new=AsyncMock()),
-            patch("feature_classifier.put_item", new=put_item),
-        ):
-            result = asyncio.run(classify_backlog())
-
-        assert result["classified"] == 0
-        assert result["unclassified"] == 0
-        assert result["skipped_mapped"] == 3
-        assert result["batch_full"] is False
-        put_item.assert_not_awaited()
+        assert [call.args[1] for call in put_item.await_args_list] == [
+            "COM-100",
+            "COM-101",
+        ]
 
     def test_skips_story_when_classification_fails(self):
         put_item = AsyncMock()
@@ -343,15 +393,16 @@ class TestClassifyBacklog:
             ),
             patch(
                 "feature_classifier.classify_story",
-                new=AsyncMock(side_effect=[Exception("boom"), "Oracle", "Wiki"]),
+                new=AsyncMock(side_effect=Exception("boom")),
             ),
             patch("feature_classifier.put_item", new=put_item),
         ):
             result = asyncio.run(classify_backlog())
 
-        assert result["classified"] == 2
-        assert result["by_feature"] == {"Oracle": 1, "Wiki": 1}
-        assert put_item.await_count == 2
+        assert result["classified"] == 0
+        assert result["inherited"] == 0
+        assert result["unclassified"] == 0
+        put_item.assert_not_awaited()
 
     def test_dry_run_does_not_persist(self):
         put_item = AsyncMock()
@@ -372,7 +423,8 @@ class TestClassifyBacklog:
         ):
             result = asyncio.run(classify_backlog(dry_run=True))
 
-        assert result["classified"] == 3
+        assert result["classified"] == 4
+        assert result["inherited"] == 3
         put_item.assert_not_awaited()
 
     def test_counts_unclassified_stories(self):
@@ -393,7 +445,8 @@ class TestClassifyBacklog:
             result = asyncio.run(classify_backlog())
 
         assert result["classified"] == 0
-        assert result["unclassified"] == 3
+        assert result["unclassified"] == 4
+        assert result["inherited"] == 3
 
 
 class TestRollupStoryFeatures:

@@ -2934,6 +2934,7 @@ class StoryFeatureClassifyRequest(BaseModel):
 class StoryFeatureClassifyResponse(BaseModel):
     classified: int = 0
     unclassified: int = 0
+    inherited: int = 0
     by_feature: dict[str, int] = {}
     skipped_mapped: int = 0
     batch_full: bool = False
