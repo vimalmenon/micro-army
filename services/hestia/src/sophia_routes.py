@@ -112,6 +112,7 @@ from po import (
     group_backlog,
     list_story_specs,
     main_story_merge_ready,
+    epic_qa_checklist_result,
     main_story_workstream,
     migrate_legacy_states,
     pending_oracle_approvals,
@@ -2200,6 +2201,27 @@ async def po_main_story_merge_status(identifier: str):
     """Report whether all children of a main story are finished."""
     result = await main_story_merge_ready(identifier)
     return MainStoryMergeStatusResponse(**result)
+
+
+@router.get(
+    "/po/story/{identifier}/epic-qa-checklist",
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_epic_qa_checklist(identifier: str):
+    """Return the epic-level QA validation checklist.
+
+    An epic is QA-ready when:
+    - All child stories are Done with individually verified acceptance criteria
+    - Epic-level acceptance criteria are collectively satisfied
+    - No cross-story regressions or gaps
+    - Epic rollup closure to Done is possible
+    """
+    try:
+        return await epic_qa_checklist_result(identifier)
+    except UpstreamError as exc:
+        logger.error("epic QA checklist failed: %s", exc)
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post(

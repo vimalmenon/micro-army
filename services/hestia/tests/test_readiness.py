@@ -269,3 +269,80 @@ def test_readiness_reports_structure_blockers_and_keeps_in_review_active(
     ]
     assert {item.key for item in blockers} == expected_codes
     assert all(item.blocking and not item.passed for item in blockers)
+
+
+def test_epic_qa_checklist_all_children_done_with_ac():
+    from readiness import epic_qa_checklist
+
+    epic = {"identifier": "EPIC-1", "description": "## Acceptance Criteria\n\n- Epic-level AC"}
+    children = [
+        {"identifier": "C-1", "state": "Done", "description": "## Acceptance Criteria\n\n- AC1"},
+        {"identifier": "C-2", "state": "Done", "description": "## Acceptance Criteria\n\n- AC2"},
+    ]
+    result = epic_qa_checklist(epic, children)
+    assert result["ready"] is True
+    assert result["total_children"] == 2
+    assert result["done_children"] == 2
+    assert all(item["passed"] for item in result["items"])
+
+
+def test_epic_qa_checklist_not_all_children_done():
+    from readiness import epic_qa_checklist
+
+    epic = {"identifier": "EPIC-1", "description": "## Acceptance Criteria\n\n- Epic AC"}
+    children = [
+        {"identifier": "C-1", "state": "Done", "description": "## Acceptance Criteria\n\n- AC1"},
+        {"identifier": "C-2", "state": "In Progress", "description": "## Acceptance Criteria\n\n- AC2"},
+    ]
+    result = epic_qa_checklist(epic, children)
+    assert result["ready"] is False
+    assert result["done_children"] == 1
+    assert not any(item["key"] == "all_children_done" and item["passed"] for item in result["items"])
+
+
+def test_epic_qa_checklist_children_missing_ac():
+    from readiness import epic_qa_checklist
+
+    epic = {"identifier": "EPIC-1", "description": "## Acceptance Criteria\n\n- Epic AC"}
+    children = [
+        {"identifier": "C-1", "state": "Done", "description": "## Acceptance Criteria\n\n- AC1"},
+        {"identifier": "C-2", "state": "Done", "description": "No AC section"},
+    ]
+    result = epic_qa_checklist(epic, children)
+    assert result["ready"] is False
+    assert not any(item["key"] == "children_have_ac" and item["passed"] for item in result["items"])
+
+
+def test_epic_qa_checklist_placeholder_ac_regression():
+    from readiness import epic_qa_checklist
+
+    epic = {"identifier": "EPIC-1", "description": "## Acceptance Criteria\n\n- Epic AC"}
+    children = [
+        {"identifier": "C-1", "state": "Done", "description": "## Acceptance Criteria\n\n- AC1"},
+        {"identifier": "C-2", "state": "Done", "description": "## Acceptance Criteria\n\n- Placeholder"},
+    ]
+    result = epic_qa_checklist(epic, children)
+    assert result["ready"] is False
+    assert not any(item["key"] == "no_regressions" and item["passed"] for item in result["items"])
+
+
+def test_epic_qa_checklist_missing_epic_ac():
+    from readiness import epic_qa_checklist
+
+    epic = {"identifier": "EPIC-1", "description": "No epic AC"}
+    children = [
+        {"identifier": "C-1", "state": "Done", "description": "## Acceptance Criteria\n\n- AC1"},
+    ]
+    result = epic_qa_checklist(epic, children)
+    assert result["ready"] is False
+    assert not any(item["key"] == "epic_ac" and item["passed"] for item in result["items"])
+
+
+def test_epic_qa_checklist_no_children():
+    from readiness import epic_qa_checklist
+
+    epic = {"identifier": "EPIC-1", "description": "## Acceptance Criteria\n\n- Epic AC"}
+    result = epic_qa_checklist(epic, [])
+    assert result["ready"] is False
+    assert result["total_children"] == 0
+    assert result["done_children"] == 0

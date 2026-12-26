@@ -61,7 +61,7 @@ from issue_client import (
 )
 from oracle import list_proposals, oracle_focus
 from pythia_client import generate_text
-from readiness import readiness_checklist, story_acceptance_criteria
+from readiness import epic_qa_checklist, readiness_checklist, story_acceptance_criteria
 from scope_allocation import select_creation_profile
 from scope_profiles import (
     DEFAULT_ALLOCATIONS,
@@ -2284,6 +2284,24 @@ async def main_story_merge_ready(identifier: str) -> dict:
         "done_children": len(children) - len(pending),
         "pending": pending,
     }
+
+
+async def epic_qa_checklist_result(identifier: str) -> dict:
+    """Return the epic-level QA validation checklist for an epic."""
+    backlog = await get_backlog()
+    epic = next(
+        (item for item in backlog if item.get("identifier") == identifier),
+        None,
+    )
+    if epic is None:
+        raise UpstreamError(f"epic {identifier} not found")
+    children = [
+        item
+        for item in backlog
+        if item.get("parent") == identifier and item.get("identifier") != identifier
+    ]
+    specs = await _load_story_specs_item(identifier) or {}
+    return epic_qa_checklist(epic, children, specs=specs)
 
 
 async def _definition_of_ready_checklist(identifier: str, story: dict) -> dict:
