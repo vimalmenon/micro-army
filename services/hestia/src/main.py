@@ -58,6 +58,7 @@ from agent_lessons_models import (
 )
 from agent_objectives import AgentNotFoundError as AgentObjectiveAgentNotFoundError
 from agent_objectives import UnknownProfileError as AgentObjectiveUnknownProfileError
+from agent_improvement_trends import build_improvement_trends
 from agent_objectives import get_effective_objectives
 from agent_objectives import refresh_objectives as refresh_agent_objectives
 from agent_objectives import set_objectives as set_agent_objectives
@@ -1521,6 +1522,51 @@ async def agent_self_improvement_summary(agents: str | None = None) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/agent-self-improvement/trends",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def agent_self_improvement_trends(
+    agents: str | None = None,
+    profile: str | None = None,
+    range_name: str = Query("weeks", alias="range"),
+) -> dict:
+    names = (
+        [part.strip() for part in agents.split(",") if part.strip()] if agents else None
+    )
+    try:
+        return await build_improvement_trends(
+            names, profile=profile, range_name=range_name
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/v1/agent-self-improvement/trends/{agent_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin)],
+)
+async def agent_self_improvement_trend(
+    agent_id: str,
+    profile: str | None = None,
+    range_name: str = Query("weeks", alias="range"),
+) -> dict:
+    try:
+        result = await build_improvement_trends(
+            [agent_id], profile=profile, range_name=range_name
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    item = result["items"][0] if result["items"] else None
+    return {**result, "item": item}
 
 
 @app.post(
