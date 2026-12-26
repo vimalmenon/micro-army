@@ -35,6 +35,21 @@ Script: [`services/clio/scripts/migrate_dynamo_to_postgres.py`](../services/clio
   The snapshot contains production data — store it with the same care as a
   database backup and remove it after QA sign-off/cutover.
 
+## Post-cutover partial backfills
+
+If a single partition is found missing after DynamoDB retirement (e.g. COM-50's
+`app="wiki"` 76 articles), backfill only that partition with the same script:
+
+```bash
+PYTHONPATH=src:../.. python3 scripts/migrate_dynamo_to_postgres.py --apply \
+  --dynamo-table vimal --pg-table vimal --apps wiki \
+  --expected-count 76 --export-file wiki-export.jsonl.gz
+```
+
+Always pass `--apps <partition>` for partial backfills: the DynamoDB table still
+holds old partitions that are intentionally absent from PostgreSQL; a full-table
+apply would resurrect stale records. See `com-50-wiki-migration.md`.
+
 ## Preconditions
 
 - COM-26 (`clio` `pg_store` backend) has created or agreed on the target table

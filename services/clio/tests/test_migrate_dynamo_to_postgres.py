@@ -503,3 +503,81 @@ def test_parser_defaults_are_dry_run_and_configurable(migrate):
     assert args.expected_count is None
     with pytest.raises(SystemExit):
         migrate.build_parser().parse_args(["--apply", "--verify"])
+
+
+def test_partial_wiki_backfill_only_writes_wiki_partition(
+    migrate, tmp_path, monkeypatch, capsys
+):
+    """COM-50: --apps wiki backfills only wiki and preserves existing partitions."""
+    items = [
+        {
+            "app": "wiki",
+            "id": "ai-team",
+            "title": "AI Team",
+            "content": "# AI Team",
+            "tags": ["ai", "agents"],
+            "files": [],
+            "author": "elara",
+            "created_at": "2026-12-07T23:58:56Z",
+            "updated_at": "2026-12-08T01:02:03+00:00",
+        },
+        {
+            "app": "wiki",
+            "id": "admin",
+            "title": "Admin",
+            "content": "# Admin",
+            "tags": ["admin"],
+            "files": [],
+            "author": "elara",
+            "created_at": "2026-12-07T23:58:56Z",
+            "updated_at": "2026-12-07T23:58:56Z",
+        },
+        {"app": "agents", "id": "oracle", "title": "Should not be migrated"},
+    ]
+    all_records = migrate.records_from_items(items)
+
+    def load_source_records(*, apps=None, **kwargs):
+        if not apps:
+            return all_records
+        allowed = set(apps)
+        return [record for record in all_records if record.app in allowed]
+
+    conn = FakeConnection()
+    migrate.apply_records(
+        conn,
+        "vimal",
+        [migrate.Record(app="agents", id="oracle", data={"agent_id": "oracle"})],
+    )
+    monkeypatch.setattr(migrate, "load_source_records", load_source_records)
+    monkeypatch.setattr(migrate, "connect_postgres", lambda url: conn)
+
+    code = migrate.main(
+        [
+            "--apply",
+            "--database-url",
+            "postgresql://clio:***@host/clio",
+            "--pg-table",
+            "vimal",
+            "--apps",
+            "wiki",
+            "--expected-count",
+            "2",
+            "--export-file",
+            str(tmp_path / "wiki-export.jsonl.gz"),
+        ]
+    )
+
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["mode"] == "apply"
+    assert report["matched"] is True
+    assert report["written"] == 2
+    assert report["source_count"] == report["target_count"] == 2
+    assert report["partition_count"] == 1
+    assert set(conn.rows) == {
+        ("agents", "oracle"),
+        ("wiki", "admin"),
+        ("wiki", "ai-team"),
+    }
+    assert conn.rows[("agents", "oracle")] == {"agent_id": "oracle"}
+    assert conn.rows[("wiki", "ai-team")]["title"] == "AI Team"
