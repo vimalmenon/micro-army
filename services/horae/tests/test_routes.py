@@ -15,7 +15,7 @@ def test_list_jobs(client) -> None:
     assert response.status_code == 200
     items = response.json()["items"]
     assert isinstance(items, list)
-    assert len(items) == 23
+    assert len(items) == 24
     assert {item["name"] for item in items} == {
         "agent-self-improvement-daily",
         "agent-self-improvement-alerts",
@@ -29,6 +29,7 @@ def test_list_jobs(client) -> None:
         "oracle-parameter-review",
         "scope-allocation-proposal",
         "code-analysis-sweep",
+        "qa-feature-scan",
         "dependency-map-drift",
         "site-review-home",
         "site-review-vimalmenon",
@@ -69,6 +70,7 @@ def test_k8s_only_jobs_registered_with_manifest_metadata(client) -> None:
             "none",
         ),
         ("code-analysis-sweep", "0 * * * *", hk, "code_analysis_sweep", "none"),
+        ("qa-feature-scan", "30 4 * * *", hk, "qa_feature_scan", "none"),
         ("site-review-home", "0 6 * * 1", hk, "site_review_home", "none"),
         ("site-review-vimalmenon", "0 6 * * 1", hk, "site_review_vimalmenon", "none"),
         ("suggest-next-refresh", "15 * * * *", hk, "suggest_next_refresh", "none"),

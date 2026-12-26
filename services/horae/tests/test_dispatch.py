@@ -73,6 +73,7 @@ def test_resolve_target_new_k8s_service_commands(monkeypatch) -> None:
             "/api/v1/internal/scope-allocation-proposal",
         ),
         ("code_analysis_sweep", "POST", "/api/v1/internal/code-analysis/sweep"),
+        ("qa_feature_scan", "POST", "/api/v1/internal/qa/analyze"),
         ("site_review_home", "POST", "/api/v1/internal/site-review-home"),
         ("site_review_vimalmenon", "POST", "/api/v1/internal/site-review-vimalmenon"),
         ("suggest_next_refresh", "POST", "/api/v1/internal/suggest-next-refresh"),
@@ -114,7 +115,7 @@ def test_resolve_target_mnemosyne_backup_not_wired() -> None:
 
 @pytest.mark.parametrize(
     ("target", "timeout"),
-    [("code_analysis_sweep", 660.0), ("classify_story_features", 60.0)],
+    [("code_analysis_sweep", 660.0), ("qa_feature_scan", 300.0), ("classify_story_features", 60.0)],
 )
 def test_run_dispatch_uses_target_timeout(target, timeout) -> None:
     job = {"target_type": "service_command", "target": target}
