@@ -97,6 +97,7 @@ from agent_hierarchy import (
 )
 from agent_registry import (
     AgentRegistryRecord,
+    delete_agent_record,
     get_agent_record,
     list_agent_records,
     save_agent_record,
@@ -1557,6 +1558,23 @@ async def put_agent_registry_record_endpoint(
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return record.model_dump()
+
+
+@app.delete(
+    "/api/v1/agent-registry/records/{agent_id}",
+    tags=["agents"],
+    dependencies=[Depends(require_admin_strict)],
+)
+async def delete_agent_registry_record_endpoint(agent_id: str) -> dict:
+    try:
+        deleted = await delete_agent_record(agent_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except UpstreamError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"unknown agent '{agent_id}'")
+    return {"deleted": True, "agent_id": agent_id}
 
 
 @app.post(
