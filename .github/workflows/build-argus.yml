@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install dependencies
-        run: pip install boto3==1.35.0 pytest==8.3.4 fastapi prometheus-client httpx
+        run: pip install boto3==1.35.0 pytest==8.3.4 fastapi prometheus-client httpx pyyaml
       - name: Run shared tests
         run: PYTHONPATH=. python -m pytest tests/ -q
   test:
