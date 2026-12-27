@@ -108,6 +108,23 @@ def _next_identifier(conn) -> str:
     return f"COM-{nxt}"
 
 
+def _get_acceptance_criteria(row) -> str:
+    """Get acceptance_criteria from row, handling both dict and sqlite3.Row."""
+    try:
+        value = row["acceptance_criteria"]
+        return value if value else extract_acceptance_criteria(row["description"])
+    except (KeyError, IndexError, TypeError):
+        return extract_acceptance_criteria(row["description"])
+
+
+def _get_test_notes(row) -> str:
+    """Get test_notes from row, handling both dict and sqlite3.Row."""
+    try:
+        return row["test_notes"] or ""
+    except (KeyError, IndexError, TypeError):
+        return ""
+
+
 def build_issue_dict(conn, row, labels: list[str] | None = None) -> dict:
     if labels is None:
         labels = [
@@ -148,8 +165,8 @@ def build_issue_dict(conn, row, labels: list[str] | None = None) -> dict:
         "qa_reviewer": row["qa_reviewer"],
         "qa_submission_token": row["qa_submission_token"],
         "qa_specs_revision": row["qa_specs_revision"],
-        "acceptance_criteria": row.get("acceptance_criteria") or "",
-        "test_notes": row.get("test_notes") or "",
+        "acceptance_criteria": _get_acceptance_criteria(row),
+        "test_notes": _get_test_notes(row),
         "picked_at": row["started_at"],
         "finished_at": row["completed_at"],
     }
