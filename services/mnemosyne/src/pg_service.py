@@ -110,7 +110,7 @@ def _get_ux_reviews(row) -> list:
         return []
 
 
-def _issue_dict(row, labels) -> dict:
+def _issue_dict(row, labels, conn=None) -> dict:
     try:
         evidence = json.loads(row["qa_evidence"])
     except (TypeError, ValueError):
@@ -119,6 +119,17 @@ def _issue_dict(row, labels) -> dict:
         isinstance(link, str) for link in evidence
     ):
         evidence = []
+    
+    # Query children if connection is provided
+    children = []
+    if conn is not None:
+        children = [
+            r[0] for r in conn.execute(
+                "SELECT id FROM issues WHERE parent_id=%s AND id<>%s ORDER BY id",
+                (row["id"], row["id"]),
+            ).fetchall()
+        ]
+    
     return {
         "identifier": row["id"],
         "title": row["title"],
@@ -133,6 +144,7 @@ def _issue_dict(row, labels) -> dict:
         "priority": row["priority"],
         "assignee": row["assignee"] or None,
         "parent": row["parent_id"] or None,
+        "children": children,
         "url": row["url"] or None,
         "labels": sorted(labels),
         "qa_verdict": row["qa_verdict"],
@@ -170,7 +182,7 @@ def _fetch_labels(conn, identifier: str) -> list[str]:
 def _load_issue(conn, identifier: str, *, for_update: bool = False) -> dict | None:
     row = _fetch_issue_row(conn, identifier, for_update=for_update)
     return (
-        _issue_dict(row, _fetch_labels(conn, identifier)) if row is not None else None
+        _issue_dict(row, _fetch_labels(conn, identifier), conn=conn) if row is not None else None
     )
 
 
@@ -295,7 +307,7 @@ def list_issues(
             ).fetchall():
                 entry = _row_dict(label_row, ("issue_id", "label"))
                 labels_by_issue.setdefault(entry["issue_id"], []).append(entry["label"])
-        items = [_issue_dict(row, labels_by_issue.get(row["id"], ())) for row in rows]
+        items = [_issue_dict(row, labels_by_issue.get(row["id"], ()), conn=conn) for row in rows]
     return {
         "items": [compact_issue(item) for item in items] if compact else items,
         "total": total,
