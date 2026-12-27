@@ -167,6 +167,7 @@ def create_qa_gap(gap: dict, api_key: str, base_url: str) -> dict:
     labels = [
         QA_GAP_TYPE_LABEL,
         f"gap:{gap['category']}",
+        "profile:admin",  # Required profile label
     ]
 
     full_description = build_description_with_metadata(gap)

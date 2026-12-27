@@ -2294,6 +2294,14 @@ async def po_story_qa_review(
             if body.submission_token is not None
             else {}
         )
+        # COM-27: Pass gap creation parameters
+        if body.create_gap:
+            kwargs["create_gap"] = body.create_gap
+            if body.gap_category:
+                kwargs["gap_category"] = body.gap_category
+            if body.gap_severity:
+                kwargs["gap_severity"] = body.gap_severity
+        
         result = await submit_qa_review(
             identifier,
             body.verdict,
