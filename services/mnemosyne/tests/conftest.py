@@ -6,6 +6,24 @@ from fastapi.testclient import TestClient
 from moto import mock_aws
 
 
+@pytest.fixture(autouse=True)
+def reset_ux_review_state():
+    """Reset UX review state between tests."""
+    from utils.rate_limiter import reset_rate_limit
+
+    reset_rate_limit()
+
+    # Also reset the in-memory review store
+    import main
+
+    main._ux_review_store.clear()
+
+    yield
+
+    reset_rate_limit()
+    main._ux_review_store.clear()
+
+
 @pytest.fixture
 def sqlite_db_path(tmp_path) -> str:
     return str(tmp_path / "mnemosyne_test.db")

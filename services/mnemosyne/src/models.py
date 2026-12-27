@@ -338,6 +338,33 @@ def lookup_existing_wrapper(
 existing_wrapper_for = find_main_story_wrapper
 
 
+class UXReviewRequest(BaseModel):
+    """Request body for POST /api/v1/stories/{id}/ux-review."""
+
+    image_keys: list[str] = Field(min_length=1, description="S3 keys of images to review")
+    review_type: str = Field(default="visual", description="Type of review (visual, accessibility, etc.)")
+    context: str = Field(default="", description="Optional context about what's being reviewed")
+
+
+class UXReviewResponse(BaseModel):
+    """Response body for POST /api/v1/stories/{id}/ux-review."""
+
+    review_id: str
+    status: str  # 'processing', 'completed', 'failed'
+    message: str = ""
+
+
+class UXReviewStatusResponse(BaseModel):
+    """Response body for GET /api/v1/stories/{id}/ux-review/{review_id}."""
+
+    review_id: str
+    status: str
+    results: dict | None = None
+    error: str | None = None
+    created_at: str
+    completed_at: str | None = None
+
+
 class ComplianceReport(BaseModel):
     """Story-structure compliance counts."""
 
