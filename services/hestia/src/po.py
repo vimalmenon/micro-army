@@ -2129,6 +2129,95 @@ async def submit_qa_review(
     return review
 
 
+async def submit_epic_qa_review(
+    identifier: str,
+    verdict: str,
+    findings: str = "",
+    evidence: list[str] | str | None = None,
+    agent: str = QA_AGENT,
+) -> dict:
+    """Record an epic-level QA verdict and advance the epic to Done if passed."""
+    verdict = verdict.strip().lower()
+    if verdict not in QA_VERDICTS:
+        raise UpstreamError("verdict must be 'pass' or 'fail'")
+    
+    # Load the epic
+    epic = await get_issue(identifier)
+    if not epic.get("title"):
+        raise UpstreamError(f"epic {identifier} not found")
+    
+    # Get all child stories
+    all_issues = await list_issues(limit=1000)
+    children = [i for i in all_issues if i.get("parent") == identifier]
+    
+    # Run epic QA checklist
+    checklist = epic_qa_checklist(epic, children)
+    
+    if verdict == "pass" and not checklist.get("ready"):
+        failed_checks = [item["label"] for item in checklist.get("items", []) if not item["passed"]]
+        raise UpstreamError(
+            f"Epic QA checklist not ready: {', '.join(failed_checks)}. "
+            "Cannot pass epic QA until all checks pass."
+        )
+    
+    # Parse evidence
+    if isinstance(evidence, str):
+        evidence = evidence.replace("\n", ",")
+    clean_evidence = _parse_blocked_by(evidence)
+    if verdict == "pass" and not clean_evidence:
+        raise UpstreamError("evidence is required for epic QA pass")
+    if not all(is_http_url(link) for link in clean_evidence):
+        raise UpstreamError("QA evidence must be absolute http(s) URLs")
+    
+    clean_findings = (findings or "").strip()
+    if verdict == "fail" and not clean_findings:
+        raise UpstreamError("findings are required for epic QA fail")
+    
+    reviewer = (agent or QA_AGENT).strip() or QA_AGENT
+    now = _now_iso()
+    
+    # Update epic fields
+    fields = {
+        "qa_verdict": verdict,
+        "qa_findings": clean_findings,
+        "qa_evidence": clean_evidence,
+        "qa_reviewer": reviewer,
+        "qa_reviewed_at": now,
+    }
+    
+    if verdict == "pass":
+        fields["state"] = DONE_STATE
+        fields["completed_at"] = now
+    else:
+        fields["state"] = IN_PROGRESS_STATE
+    
+    # Update the epic in the issue store
+    if settings.issue_store == "mnemosyne":
+        from mnemosyne_client import update_issue_fields
+        await update_issue_fields(identifier, fields)
+    else:
+        await update_item_fields("po", f"specs:{identifier}", fields)
+    
+    # Record audit
+    detail = f"verdict={verdict}"
+    if verdict == "pass":
+        detail += f" evidence={clean_evidence}"
+    else:
+        detail += f" findings={clean_findings[:300]}"
+    await _audit(f"epic_qa_{verdict}", identifier, detail=detail, timestamp=now)
+    
+    return {
+        "identifier": identifier,
+        "state": fields["state"],
+        "verdict": verdict,
+        "findings": clean_findings,
+        "evidence": clean_evidence,
+        "reviewed_at": now,
+        "reviewer": reviewer,
+        "checklist_ready": checklist.get("ready", False),
+    }
+
+
 def _qa_finish_fields(item: dict, reviewed_at: str, agent: str | None = None) -> dict:
     if agent not in _AGENT_VALUES:
         agent = item.get("picked_by_agent")

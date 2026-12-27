@@ -125,6 +125,7 @@ from po import (
     set_story_specs,
     story_structure_compliance,
     submit_qa_review,
+    submit_epic_qa_review,
     suggest_focus,
     suggest_improvements,
     suggest_next,
@@ -2312,6 +2313,36 @@ async def po_story_qa_review(
         )
     except UpstreamError as exc:
         logger.error("story QA review failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return QAReviewResponse(**result)
+
+
+@router.post(
+    "/po/epic/{identifier}/qa-review",
+    response_model=QAReviewResponse,
+    tags=["product-owner"],
+    name="po_epic_qa_review",
+)
+async def po_epic_qa_review(
+    identifier: str,
+    body: QAReviewRequest,
+    claims: CognitoClaims | None = Depends(require_admin),
+):
+    """Perform epic-level QA review with acceptance criteria verification."""
+    if claims is not None:
+        reviewer = claims.email or claims.username or claims.sub
+    else:
+        reviewer = (body.agent or QA_AGENT).strip() or QA_AGENT
+    try:
+        result = await submit_epic_qa_review(
+            identifier,
+            body.verdict,
+            body.findings,
+            body.evidence,
+            agent=reviewer,
+        )
+    except UpstreamError as exc:
+        logger.error("epic QA review failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return QAReviewResponse(**result)
 
