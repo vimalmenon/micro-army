@@ -125,6 +125,18 @@ def _get_test_notes(row) -> str:
         return ""
 
 
+def _get_ux_reviews(row) -> list:
+    """Get ux_reviews from row, parsing the JSON string into a list."""
+    try:
+        value = row["ux_reviews"]
+        if not value:
+            return []
+        parsed = json.loads(value)
+        return parsed if isinstance(parsed, list) else []
+    except (KeyError, IndexError, TypeError, ValueError):
+        return []
+
+
 def build_issue_dict(conn, row, labels: list[str] | None = None) -> dict:
     if labels is None:
         labels = [
@@ -167,6 +179,7 @@ def build_issue_dict(conn, row, labels: list[str] | None = None) -> dict:
         "qa_specs_revision": row["qa_specs_revision"],
         "acceptance_criteria": _get_acceptance_criteria(row),
         "test_notes": _get_test_notes(row),
+        "ux_reviews": _get_ux_reviews(row),
         "picked_at": row["started_at"],
         "finished_at": row["completed_at"],
     }
@@ -236,7 +249,8 @@ def list_issues(
                    created_at, created_by, started_at, completed_at, assignee,
                    grooming_started_at, grooming_completed_at,
                    qa_verdict, qa_findings, qa_evidence, qa_reviewed_at, qa_reviewer,
-                   qa_submission_token, qa_specs_revision
+                   qa_submission_token, qa_specs_revision,
+                   acceptance_criteria, test_notes, ux_reviews
             FROM issues{where}
             ORDER BY created_at DESC, id DESC
             LIMIT ? OFFSET ?
@@ -516,7 +530,8 @@ def get_issue(identifier: str) -> dict | None:
                    created_at, created_by, started_at, completed_at, assignee,
                    grooming_started_at, grooming_completed_at,
                    qa_verdict, qa_findings, qa_evidence, qa_reviewed_at, qa_reviewer,
-                   qa_submission_token, qa_specs_revision
+                   qa_submission_token, qa_specs_revision,
+                   acceptance_criteria, test_notes, ux_reviews
             FROM issues
             WHERE id=?
             """,
@@ -536,6 +551,7 @@ def update_issue(
     priority: int | None = None,
     acceptance_criteria: str | None = None,
     test_notes: str | None = None,
+    ux_reviews: list | None = None,
     invalidate_qa: bool = False,
     qa_specs_revision: str | None = None,
     expected_qa_specs_revision: str | None = None,
@@ -553,6 +569,7 @@ def update_issue(
             priority=priority,
             acceptance_criteria=acceptance_criteria,
             test_notes=test_notes,
+            ux_reviews=ux_reviews,
             invalidate_qa=invalidate_qa,
             qa_specs_revision=qa_specs_revision,
             expected_qa_specs_revision=expected_qa_specs_revision,
@@ -570,6 +587,7 @@ def update_issue(
             priority=priority,
             acceptance_criteria=acceptance_criteria,
             test_notes=test_notes,
+            ux_reviews=ux_reviews,
             invalidate_qa=invalidate_qa,
             qa_specs_revision=qa_specs_revision,
             expected_qa_specs_revision=expected_qa_specs_revision,
@@ -580,6 +598,9 @@ def update_issue(
         title is None
         and description is None
         and parent is None
+        and acceptance_criteria is None
+        and test_notes is None
+        and ux_reviews is None
         and not invalidate_qa
         and qa_specs_revision is None
     ):
@@ -651,9 +672,23 @@ def update_issue(
         new_title = row["title"] if title is None else title
         new_description = row["description"] if description is None else description
 
+        # Build UPDATE with optional fields
+        updates = ["title=?", "description=?", "parent_id=?"]
+        params = [new_title, new_description, new_parent]
+        if acceptance_criteria is not None:
+            updates.append("acceptance_criteria=?")
+            params.append(acceptance_criteria)
+        if test_notes is not None:
+            updates.append("test_notes=?")
+            params.append(test_notes)
+        if ux_reviews is not None:
+            updates.append("ux_reviews=?")
+            params.append(json.dumps(ux_reviews))
+        params.append(identifier)
+
         conn.execute(
-            "UPDATE issues SET title=?, description=?, parent_id=? WHERE id=?",
-            (new_title, new_description, new_parent, identifier),
+            f"UPDATE issues SET {', '.join(updates)} WHERE id=?",
+            params,
         )
 
         if title is not None and title != row["title"]:

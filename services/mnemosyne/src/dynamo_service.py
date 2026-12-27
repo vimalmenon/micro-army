@@ -142,13 +142,14 @@ def update_issue(
     identifier: str, title: str | None = None, description: str | None = None, *,
     parent: str | None = None, priority: int | None = None,
     acceptance_criteria: str | None = None, test_notes: str | None = None,
+    ux_reviews: list | None = None,
     invalidate_qa: bool = False,
     qa_specs_revision: str | None = None, expected_qa_specs_revision: str | None = None,
     caller: str | None = None, source: str | None = None,
 ) -> dict:
     old = _require_issue(identifier)
     if (
-        all(value is None for value in (title, description, parent, priority, acceptance_criteria, test_notes, qa_specs_revision))
+        all(value is None for value in (title, description, parent, priority, acceptance_criteria, test_notes, ux_reviews, qa_specs_revision))
         and not invalidate_qa
     ):
         return {"identifier": identifier}
@@ -167,6 +168,8 @@ def update_issue(
         changes["acceptance_criteria"] = acceptance_criteria
     if test_notes is not None:
         changes["test_notes"] = test_notes
+    if ux_reviews is not None:
+        changes["ux_reviews"] = json.dumps(ux_reviews)
 
     previous = old["qa_specs_revision"]
     signed_off = old["state"] == "Done" and old["qa_verdict"] == "pass"

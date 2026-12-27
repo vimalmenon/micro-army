@@ -136,6 +136,15 @@ def _with_lifecycle_fields(issue: dict) -> dict:
     ) or extract_acceptance_criteria(issue.get("description"))
     issue["picked_at"] = issue.get("picked_at") or issue.get("started_at")
     issue["finished_at"] = issue.get("finished_at") or issue.get("completed_at")
+    # Parse ux_reviews from a JSON string when present.
+    ux_reviews_raw = issue.get("ux_reviews")
+    if isinstance(ux_reviews_raw, str):
+        try:
+            issue["ux_reviews"] = json.loads(ux_reviews_raw)
+        except (ValueError, TypeError):
+            issue["ux_reviews"] = []
+    elif not isinstance(ux_reviews_raw, list):
+        issue["ux_reviews"] = []
     return issue
 
 
@@ -561,6 +570,9 @@ def update_issue(
     grooming_completed_at=UNSET,
     created_by=UNSET,
     linear_id=UNSET,
+    acceptance_criteria=UNSET,
+    test_notes=UNSET,
+    ux_reviews=UNSET,
     state=UNSET,
     expected_issue: dict | None = None,
     actor: str = "elara",
@@ -594,6 +606,9 @@ def update_issue(
             grooming_completed_at=grooming_completed_at,
             created_by=created_by,
             linear_id=linear_id,
+            acceptance_criteria=acceptance_criteria,
+            test_notes=test_notes,
+            ux_reviews=ux_reviews,
             state=state,
         ).items()
         if value is not UNSET
