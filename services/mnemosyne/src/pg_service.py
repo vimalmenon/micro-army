@@ -307,7 +307,11 @@ def list_issues(
             ).fetchall():
                 entry = _row_dict(label_row, ("issue_id", "label"))
                 labels_by_issue.setdefault(entry["issue_id"], []).append(entry["label"])
-        items = [_issue_dict(row, labels_by_issue.get(row["id"], ()), conn=conn) for row in rows]
+        # Pass conn to _issue_dict only if not compact (to avoid N+1 queries in compact mode)
+        items = [
+            _issue_dict(row, labels_by_issue.get(row["id"], ()), conn=None if compact else conn)
+            for row in rows
+        ]
     return {
         "items": [compact_issue(item) for item in items] if compact else items,
         "total": total,

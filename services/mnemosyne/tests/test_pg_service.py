@@ -178,7 +178,8 @@ def test_list_issues_filters_paging_and_projection(script, compact):
     row = issue_row(qa_evidence=json.dumps([URL]), started_at=NOW, completed_at=NOW)
     explicit_offset = 9 if compact else 0
     offset = explicit_offset or 2
-    script(
+    
+    steps = [
         (
             "SELECT COUNT(*) AS count FROM issues WHERE state = %s AND EXISTS "
             "(SELECT 1 FROM issue_labels WHERE issue_id=issues.id AND label=%s)",
@@ -195,7 +196,17 @@ def test_list_issues_filters_paging_and_projection(script, compact):
             (ISSUE,),
             [(ISSUE, "bug"), (ISSUE, "work")],
         ),
-    )
+    ]
+    # Only expect children query if not compact
+    if not compact:
+        steps.append(
+            (
+                "SELECT id FROM issues WHERE parent_id=%s AND id<>%s ORDER BY id",
+                (ISSUE, ISSUE),
+                [],
+            ),
+        )
+    script(*steps)
     page = pg.list_issues("Backlog", 1, explicit_offset, "2", "bug", compact=compact)
     full = service.build_issue_dict(None, row, ["bug", "work"])
     assert full["qa_evidence"] == [URL]
@@ -230,6 +241,11 @@ def test_get_issue_dict_row_and_missing(script, evidence):
     script(
         ("FROM issues WHERE id=%s", (ISSUE,), [row]),
         ("ORDER BY label", (ISSUE,), [{"label": "bug"}]),
+        (
+            "SELECT id FROM issues WHERE parent_id=%s AND id<>%s ORDER BY id",
+            (ISSUE, ISSUE),
+            [],
+        ),
     )
     assert pg.get_issue(ISSUE) == service.build_issue_dict(None, row, ["bug"])
     script(("FROM issues WHERE id=%s", (ISSUE,)))

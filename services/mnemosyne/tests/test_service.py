@@ -38,7 +38,18 @@ def _row(grooming_started_at=None, grooming_completed_at=None):
 def _conn():
     conn = AsyncMock()
     conn.execute = MagicMock()
-    conn.execute.return_value.fetchall.return_value = [{"label": "agent:mac3"}]
+    # Return different results based on the query
+    def execute_side_effect(sql, params=None):
+        mock_cursor = MagicMock()
+        if "issue_labels" in sql:
+            mock_cursor.fetchall.return_value = [{"label": "agent:mac3"}]
+        elif "parent_id" in sql:
+            # Children query - return empty list
+            mock_cursor.fetchall.return_value = []
+        else:
+            mock_cursor.fetchall.return_value = []
+        return mock_cursor
+    conn.execute.side_effect = execute_side_effect
     return conn
 
 
