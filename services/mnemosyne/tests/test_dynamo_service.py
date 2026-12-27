@@ -67,7 +67,10 @@ def test_compact_list_projects_and_fills_dynamo_pages(dynamo, monkeypatch):
 
     def query_small_page(**kwargs):
         calls.append(kwargs)
-        return query(**{**kwargs, "Limit": min(kwargs["Limit"], 2)})
+        # Only limit if Limit is present (some queries like list_children don't use it)
+        if "Limit" in kwargs:
+            return query(**{**kwargs, "Limit": min(kwargs["Limit"], 2)})
+        return query(**kwargs)
 
     monkeypatch.setattr(dynamo, "query", query_small_page)
     monkeypatch.setattr(store, "get_client", lambda: dynamo)

@@ -65,6 +65,7 @@ def test_issue_response_serializes_grooming_timestamps(timestamps):
         "ux_reviews": [],
         "picked_at": None,
         "finished_at": None,
+        "children": [],
     }
     assert dumped == expected
     for name, value in expected.items():
@@ -137,6 +138,7 @@ def test_service_get_issue_preserves_fields_with_null_grooming_timestamps(
         "priority": None,
         "assignee": None,
         "parent": None,
+        "children": [],
         "url": None,
         "labels": ["profile:admin"],
         "qa_verdict": None,

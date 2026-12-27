@@ -154,6 +154,17 @@ def build_issue_dict(conn, row, labels: list[str] | None = None) -> dict:
         isinstance(link, str) for link in evidence
     ):
         evidence = []
+    
+    # Query children if connection is provided
+    children = []
+    if conn is not None:
+        children = [
+            r[0] for r in conn.execute(
+                "SELECT id FROM issues WHERE parent_id=? AND id<>? ORDER BY id",
+                (row["id"], row["id"]),
+            ).fetchall()
+        ]
+    
     return {
         "identifier": row["id"],
         "title": row["title"],
@@ -168,6 +179,7 @@ def build_issue_dict(conn, row, labels: list[str] | None = None) -> dict:
         "priority": row["priority"],
         "assignee": row["assignee"] or None,
         "parent": row["parent_id"] or None,
+        "children": children,
         "url": row["url"] or None,
         "labels": list(labels),
         "qa_verdict": row["qa_verdict"],

@@ -68,7 +68,7 @@ def list_issues(
     *,
     compact: bool = False,
 ) -> dict:
-    return store.list_issues(
+    result = store.list_issues(
         state=state,
         label=label,
         limit=limit,
@@ -76,10 +76,22 @@ def list_issues(
         cursor=cursor,
         compact=compact,
     )
+    # Add children to each issue (skip in compact mode for performance)
+    if not compact:
+        for issue in result["items"]:
+            children = store.list_children(issue["identifier"])
+            issue["children"] = children
+    return result
 
 
 def get_issue(identifier: str) -> dict | None:
-    return store.get_issue(identifier)
+    issue = store.get_issue(identifier)
+    if issue is None:
+        return None
+    # Query children
+    children = store.list_children(identifier)
+    issue["children"] = children
+    return issue
 
 
 def create_issue(

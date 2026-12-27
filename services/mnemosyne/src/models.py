@@ -214,6 +214,7 @@ class IssueResponse(BaseModel):
     state: str
     priority: int | None = None
     parent: str | None = None
+    children: list[str] = []
     url: str | None = None
     labels: list[str] = []
     assignee: str | None = None
