@@ -1,7 +1,13 @@
 """Designer agent for reviewing Argus screenshots against the design wiki standards."""
 
 import logging
+from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+from athena_client import UpstreamError
+from config import settings
 
 from design_profiles import (
     profile_for_screenshot,
@@ -20,6 +26,29 @@ from screenshot_client import get_screenshot, list_screenshots
 from ux_guardrails import record_ux_review_audit
 
 logger = logging.getLogger(__name__)
+
+
+class VisualReviewError(UpstreamError):
+    """Error during visual review operation."""
+    pass
+
+
+@dataclass
+class VisualReviewResult:
+    """Structured result from visual review operation."""
+    review_id: str
+    status: str
+    story_id: str = ""
+    recommendations: list[dict] = None
+    error: str = ""
+
+    def __post_init__(self):
+        if self.recommendations is None:
+            self.recommendations = []
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for JSON serialization."""
+        return asdict(self)
 
 AGENT_ID = UX_DESIGNER_ID
 AGENT_NAME = UX_DESIGNER_NAME
@@ -324,3 +353,228 @@ async def run_designer_review(
         failed,
     )
     return summary
+
+
+# COM-6: Visual review integration with mnemosyne vision model
+VISUAL_REVIEW_TIMEOUT = 30.0
+
+
+def _mnemosyne_url(path: str) -> str:
+    """Build full URL for mnemosyne API endpoint."""
+    base = settings.mnemosyne_svc_url.rstrip("/")
+    return f"{base}{path}"
+
+
+def _mnemosyne_headers() -> dict[str, str]:
+    """Build headers for mnemosyne API requests."""
+    from shared.correlation import correlation_headers
+    return correlation_headers(
+        {
+            "X-API-Key": settings.mnemosyne_api_key,
+            "Content-Type": "application/json",
+        }
+    )
+
+
+async def visual_review(
+    image_keys: list[str],
+    review_type: str,
+    context: str,
+    story_id: str = "",
+) -> VisualReviewResult:
+    """
+    Submit images for visual review to mnemosyne vision model (COM-5 endpoint).
+
+    This is an on-demand, non-blocking operation. The agent submits the review
+    request and returns immediately with a review_id for later polling.
+
+    Args:
+        image_keys: List of image keys/identifiers to review (supports batch)
+        review_type: Type of review (e.g., "single", "comparison", "batch")
+        context: Context or instructions for the review
+        story_id: Optional story ID to associate the review with
+
+    Returns:
+        VisualReviewResult with review_id and pending status
+
+    Raises:
+        VisualReviewError: If the API call fails
+    """
+    if not image_keys:
+        raise VisualReviewError("image_keys must be a non-empty list")
+
+    if not settings.mnemosyne_api_key:
+        raise VisualReviewError("MNEMOSYNE_API_KEY not configured")
+
+    payload = {
+        "image_keys": image_keys,
+        "review_type": review_type,
+        "context": context,
+    }
+    if story_id:
+        payload["story_id"] = story_id
+
+    # COM-5 endpoint: POST /api/v1/stories/{id}/ux-review
+    # If no story_id, use a placeholder or the first image key
+    endpoint_id = story_id or image_keys[0]
+    url = _mnemosyne_url(f"/api/v1/stories/{endpoint_id}/ux-review")
+
+    try:
+        async with httpx.AsyncClient(timeout=VISUAL_REVIEW_TIMEOUT) as client:
+            response = await client.post(
+                url,
+                json=payload,
+                headers=_mnemosyne_headers(),
+            )
+    except httpx.TimeoutException as exc:
+        logger.warning("visual review request timed out")
+        raise VisualReviewError("visual review request timed out") from exc
+    except httpx.HTTPError as exc:
+        logger.warning("visual review request failed: %s", exc)
+        raise VisualReviewError(f"visual review request failed: {exc}") from exc
+
+    if not 200 <= response.status_code < 300:
+        detail = response.text.strip()
+        message = f"mnemosyne returned {response.status_code}"
+        raise VisualReviewError(f"{message}: {detail}" if detail else message)
+
+    try:
+        data = response.json()
+    except (ValueError, TypeError) as exc:
+        raise VisualReviewError("mnemosyne returned invalid JSON") from exc
+
+    return VisualReviewResult(
+        review_id=data.get("review_id", ""),
+        status=data.get("status", "pending"),
+        story_id=data.get("story_id", story_id),
+    )
+
+
+async def poll_visual_review(
+    story_id: str,
+    review_id: str,
+) -> VisualReviewResult:
+    """
+    Poll for visual review results (COM-5 endpoint).
+
+    Args:
+        story_id: Story ID the review was submitted for
+        review_id: Review ID returned from visual_review()
+
+    Returns:
+        VisualReviewResult with completed status and recommendations
+
+    Raises:
+        VisualReviewError: If the poll request fails
+    """
+    if not settings.mnemosyne_api_key:
+        raise VisualReviewError("MNEMOSYNE_API_KEY not configured")
+
+    # GET /api/v1/stories/{id}/ux-reviews/{review_id}
+    url = _mnemosyne_url(f"/api/v1/stories/{story_id}/ux-reviews/{review_id}")
+
+    try:
+        async with httpx.AsyncClient(timeout=VISUAL_REVIEW_TIMEOUT) as client:
+            response = await client.get(
+                url,
+                headers=_mnemosyne_headers(),
+            )
+    except httpx.TimeoutException as exc:
+        logger.warning("visual review poll timed out")
+        raise VisualReviewError("visual review poll timed out") from exc
+    except httpx.HTTPError as exc:
+        logger.warning("visual review poll failed: %s", exc)
+        raise VisualReviewError(f"visual review poll failed: {exc}") from exc
+
+    if not 200 <= response.status_code < 300:
+        detail = response.text.strip()
+        message = f"mnemosyne returned {response.status_code}"
+        raise VisualReviewError(f"{message}: {detail}" if detail else message)
+
+    try:
+        data = response.json()
+    except (ValueError, TypeError) as exc:
+        raise VisualReviewError("mnemosyne returned invalid JSON") from exc
+
+    recommendations = data.get("recommendations", [])
+    if isinstance(recommendations, list):
+        recommendations = interpret_recommendations(recommendations)
+
+    return VisualReviewResult(
+        review_id=data.get("review_id", review_id),
+        status=data.get("status", "unknown"),
+        story_id=data.get("story_id", story_id),
+        recommendations=recommendations,
+    )
+
+
+def interpret_recommendations(raw_recommendations: list[dict]) -> list[dict]:
+    """
+    Convert raw API recommendations into actionable feedback.
+
+    Takes the raw recommendation objects from the vision model and transforms
+    them into structured, actionable feedback that other agents can consume.
+
+    Args:
+        raw_recommendations: List of raw recommendation dicts from API
+
+    Returns:
+        List of actionable feedback dicts with standardized fields
+    """
+    if not raw_recommendations:
+        return []
+
+    actionable = []
+    for rec in raw_recommendations:
+        if not isinstance(rec, dict):
+            continue
+
+        # Extract and normalize fields
+        title = str(rec.get("title", "")).strip()
+        description = str(rec.get("description", "")).strip()
+        severity = str(rec.get("severity", "medium")).strip().lower()
+        component = str(rec.get("component", "")).strip()
+        standard = str(rec.get("standard", "")).strip()
+
+        # Validate severity
+        if severity not in ("high", "medium", "low"):
+            severity = "medium"
+
+        # Build actionable feedback
+        action_item = {
+            "title": title or "Untitled issue",
+            "description": description,
+            "severity": severity,
+            "component": component,
+            "standard": standard,
+            "action": _generate_action(title, description, component, standard),
+        }
+        actionable.append(action_item)
+
+    return actionable
+
+
+def _generate_action(
+    title: str,
+    description: str,
+    component: str,
+    standard: str,
+) -> str:
+    """Generate a concrete action statement from recommendation details."""
+    parts = []
+
+    if component:
+        parts.append(f"Update the {component}")
+    elif title:
+        parts.append(title)
+
+    if standard:
+        parts.append(f"to comply with {standard}")
+
+    if description and description != title:
+        if parts:
+            parts.append(f"— {description}")
+        else:
+            parts.append(description)
+
+    return " ".join(parts) if parts else "Review and address this issue"
