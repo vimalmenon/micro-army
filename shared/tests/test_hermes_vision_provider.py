@@ -16,6 +16,12 @@ from unittest.mock import patch, MagicMock, AsyncMock
 HERMES_CONFIG_PATH = Path.home() / ".hermes" / "config.yaml"
 HERMES_ENV_PATH = Path.home() / ".hermes" / ".env"
 
+# Skip all tests in this module if config doesn't exist (CI environment)
+pytestmark = pytest.mark.skipif(
+    not HERMES_CONFIG_PATH.exists(),
+    reason="Hermes config.yaml not found - these tests require local Hermes setup"
+)
+
 
 @pytest.fixture
 def hermes_config():
