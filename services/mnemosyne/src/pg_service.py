@@ -49,6 +49,8 @@ ISSUE_COLUMNS = (
     "qa_reviewer",
     "qa_submission_token",
     "qa_specs_revision",
+    "acceptance_criteria",
+    "test_notes",
 )
 _ISSUE_SELECT = ", ".join(ISSUE_COLUMNS)
 _COMMENT_COLUMNS = ("id", "issue_id", "author", "body", "created_at")
