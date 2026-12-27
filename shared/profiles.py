@@ -23,7 +23,7 @@ PROFILE_FEATURES: dict[str, tuple[str, ...]] = {
         "Oracle",
         "Code Analyst",
         "UX Designer",
-        "Q&A",
+        "Quality Assurance",
         "Wiki",
         "Observability",
         "Governance",

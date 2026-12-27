@@ -111,7 +111,7 @@ def test_profile_matches_labels_and_inline_feature():
             "identifier": "COM-1",
             "title": "Inline feature story",
             "state": "Done",
-            "feature": "Q&A",
+            "feature": "Quality Assurance",
             "labels": ["profile:admin"],
         },
         {
@@ -123,8 +123,8 @@ def test_profile_matches_labels_and_inline_feature():
     ]
     result = compute_profile_progress("admin", backlog)
     assert [story["identifier"] for story in result["shipped"]] == ["COM-1"]
-    assert result["shipped"][0]["feature"] == "Q&A"
-    assert result["features"][0]["feature"] == "Q&A"
+    assert result["shipped"][0]["feature"] == "Quality Assurance"
+    assert result["features"][0]["feature"] == "Quality Assurance"
 
 
 def test_blocked_reasons_and_scope_changes(sources):
@@ -155,7 +155,7 @@ def test_empty_feature(sources):
     assert result["total_stories"] == 0
     assert result["epics"] == []
     (bucket,) = result["features"]
-    assert (bucket["feature"], bucket["total"], bucket["stories"]) == ("Q&A", 0, [])
+    assert (bucket["feature"], bucket["total"], bucket["stories"]) == ("Quality Assurance", 0, [])
 
 
 @pytest.mark.parametrize("failed", ["board", "specs", "features", "scope_changes"])

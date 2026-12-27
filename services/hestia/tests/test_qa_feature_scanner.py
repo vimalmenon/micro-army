@@ -58,7 +58,7 @@ class TestScopedFeatureSelection:
             "Oracle",
             "Code Analyst",
             "UX Designer",
-            "Q&A",
+            "Quality Assurance",
             "Wiki",
             "Observability",
             "Governance",

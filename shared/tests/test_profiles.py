@@ -86,7 +86,7 @@ def test_profile_features_lookup_and_validation():
     assert feature_profile("Oracle") == "admin"
     assert feature_profile("Code Analyst") == "admin"
     assert feature_profile("UX Designer") == "admin"
-    assert feature_profile("Q&A") == "admin"
+    assert feature_profile("Quality Assurance") == "admin"
     assert feature_profile("Wiki") == "admin"
     assert feature_profile("Observability") == "admin"
     assert feature_profile("Unknown Feature") is None

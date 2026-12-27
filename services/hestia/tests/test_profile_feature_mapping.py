@@ -23,7 +23,7 @@ def test_map_lookup_per_feature_is_canonical_and_complete():
         "Oracle",
         "Code Analyst",
         "UX Designer",
-        "Q&A",
+        "Quality Assurance",
         "Wiki",
         "Observability",
     ):
