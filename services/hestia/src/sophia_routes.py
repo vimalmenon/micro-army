@@ -76,7 +76,7 @@ from marker_scan import (
     scan_markers,
     scan_suppressions,
 )
-from mnemosyne_client import IssueNotFoundError
+from mnemosyne_client import IssueNotFoundError, get_issues
 from phases import is_valid_phase
 from qa_feature_models import (
     QaAnalyzeRequest,
@@ -933,6 +933,39 @@ async def po_backlog():
         orphans=grouping["orphans"],
         main_stories=workstream["main_stories"],
     )
+
+
+@router.get(
+    "/po/issues",
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_list_issues():
+    """Return all issues from Mnemosyne."""
+    try:
+        items = await get_issues()
+    except UpstreamError as exc:
+        logger.error("upstream error reading issues: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"items": items}
+
+
+@router.get(
+    "/po/issues/{identifier}",
+    tags=["product-owner"],
+    dependencies=[Depends(require_admin)],
+)
+async def po_get_issue(identifier: str):
+    """Return a single issue by identifier."""
+    try:
+        items = await get_issues()
+        for item in items:
+            if item.get("identifier") == identifier:
+                return item
+        raise HTTPException(status_code=404, detail="Issue not found")
+    except UpstreamError as exc:
+        logger.error("upstream error reading issue %s: %s", identifier, exc)
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @router.get(

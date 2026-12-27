@@ -414,6 +414,18 @@ from qa_gaps import (
     run_gap_scan as run_qa_gap_scan,
     triage_gap as triage_qa_gap,
 )
+from qa_gaps_issues import (
+    QAGapCreateRequest,
+    QAGapListResponse,
+    QAGapResponse,
+    QAGapUpdateRequest,
+    create_qa_gap as create_issues_qa_gap,
+    delete_qa_gap as delete_issues_qa_gap,
+    get_qa_gap as get_issues_qa_gap,
+    get_qa_gap_categories,
+    list_qa_gaps as list_issues_qa_gaps,
+    update_qa_gap as update_issues_qa_gap,
+)
 from sophia_models import (
     ActionRunRequest,
     ActivityEventItem,
@@ -2457,6 +2469,92 @@ async def triage_qa_gap_endpoint(gap_id: str, body: QaGapTriageRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except UpstreamError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# --- QA Gaps API (issues-backed, COM-19) ---
+
+
+@app.post(
+    "/api/v1/qa-gaps",
+    response_model=QAGapResponse,
+    status_code=201,
+    tags=["quality-assurance"],
+    dependencies=[Depends(require_admin)],
+)
+async def create_qa_gap_endpoint(body: QAGapCreateRequest):
+    """Create a new QA gap (issues-backed).
+
+    QA gaps are stored as issues with labels type:qa-gap and gap:<category>.
+    """
+    return await create_issues_qa_gap(body)
+
+
+@app.get(
+    "/api/v1/qa-gaps",
+    response_model=QAGapListResponse,
+    tags=["quality-assurance"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_qa_gaps_issues_endpoint(
+    category: str | None = None,
+    severity: str | None = None,
+    status: str | None = None,
+    limit: int = Query(default=50, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+):
+    """List QA gaps with optional filters (issues-backed)."""
+    return await list_issues_qa_gaps(
+        category=category,
+        severity=severity,
+        status=status,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@app.get(
+    "/api/v1/qa-gaps/categories",
+    response_model=list[str],
+    tags=["quality-assurance"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_qa_gap_categories_endpoint():
+    """List available QA gap categories."""
+    return get_qa_gap_categories()
+
+
+@app.get(
+    "/api/v1/qa-gaps/{identifier}",
+    response_model=QAGapResponse,
+    tags=["quality-assurance"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_qa_gap_issues_endpoint(identifier: str):
+    """Get a specific QA gap by identifier (issues-backed)."""
+    return await get_issues_qa_gap(identifier)
+
+
+@app.patch(
+    "/api/v1/qa-gaps/{identifier}",
+    response_model=QAGapResponse,
+    tags=["quality-assurance"],
+    dependencies=[Depends(require_admin)],
+)
+async def update_qa_gap_endpoint(identifier: str, body: QAGapUpdateRequest):
+    """Update a QA gap (issues-backed)."""
+    return await update_issues_qa_gap(identifier, body)
+
+
+@app.delete(
+    "/api/v1/qa-gaps/{identifier}",
+    status_code=204,
+    tags=["quality-assurance"],
+    dependencies=[Depends(require_admin)],
+)
+async def delete_qa_gap_endpoint(identifier: str):
+    """Delete a QA gap (issues-backed)."""
+    await delete_issues_qa_gap(identifier)
+    return None
 
 
 @app.get(
