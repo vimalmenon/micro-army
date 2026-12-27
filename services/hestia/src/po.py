@@ -2003,6 +2003,21 @@ async def submit_qa_review(
             raise UpstreamError("QA evidence must be absolute http(s) URLs")
         if verdict == "fail" and not clean_findings:
             raise UpstreamError("findings are required for QA fail")
+        
+        # COM-36: Verify API endpoints exist in OpenAPI spec
+        if verdict == "pass":
+            from api_endpoint_verifier import verify_story_endpoints
+            story_code = story.get("description", "") + "\n" + story.get("acceptance_criteria", "")
+            verification = await verify_story_endpoints(story_code)
+            if not verification.get("verified") and verification.get("endpoints_checked", 0) > 0:
+                mismatches = verification.get("mismatches", [])
+                mismatch_details = "; ".join(
+                    f"{m['method']} {m['path']}: {m['error']}" for m in mismatches
+                )
+                raise UpstreamError(
+                    f"API endpoint verification failed: {mismatch_details}. "
+                    "Ensure all endpoints referenced in story code exist in OpenAPI spec."
+                )
 
         review_fields = {
             "qa_verdict": verdict,
