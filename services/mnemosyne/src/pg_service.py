@@ -112,7 +112,8 @@ def _issue_dict(row, labels) -> dict:
         "qa_reviewer": row["qa_reviewer"],
         "qa_submission_token": row["qa_submission_token"],
         "qa_specs_revision": row["qa_specs_revision"],
-        "acceptance_criteria": extract_acceptance_criteria(row["description"]),
+        "acceptance_criteria": row["acceptance_criteria"] or "",
+        "test_notes": row["test_notes"] or "",
         "picked_at": row["started_at"],
         "finished_at": row["completed_at"],
     }
