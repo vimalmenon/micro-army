@@ -64,6 +64,11 @@ def call_vision_model(
     import dashscope
     from dashscope import MultiModalConversation
 
+    # The SDK defaults to the China endpoint (dashscope.aliyuncs.com),
+    # which rejects international API keys with 401. Pin the international
+    # endpoint so intl keys authenticate correctly.
+    dashscope.base_http_api_url = "https://dashscope-intl.aliyuncs.com/api/v1"
+
     if api_key is None:
         api_key = os.getenv("DASHSCOPE_API_KEY", "")
 
