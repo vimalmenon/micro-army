@@ -98,7 +98,7 @@ FEATURE_OWNING_AGENTS: dict[str, str] = {
     "youtube-script": "YouTube Script Writer",
     "code-analyst": "Code Analyst (Apollo)",
     "wiki": "Wiki (Athena)",
-    "qa": "Q&A",
+    "qa": "Quality Assurance",
     "ux-designer": "UX Designer",
     "marketing": "Marketing",
     "observability": "Observability",

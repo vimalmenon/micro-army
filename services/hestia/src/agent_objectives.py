@@ -97,7 +97,7 @@ ROLE_CATALOG: dict[str, dict] = {
         ),
     },
     "qa": {
-        "name": "Q&A",
+        "name": "Quality Assurance",
         "role": "Grounded question answering over the wiki",
         "responsibilities": (
             "Answer questions from trusted knowledge",
