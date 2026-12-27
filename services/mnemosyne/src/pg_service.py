@@ -448,6 +448,9 @@ def update_issue(
     description: str | None = None,
     *,
     parent: str | None = None,
+    priority: int | None = None,
+    acceptance_criteria: str | None = None,
+    test_notes: str | None = None,
     invalidate_qa: bool = False,
     qa_specs_revision: str | None = None,
     expected_qa_specs_revision: str | None = None,
@@ -455,7 +458,7 @@ def update_issue(
     source: str | None = None,
 ) -> dict:
     if (
-        all(value is None for value in (title, description, parent, qa_specs_revision))
+        all(value is None for value in (title, description, parent, priority, acceptance_criteria, test_notes, qa_specs_revision))
         and not invalidate_qa
     ):
         return {"identifier": identifier}
@@ -507,14 +510,21 @@ def update_issue(
 
         new_title = row["title"] if title is None else title
         new_description = row["description"] if description is None else description
+        new_priority = row["priority"] if priority is None else priority
+        new_acceptance_criteria = row["acceptance_criteria"] if acceptance_criteria is None else acceptance_criteria
+        new_test_notes = row["test_notes"] if test_notes is None else test_notes
+        
         conn.execute(
-            "UPDATE issues SET title=%s, description=%s, parent_id=%s WHERE id=%s",
-            (new_title, new_description, new_parent, identifier),
+            "UPDATE issues SET title=%s, description=%s, parent_id=%s, priority=%s, acceptance_criteria=%s, test_notes=%s WHERE id=%s",
+            (new_title, new_description, new_parent, new_priority, new_acceptance_criteria, new_test_notes, identifier),
         )
         for field, old, new in (
             ("title", row["title"], new_title),
             ("description", row["description"], new_description),
             ("parent", old_parent, new_parent),
+            ("priority", row["priority"], new_priority),
+            ("acceptance_criteria", row["acceptance_criteria"], new_acceptance_criteria),
+            ("test_notes", row["test_notes"], new_test_notes),
         ):
             if old != new:
                 _write_history(conn, identifier, field, old, new, "elara")
