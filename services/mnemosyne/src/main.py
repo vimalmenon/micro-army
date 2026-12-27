@@ -2,6 +2,7 @@ import asyncio
 import inspect
 import logging
 import sqlite3
+import uuid
 from collections.abc import AsyncIterator, Iterable, MutableMapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ import service
 from backup import get_backup_status
 from config import settings
 from db import get_connection, init_db, readyz_ping, table_counts, wal_mode
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from models import (
     BACKLOG_SNAPSHOT_APP,
     BACKLOG_SNAPSHOT_ID,
@@ -42,6 +43,9 @@ from models import (
     StateUpdateRequest,
     TableCounts,
     UserResponse,
+    UXReviewRequest,
+    UXReviewResponse,
+    UXReviewStatusResponse,
     build_backlog_snapshot_item,
     find_orphan_stories,
 )
@@ -737,4 +741,172 @@ async def list_governance_audit(
     return AuditListResponse(
         items=[AuditEntryResponse(**entry) for entry in entries],
         total=len(entries),
+    )
+
+
+# ---------------------------------------------------------------------------
+# UX Review endpoints (COM-5)
+# ---------------------------------------------------------------------------
+
+# In-memory store for review status: review_id -> {status, results, error, ...}
+_ux_review_store: dict[str, dict] = {}
+
+
+async def _process_ux_review(
+    review_id: str,
+    story_id: str,
+    images_b64: list[str],
+    context: str,
+) -> None:
+    """Background task: call vision model with pre-fetched images, store results."""
+    from utils.vision import build_ux_review_prompt, call_vision_model
+
+    try:
+        # Call vision model
+        prompt = build_ux_review_prompt(context)
+        results = call_vision_model(images_b64, prompt=prompt)
+
+        # Update review status
+        _ux_review_store[review_id]["status"] = "completed"
+        _ux_review_store[review_id]["results"] = results
+        _ux_review_store[review_id]["completed_at"] = datetime.now(timezone.utc).isoformat()
+
+        # Append to story's ux_reviews
+        review_record = {
+            "review_id": review_id,
+            "timestamp": _ux_review_store[review_id]["created_at"],
+            "image_keys": _ux_review_store[review_id].get("image_keys", []),
+            "recommendations": results.get("recommendations", []),
+            "overall_score": results.get("overall_score", 0),
+            "model_used": "qwen3-vl-plus",
+            "status": "completed",
+            "results": results,
+        }
+
+        # Get current ux_reviews and append
+        try:
+            current_issue = service.get_issue(story_id)
+            current_reviews = current_issue.get("ux_reviews", []) if current_issue else []
+            updated_reviews = current_reviews + [review_record]
+            service.update_issue(story_id, ux_reviews=updated_reviews)
+        except Exception as exc:
+            logger.error("Failed to store UX review in story: %s", exc)
+
+    except Exception as exc:
+        logger.error("UX review %s failed: %s", review_id, exc, exc_info=True)
+        _ux_review_store[review_id]["status"] = "failed"
+        _ux_review_store[review_id]["error"] = str(exc)
+        _ux_review_store[review_id]["completed_at"] = datetime.now(timezone.utc).isoformat()
+
+
+@app.post(
+    "/api/v1/stories/{story_id}/ux-review",
+    response_model=UXReviewResponse,
+    status_code=202,
+    dependencies=[Depends(auth.require_api_key)],
+    tags=["ux-review"],
+)
+async def create_ux_review(
+    story_id: str,
+    body: UXReviewRequest,
+    background_tasks: BackgroundTasks,
+) -> UXReviewResponse:
+    """Submit a UX visual review request for a story.
+
+    Accepts image keys, retrieves images from S3, calls DashScope vision model,
+    and returns a review_id for polling. Results are stored in story.ux_reviews.
+
+    Rate limited to 10 reviews per hour per story.
+    """
+    from utils.rate_limiter import check_rate_limit
+    from utils.s3_images import get_image_base64, validate_image_format
+
+    # Check story exists
+    issue = service.get_issue(story_id)
+    if issue is None:
+        raise HTTPException(status_code=404, detail=f"story {story_id} not found")
+
+    # Validate image formats
+    for key in body.image_keys:
+        if not validate_image_format(key):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported image format: {key}",
+            )
+
+    # Check rate limit
+    if not check_rate_limit(story_id):
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded: max 10 reviews per hour per story",
+        )
+
+    # Validate images exist in S3 (fail fast before queuing)
+    images_b64 = []
+    try:
+        for key in body.image_keys:
+            b64 = get_image_base64(key, settings.s3_bucket)
+            images_b64.append(b64)
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch images: {exc}") from exc
+
+    # Generate review ID
+    review_id = f"uxr-{uuid.uuid4().hex[:12]}"
+    created_at = datetime.now(timezone.utc).isoformat()
+
+    # Store initial status
+    _ux_review_store[review_id] = {
+        "review_id": review_id,
+        "story_id": story_id,
+        "status": "processing",
+        "results": None,
+        "error": None,
+        "created_at": created_at,
+        "completed_at": None,
+        "image_keys": body.image_keys,
+    }
+
+    # Queue background task
+    background_tasks.add_task(
+        _process_ux_review,
+        review_id,
+        story_id,
+        images_b64,
+        body.context,
+    )
+
+    return UXReviewResponse(
+        review_id=review_id,
+        status="processing",
+        message="UX review queued for processing",
+    )
+
+
+@app.get(
+    "/api/v1/stories/{story_id}/ux-review/{review_id}",
+    response_model=UXReviewStatusResponse,
+    dependencies=[Depends(auth.require_api_key)],
+    tags=["ux-review"],
+)
+async def get_ux_review_status(
+    story_id: str,
+    review_id: str,
+) -> UXReviewStatusResponse:
+    """Poll for UX review status and results."""
+    review = _ux_review_store.get(review_id)
+    if review is None:
+        raise HTTPException(status_code=404, detail=f"review {review_id} not found")
+
+    if review["story_id"] != story_id:
+        raise HTTPException(status_code=404, detail=f"review {review_id} not found")
+
+    return UXReviewStatusResponse(
+        review_id=review["review_id"],
+        status=review["status"],
+        results=review["results"],
+        error=review["error"],
+        created_at=review["created_at"],
+        completed_at=review["completed_at"],
     )

@@ -63,6 +63,13 @@ class Settings:
         ).strip(),
         repr=False,
     )
+    dashscope_api_key: str = field(
+        default_factory=lambda: os.getenv("DASHSCOPE_API_KEY", ""),
+        repr=False,
+    )
+    s3_bucket: str = field(
+        default_factory=lambda: os.getenv("MNEMOSYNE_S3_BUCKET", "mnemosyne-images")
+    )
 
     @property
     def dynamo_table_name(self) -> str:
