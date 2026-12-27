@@ -61,6 +61,8 @@ ROLE_CATALOG: dict[str, dict] = {
             "Inspect the code and name the affected files",
             "Decide the implementation approach and sizing (effort, risk)",
             "Review story drafts for technical feasibility — no story creation, no priority",
+            "Verify authentication patterns match codebase conventions (e.g., fetchAuthSession vs localStorage)",
+            "Check for consistency with existing patterns: auth, API calls, error handling, state management",
         ),
     },
     "ux-designer": {
