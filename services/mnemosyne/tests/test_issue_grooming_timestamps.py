@@ -61,6 +61,7 @@ def test_issue_response_serializes_grooming_timestamps(timestamps):
         "linked_at": None,
         "updated_at": None,
         "acceptance_criteria": "",
+        "test_notes": "",
         "picked_at": None,
         "finished_at": None,
     }

@@ -233,6 +233,7 @@ class IssueResponse(BaseModel):
     qa_submission_token: str | None = None
     qa_specs_revision: str | None = None
     acceptance_criteria: str = ""
+    test_notes: str = ""
     picked_at: str | None = None
     finished_at: str | None = None
 
