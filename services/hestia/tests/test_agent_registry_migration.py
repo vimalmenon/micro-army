@@ -38,7 +38,7 @@ def test_migration_targets_exclude_qa_and_match_legacy_catalog():
 
     # Backward compatibility: qa remains resolvable from the legacy catalog.
     qa = registry.default_record("qa")
-    assert qa is not None and qa.name == "Q&A"
+    assert qa is not None and qa.name == "Quality Assurance"
     assert "qa" in registry.default_registry()
 
 
@@ -95,7 +95,7 @@ def test_migrate_writes_all_eleven_agents_with_round_trip_validation(monkeypatch
             assert record == registry.default_record(agent_id)
         # qa is still served from the legacy fallback.
         qa = await registry.get_agent_record("qa", include_defaults=True)
-        assert qa is not None and qa.name == "Q&A"
+        assert qa is not None and qa.name == "Quality Assurance"
 
     asyncio.run(check_reads())
 

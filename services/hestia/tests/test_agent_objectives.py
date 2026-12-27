@@ -410,7 +410,7 @@ def test_hierarchy_parent_child():
     assert store.get_parent("seo") == "product-owner"
     assert store.get_parent("ux-designer") == "product-owner"
     
-    # Sophia, Blog Writer, YouTube Script, Marketing, Content Strategist, Q&A report to Oracle
+    # Sophia, Blog Writer, YouTube Script, Marketing, Content Strategist, Quality Assurance report to Oracle
     assert store.get_parent("sophia") == "oracle"
     assert store.get_parent("blog-writer") == "oracle"
     assert store.get_parent("youtube-script") == "oracle"

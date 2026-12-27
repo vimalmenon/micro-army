@@ -32,7 +32,7 @@ def test_canonical_features_unchanged():
         "YouTube Script",
         "Code Analyst",
         "Wiki",
-        "Q&A",
+        "Quality Assurance",
         "UX Designer",
         "Marketing",
         "Observability",
