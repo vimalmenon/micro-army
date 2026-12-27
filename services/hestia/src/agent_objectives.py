@@ -70,6 +70,8 @@ ROLE_CATALOG: dict[str, dict] = {
             "Review screens across mobile, tablet, desktop and other views",
             "Propose visual and UX improvements grounded in the design-wiki standards and the shared component library",
             "Track whether proposed visual/UX improvements landed",
+            "Review information architecture: progress indicators, information density, visual hierarchy, expandable/collapsible patterns",
+            "Check reference implementations before sign-off to ensure consistency with existing patterns",
             "Visual/experience decisions only — no code-level decisions, no story creation, no priority",
         ),
     },
