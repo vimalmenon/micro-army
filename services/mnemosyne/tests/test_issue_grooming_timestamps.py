@@ -145,6 +145,7 @@ def test_service_get_issue_preserves_fields_with_null_grooming_timestamps(
         "qa_submission_token": None,
         "qa_specs_revision": None,
         "acceptance_criteria": "",
+        "test_notes": "",
         "picked_at": None,
         "finished_at": None,
     }
