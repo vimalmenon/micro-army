@@ -75,6 +75,8 @@ ROLE_CATALOG: dict[str, dict] = {
             "Review information architecture: progress indicators, information density, visual hierarchy, expandable/collapsible patterns",
             "Check reference implementations before sign-off to ensure consistency with existing patterns",
             "Visual/experience decisions only — no code-level decisions, no story creation, no priority",
+            "Perform on-demand visual reviews of screenshots via the vision model (COM-6)",
+            "Interpret vision model recommendations into actionable feedback for other agents",
         ),
     },
     "blog-writer": {
