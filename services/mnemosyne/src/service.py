@@ -148,7 +148,8 @@ def build_issue_dict(conn, row, labels: list[str] | None = None) -> dict:
         "qa_reviewer": row["qa_reviewer"],
         "qa_submission_token": row["qa_submission_token"],
         "qa_specs_revision": row["qa_specs_revision"],
-        "acceptance_criteria": extract_acceptance_criteria(row["description"]),
+        "acceptance_criteria": row.get("acceptance_criteria") or "",
+        "test_notes": row.get("test_notes") or "",
         "picked_at": row["started_at"],
         "finished_at": row["completed_at"],
     }
