@@ -19,6 +19,16 @@ target `Done`, and `complete_story` requires a saved pass for the current submis
 `In Review` is active but is not eligible for coding pickup or allocation,
 including when picking a main story and its children.
 
+**QA gap checking before sign-off:** Before submitting a QA verdict, the Quality
+Analyst should query relevant QA gaps by category (e.g., `api-contract`,
+`authentication`, `information-architecture`, `epic-level-qa`) to check whether
+the story addresses any open gaps. If the review exposes a new systemic issue
+(not a one-off bug), create a QA gap record with the appropriate category,
+severity, and description. Use the gap creation fields in the QA review request
+(`create_gap`, `gap_category`, `gap_severity`) to create the gap directly from
+the review workflow. Gaps are tracked in the issues table with `type:qa-gap`
+labels and can be queried via `GET /api/v1/qa/gaps`.
+
 A pass requires evidence, and any supplied evidence must be absolute HTTP(S)
 URLs. A fail requires findings. The reviewer is taken from the authenticated
 admin's Cognito claims when available and cannot match the story assignee.
@@ -89,8 +99,12 @@ deploying this Hestia change.
 > acceptance criteria. Submit it from `In Progress` to `In Review` with Hestia
 > `POST /po/story/<ID>/transition` and `{"state":"In Review"}`, or run
 > `mnemo.py state <ID> In Review`. Never run `mnemo.py state <ID> Done` or call
-> `/complete` from `In Progress`. The Quality Analyst verifies the acceptance
-> criteria with clickable evidence (tests/coverage, CI, or live tag read-back)
-> and submits the verdict and submission token to `POST /po/story/<ID>/qa-review`.
-> A pass moves the story to
+> `/complete` from `In Progress`. Before submitting a QA verdict, query relevant
+> QA gaps by category via `GET /api/v1/qa/gaps` to check whether the story
+> addresses any open gaps. If the review exposes a new systemic issue (not a
+> one-off bug), create a QA gap record using the gap creation fields in the QA
+> review request (`create_gap`, `gap_category`, `gap_severity`). The Quality
+> Analyst verifies the acceptance criteria with clickable evidence
+> (tests/coverage, CI, or live tag read-back) and submits the verdict and
+> submission token to `POST /po/story/<ID>/qa-review`. A pass moves the story to
 > `Done`; a fail returns it to `In Progress` with findings.

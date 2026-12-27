@@ -49,6 +49,8 @@ ROLE_CATALOG: dict[str, dict] = {
             "Require clickable evidence (tests/coverage, CI runs, live tag read-back) before sign-off",
             "Send failed reviews back to In Progress with actionable findings",
             "Validate epic-level QA criteria: all child stories Done with individually verified AC, epic-level AC collectively satisfied, no cross-story regressions or gaps, epic rollup closure to Done",
+            "Query relevant QA gaps by category before sign-off to check if story addresses open gaps",
+            "Create QA gap records when review exposes new systemic issues (not one-off bugs)",
         ),
     },
     "code-analyst": {
