@@ -39,6 +39,7 @@ URL = "https://example.com/test"
                 "priority": None,
                 "acceptance_criteria": None,
                 "test_notes": None,
+                "ux_reviews": None,
                 "invalidate_qa": True,
                 "qa_specs_revision": "new",
                 "expected_qa_specs_revision": "old",
@@ -436,8 +437,8 @@ def test_update_issue_edits_and_invalidates_review(script):
         lock_issue(state="In Review"),
         ("SELECT 1 FROM issues WHERE id=%s", (PARENT,), [(1,)]),
         (
-            "SET title=%s, description=%s, parent_id=%s, priority=%s, acceptance_criteria=%s, test_notes=%s",
-            ("New", "Revised", PARENT, row.get("priority"), row.get("acceptance_criteria", ""), row.get("test_notes", ""), ISSUE),
+            "SET title=%s, description=%s, parent_id=%s, priority=%s, acceptance_criteria=%s, test_notes=%s, ux_reviews=%s",
+            ("New", "Revised", PARENT, row.get("priority"), row.get("acceptance_criteria", ""), row.get("test_notes", ""), row.get("ux_reviews"), ISSUE),
         ),
         *history("title", row["title"], "New"),
         *history("description", row["description"], "Revised"),
@@ -456,8 +457,8 @@ def test_update_issue_edits_and_invalidates_review(script):
 def test_update_issue_specs_publication(script):
     row = issue_row()
     unchanged = (
-        "SET title=%s, description=%s, parent_id=%s, priority=%s, acceptance_criteria=%s, test_notes=%s",
-        ("Story", row["description"], None, row.get("priority"), row.get("acceptance_criteria", ""), row.get("test_notes", ""), ISSUE),
+        "SET title=%s, description=%s, parent_id=%s, priority=%s, acceptance_criteria=%s, test_notes=%s, ux_reviews=%s",
+        ("Story", row["description"], None, row.get("priority"), row.get("acceptance_criteria", ""), row.get("test_notes", ""), row.get("ux_reviews"), ISSUE),
     )
     script(
         lock_issue(state="Done", qa_verdict="pass", qa_specs_revision="old"),

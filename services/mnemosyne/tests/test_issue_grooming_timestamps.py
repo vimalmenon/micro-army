@@ -62,6 +62,7 @@ def test_issue_response_serializes_grooming_timestamps(timestamps):
         "updated_at": None,
         "acceptance_criteria": "",
         "test_notes": "",
+        "ux_reviews": [],
         "picked_at": None,
         "finished_at": None,
     }
@@ -147,6 +148,7 @@ def test_service_get_issue_preserves_fields_with_null_grooming_timestamps(
         "qa_specs_revision": None,
         "acceptance_criteria": "",
         "test_notes": "",
+        "ux_reviews": [],
         "picked_at": None,
         "finished_at": None,
     }

@@ -38,7 +38,10 @@ CREATE TABLE IF NOT EXISTS issues (
     qa_reviewed_at TEXT,
     qa_reviewer TEXT,
     qa_submission_token TEXT,
-    qa_specs_revision TEXT
+    qa_specs_revision TEXT,
+    acceptance_criteria TEXT NOT NULL DEFAULT '',
+    test_notes TEXT NOT NULL DEFAULT '',
+    ux_reviews TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS issue_comments (
@@ -90,6 +93,10 @@ CREATE INDEX IF NOT EXISTS idx_issue_labels_label ON issue_labels(label);
 CREATE INDEX IF NOT EXISTS idx_issue_labels_issue_id ON issue_labels(issue_id);
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_issues_created_at_id ON issues(created_at DESC, id DESC);
+
+ALTER TABLE issues ADD COLUMN IF NOT EXISTS acceptance_criteria TEXT NOT NULL DEFAULT '';
+ALTER TABLE issues ADD COLUMN IF NOT EXISTS test_notes TEXT NOT NULL DEFAULT '';
+ALTER TABLE issues ADD COLUMN IF NOT EXISTS ux_reviews TEXT NOT NULL DEFAULT '[]';
 """
 SCHEMA_SQL = SCHEMA
 

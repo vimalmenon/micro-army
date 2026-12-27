@@ -92,7 +92,8 @@ def test_schema_ddl():
             "id title description state priority parent_id url created_at created_by "
             "started_at completed_at grooming_started_at grooming_completed_at assignee "
             "linear_id qa_verdict qa_findings qa_evidence qa_reviewed_at qa_reviewer "
-            "qa_submission_token qa_specs_revision"
+            "qa_submission_token qa_specs_revision acceptance_criteria test_notes "
+            "ux_reviews"
         ),
         "issue_comments": "id issue_id author body created_at",
         "issue_history": "id issue_id field old_value new_value actor at",

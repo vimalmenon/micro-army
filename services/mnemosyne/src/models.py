@@ -129,6 +129,7 @@ class IssueUpdateRequest(BaseModel):
     priority: int | None = None
     acceptance_criteria: str | None = None
     test_notes: str | None = None
+    ux_reviews: list | None = None
     invalidate_qa: bool = False
     qa_specs_revision: str | None = None
     expected_qa_specs_revision: str | None = None
@@ -234,6 +235,7 @@ class IssueResponse(BaseModel):
     qa_specs_revision: str | None = None
     acceptance_criteria: str = ""
     test_notes: str = ""
+    ux_reviews: list = []
     picked_at: str | None = None
     finished_at: str | None = None
 

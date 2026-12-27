@@ -51,6 +51,7 @@ ISSUE_COLUMNS = (
     "qa_specs_revision",
     "acceptance_criteria",
     "test_notes",
+    "ux_reviews",
 )
 _ISSUE_SELECT = ", ".join(ISSUE_COLUMNS)
 _COMMENT_COLUMNS = ("id", "issue_id", "author", "body", "created_at")
@@ -97,6 +98,18 @@ def _get_test_notes(row) -> str:
         return ""
 
 
+def _get_ux_reviews(row) -> list:
+    """Get ux_reviews from row, parsing the JSON string into a list."""
+    try:
+        value = row["ux_reviews"]
+        if not value:
+            return []
+        parsed = json.loads(value)
+        return parsed if isinstance(parsed, list) else []
+    except (KeyError, IndexError, TypeError, ValueError):
+        return []
+
+
 def _issue_dict(row, labels) -> dict:
     try:
         evidence = json.loads(row["qa_evidence"])
@@ -131,6 +144,7 @@ def _issue_dict(row, labels) -> dict:
         "qa_specs_revision": row["qa_specs_revision"],
         "acceptance_criteria": _get_acceptance_criteria(row),
         "test_notes": _get_test_notes(row),
+        "ux_reviews": _get_ux_reviews(row),
         "picked_at": row["started_at"],
         "finished_at": row["completed_at"],
     }
@@ -471,6 +485,7 @@ def update_issue(
     priority: int | None = None,
     acceptance_criteria: str | None = None,
     test_notes: str | None = None,
+    ux_reviews: list | None = None,
     invalidate_qa: bool = False,
     qa_specs_revision: str | None = None,
     expected_qa_specs_revision: str | None = None,
@@ -478,7 +493,7 @@ def update_issue(
     source: str | None = None,
 ) -> dict:
     if (
-        all(value is None for value in (title, description, parent, priority, acceptance_criteria, test_notes, qa_specs_revision))
+        all(value is None for value in (title, description, parent, priority, acceptance_criteria, test_notes, ux_reviews, qa_specs_revision))
         and not invalidate_qa
     ):
         return {"identifier": identifier}
@@ -533,10 +548,11 @@ def update_issue(
         new_priority = row["priority"] if priority is None else priority
         new_acceptance_criteria = row["acceptance_criteria"] if acceptance_criteria is None else acceptance_criteria
         new_test_notes = row["test_notes"] if test_notes is None else test_notes
+        new_ux_reviews = row["ux_reviews"] if ux_reviews is None else json.dumps(ux_reviews)
         
         conn.execute(
-            "UPDATE issues SET title=%s, description=%s, parent_id=%s, priority=%s, acceptance_criteria=%s, test_notes=%s WHERE id=%s",
-            (new_title, new_description, new_parent, new_priority, new_acceptance_criteria, new_test_notes, identifier),
+            "UPDATE issues SET title=%s, description=%s, parent_id=%s, priority=%s, acceptance_criteria=%s, test_notes=%s, ux_reviews=%s WHERE id=%s",
+            (new_title, new_description, new_parent, new_priority, new_acceptance_criteria, new_test_notes, new_ux_reviews, identifier),
         )
         for field, old, new in (
             ("title", row["title"], new_title),
@@ -545,6 +561,7 @@ def update_issue(
             ("priority", row["priority"], new_priority),
             ("acceptance_criteria", row["acceptance_criteria"], new_acceptance_criteria),
             ("test_notes", row["test_notes"], new_test_notes),
+            ("ux_reviews", row["ux_reviews"], new_ux_reviews),
         ):
             if old != new:
                 _write_history(conn, identifier, field, old, new, "elara")

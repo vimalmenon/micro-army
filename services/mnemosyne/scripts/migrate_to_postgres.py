@@ -63,6 +63,9 @@ ISSUE_COLUMNS = (
     "qa_reviewer",
     "qa_submission_token",
     "qa_specs_revision",
+    "acceptance_criteria",
+    "test_notes",
+    "ux_reviews",
 )
 COMMENT_COLUMNS = ("id", "issue_id", "author", "body", "created_at")
 HISTORY_COLUMNS = ("id", "issue_id", "field", "old_value", "new_value", "actor", "at")
@@ -110,6 +113,9 @@ ISSUE_DEFAULTS: dict[str, object] = {
     "qa_reviewer": None,
     "qa_submission_token": None,
     "qa_specs_revision": None,
+    "acceptance_criteria": "",
+    "test_notes": "",
+    "ux_reviews": "[]",
 }
 
 POSTGRES_SCHEMA = """
@@ -135,7 +141,10 @@ CREATE TABLE IF NOT EXISTS issues (
     qa_reviewed_at TEXT,
     qa_reviewer TEXT,
     qa_submission_token TEXT,
-    qa_specs_revision TEXT
+    qa_specs_revision TEXT,
+    acceptance_criteria TEXT NOT NULL DEFAULT '',
+    test_notes TEXT NOT NULL DEFAULT '',
+    ux_reviews TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS issue_comments (

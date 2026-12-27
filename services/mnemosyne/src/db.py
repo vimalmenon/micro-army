@@ -39,7 +39,10 @@ CREATE TABLE IF NOT EXISTS issues (
     qa_reviewed_at TEXT,
     qa_reviewer TEXT,
     qa_submission_token TEXT,
-    qa_specs_revision   TEXT
+    qa_specs_revision   TEXT,
+    acceptance_criteria TEXT NOT NULL DEFAULT '',
+    test_notes TEXT NOT NULL DEFAULT '',
+    ux_reviews TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS issue_comments (
@@ -179,6 +182,18 @@ def ensure_grooming_timestamp_columns(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE issues ADD COLUMN {name} TEXT")
 
 
+def ensure_issue_text_columns(conn: sqlite3.Connection) -> None:
+    """Add acceptance_criteria, test_notes and ux_reviews columns if missing."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(issues)")}
+    for name, definition in {
+        "acceptance_criteria": "TEXT NOT NULL DEFAULT ''",
+        "test_notes": "TEXT NOT NULL DEFAULT ''",
+        "ux_reviews": "TEXT NOT NULL DEFAULT '[]'",
+    }.items():
+        if name not in columns:
+            conn.execute(f"ALTER TABLE issues ADD COLUMN {name} {definition}")
+
+
 def ensure_paging_index(conn: sqlite3.Connection) -> None:
     """Index the ORDER BY created_at DESC, id DESC paging query.
 
@@ -200,6 +215,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
     ensure_created_by_column(conn)
     ensure_qa_review_columns(conn)
     ensure_grooming_timestamp_columns(conn)
+    ensure_issue_text_columns(conn)
     ensure_paging_index(conn)
 
 
