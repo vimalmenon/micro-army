@@ -185,6 +185,9 @@ def test_submit_review_persists_verdict_and_moves_story(
         "evidence": links,
         "reviewed_at": NOW,
         "reviewer": reviewer,
+        "gap_created": False,
+        "gap_identifier": None,
+        "gap_suggestion": None,
     }
     fields = {
         "qa_verdict": verdict,
@@ -718,6 +721,9 @@ def test_qa_review_route(
         ),
         "reviewed_at": NOW,
         "reviewer": "quality-analyst" if verdict == "pass" else "dev-reviewer",
+        "gap_created": False,
+        "gap_identifier": None,
+        "gap_suggestion": None,
     }
 
 

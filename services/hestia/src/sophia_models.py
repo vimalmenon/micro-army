@@ -484,6 +484,10 @@ class QAReviewRequest(BaseModel):
     evidence: list[str] = []
     agent: str = "quality-analyst"
     submission_token: str | None = None
+    # COM-27: Optional gap creation fields
+    create_gap: bool = False
+    gap_category: str | None = None
+    gap_severity: str | None = None
 
     @field_validator("evidence", mode="before")
     @classmethod
@@ -505,6 +509,10 @@ class QAReviewResponse(BaseModel):
     evidence: list[str] = []
     reviewed_at: str
     reviewer: str
+    # COM-27: Gap creation result
+    gap_created: bool = False
+    gap_identifier: str | None = None
+    gap_suggestion: str | None = None
 
 
 class SuggestFocusResponse(BaseModel):

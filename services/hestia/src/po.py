@@ -1944,6 +1944,9 @@ async def submit_qa_review(
     agent: str = QA_AGENT,
     *,
     submission_token: str | None = None,
+    create_gap: bool = False,
+    gap_category: str | None = None,
+    gap_severity: str | None = None,
 ) -> dict:
     """Record an independent QA verdict and advance or return the story."""
     verdict = verdict.strip().lower()
@@ -2080,10 +2083,34 @@ async def submit_qa_review(
         "evidence": clean_evidence,
         "reviewed_at": now,
         "reviewer": reviewer,
+        "gap_created": False,
+        "gap_identifier": None,
+        "gap_suggestion": None,
     }
     await capture_qa_outcome(review, agent_id=QA_AGENT)
     if verdict == "pass":
         await post_ship_verification.capture_story_completion(identifier, story=story)
+    
+    # COM-27: Create QA gap if requested
+    if create_gap and gap_category:
+        try:
+            from qa_gaps_issues import create_qa_gap
+            from qa_gaps_issues import QAGapCreateRequest
+            
+            gap_request = QAGapCreateRequest(
+                title=f"QA Gap: {gap_category} in {identifier}",
+                description=f"Systemic gap identified during QA review of {identifier}.\n\nFindings: {clean_findings}",
+                category=gap_category,
+                severity=gap_severity or "medium",
+                discovered_in_story=identifier,
+            )
+            gap_result = await create_qa_gap(gap_request)
+            review["gap_created"] = True
+            review["gap_identifier"] = gap_result.get("identifier")
+        except Exception as exc:
+            logger.warning("Failed to create QA gap during review: %s", exc)
+            review["gap_suggestion"] = f"Gap creation failed: {exc}. Please create manually."
+    
     return review
 
 
