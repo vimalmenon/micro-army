@@ -8,7 +8,7 @@ import httpx
 import profile_guardrails
 import scope_profiles
 from agent_lessons import inject_active_lessons, inject_lessons
-from agent_outcomes import SIGNAL_CORRECT, SIGNAL_INCORRECT
+from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_CORRECT, SIGNAL_INCORRECT, SIGNAL_REJECTED
 from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
@@ -557,7 +557,7 @@ async def flag_decision(
         record_outcome,
         "oracle",
         decision_id,
-        SIGNAL_CORRECT if correct else SIGNAL_INCORRECT,
+        SIGNAL_ACCEPTED if correct else SIGNAL_REJECTED,
         note.strip() or stored.get("question") or stored.get("title") or "",
         message=f"could not record agent outcome for {decision_id}",
         level=logging.WARNING,
