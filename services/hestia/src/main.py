@@ -1566,12 +1566,18 @@ async def internal_agent_self_improvement_daily_endpoint(
 )
 async def internal_auto_improvement_proposals_endpoint(
     hours_back: int = 24,
+    agents: str | None = None,
 ) -> dict:
     """Auto-create improvement proposals from agent self-improvement reviews."""
     from auto_improvement_proposals import process_recent_reviews
     
+    # Parse agents parameter (comma-separated list)
+    agent_list = None
+    if agents:
+        agent_list = [a.strip() for a in agents.split(",") if a.strip()]
+    
     try:
-        return await process_recent_reviews(hours_back=hours_back)
+        return await process_recent_reviews(hours_back=hours_back, agents=agent_list)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -6468,6 +6474,152 @@ def custom_openapi() -> dict[str, Any]:
 
 
 app.openapi = custom_openapi
+
+
+# ============================================================================
+# LLM Configuration Endpoints
+# ============================================================================
+
+from llm_config import (
+    create_llm_config,
+    delete_llm_config,
+    get_agent_config,
+    get_effective_config,
+    get_global_default,
+    get_llm_config,
+    list_llm_configs,
+    update_llm_config,
+)
+from llm_config_models import (
+    LLMConfig,
+    LLMConfigCreate,
+    LLMConfigListResponse,
+    LLMConfigUpdate,
+    PROVIDER_MODELS,
+)
+
+
+@app.get(
+    "/api/v1/llm-configs",
+    response_model=LLMConfigListResponse,
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_llm_configs_endpoint(
+    agent_id: str | None = Query(None, description="Filter by agent ID"),
+    provider: str | None = Query(None, description="Filter by provider"),
+    limit: int = Query(50, ge=1, le=100, description="Page size"),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
+) -> LLMConfigListResponse:
+    """List LLM configs with optional filters."""
+    items, total = await list_llm_configs(
+        agent_id=agent_id,
+        provider=provider,
+        limit=limit,
+        offset=offset,
+    )
+    return LLMConfigListResponse(items=items, total=total)
+
+
+@app.get(
+    "/api/v1/llm-configs/{config_id}",
+    response_model=LLMConfig,
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_llm_config_endpoint(config_id: str) -> LLMConfig:
+    """Get a single LLM config by ID."""
+    config = await get_llm_config(config_id)
+    if config is None:
+        raise HTTPException(status_code=404, detail="LLM config not found")
+    return config
+
+
+@app.post(
+    "/api/v1/llm-configs",
+    response_model=LLMConfig,
+    status_code=status.HTTP_201_CREATED,
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def create_llm_config_endpoint(data: LLMConfigCreate) -> LLMConfig:
+    """Create a new LLM config."""
+    return await create_llm_config(data)
+
+
+@app.patch(
+    "/api/v1/llm-configs/{config_id}",
+    response_model=LLMConfig,
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def update_llm_config_endpoint(
+    config_id: str, update: LLMConfigUpdate
+) -> LLMConfig:
+    """Update an LLM config."""
+    result = await update_llm_config(config_id, update)
+    if result is None:
+        raise HTTPException(status_code=404, detail="LLM config not found")
+    return result
+
+
+@app.delete(
+    "/api/v1/llm-configs/{config_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def delete_llm_config_endpoint(config_id: str) -> None:
+    """Delete an LLM config."""
+    deleted = await delete_llm_config(config_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="LLM config not found")
+
+
+@app.get(
+    "/api/v1/llm-configs/global/default",
+    response_model=LLMConfig | None,
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_global_default_endpoint() -> LLMConfig | None:
+    """Get the global default LLM config."""
+    return await get_global_default()
+
+
+@app.get(
+    "/api/v1/llm-configs/agent/{agent_id}",
+    response_model=LLMConfig | None,
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_agent_config_endpoint(agent_id: str) -> LLMConfig | None:
+    """Get the LLM config for a specific agent."""
+    return await get_agent_config(agent_id)
+
+
+@app.get(
+    "/api/v1/llm-configs/agent/{agent_id}/effective",
+    response_model=LLMConfig | None,
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_effective_config_endpoint(agent_id: str) -> LLMConfig | None:
+    """Get the effective LLM config for an agent (agent-specific or global default)."""
+    return await get_effective_config(agent_id)
+
+
+@app.get(
+    "/api/v1/llm-configs/providers",
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_providers_endpoint() -> dict:
+    """List available LLM providers and their models."""
+    return {
+        provider.value: models
+        for provider, models in PROVIDER_MODELS.items()
+    }
 
 
 _AGGREGATED_OPENAPI_CACHE: dict[str, Any] | None = None
