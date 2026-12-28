@@ -972,3 +972,55 @@ def test_postgres_service_has_no_sqlite_dependencies():
         else:
             continue
         assert not set(modules) & {"sqlite3", "db", "psycopg", "psycopg_pool"}
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "stale_revision",
+        "expected_state_mismatch",
+        "grooming_transition",
+    ],
+)
+def test_state_conflict_and_grooming_timestamps_pg(script, scenario):
+    """COM-33: Parametrized tests for state conflict handling and grooming timestamps (Postgres)."""
+    reads = (("FROM issue_comments", (ISSUE,)), ("FROM issue_history", (ISSUE,)))
+    
+    if scenario == "stale_revision":
+        # Stale revision should raise StateConflictError
+        # Revision check happens after reads
+        script(lock_issue(revision="current"), *reads)
+        with pytest.raises(service.StateConflictError, match="activity revision changed"):
+            pg.update_state(ISSUE, "Todo", expected_revision="stale")
+    
+    elif scenario == "expected_state_mismatch":
+        # Wrong expected state should raise StateConflictError
+        # State check happens before reads
+        script(lock_issue(state="Backlog"))
+        with pytest.raises(service.StateConflictError, match="expected 'Todo'"):
+            pg.update_state(ISSUE, "In Progress", expected_state="Todo")
+    
+    elif scenario == "grooming_transition":
+        # Transition to Grooming should set grooming_started_at
+        script(
+            lock_issue(state="Backlog"),
+            (
+                "SET state=%s, started_at=%s, completed_at=%s, grooming_started_at=%s, grooming_completed_at=%s",
+                ("Grooming", None, None, NOW, None, ISSUE),
+            ),
+            *history("state", "Backlog", "Grooming"),
+        )
+        result = pg.update_state(ISSUE, "Grooming")
+        assert result["state"] == "Grooming"
+        
+        # Transition from Grooming should set grooming_completed_at
+        script(
+            lock_issue(state="Grooming", grooming_started_at=NOW),
+            (
+                "SET state=%s, started_at=%s, completed_at=%s, grooming_started_at=%s, grooming_completed_at=%s",
+                ("Todo", None, None, NOW, NOW, ISSUE),
+            ),
+            *history("state", "Grooming", "Todo"),
+        )
+        result = pg.update_state(ISSUE, "Todo")
+        assert result["state"] == "Todo"

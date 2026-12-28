@@ -287,3 +287,61 @@ def test_sqlite_rest_accepts_numeric_cursor_and_label_filter(sqlite_client, head
     assert second["items"][0]["title"] == "First"
     assert second["next_cursor"] is None
     assert sqlite_client.get("/api/v1/issues", params={"cursor": "-1"}, headers=headers).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "stale_revision",
+        "expected_state_mismatch",
+        "grooming_transition",
+    ],
+)
+def test_state_conflict_and_grooming_timestamps(dynamo, scenario):
+    """COM-33: Parametrized tests for state conflict handling and grooming timestamps."""
+    identifier = service.create_issue("Story")["identifier"]
+    
+    if scenario == "stale_revision":
+        # Get initial revision
+        activity = service.get_activity(identifier)
+        stale_revision = activity["revision"]
+        
+        # Make a change to invalidate the revision
+        service.add_comment(identifier, "comment", "tester")
+        
+        # Attempt update with stale revision should fail
+        with pytest.raises(service.StateConflictError, match="activity revision changed"):
+            service.update_state(identifier, "Todo", expected_revision=stale_revision)
+    
+    elif scenario == "expected_state_mismatch":
+        # Issue starts in Backlog
+        issue = service.get_issue(identifier)
+        assert issue["state"] == "Backlog"
+        
+        # Attempt update with wrong expected state should fail
+        with pytest.raises(service.StateConflictError, match="expected 'Todo'"):
+            service.update_state(identifier, "In Progress", expected_state="Todo")
+    
+    elif scenario == "grooming_transition":
+        # Transition to Grooming should set grooming_started_at
+        issue = service.update_state(identifier, "Grooming", expected_state="Backlog")
+        assert issue["grooming_started_at"] is not None
+        assert issue["grooming_completed_at"] is None
+        
+        # Verify history entry was appended
+        activity = service.get_activity(identifier)
+        state_changes = [h for h in activity["history"] if h["field"] == "state"]
+        assert len(state_changes) == 1
+        assert state_changes[0]["old_value"] == "Backlog"
+        assert state_changes[0]["new_value"] == "Grooming"
+        
+        # Transition from Grooming should set grooming_completed_at
+        issue = service.update_state(identifier, "Todo", expected_state="Grooming")
+        assert issue["grooming_completed_at"] is not None
+        
+        # Verify second history entry
+        activity = service.get_activity(identifier)
+        state_changes = [h for h in activity["history"] if h["field"] == "state"]
+        assert len(state_changes) == 2
+        assert state_changes[1]["old_value"] == "Grooming"
+        assert state_changes[1]["new_value"] == "Todo"
