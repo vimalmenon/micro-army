@@ -6642,6 +6642,38 @@ async def test_llm_config_endpoint(request: LLMConfigTestRequest) -> LLMConfigTe
     return await test_llm_connection(request)
 
 
+@app.get(
+    "/api/v1/llm-configs/agents/overview",
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_agents_llm_overview_endpoint() -> dict:
+    """List all agents with their effective LLM configs and inheritance status.
+    
+    Returns each agent's agent-specific config (if any), effective config,
+    and whether it's inherited from global default.
+    """
+    from agent_objectives import ROLE_CATALOG
+    
+    agents = sorted(ROLE_CATALOG.keys())
+    result = []
+    
+    for agent_id in agents:
+        agent_config = await get_agent_config(agent_id)
+        effective = await get_effective_config(agent_id)
+        
+        result.append({
+            "agent_id": agent_id,
+            "agent_name": ROLE_CATALOG[agent_id].get("name", agent_id),
+            "has_override": agent_config is not None,
+            "agent_config": agent_config.model_dump() if agent_config else None,
+            "effective_config": effective.model_dump() if effective else None,
+            "inherited": agent_config is None and effective is not None,
+        })
+    
+    return {"items": result, "total": len(result)}
+
+
 _AGGREGATED_OPENAPI_CACHE: dict[str, Any] | None = None
 
 
