@@ -6488,12 +6488,15 @@ from llm_config import (
     get_global_default,
     get_llm_config,
     list_llm_configs,
+    test_llm_connection,
     update_llm_config,
 )
 from llm_config_models import (
     LLMConfig,
     LLMConfigCreate,
     LLMConfigListResponse,
+    LLMConfigTestRequest,
+    LLMConfigTestResponse,
     LLMConfigUpdate,
     PROVIDER_MODELS,
 )
@@ -6620,6 +6623,23 @@ async def list_providers_endpoint() -> dict:
         provider.value: models
         for provider, models in PROVIDER_MODELS.items()
     }
+
+
+@app.post(
+    "/api/v1/llm-configs/test",
+    response_model=LLMConfigTestResponse,
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+@app.post(
+    "/api/v1/llm-configs/test-connection",
+    response_model=LLMConfigTestResponse,
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def test_llm_config_endpoint(request: LLMConfigTestRequest) -> LLMConfigTestResponse:
+    """Test an LLM connection with the given provider, model, and API key."""
+    return await test_llm_connection(request)
 
 
 _AGGREGATED_OPENAPI_CACHE: dict[str, Any] | None = None
