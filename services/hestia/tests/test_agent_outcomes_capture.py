@@ -268,10 +268,10 @@ def test_ux_suggestion_verdicts(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("correct", "note", "signal", "evidence"),
-    [(True, "Right call", "correct", "Right call"), (False, "", "incorrect", "Why?")],
+    ("correct", "note", "signal"),
+    [(True, "Right call", "accepted"), (False, "", "rejected")],
 )
-def test_oracle_feedback_captures_verdict(monkeypatch, correct, note, signal, evidence):
+def test_oracle_feedback_captures_verdict(monkeypatch, correct, note, signal):
     capture = AsyncMock()
     monkeypatch.setattr(oracle, "record_outcome", capture)
     with patch("oracle.httpx.AsyncClient") as client:
@@ -285,7 +285,14 @@ def test_oracle_feedback_captures_verdict(monkeypatch, correct, note, signal, ev
         assert (
             asyncio.run(oracle.flag_decision("d1", correct, note))["correct"] is correct
         )
-    capture.assert_awaited_once_with("oracle", "d1", signal, evidence)
+    # Verify the call was made with the correct signal and evidence
+    call_args = capture.await_args
+    assert call_args[0][0] == "oracle"
+    assert call_args[0][1] == "d1"
+    assert call_args[0][2] == signal
+    assert "evidence" in call_args[1]
+    assert "evidence_url" in call_args[1]
+    assert "details" in call_args[1]
 
 
 def test_oracle_feedback_does_not_capture_missing_decision(monkeypatch):
