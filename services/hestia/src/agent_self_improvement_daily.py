@@ -455,7 +455,7 @@ def build_agent_review(
         suggestions = suggest_improvements(
             agent_id, metrics, objectives_review, digest_result
         )
-    return {
+    review = {
         "agent_id": agent_id,
         "generated_at": _now(),
         "llm_config": llm_config,
@@ -464,6 +464,9 @@ def build_agent_review(
         "performance_metrics": metrics,
         "suggestions": suggestions,
     }
+    if llm_config:
+        review["llm_config"] = llm_config
+    return review
 
 
 async def run_daily_self_improvement(
@@ -473,6 +476,8 @@ async def run_daily_self_improvement(
     dry_run: bool = False,
 ) -> dict:
     """Run the daily self-improvement digest for all configured agents."""
+    from llm_resolver import resolve_llm_config
+    
     names = enabled_agents(agents)
     digest_run = await run_lessons_digests(
         names, max_lessons=max_lessons, dry_run=dry_run
@@ -499,12 +504,26 @@ async def run_daily_self_improvement(
             outcomes = []
         objectives_review = await review_objectives(name)
         metrics = outcome_metrics(outcomes)
-        llm_config = await resolve_agent_llm_config(name)
+        
+        # Resolve LLM config for this agent
+        try:
+            from llm_resolver import resolve_llm_config
+            llm_resolved = await resolve_llm_config(name)
+            llm_config = {
+                "provider": llm_resolved.provider,
+                "model": llm_resolved.model,
+                "source": llm_resolved.source,
+            }
+        except Exception as exc:
+            logger.warning("Failed to resolve LLM config for %s: %s", name, exc)
+            llm_config = None
+        
         llm_suggestions = None
         if llm_config:
             llm_suggestions = await generate_llm_suggestions(
                 name, metrics, objectives_review, digest_result, llm_config
             )
+        
         review = build_agent_review(
             name,
             digest_result=digest_result,
