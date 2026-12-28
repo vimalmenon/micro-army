@@ -1559,6 +1559,23 @@ async def internal_agent_self_improvement_daily_endpoint(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@app.post(
+    "/api/v1/internal/improvements/auto-proposals",
+    tags=["system"],
+    dependencies=[Depends(require_internal)],
+)
+async def internal_auto_improvement_proposals_endpoint(
+    hours_back: int = 24,
+) -> dict:
+    """Auto-create improvement proposals from agent self-improvement reviews."""
+    from auto_improvement_proposals import process_recent_reviews
+    
+    try:
+        return await process_recent_reviews(hours_back=hours_back)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
 @app.get(
     "/api/v1/agent-registry/records",
     tags=["agents"],

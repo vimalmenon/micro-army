@@ -145,8 +145,8 @@ async def list_improvements(
     reverse = order.lower() == "desc"
     
     if sort == "priority":
-        # P0 > P1 > P2 > P3
-        priority_order = {Priority.P0: 0, Priority.P1: 1, Priority.P2: 2, Priority.P3: 3}
+        # high > medium > low
+        priority_order = {Priority.HIGH: 0, Priority.MEDIUM: 1, Priority.LOW: 2}
         improvements.sort(key=lambda x: priority_order[x.priority], reverse=reverse)
     elif sort == "status":
         status_order = {

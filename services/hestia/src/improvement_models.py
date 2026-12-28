@@ -10,10 +10,9 @@ from pydantic import BaseModel, Field, field_validator
 class Priority(str, Enum):
     """Priority levels for improvements."""
 
-    P0 = "P0"
-    P1 = "P1"
-    P2 = "P2"
-    P3 = "P3"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
 
 
 class Scope(str, Enum):
@@ -43,7 +42,7 @@ class Improvement(BaseModel):
     acceptance_criteria: str = Field(
         ..., min_length=1, description="Acceptance criteria in Given/When/Then format"
     )
-    priority: Priority = Field(..., description="Priority level (P0-P3)")
+    priority: Priority = Field(..., description="Priority level (high/medium/low)")
     category: str = Field(..., min_length=1, description="Category (flexible, can be new)")
     scope: Scope = Field(..., description="Target scope (admin/home/vimalmenon)")
     evidence: str = Field(..., description="Evidence, links, metrics, or rationale")
@@ -79,7 +78,7 @@ class ImprovementCreate(BaseModel):
     acceptance_criteria: str = Field(
         ..., min_length=1, description="Acceptance criteria in Given/When/Then format"
     )
-    priority: Priority = Field(..., description="Priority level (P0-P3)")
+    priority: Priority = Field(..., description="Priority level (high/medium/low)")
     category: str = Field(..., min_length=1, description="Category (flexible, can be new)")
     scope: Scope = Field(..., description="Target scope (admin/home/vimalmenon)")
     evidence: str = Field(..., description="Evidence, links, metrics, or rationale")
@@ -112,7 +111,7 @@ class StoryMapping(BaseModel):
     acceptance_criteria: str = Field(
         ..., min_length=1, description="Story acceptance criteria"
     )
-    priority: Priority = Field(..., description="Story priority")
+    priority: Priority = Field(..., description="Story priority (high/medium/low)")
 
 
 class EpicInput(BaseModel):
