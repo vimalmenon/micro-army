@@ -506,17 +506,7 @@ async def run_daily_self_improvement(
         metrics = outcome_metrics(outcomes)
         
         # Resolve LLM config for this agent
-        try:
-            from llm_resolver import resolve_llm_config
-            llm_resolved = await resolve_llm_config(name)
-            llm_config = {
-                "provider": llm_resolved.provider,
-                "model": llm_resolved.model,
-                "source": llm_resolved.source,
-            }
-        except Exception as exc:
-            logger.warning("Failed to resolve LLM config for %s: %s", name, exc)
-            llm_config = None
+        llm_config = await resolve_agent_llm_config(name)
         
         llm_suggestions = None
         if llm_config:
