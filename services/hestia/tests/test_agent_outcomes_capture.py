@@ -269,7 +269,7 @@ def test_ux_suggestion_verdicts(monkeypatch):
 
 @pytest.mark.parametrize(
     ("correct", "note", "signal", "evidence"),
-    [(True, "Right call", "correct", "Right call"), (False, "", "incorrect", "Why?")],
+    [(True, "Right call", "accepted", "Right call"), (False, "", "rejected", "Why?")],
 )
 def test_oracle_feedback_captures_verdict(monkeypatch, correct, note, signal, evidence):
     capture = AsyncMock()
@@ -287,6 +287,36 @@ def test_oracle_feedback_captures_verdict(monkeypatch, correct, note, signal, ev
         )
     capture.assert_awaited_once_with("oracle", "d1", signal, evidence)
 
+
+
+def test_oracle_feedback_signals_feed_success_rate(monkeypatch):
+    import agent_performance
+
+    captured = []
+
+    async def capture(agent_id, source, signal, evidence):
+        captured.append(
+            {"agent_id": agent_id, "source": source, "signal": signal, "evidence": evidence}
+        )
+
+    monkeypatch.setattr(oracle, "record_outcome", capture)
+    with patch("oracle.httpx.AsyncClient") as client:
+        http = client.return_value.__aenter__.return_value
+        http.get = AsyncMock(
+            return_value=httpx.Response(
+                200, json={"item": {"id": "d1", "question": "Why?"}}
+            )
+        )
+        http.post = AsyncMock(return_value=httpx.Response(200, json={}))
+        asyncio.run(oracle.flag_decision("d1", True, "Right call"))
+        asyncio.run(oracle.flag_decision("d1", False, "Wrong call"))
+
+    assert [item["signal"] for item in captured] == ["accepted", "rejected"]
+    metrics = agent_performance.compute_agent_metrics("oracle", captured)
+    assert metrics["success_total"] == 2
+    assert metrics["success_rate"] == 0.5
+    assert metrics["accepted"] == 1
+    assert metrics["rejected"] == 1
 
 def test_oracle_feedback_does_not_capture_missing_decision(monkeypatch):
     capture = AsyncMock()
