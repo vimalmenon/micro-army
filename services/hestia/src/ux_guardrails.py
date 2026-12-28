@@ -157,6 +157,22 @@ async def record_ux_review_audit(
     await asyncio.wait_for(
         put_item(UX_REVIEW_AUDIT_APP, audit_id, **fields), AUDIT_TIMEOUT
     )
+    
+    # Record outcome for UX-designer agent (COM-28)
+    try:
+        from agent_outcomes import record_outcome
+        await record_outcome(
+            agent_id="ux-designer",
+            source=f"ux-review-{audit_id}",
+            signal="review-audit",
+            timestamp=fields["recorded_at"],
+            evidence=f"UX review audit recorded for profile {profile}: screen={screen}, viewport={viewport}, action={action}, decision={decision}",
+            evidence_url=None,
+            details={"profile": profile, "screen": screen, "viewport": viewport, "action": action, "decision": decision, "suggestion_count": len(suggestion_ids or [])},
+        )
+    except Exception as exc:  # noqa: BLE001 — outcome recording fails soft
+        logger.warning("Failed to record UX-designer review outcome: %s", exc)
+    
     return {"id": audit_id, **fields}
 
 
@@ -515,6 +531,23 @@ async def build_ux_summary(
     summary["suggestion_data_available"] = (
         suggestions is not None and outcomes is not None
     )
+    
+    # Record outcome for UX-designer agent (COM-28)
+    try:
+        from agent_outcomes import record_outcome
+        profile_count = len(entries)
+        await record_outcome(
+            agent_id="ux-designer",
+            source="ux-summary",
+            signal="summary-built",
+            timestamp=captured_at,
+            evidence=f"UX summary built for {profile_count} profiles at {captured_at}",
+            evidence_url=None,
+            details={"profile_count": profile_count, "alerts": len(alerts)},
+        )
+    except Exception as exc:  # noqa: BLE001 — outcome recording fails soft
+        logger.warning("Failed to record UX-designer summary outcome: %s", exc)
+    
     return summary
 
 
