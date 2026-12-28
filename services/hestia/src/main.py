@@ -6216,6 +6216,195 @@ async def update_lead_state(lead_id: str, body: dict):
     return JSONResponse(content=content, status_code=resp.status_code)
 
 
+# ============================================================================
+# Improvement Tracking System
+# ============================================================================
+
+from improvement_models import (
+    ConversionRequest,
+    ConversionResponse,
+    Improvement,
+    ImprovementCreate,
+    ImprovementListResponse,
+    ImprovementUpdate,
+    Priority,
+    Scope,
+    Status,
+)
+from improvements import (
+    create_improvement,
+    get_improvement,
+    list_improvements,
+    update_improvement,
+    update_improvements_batch,
+)
+
+
+@app.get(
+    "/api/v1/improvements",
+    response_model=ImprovementListResponse,
+    tags=["improvements"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_improvements_endpoint(
+    status: str | None = Query(None, description="Filter by status (comma-separated)"),
+    proposer: str | None = Query(None, description="Filter by proposer agent ID"),
+    priority: str | None = Query(None, description="Filter by priority (comma-separated)"),
+    category: str | None = Query(None, description="Filter by category"),
+    scope: str | None = Query(None, description="Filter by scope"),
+    sort: str = Query("created_at", description="Sort field (created_at, priority, status)"),
+    order: str = Query("desc", description="Sort order (asc, desc)"),
+    limit: int = Query(20, ge=1, le=100, description="Page size"),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
+) -> ImprovementListResponse:
+    """List improvements with optional filters and pagination."""
+    # Parse comma-separated filters
+    status_list = None
+    if status:
+        status_list = [Status(s.strip()) for s in status.split(",") if s.strip()]
+    
+    priority_list = None
+    if priority:
+        priority_list = [Priority(p.strip()) for p in priority.split(",") if p.strip()]
+    
+    scope_enum = None
+    if scope:
+        scope_enum = Scope(scope.strip())
+    
+    items, total = await list_improvements(
+        status=status_list,
+        proposer=proposer,
+        priority=priority_list,
+        category=category,
+        scope=scope_enum,
+        sort=sort,
+        order=order,
+        limit=limit,
+        offset=offset,
+    )
+    
+    return ImprovementListResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+@app.get(
+    "/api/v1/improvements/{improvement_id}",
+    response_model=Improvement,
+    tags=["improvements"],
+    dependencies=[Depends(require_admin)],
+)
+async def get_improvement_endpoint(improvement_id: str) -> Improvement:
+    """Get a single improvement by ID."""
+    improvement = await get_improvement(improvement_id)
+    if improvement is None:
+        raise HTTPException(status_code=404, detail="Improvement not found")
+    return improvement
+
+
+@app.post(
+    "/api/v1/improvements",
+    response_model=Improvement,
+    status_code=status.HTTP_201_CREATED,
+    tags=["improvements"],
+    dependencies=[Depends(require_admin)],
+)
+async def create_improvement_endpoint(data: ImprovementCreate) -> Improvement:
+    """Create a new improvement."""
+    return await create_improvement(data)
+
+
+@app.patch(
+    "/api/v1/improvements/{improvement_id}",
+    response_model=Improvement,
+    tags=["improvements"],
+    dependencies=[Depends(require_admin)],
+)
+async def update_improvement_endpoint(
+    improvement_id: str, update: ImprovementUpdate
+) -> Improvement:
+    """Update an improvement (status change, story/epic linking)."""
+    result = await update_improvement(improvement_id, update)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Improvement not found")
+    return result
+
+
+@app.post(
+    "/api/v1/improvements/convert",
+    response_model=ConversionResponse,
+    tags=["improvements"],
+    dependencies=[Depends(require_admin)],
+)
+async def convert_improvements_endpoint(request: ConversionRequest) -> ConversionResponse:
+    """Batch convert approved improvements to epic/stories.
+    
+    This endpoint creates an epic (new or existing) and stories for each improvement,
+    then marks the improvements as converted with links to the created stories.
+    
+    Note: Actual epic/story creation must be handled by the client (admin UI) since
+    that requires integration with Mnemosyne. This endpoint only updates improvement
+    statuses and links.
+    """
+    # Validate all improvements exist and are approved
+    improvements_to_convert = []
+    for improvement_id in request.improvement_ids:
+        improvement = await get_improvement(improvement_id)
+        if improvement is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Improvement {improvement_id} not found",
+            )
+        if improvement.status != Status.APPROVED:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Improvement {improvement_id} is not approved (status: {improvement.status})",
+            )
+        improvements_to_convert.append(improvement)
+    
+    # Validate story mappings match improvement IDs
+    mapped_ids = {story.improvement_id for story in request.stories}
+    requested_ids = set(request.improvement_ids)
+    if mapped_ids != requested_ids:
+        raise HTTPException(
+            status_code=400,
+            detail="Story mappings must match improvement IDs exactly",
+        )
+    
+    # For now, return a placeholder response
+    # In a real implementation, this would:
+    # 1. Create or fetch the epic in Mnemosyne
+    # 2. Create stories in Mnemosyne for each improvement
+    # 3. Update improvements with story_id and epic_id
+    # 4. Mark improvements as converted
+    
+    # Since we don't have Mnemosyne integration yet, we'll just mark them as converted
+    # The actual epic/story creation will be done by the admin UI
+    
+    epic_id = request.epic.id or "pending-epic-creation"
+    story_ids = []
+    
+    for story_mapping in request.stories:
+        # In real implementation, create story in Mnemosyne here
+        # For now, generate placeholder story IDs
+        story_id = f"pending-story-{story_mapping.improvement_id[:8]}"
+        story_ids.append(story_id)
+        
+        # Update improvement with story link
+        await update_improvement(
+            story_mapping.improvement_id,
+            ImprovementUpdate(
+                status=Status.CONVERTED,
+                story_id=story_id,
+                epic_id=epic_id,
+            ),
+        )
+    
+    return ConversionResponse(
+        epic_id=epic_id,
+        story_ids=story_ids,
+        converted_count=len(request.stories),
+    )
+
+
 COGNITO_OAUTH2_SCHEME = "CognitoOAuth2"
 
 
