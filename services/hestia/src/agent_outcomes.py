@@ -122,6 +122,9 @@ async def record_feedback_outcome(
     evidence: str = "",
     *,
     profile: str | None = None,
+    evidence_url: str | None = None,
+    evidence_links: Iterable[object] | None = None,
+    details: dict | None = None,
 ) -> dict | None:
     """Fail-soft capture of an admin feedback verdict into the shared outcome log."""
     if signal not in FEEDBACK_SIGNALS:
@@ -132,6 +135,9 @@ async def record_feedback_outcome(
         if isinstance(evidence, str) and evidence.strip()
         else "admin verdict"
     )
+    outcome_details = {"origin": "admin-feedback", **dict(details or {})}
+    if profile:
+        outcome_details["profile"] = profile
     try:
         return await asyncio.wait_for(
             record_outcome(
@@ -140,10 +146,9 @@ async def record_feedback_outcome(
                 signal=signal,
                 timestamp=timestamp,
                 evidence=short_evidence,
-                details={
-                    "origin": "admin-feedback",
-                    **({"profile": profile} if profile else {}),
-                },
+                evidence_url=evidence_url,
+                evidence_links=evidence_links,
+                details=outcome_details,
                 **({"profile": profile} if profile else {}),
             ),
             timeout=FEEDBACK_CAPTURE_TIMEOUT,
