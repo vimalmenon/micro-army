@@ -6494,7 +6494,10 @@ from llm_config_models import (
     LLMConfig,
     LLMConfigCreate,
     LLMConfigListResponse,
+    LLMConfigTestRequest,
+    LLMConfigTestResponse,
     LLMConfigUpdate,
+    LLMProvider,
     PROVIDER_MODELS,
 )
 
@@ -6660,6 +6663,94 @@ async def list_api_keys_endpoint(
         ],
         "total": len(secrets),
     }
+
+
+@app.post(
+    "/api/v1/llm-configs/test-connection",
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def test_connection_endpoint(request: LLMConfigTestRequest) -> LLMConfigTestResponse:
+    """Test LLM connection with given provider, model, and API key.
+    
+    Returns success/failure with latency info.
+    """
+    import time
+    from infisical_client import get_secret_value
+    
+    # Get the actual API key from Infisical
+    api_key = get_secret_value(request.api_key_ref)
+    if not api_key:
+        return LLMConfigTestResponse(
+            success=False,
+            error=f"API key not found: {request.api_key_ref}",
+        )
+    
+    # Test the connection based on provider
+    start_time = time.time()
+    try:
+        if request.provider == LLMProvider.DEEPSEEK:
+            await _test_deepseek_connection(api_key, request.model)
+        elif request.provider == LLMProvider.ALIBABA:
+            await _test_alibaba_connection(api_key, request.model)
+        else:
+            return LLMConfigTestResponse(
+                success=False,
+                error=f"Unsupported provider: {request.provider}",
+            )
+        
+        latency_ms = (time.time() - start_time) * 1000
+        return LLMConfigTestResponse(
+            success=True,
+            latency_ms=latency_ms,
+        )
+    except Exception as e:
+        latency_ms = (time.time() - start_time) * 1000
+        return LLMConfigTestResponse(
+            success=False,
+            latency_ms=latency_ms,
+            error=str(e),
+        )
+
+
+async def _test_deepseek_connection(api_key: str, model: str) -> None:
+    """Test DeepSeek API connection."""
+    import httpx
+    
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.post(
+            "https://api.deepseek.com/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": "Hello"}],
+                "max_tokens": 5,
+            },
+        )
+        response.raise_for_status()
+
+
+async def _test_alibaba_connection(api_key: str, model: str) -> None:
+    """Test Alibaba (DashScope) API connection."""
+    import httpx
+    
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.post(
+            "https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "input": {"messages": [{"role": "user", "content": "Hello"}]},
+                "parameters": {"max_tokens": 5},
+            },
+        )
+        response.raise_for_status()
 
 
 def _infer_provider_from_key(key: str) -> str | None:

@@ -184,6 +184,35 @@ def list_all_secrets() -> list[dict]:
     return secrets
 
 
+def get_secret_value(secret_key: str) -> str | None:
+    """Get the value of a specific secret by key.
+    
+    Args:
+        secret_key: The secret key name
+        
+    Returns:
+        The secret value if found, None otherwise
+    """
+    access_token = get_access_token()
+    if not access_token:
+        return None
+    
+    # Search in root path first
+    secrets = list_secrets_at_path(access_token, "/")
+    for secret in secrets:
+        if secret.get("secretKey") == secret_key:
+            return secret.get("secretValue")
+    
+    # Search in folders
+    for folder in list_folders(access_token):
+        secrets = list_secrets_at_path(access_token, f"/{folder}")
+        for secret in secrets:
+            if secret.get("secretKey") == secret_key:
+                return secret.get("secretValue")
+    
+    return None
+
+
 def list_secret_crds() -> list[dict]:
     """List InfisicalSecret custom resources across all namespaces."""
     headers = _build_headers()
