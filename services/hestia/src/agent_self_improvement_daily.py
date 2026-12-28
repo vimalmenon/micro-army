@@ -9,9 +9,11 @@ suggests improvements to skills/prompts. All work is fail-soft.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timezone
 
+import llm_config
 from agent_lessons_digest import (
     DEFAULT_DIGEST_LESSONS,
     MAX_DIGEST_OUTCOMES,
@@ -22,16 +24,211 @@ from agent_objectives import ROLE_CATALOG, get_effective_objectives
 from agent_outcomes import list_outcomes
 from clio_client import put_item
 from config import settings
+from llm_config_models import LLMConfigTestRequest
 
 REVIEWS_APP = "agent-self-improvement-reviews"
 OBJECTIVE_REVIEW_TIMEOUT = 5.0
 MAX_SUGGESTIONS = 5
+LLM_REQUEST_TIMEOUT = 20.0
 POSITIVE_SIGNALS = frozenset(
     {"accepted", "correct", "suggestion_verified", "ux_verified", "post_ship_verified"}
 )
 NEGATIVE_SIGNALS = frozenset({"rejected", "incorrect", "suggestion_not_landed"})
+LLM_SYSTEM_PROMPT = (
+    "You review an autonomous agent's recent performance and suggest concise, "
+    "actionable improvements to its prompts, skills, objectives, or data "
+    "collection. Return ONLY a JSON array of objects with keys 'area' and "
+    "'suggestion'. Use areas: prompt, skills, objectives, data, knowledge. "
+    f"Return at most {MAX_SUGGESTIONS} suggestions."
+)
 
 logger = logging.getLogger(__name__)
+
+
+async def get_effective_config(agent_id: str):
+    """Load an agent's effective LLM config from Hestia's LLM config API layer."""
+    return await llm_config.get_effective_config(agent_id)
+
+
+async def get_agent_config(agent_id: str):
+    """Load an agent-specific LLM override."""
+    return await llm_config.get_agent_config(agent_id)
+
+
+async def get_global_default():
+    """Load the global default LLM config."""
+    return await llm_config.get_global_default()
+
+
+def _normalize_llm_config(config: object, agent_id: str) -> dict | None:
+    if config is None:
+        return None
+    if hasattr(config, "model_dump"):
+        data = config.model_dump()
+    elif isinstance(config, dict):
+        data = dict(config)
+    else:
+        data = {
+            "id": getattr(config, "id", None),
+            "provider": getattr(config, "provider", None),
+            "model": getattr(config, "model", None),
+            "api_key_ref": getattr(config, "api_key_ref", None),
+            "agent_id": getattr(config, "agent_id", None),
+        }
+    provider = data.get("provider")
+    provider = getattr(provider, "value", provider)
+    owner_agent = data.get("agent_id")
+    source = "agent" if owner_agent == agent_id else "global"
+    return {
+        "id": data.get("id"),
+        "provider": provider,
+        "model": data.get("model"),
+        "api_key_ref": data.get("api_key_ref"),
+        "agent_id": owner_agent,
+        "source": source,
+        "inherited": source == "global",
+    }
+
+
+async def resolve_agent_llm_config(agent_id: str) -> dict | None:
+    """Resolve an agent's LLM config: agent override, then global default.
+
+    Loads from Hestia's LLM config API layer and fails soft to ``None`` when no
+    configuration is available.
+    """
+    config = None
+    try:
+        config = await get_effective_config(agent_id)
+    except Exception as exc:  # noqa: BLE001 — config lookup fails soft
+        logger.warning("LLM config lookup failed for %s: %s", agent_id, exc)
+    if config is None:
+        try:
+            config = await get_agent_config(agent_id)
+        except Exception as exc:  # noqa: BLE001 — config lookup fails soft
+            logger.warning("agent LLM config lookup failed for %s: %s", agent_id, exc)
+    if config is None:
+        try:
+            config = await get_global_default()
+        except Exception as exc:  # noqa: BLE001 — config lookup fails soft
+            logger.warning("global LLM config lookup failed: %s", exc)
+    return _normalize_llm_config(config, agent_id)
+
+
+def _resolve_api_key(request: LLMConfigTestRequest) -> str | None:
+    return llm_config._resolve_api_key(request)
+
+
+def _provider_chat_url(provider) -> str:
+    return llm_config._provider_chat_url(provider)
+
+
+async def _send_chat_completion(url: str, headers: dict, payload: dict, timeout: float):
+    return await llm_config._send_chat_completion(url, headers, payload, timeout)
+
+
+def _parse_llm_suggestions(raw: object) -> list[dict]:
+    if not isinstance(raw, str):
+        return []
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        if text.startswith("json"):
+            text = text[4:].strip()
+    try:
+        parsed = json.loads(text)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    suggestions: list[dict] = []
+    valid_areas = {"prompt", "skills", "objectives", "data", "knowledge"}
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        suggestion = _strip(item.get("suggestion") or item.get("text"))
+        if not suggestion:
+            continue
+        area = _strip(item.get("area")).casefold() or "prompt"
+        if area not in valid_areas:
+            area = "prompt"
+        suggestions.append({"area": area, "suggestion": suggestion})
+        if len(suggestions) >= MAX_SUGGESTIONS:
+            break
+    return suggestions
+
+
+async def generate_llm_suggestions(
+    agent_id: str,
+    metrics: dict,
+    objectives_review: dict,
+    digest_result: dict,
+    llm_config_dict: dict | None,
+) -> list[dict] | None:
+    """Ask the agent's configured LLM provider for improvement suggestions.
+
+    Returns ``None`` when no config/key is available or the call fails, so the
+    daily digest can fall back to the deterministic rule-based suggestions.
+    """
+    if not llm_config_dict:
+        return None
+    provider = llm_config_dict.get("provider")
+    model = llm_config_dict.get("model")
+    if not provider or not model:
+        return None
+    api_key_ref = _strip(llm_config_dict.get("api_key_ref")) or None
+    try:
+        request = LLMConfigTestRequest(
+            provider=provider,
+            model=model,
+            api_key_ref=api_key_ref,
+        )
+    except Exception as exc:  # noqa: BLE001 — invalid config fails soft
+        logger.warning("invalid LLM config for %s: %s", agent_id, exc)
+        return None
+    api_key = _resolve_api_key(request)
+    if not api_key:
+        return None
+
+    prompt = (
+        f"Agent: {agent_id}\n"
+        f"Performance metrics (JSON): {json.dumps(metrics | {'agent_id': agent_id}, default=str)}\n"
+        f"Objectives review (JSON): {json.dumps(objectives_review, default=str)}\n"
+        f"Digest summary (JSON): {json.dumps(_digest_summary(digest_result), default=str)}\n"
+        "Suggest up to "
+        f"{MAX_SUGGESTIONS} improvements as a JSON array of {{'area', 'suggestion'}}."
+    )
+    payload = {
+        "model": request.model,
+        "messages": [
+            {"role": "system", "content": LLM_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.1,
+        "stream": False,
+    }
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    try:
+        url = _provider_chat_url(request.provider)
+        response = await _send_chat_completion(
+            url, headers, payload, LLM_REQUEST_TIMEOUT
+        )
+    except Exception as exc:  # noqa: BLE001 — LLM call fails soft
+        logger.warning("LLM suggestions failed for %s: %s", agent_id, exc)
+        return None
+    status = getattr(response, "status_code", 0)
+    if not 200 <= status < 300:
+        logger.warning("LLM suggestions for %s returned %s", agent_id, status)
+        return None
+    try:
+        content = response.json()["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        logger.warning("LLM suggestions for %s returned malformed payload: %s", agent_id, exc)
+        return None
+    suggestions = _parse_llm_suggestions(content)
+    return suggestions or None
 
 
 def _now() -> str:
@@ -247,15 +444,21 @@ def build_agent_review(
     digest_result: dict,
     outcomes: list,
     objectives_review: dict,
+    llm_config: dict | None = None,
+    suggestions: list[dict] | None = None,
+    metrics: dict | None = None,
 ) -> dict:
     """Build one agent's daily self-improvement review."""
-    metrics = outcome_metrics(outcomes)
-    suggestions = suggest_improvements(
-        agent_id, metrics, objectives_review, digest_result
-    )
+    if metrics is None:
+        metrics = outcome_metrics(outcomes)
+    if suggestions is None:
+        suggestions = suggest_improvements(
+            agent_id, metrics, objectives_review, digest_result
+        )
     return {
         "agent_id": agent_id,
         "generated_at": _now(),
+        "llm_config": llm_config,
         "digest": _digest_summary(digest_result),
         "objectives_review": objectives_review,
         "performance_metrics": metrics,
@@ -295,11 +498,21 @@ async def run_daily_self_improvement(
             )
             outcomes = []
         objectives_review = await review_objectives(name)
+        metrics = outcome_metrics(outcomes)
+        llm_config = await resolve_agent_llm_config(name)
+        llm_suggestions = None
+        if llm_config:
+            llm_suggestions = await generate_llm_suggestions(
+                name, metrics, objectives_review, digest_result, llm_config
+            )
         review = build_agent_review(
             name,
             digest_result=digest_result,
             outcomes=outcomes,
             objectives_review=objectives_review,
+            llm_config=llm_config,
+            suggestions=llm_suggestions,
+            metrics=metrics,
         )
         stored = False
         if not dry_run:
@@ -309,6 +522,7 @@ async def run_daily_self_improvement(
                     name,
                     agent_id=name,
                     updated_at=review["generated_at"],
+                    llm_config=review["llm_config"],
                     digest=review["digest"],
                     objectives_review=review["objectives_review"],
                     performance_metrics=review["performance_metrics"],
