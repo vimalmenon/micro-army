@@ -1,14 +1,22 @@
 """Clio-backed storage for LLM provider configuration."""
 
 import logging
+import os
+import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
+import httpx
+
 from clio_client import get_item_strict, put_item, query_items
+from config import settings
 from llm_config_models import (
     LLMConfig,
     LLMConfigCreate,
+    LLMConfigTestRequest,
+    LLMConfigTestResponse,
     LLMConfigUpdate,
+    LLMProvider,
 )
 
 APP = "llm-configs"
@@ -220,3 +228,176 @@ async def get_effective_config(agent_id: str) -> LLMConfig | None:
         return agent_config
     
     return await get_global_default()
+
+
+DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
+DEFAULT_ALIBABA_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+DEFAULT_LLM_TEST_TIMEOUT_SECONDS = 15.0
+_PROVIDER_KEY_ENV = {
+    LLMProvider.DEEPSEEK: "DEEPSEEK_API_KEY",
+    LLMProvider.ALIBABA: "DASHSCOPE_API_KEY",
+}
+
+
+def _redact(text: str, key: str | None) -> str:
+    """Remove a secret key from an error message."""
+    if key and text:
+        return text.replace(key, "[redacted]")
+    return text
+
+
+def _llm_test_timeout() -> float:
+    configured = os.getenv("LLM_TEST_TIMEOUT_SECONDS", "").strip()
+    if configured:
+        try:
+            value = float(configured)
+            if value > 0:
+                return value
+        except ValueError:
+            logger.warning("Invalid LLM_TEST_TIMEOUT_SECONDS=%r; using default", configured)
+    return DEFAULT_LLM_TEST_TIMEOUT_SECONDS
+
+
+def _provider_chat_url(provider: LLMProvider) -> str:
+    if provider == LLMProvider.DEEPSEEK:
+        explicit = os.getenv("DEEPSEEK_CHAT_URL", "").strip()
+        if explicit:
+            return explicit
+        base = os.getenv("DEEPSEEK_BASE_URL", DEFAULT_DEEPSEEK_BASE_URL).strip()
+    else:
+        explicit = os.getenv("DASHSCOPE_CHAT_URL", "").strip()
+        if explicit:
+            return explicit
+        base = (os.getenv("DASHSCOPE_BASE_URL") or settings.dashscope_base_url).strip()
+        base = base or DEFAULT_ALIBABA_BASE_URL
+    base = base.rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    return f"{base}/chat/completions"
+
+
+def _resolve_api_key(request: LLMConfigTestRequest) -> str | None:
+    raw_key = (request.api_key or "").strip()
+    if raw_key:
+        return raw_key
+
+    ref = (request.api_key_ref or "").strip()
+    if ref:
+        env_value = os.getenv(ref, "").strip()
+        if env_value:
+            return env_value
+        # Allow references written as settings names (e.g. deepseek_api_key).
+        setting_name = ref.lower()
+        if setting_name in {"deepseek_api_key", "dashscope_api_key"}:
+            configured = getattr(settings, setting_name, "")
+            if configured and configured.strip():
+                return configured.strip()
+        # A direct key-like reference is also usable (caller may have passed a key).
+        if ref.startswith(("sk-", "sk_", "test-")):
+            return ref
+
+    provider_env = _PROVIDER_KEY_ENV.get(request.provider)
+    if provider_env:
+        provider_value = os.getenv(provider_env, "").strip()
+        if provider_value:
+            return provider_value
+        setting_name = provider_env.lower()
+        configured = getattr(settings, setting_name, "")
+        if isinstance(configured, str) and configured.strip():
+            return configured.strip()
+    return None
+
+
+async def _send_chat_completion(
+    url: str,
+    headers: dict[str, str],
+    payload: dict,
+    timeout: float,
+) -> httpx.Response:
+    """Send a minimal chat completion request to test connectivity."""
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        return await client.post(url, json=payload, headers=headers)
+
+
+async def test_llm_connection(request: LLMConfigTestRequest) -> LLMConfigTestResponse:
+    """Test an LLM provider/model/API-key connection and report latency.
+
+    Returns success=false with an explanatory error instead of raising, so the
+    UI can display connection failures inline. latency_ms is always populated
+    (rounded to 0.01 ms) for completed and failed attempts.
+    """
+    started = time.perf_counter()
+    api_key = _resolve_api_key(request)
+    if not api_key:
+        return LLMConfigTestResponse(
+            success=False,
+            latency_ms=0.0,
+            error="API key is required",
+        )
+
+    provider = request.provider
+    url = _provider_chat_url(provider)
+    timeout = _llm_test_timeout()
+    payload = {
+        "model": request.model.strip(),
+        "messages": [{"role": "user", "content": "ping"}],
+        "max_tokens": 1,
+        "stream": False,
+    }
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    try:
+        response = await _send_chat_completion(url, headers, payload, timeout)
+        latency_ms = round((time.perf_counter() - started) * 1000, 2)
+        if 200 <= response.status_code < 300:
+            return LLMConfigTestResponse(
+                success=True,
+                latency_ms=latency_ms,
+                error=None,
+            )
+        detail = _redact((response.text or "").strip(), api_key)[:300]
+        message = f"{provider.value} returned HTTP {response.status_code}"
+        if detail:
+            message = f"{message}: {detail}"
+        return LLMConfigTestResponse(
+            success=False,
+            latency_ms=latency_ms,
+            error=message,
+        )
+    except httpx.TimeoutException:
+        latency_ms = round((time.perf_counter() - started) * 1000, 2)
+        logger.warning("LLM connection test timed out for provider %s", provider.value)
+        return LLMConfigTestResponse(
+            success=False,
+            latency_ms=latency_ms,
+            error=f"{provider.value} connection timed out",
+        )
+    except httpx.HTTPError as exc:
+        latency_ms = round((time.perf_counter() - started) * 1000, 2)
+        message = _redact(str(exc), api_key)
+        logger.warning("LLM connection test failed for provider %s: %s", provider.value, message)
+        return LLMConfigTestResponse(
+            success=False,
+            latency_ms=latency_ms,
+            error=f"{provider.value} connection failed: {message}",
+        )
+    except Exception as exc:
+        latency_ms = round((time.perf_counter() - started) * 1000, 2)
+        message = _redact(str(exc), api_key)
+        logger.warning(
+            "Unexpected LLM connection test error for provider %s: %s",
+            provider.value,
+            message,
+        )
+        return LLMConfigTestResponse(
+            success=False,
+            latency_ms=latency_ms,
+            error=f"{provider.value} connection failed: {message}",
+        )
+
+
+# Convenience alias for callers/tests that refer to test_connection directly.
+test_connection = test_llm_connection

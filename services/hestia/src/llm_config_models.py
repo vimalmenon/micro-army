@@ -99,8 +99,11 @@ class LLMConfigTestRequest(BaseModel):
 
     provider: LLMProvider = Field(..., description="LLM provider")
     model: str = Field(..., min_length=1, description="Model name")
-    api_key_ref: str = Field(
-        ..., min_length=1, description="Reference to API key in Infisical"
+    api_key: Optional[str] = Field(
+        None, description="API key value to test (preferred for connection tests)"
+    )
+    api_key_ref: Optional[str] = Field(
+        None, description="Reference to API key in Infisical or environment variable name"
     )
 
 
