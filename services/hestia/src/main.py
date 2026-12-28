@@ -6642,6 +6642,56 @@ async def test_llm_config_endpoint(request: LLMConfigTestRequest) -> LLMConfigTe
     return await test_llm_connection(request)
 
 
+@app.get(
+    "/api/v1/llm-configs/api-keys",
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_api_keys_endpoint(
+    provider: str | None = Query(None, description="Filter by provider (deepseek, alibaba)"),
+) -> dict:
+    """List available API keys from Infisical secrets.
+    
+    Returns key names and metadata (not actual values) filtered by provider type.
+    """
+    from infisical_client import list_all_secrets
+    
+    secrets = list_all_secrets()
+    
+    # Filter by provider if specified
+    if provider:
+        provider_lower = provider.lower()
+        secrets = [
+            s for s in secrets
+            if provider_lower in s.get("secretKey", "").lower()
+            or provider_lower in s.get("secretPath", "").lower()
+        ]
+    
+    # Return only metadata (not values)
+    return {
+        "items": [
+            {
+                "key": s.get("secretKey"),
+                "path": s.get("secretPath"),
+                "provider": _infer_provider_from_key(s.get("secretKey", "")),
+            }
+            for s in secrets
+            if s.get("secretKey")
+        ],
+        "total": len(secrets),
+    }
+
+
+def _infer_provider_from_key(key: str) -> str | None:
+    """Infer provider from secret key name."""
+    key_lower = key.lower()
+    if "deepseek" in key_lower:
+        return "deepseek"
+    if "alibaba" in key_lower or "qwen" in key_lower or "dashscope" in key_lower:
+        return "alibaba"
+    return None
+
+
 _AGGREGATED_OPENAPI_CACHE: dict[str, Any] | None = None
 
 
