@@ -99,6 +99,9 @@ class Settings:
             "CODE_ANALYSIS_CACHE_DIR", "/var/cache/code-analysis"
         )
     )
+    database_url: str = field(
+        default_factory=lambda: os.getenv("HESTIA_DATABASE_URL", "")
+    )
     vapid_subject: str = field(
         default_factory=lambda: os.getenv(
             "VAPID_SUBJECT", "mailto:vimal.webs@gmail.com"
