@@ -153,7 +153,7 @@ async def _create_improvement(improvement_data: dict) -> dict | None:
         return None
 
 
-async def process_recent_reviews(hours_back: int = 24) -> dict:
+async def process_recent_reviews(hours_back: int = 24, agents: list[str] | None = None) -> dict:
     """Process recent agent reviews and create improvement proposals."""
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours_back)
     
@@ -182,6 +182,11 @@ async def process_recent_reviews(hours_back: int = 24) -> dict:
                 continue
         
         agent_id = review.get("agent_id", "unknown")
+        
+        # Filter by agents if specified
+        if agents and agent_id not in agents:
+            continue
+        
         suggestions = review.get("suggestions", [])
         metrics = review.get("performance_metrics", {})
         

@@ -1566,12 +1566,18 @@ async def internal_agent_self_improvement_daily_endpoint(
 )
 async def internal_auto_improvement_proposals_endpoint(
     hours_back: int = 24,
+    agents: str | None = None,
 ) -> dict:
     """Auto-create improvement proposals from agent self-improvement reviews."""
     from auto_improvement_proposals import process_recent_reviews
     
+    # Parse agents parameter (comma-separated list)
+    agent_list = None
+    if agents:
+        agent_list = [a.strip() for a in agents.split(",") if a.strip()]
+    
     try:
-        return await process_recent_reviews(hours_back=hours_back)
+        return await process_recent_reviews(hours_back=hours_back, agents=agent_list)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
