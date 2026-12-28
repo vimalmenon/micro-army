@@ -53,6 +53,7 @@ from issue_client import (
 from issue_client import get_backlog as _store_get_backlog
 from issue_client import (
     get_issue,
+    list_issues,
     record_qa_review,
     update_assignee,
     update_issue,
@@ -2205,6 +2206,21 @@ async def submit_epic_qa_review(
     else:
         detail += f" findings={clean_findings[:300]}"
     await _audit(f"epic_qa_{verdict}", identifier, detail=detail, timestamp=now)
+    
+    # Record QA outcome for the quality-analyst agent
+    review = {
+        "identifier": identifier,
+        "state": fields["state"],
+        "verdict": verdict,
+        "findings": clean_findings,
+        "evidence": clean_evidence,
+        "reviewed_at": now,
+        "reviewer": reviewer,
+    }
+    try:
+        await capture_qa_outcome(review, agent_id=QA_AGENT)
+    except Exception as exc:  # noqa: BLE001 — outcome capture fails soft
+        logger.warning("Could not capture QA outcome for %s: %s", identifier, exc)
     
     return {
         "identifier": identifier,

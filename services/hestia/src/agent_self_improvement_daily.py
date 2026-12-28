@@ -31,9 +31,18 @@ OBJECTIVE_REVIEW_TIMEOUT = 5.0
 MAX_SUGGESTIONS = 5
 LLM_REQUEST_TIMEOUT = 20.0
 POSITIVE_SIGNALS = frozenset(
-    {"accepted", "correct", "suggestion_verified", "ux_verified", "post_ship_verified"}
+    {
+        "accepted",
+        "correct",
+        "suggestion_verified",
+        "ux_verified",
+        "post_ship_verified",
+        "qa_pass",
+    }
 )
-NEGATIVE_SIGNALS = frozenset({"rejected", "incorrect", "suggestion_not_landed"})
+NEGATIVE_SIGNALS = frozenset(
+    {"rejected", "incorrect", "suggestion_not_landed", "qa_fail"}
+)
 LLM_SYSTEM_PROMPT = (
     "You review an autonomous agent's recent performance and suggest concise, "
     "actionable improvements to its prompts, skills, objectives, or data "
