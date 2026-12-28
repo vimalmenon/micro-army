@@ -20,6 +20,14 @@ async def get_backlog(*, compact: bool = False) -> list[dict]:
     return await _selected().get_backlog()
 
 
+async def list_issues(*, limit: int | None = None) -> list[dict]:
+    """List issues from the selected backend (optional client-side limit)."""
+    issues = await _selected().get_backlog()
+    if limit is not None:
+        return issues[:limit]
+    return issues
+
+
 async def create_issue(
     title: str,
     description: str = "",

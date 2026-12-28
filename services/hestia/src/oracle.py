@@ -8,7 +8,7 @@ import httpx
 import profile_guardrails
 import scope_profiles
 from agent_lessons import inject_active_lessons, inject_lessons
-from agent_outcomes import SIGNAL_CORRECT, SIGNAL_INCORRECT
+from agent_outcomes import SIGNAL_ACCEPTED, SIGNAL_REJECTED
 from agent_outcomes import record_feedback_outcome as record_outcome
 from athena_client import UpstreamError
 from clio_client import get_item, put_item, query_items
@@ -553,12 +553,50 @@ async def flag_decision(
         )
 
     updated = put_response.json().get("item", stored)
+
+    # Build evidence-backed outcome details for the Oracle verdict (COM-30).
+    question = str(stored.get("question") or stored.get("title") or "").strip()
+    answer = str(
+        stored.get("answer")
+        or stored.get("decision")
+        or stored.get("response")
+        or ""
+    ).strip()
+    feedback = note.strip()
+    decision_url = f"https://admin.completeautomate.com/oracle/decisions/{decision_id}"
+
+    evidence_parts = []
+    if question:
+        evidence_parts.append(f"Q: {question[:150]}")
+    if answer:
+        evidence_parts.append(f"A: {answer[:150]}")
+    if feedback:
+        evidence_parts.append(f"Feedback: {feedback[:100]}")
+    evidence_parts.append(f"Verdict: {'correct' if correct else 'incorrect'}")
+    evidence_text = " | ".join(evidence_parts) or "Oracle decision feedback"
+
+    # Tighten acceptance checks: require substantive, evidence-backed feedback.
+    if not (question or answer or feedback) or len(evidence_text.strip()) < 10:
+        logger.warning(
+            "Oracle outcome for %s has insufficient evidence, skipping capture",
+            decision_id,
+        )
+        return _without_app(updated)
+
     await fail_soft_call(
         record_outcome,
         "oracle",
         decision_id,
-        SIGNAL_CORRECT if correct else SIGNAL_INCORRECT,
-        note.strip() or stored.get("question") or stored.get("title") or "",
+        SIGNAL_ACCEPTED if correct else SIGNAL_REJECTED,
+        evidence_text[:300],
+        evidence_url=decision_url,
+        details={
+            "decision_id": decision_id,
+            "question": question[:200] if question else "",
+            "answer": answer[:200] if answer else "",
+            "feedback": feedback[:200] if feedback else "",
+            "verdict": "correct" if correct else "incorrect",
+        },
         message=f"could not record agent outcome for {decision_id}",
         level=logging.WARNING,
     )

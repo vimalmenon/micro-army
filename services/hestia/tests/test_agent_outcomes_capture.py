@@ -269,7 +269,15 @@ def test_ux_suggestion_verdicts(monkeypatch):
 
 @pytest.mark.parametrize(
     ("correct", "note", "signal", "evidence"),
-    [(True, "Right call", "correct", "Right call"), (False, "", "incorrect", "Why?")],
+    [
+        (
+            True,
+            "Right call",
+            "accepted",
+            "Q: Why? | Feedback: Right call | Verdict: correct",
+        ),
+        (False, "", "rejected", "Q: Why? | Verdict: incorrect"),
+    ],
 )
 def test_oracle_feedback_captures_verdict(monkeypatch, correct, note, signal, evidence):
     capture = AsyncMock()
@@ -285,8 +293,126 @@ def test_oracle_feedback_captures_verdict(monkeypatch, correct, note, signal, ev
         assert (
             asyncio.run(oracle.flag_decision("d1", correct, note))["correct"] is correct
         )
-    capture.assert_awaited_once_with("oracle", "d1", signal, evidence)
+    capture.assert_awaited_once_with(
+        "oracle",
+        "d1",
+        signal,
+        evidence,
+        evidence_url="https://admin.completeautomate.com/oracle/decisions/d1",
+        details={
+            "decision_id": "d1",
+            "question": "Why?",
+            "answer": "",
+            "feedback": note,
+            "verdict": "correct" if correct else "incorrect",
+        },
+    )
 
+
+
+def test_oracle_feedback_signals_feed_success_rate(monkeypatch):
+    import agent_performance
+
+    captured = []
+
+    async def capture(agent_id, source, signal, evidence, **_kwargs):
+        captured.append(
+            {"agent_id": agent_id, "source": source, "signal": signal, "evidence": evidence}
+        )
+
+    monkeypatch.setattr(oracle, "record_outcome", capture)
+    with patch("oracle.httpx.AsyncClient") as client:
+        http = client.return_value.__aenter__.return_value
+        http.get = AsyncMock(
+            return_value=httpx.Response(
+                200, json={"item": {"id": "d1", "question": "Why?"}}
+            )
+        )
+        http.post = AsyncMock(return_value=httpx.Response(200, json={}))
+        asyncio.run(oracle.flag_decision("d1", True, "Right call"))
+        asyncio.run(oracle.flag_decision("d1", False, "Wrong call"))
+
+    assert [item["signal"] for item in captured] == ["accepted", "rejected"]
+    metrics = agent_performance.compute_agent_metrics("oracle", captured)
+    assert metrics["success_total"] == 2
+    assert metrics["success_rate"] == 0.5
+    assert metrics["accepted"] == 1
+    assert metrics["rejected"] == 1
+
+
+def test_oracle_feedback_includes_answer_and_skips_insufficient_evidence(monkeypatch, caplog):
+    capture = AsyncMock()
+    monkeypatch.setattr(oracle, "record_outcome", capture)
+    with patch("oracle.httpx.AsyncClient") as client:
+        http = client.return_value.__aenter__.return_value
+        http.get = AsyncMock(
+            side_effect=[
+                httpx.Response(
+                    200,
+                    json={
+                        "item": {
+                            "id": "d2",
+                            "question": "Which option?",
+                            "decision": "Ship option A",
+                        }
+                    },
+                ),
+                httpx.Response(200, json={"item": {"id": "d3", "correct": None}}),
+            ]
+        )
+        http.post = AsyncMock(
+            side_effect=[
+                httpx.Response(200, json={}),
+                httpx.Response(
+                    200, json={"item": {"id": "d3", "correct": True}}
+                ),
+            ]
+        )
+        asyncio.run(oracle.flag_decision("d2", True, "Clear rationale"))
+        with caplog.at_level("WARNING"):
+            result = asyncio.run(oracle.flag_decision("d3", True, ""))
+
+    assert result["correct"] is True
+    capture.assert_awaited_once()
+    args, kwargs = capture.await_args
+    assert args[:4] == (
+        "oracle",
+        "d2",
+        "accepted",
+        "Q: Which option? | A: Ship option A | Feedback: Clear rationale | Verdict: correct",
+    )
+    assert kwargs["evidence_url"] == "https://admin.completeautomate.com/oracle/decisions/d2"
+    assert kwargs["details"]["answer"] == "Ship option A"
+    assert "d3 has insufficient evidence" in caplog.text
+
+
+def test_feedback_adapter_forwards_evidence_url_and_details(monkeypatch):
+    record = AsyncMock(return_value={"id": "o1"})
+    monkeypatch.setattr(agent_outcomes, "record_outcome", record)
+
+    result = asyncio.run(
+        agent_outcomes.record_feedback_outcome(
+            " oracle ",
+            " d1 ",
+            "accepted",
+            "Q: Why? | Verdict: correct",
+            evidence_url="https://admin.completeautomate.com/oracle/decisions/d1",
+            details={"decision_id": "d1", "verdict": "correct"},
+            profile="admin",
+        )
+    )
+
+    assert result == {"id": "o1"}
+    record.assert_awaited_once()
+    _args, kwargs = record.await_args
+    assert kwargs["evidence_url"] == "https://admin.completeautomate.com/oracle/decisions/d1"
+    assert kwargs["details"] == {
+        "origin": "admin-feedback",
+        "decision_id": "d1",
+        "verdict": "correct",
+        "profile": "admin",
+    }
+    assert kwargs["profile"] == "admin"
 
 def test_oracle_feedback_does_not_capture_missing_decision(monkeypatch):
     capture = AsyncMock()
