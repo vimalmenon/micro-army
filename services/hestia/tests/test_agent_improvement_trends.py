@@ -140,13 +140,13 @@ class TestProfileFiltering:
         assert trends.enabled_agents_for_profile([]) == sorted(
             agent_objectives.ROLE_CATALOG
         )
-        assert trends.enabled_agents_for_profile(None, ["seo", "qa"]) == ["qa", "seo"]
+        assert trends.enabled_agents_for_profile(None, ["seo", "knowledge-manager"]) == ["knowledge-manager", "seo"]
 
     def test_ignores_route_param_focus_entries(self):
         enabled = trends.enabled_agents_for_profile(
-            ["route:agents", "param:profile", "focus:seo"], ["seo", "qa"]
+            ["route:agents", "param:profile", "focus:seo"], ["seo", "knowledge-manager"]
         )
-        assert enabled == ["qa", "seo"]
+        assert enabled == ["knowledge-manager", "seo"]
 
 
 class TestBuildTrends:
@@ -259,9 +259,9 @@ class TestBuildTrends:
             AsyncMock(side_effect=Exception("objectives down")),
         )
         result = asyncio.run(
-            trends.build_improvement_trends(["seo", "qa"], range_name="days", now=NOW)
+            trends.build_improvement_trends(["seo", "knowledge-manager"], range_name="days", now=NOW)
         )
-        assert [i["agent_id"] for i in result["items"]] == ["qa", "seo"]
+        assert [i["agent_id"] for i in result["items"]] == ["knowledge-manager", "seo"]
         assert result["range"] == "days"
         assert len(result["items"][0]["buckets"]) == 14
         assert "outcomes unavailable" in result["errors"]
@@ -328,7 +328,7 @@ class TestTrendRoutes:
         assert resp.status_code == 200
         assert resp.json()["items"][0]["agent_id"] == "seo"
         fetch.assert_awaited_once_with(
-            ["seo", "qa"], profile="admin", range_name="days"
+            ["seo", "knowledge-manager"], profile="admin", range_name="days"
         )
 
     def test_trends_route_errors(self, client, admin_headers, monkeypatch):

@@ -40,7 +40,7 @@ FEATURE_KEYS: dict[str, dict[str, object]] = {
     "youtube-script": {"name": "YouTube Script", "aliases": []},
     "code-analyst": {"name": "Code Analyst", "aliases": []},
     "wiki": {"name": "Wiki", "aliases": []},
-    "qa": {"name": "Quality Assurance", "aliases": []},
+    "knowledge-manager": {"name": "Knowledge Manager", "aliases": ["qa", "sophia"]},
     "ux-designer": {"name": "UX Designer", "aliases": ["ux"]},
     "marketing": {"name": "Marketing", "aliases": []},
     "observability": {"name": "Observability", "aliases": []},

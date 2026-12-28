@@ -66,11 +66,11 @@ ROLE_PERFORMANCE_METRICS: dict[str, dict[str, str]] = {
         "description": "Stories independently verified and signed off",
         "unit": "verifications",
     },
-    "sophia": {
-        "key": "assisted_requests",
-        "label": "Requests assisted",
-        "description": "Requests routed or answered through Ask Sophia",
-        "unit": "requests",
+    "knowledge-manager": {
+        "key": "knowledge_operations",
+        "label": "Knowledge operations",
+        "description": "Knowledge updates and retrievals from the wiki",
+        "unit": "operations",
     },
     "blog-writer": {
         "key": "content_deliverables",
@@ -95,12 +95,6 @@ ROLE_PERFORMANCE_METRICS: dict[str, dict[str, str]] = {
         "label": "Decisions guided",
         "description": "Guideline-grounded business decisions and recommendations",
         "unit": "decisions",
-    },
-    "qa": {
-        "key": "grounded_answers",
-        "label": "Grounded answers",
-        "description": "Questions answered from trusted wiki knowledge",
-        "unit": "answers",
     },
 }
 # Keep only real catalog agents and ensure every catalog role has a metric.

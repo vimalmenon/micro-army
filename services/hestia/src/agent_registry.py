@@ -33,7 +33,7 @@ AGENT_REGISTRY_APP = "agents"
 REGISTRY_APP = AGENT_REGISTRY_APP
 # qa is a Q&A feature, not an agent — keep it in ROLE_CATALOG for backward
 # compatibility but exclude it from the registry migration.
-MIGRATION_EXCLUDED_AGENT_IDS = frozenset({"qa"})
+MIGRATION_EXCLUDED_AGENT_IDS = frozenset({"knowledge-manager"})
 MIGRATION_TIMESTAMP_FIELDS = frozenset({"created_at", "updated_at"})
 
 logger = logging.getLogger(__name__)
