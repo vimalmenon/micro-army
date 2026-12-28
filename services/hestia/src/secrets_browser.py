@@ -6,6 +6,93 @@ import infisical_client
 
 MASK = "••••••••"
 _TEMPLATE_KEY_RE = re.compile(r'(index \. "([^"]+)")')
+_API_KEY_RE = re.compile(r"(?i)(api[_-]?key|apikey)")
+_PROVIDER_RE = re.compile(r"(?i)(deepseek|alibaba|dashscope|qwen)")
+
+_PROVIDER_ALIASES: dict[str, str] = {
+    "dashscope": "alibaba",
+    "qwen": "alibaba",
+}
+
+
+def _infer_provider(key: str) -> str | None:
+    """Infer the provider from an API key name."""
+    match = _PROVIDER_RE.search(key)
+    if not match:
+        return None
+    raw = match.group(1).lower()
+    return _PROVIDER_ALIASES.get(raw, raw)
+
+
+def is_api_key(key: str) -> bool:
+    """Return True when the secret key looks like an API key."""
+    return bool(_API_KEY_RE.search(key))
+
+
+def list_api_keys(provider: str | None = None) -> dict:
+    """List Infisical API keys with metadata, optionally filtered by provider.
+
+    Args:
+        provider: Optional provider filter ('deepseek', 'alibaba').
+
+    Returns:
+        Dict with 'api_keys' list, 'count', and 'by_provider' totals.
+    """
+    secrets = infisical_client.list_all_secrets()
+    usage_map = build_usage_map(infisical_client.list_secret_crds())
+
+    items: list[dict] = []
+    for secret in secrets:
+        key = secret.get("secretKey", "")
+        if not is_api_key(key):
+            continue
+
+        inferred = _infer_provider(key)
+        if provider and inferred != provider.lower():
+            continue
+
+        path = secret.get("secretPath", "")
+        value = secret.get("secretValue", "")
+        try:
+            version = int(secret.get("version", 0))
+        except (TypeError, ValueError):
+            version = 0
+
+        used_by: list[dict] = []
+        seen: set[tuple[str, str]] = set()
+        for consumer in usage_map.get(key, []) + usage_map.get(path, []):
+            identity = (consumer.get("namespace", ""), consumer.get("secret", ""))
+            if identity not in seen:
+                seen.add(identity)
+                used_by.append(
+                    {"namespace": identity[0], "secret": identity[1]}
+                )
+
+        items.append(
+            {
+                "key": key,
+                "path": path,
+                "provider": inferred,
+                "version": version,
+                "updated_at": secret.get("updatedAt", ""),
+                "comment": secret.get("secretComment") or "",
+                "masked_value": mask_value(value),
+                "value_length": len(value) if isinstance(value, str) else 0,
+                "used_by": used_by,
+            }
+        )
+
+    items.sort(key=lambda item: (item.get("provider") or "", item["key"]))
+    by_provider: dict[str, int] = {}
+    for item in items:
+        p = item.get("provider") or "unknown"
+        by_provider[p] = by_provider.get(p, 0) + 1
+
+    return {
+        "api_keys": items,
+        "count": len(items),
+        "by_provider": dict(sorted(by_provider.items())),
+    }
 
 
 def mask_value(value: str) -> str:
