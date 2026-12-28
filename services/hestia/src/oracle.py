@@ -553,12 +553,47 @@ async def flag_decision(
         )
 
     updated = put_response.json().get("item", stored)
+    
+    # Build rich evidence for the outcome (COM-30)
+    question = stored.get("question") or stored.get("title") or ""
+    answer = stored.get("answer") or stored.get("response") or ""
+    decision_url = f"https://admin.completeautomate.com/oracle/decisions/{decision_id}"
+    
+    # Build comprehensive evidence text
+    evidence_parts = []
+    if question:
+        evidence_parts.append(f"Q: {question[:150]}")
+    if answer:
+        evidence_parts.append(f"A: {answer[:150]}")
+    if note:
+        evidence_parts.append(f"Feedback: {note[:100]}")
+    evidence_parts.append(f"Verdict: {'correct' if correct else 'incorrect'}")
+    
+    evidence_text = " | ".join(evidence_parts) if evidence_parts else "Oracle decision feedback"
+    
+    # Tighten acceptance checks: require minimum evidence (COM-30)
+    if len(evidence_text.strip()) < 10:
+        logger.warning(
+            "Oracle outcome for %s has insufficient evidence (%d chars), skipping",
+            decision_id,
+            len(evidence_text.strip()),
+        )
+        return _without_app(updated)
+    
     await fail_soft_call(
         record_outcome,
         "oracle",
         decision_id,
         SIGNAL_ACCEPTED if correct else SIGNAL_REJECTED,
-        note.strip() or stored.get("question") or stored.get("title") or "",
+        evidence=evidence_text[:300],
+        evidence_url=decision_url,
+        details={
+            "decision_id": decision_id,
+            "question": question[:200] if question else "",
+            "answer": answer[:200] if answer else "",
+            "feedback": note[:200] if note else "",
+            "verdict": "correct" if correct else "incorrect",
+        },
         message=f"could not record agent outcome for {decision_id}",
         level=logging.WARNING,
     )
