@@ -488,6 +488,22 @@ async def run_gap_scan(*, now: datetime | None = None) -> dict[str, Any]:
         )
     except Exception as exc:  # noqa: BLE001 — scan state is best effort
         logger.warning("could not persist QA gap scan state: %s", exc)
+    
+    # Record outcome for QA agent (COM-27)
+    try:
+        from agent_outcomes import record_outcome
+        await record_outcome(
+            agent_id="qa",
+            source="gap-scan",
+            signal="scan-complete",
+            timestamp=current,
+            evidence=f"QA gap scan completed: {created} created, {updated} updated, {suppressed} suppressed, {len(items)} total",
+            evidence_url=None,
+            details={"created": created, "updated": updated, "suppressed": suppressed, "total": len(items), "by_category": by_category},
+        )
+    except Exception as exc:  # noqa: BLE001 — outcome recording fails soft
+        logger.warning("Failed to record QA gap scan outcome: %s", exc)
+    
     return result
 
 
@@ -570,4 +586,20 @@ async def triage_gap(
         updated["id"],
         **{k: v for k, v in updated.items() if k != "id"},
     )
+    
+    # Record outcome for QA agent (COM-27)
+    try:
+        from agent_outcomes import record_outcome
+        await record_outcome(
+            agent_id="qa",
+            source=f"gap-triage-{gap_id}",
+            signal=f"triage-{action}",
+            timestamp=current,
+            evidence=f"QA gap {gap_id} triaged with action: {action}. Note: {note or 'None'}",
+            evidence_url=None,
+            details={"gap_id": gap_id, "action": action, "status": status},
+        )
+    except Exception as exc:  # noqa: BLE001 — outcome recording fails soft
+        logger.warning("Failed to record QA triage outcome for gap %s: %s", gap_id, exc)
+    
     return updated
