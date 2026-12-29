@@ -352,6 +352,34 @@ def test_routes_are_registered_with_admin_dependency():
         assert ("POST", path) in routes
 
 
+def test_providers_route_precedes_config_id_route():
+    """The literal /providers route must register before /{config_id}.
+
+    Regression guard: FastAPI matches routes in registration order, so if
+    /{config_id} comes first it swallows "providers" as a config_id and the
+    endpoint answers 404 ("LLM config not found"), breaking the LLM config
+    page's provider list.
+    """
+    get_routes = [
+        route
+        for route in main.app.routes
+        if isinstance(route, APIRoute)
+        and "GET" in route.methods
+        and route.path.startswith("/api/v1/llm-configs")
+    ]
+    providers_idx = next(
+        i
+        for i, route in enumerate(get_routes)
+        if route.path == "/api/v1/llm-configs/providers"
+    )
+    config_id_idx = next(
+        i
+        for i, route in enumerate(get_routes)
+        if route.path == "/api/v1/llm-configs/{config_id}"
+    )
+    assert providers_idx < config_id_idx
+
+
 def test_endpoint_delegates_to_connection_test():
     expected = LLMConfigTestResponse(success=True, latency_ms=12.5, error=None)
     request = LLMConfigTestRequest(

@@ -6547,6 +6547,19 @@ async def list_llm_configs_endpoint(
 
 
 @app.get(
+    "/api/v1/llm-configs/providers",
+    tags=["llm-configs"],
+    dependencies=[Depends(require_admin)],
+)
+async def list_providers_endpoint() -> dict:
+    """List available LLM providers and their models."""
+    return {
+        provider.value: models
+        for provider, models in PROVIDER_MODELS.items()
+    }
+
+
+@app.get(
     "/api/v1/llm-configs/{config_id}",
     response_model=LLMConfig,
     tags=["llm-configs"],
@@ -6632,19 +6645,6 @@ async def get_agent_config_endpoint(agent_id: str) -> LLMConfig | None:
 async def get_effective_config_endpoint(agent_id: str) -> LLMConfig | None:
     """Get the effective LLM config for an agent (agent-specific or global default)."""
     return await get_effective_config(agent_id)
-
-
-@app.get(
-    "/api/v1/llm-configs/providers",
-    tags=["llm-configs"],
-    dependencies=[Depends(require_admin)],
-)
-async def list_providers_endpoint() -> dict:
-    """List available LLM providers and their models."""
-    return {
-        provider.value: models
-        for provider, models in PROVIDER_MODELS.items()
-    }
 
 
 @app.post(
