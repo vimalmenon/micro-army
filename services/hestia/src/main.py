@@ -658,6 +658,12 @@ async def lifespan(app: FastAPI):
         await seed_parameters()
     except Exception as exc:
         logger.warning("oracle parameter seeding failed: %s", exc)
+    if settings.database_url:
+        try:
+            from agents_pg import init_schema as init_agents_schema
+            init_agents_schema()
+        except Exception as exc:  # fail-soft: hestia must boot even if Postgres is down
+            logger.warning("agents schema initialization failed: %s", exc)
     if settings.agent_registry_migrate_on_startup:
         try:
             migration = await migrate_existing_agents()

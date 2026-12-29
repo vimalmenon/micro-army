@@ -1,12 +1,11 @@
-"""Configurable agent registry schema and Clio-backed store (COM-32).
+"""Configurable agent registry schema and store (COM-32 / COM-43).
 
 Replaces the hardcoded ``ROLE_CATALOG`` / ``ROLE_HIERARCHY`` as the long-term
 source of truth while staying backward compatible during migration:
 
-- Records live in Clio KV app ``agents`` keyed by ``agent_id`` (Clio now runs
-  on PostgreSQL, so this is the PostgreSQL-backed KV store). Legacy fields
-  ``id`` / ``reports_to`` are kept as mirrors so existing ``/agents`` consumers
-  continue to read the same records.
+- Records live in the configured backend (PostgreSQL when ``HESTIA_DATABASE_URL``
+  is set, Clio KV otherwise). Legacy fields ``id`` / ``reports_to`` are kept as
+  mirrors so existing ``/agents`` consumers continue to read the same records.
 - When a record is missing or partial, defaults are derived from the legacy
   ``ROLE_CATALOG`` / ``ROLE_HIERARCHY`` so existing agents keep working until
   the registry is seeded.
@@ -26,8 +25,12 @@ from agent_objectives import (
     ROLE_RESPONSIBILITIES,
 )
 from clio_client import get_item, put_item, query_items
+from config import settings
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from shared.profiles import STORY_PROFILES
+
+# Flag to determine which backend to use
+USE_POSTGRES = bool(settings.database_url)
 
 AGENT_REGISTRY_APP = "agents"
 REGISTRY_APP = AGENT_REGISTRY_APP
@@ -329,10 +332,20 @@ def validate_registry(records: Iterable[AgentRegistryRecord]) -> None:
 async def get_agent_record(
     agent_id: str, *, include_defaults: bool = True
 ) -> AgentRegistryRecord | None:
-    """Read one registry record from Clio, falling back to the seed record."""
+    """Read one registry record from the configured backend, falling back to the seed record."""
     key = _canonical_agent_id(agent_id)
     if not key:
         return None
+    if USE_POSTGRES:
+        try:
+            from agents_pg import get_agent as pg_get
+            record = await pg_get(key)
+        except Exception as exc:  # noqa: BLE001 — registry read fails soft
+            logger.warning("agent registry read failed for %s: %s", key, exc)
+            record = None
+        if record is not None:
+            return record
+        return default_record(key) if include_defaults else None
     try:
         doc = await get_item(AGENT_REGISTRY_APP, key)
     except Exception as exc:  # noqa: BLE001 — registry read fails soft
@@ -354,6 +367,24 @@ async def list_agent_records(
     When ``profile`` is provided, only records with that profile in
     ``profile_enabled`` are returned.
     """
+    if USE_POSTGRES:
+        try:
+            from agents_pg import list_agents as pg_list
+            records = list(await pg_list(include_deleted=False))
+        except Exception as exc:  # noqa: BLE001 — registry listing fails soft
+            logger.warning("agent registry list failed: %s", exc)
+            records = []
+        if include_defaults:
+            defaults = default_registry()
+            stored_ids = {r.agent_id for r in records}
+            for agent_id in sorted(defaults):
+                if agent_id not in stored_ids:
+                    records.append(defaults[agent_id])
+            records.sort(key=lambda r: r.agent_id)
+        if profile:
+            key = _strip(profile).lower()
+            records = [r for r in records if key in r.profile_enabled]
+        return records
     try:
         items = await query_items(AGENT_REGISTRY_APP)
     except Exception as exc:  # noqa: BLE001 — registry listing fails soft
@@ -389,9 +420,19 @@ async def delete_agent_record(agent_id: str) -> bool:
     """Soft-delete an agent registry record and detach its direct children.
 
     Default records are derived from the legacy catalog, so deletion writes a
-    tombstone document in Clio; list/get readers ignore tombstoned records
+    tombstone document in the backend; list/get readers ignore tombstoned records
     until the id is saved again.
     """
+    if USE_POSTGRES:
+        try:
+            from agents_pg import delete_agent as pg_delete
+            deleted = await pg_delete(agent_id)
+            if deleted:
+                logger.info("deleted agent registry record %s in Postgres", agent_id)
+            return deleted
+        except Exception as exc:  # noqa: BLE001
+            logger.error("agent registry delete failed for %s: %s", agent_id, exc)
+            raise
     key = _canonical_agent_id(agent_id)
     if not key:
         return False
@@ -430,12 +471,28 @@ async def delete_agent_record(agent_id: str) -> bool:
 
 
 async def save_agent_record(record: AgentRegistryRecord | dict[str, Any]) -> AgentRegistryRecord:
-    """Validate and upsert an agent registry record in Clio."""
+    """Validate and upsert an agent registry record in the configured backend."""
     if not isinstance(record, AgentRegistryRecord):
         record = AgentRegistryRecord.model_validate(record)
     existing = await list_agent_records(include_defaults=True)
     others = [item for item in existing if item.agent_id != record.agent_id]
     validate_registry([*others, record])
+    if USE_POSTGRES:
+        try:
+            from agents_pg import (
+                create_agent as pg_create,
+                get_agent as pg_get,
+                update_agent as pg_update,
+            )
+            existing_pg = await pg_get(record.agent_id)
+            if existing_pg is None:
+                await pg_create(record)
+            else:
+                await pg_update(record)
+            return record
+        except Exception as exc:  # noqa: BLE001
+            logger.error("agent registry save failed for %s: %s", record.agent_id, exc)
+            raise
     await put_item(
         AGENT_REGISTRY_APP,
         record.agent_id,
@@ -448,7 +505,21 @@ async def save_agent_record(record: AgentRegistryRecord | dict[str, Any]) -> Age
 async def seed_default_registry(
     *, dry_run: bool = False, overwrite: bool = False
 ) -> dict[str, Any]:
-    """Seed default records into Clio without overwriting existing records."""
+    """Seed default records into the configured backend without overwriting existing records."""
+    if USE_POSTGRES:
+        try:
+            from agents_pg import seed_default_agents as pg_seed
+            result = await pg_seed(overwrite=overwrite)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("agent registry seed failed: %s", exc)
+            raise
+        return {
+            "dry_run": dry_run,
+            "overwrite": overwrite,
+            "total_defaults": result["total_defaults"],
+            "seeded": result["seeded"],
+            "skipped": result["skipped"],
+        }
     defaults = default_registry()
     seeded: list[str] = []
     skipped: list[str] = []
@@ -504,11 +575,30 @@ async def migrate_existing_agents(
 ) -> dict[str, Any]:
     """Migrate the 10 legacy agents from ROLE_CATALOG into the registry store.
 
-    Existing Clio documents are upgraded in place: custom name/role/reports_to
+    Existing documents are upgraded in place: custom name/role/reports_to
     (and any new-schema fields already present) are preserved while missing
     schema fields are filled from the legacy defaults. Records that already
     match the full schema are skipped unless ``overwrite=True``.
     """
+    if USE_POSTGRES:
+        try:
+            from agents_pg import seed_default_agents as pg_seed, init_schema as pg_init
+            pg_init()
+            result = await pg_seed(overwrite=overwrite)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("agent registry migration failed: %s", exc)
+            raise
+        return {
+            "dry_run": dry_run,
+            "overwrite": overwrite,
+            "total": result["total_defaults"],
+            "agent_ids": sorted(default_registry().keys()),
+            "excluded": sorted(MIGRATION_EXCLUDED_AGENT_IDS),
+            "migrated": result["seeded"],
+            "skipped": result["skipped"],
+            "failed": [],
+            "validated": len(result["seeded"]),
+        }
     records = migration_records()
     targets = sorted(records)
     validate_registry(list(records.values()))
