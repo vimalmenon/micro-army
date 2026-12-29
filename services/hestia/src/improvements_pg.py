@@ -4,7 +4,6 @@ import logging
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from config import settings
 from improvement_models import (
     Improvement,
     ImprovementCreate,
@@ -51,8 +50,12 @@ def _now() -> str:
 
 def init_schema() -> None:
     """Initialize the improvements table schema."""
-    with get_connection() as conn:
-        conn.execute(SCHEMA)
+    try:
+        with get_connection() as conn:
+            conn.execute(SCHEMA)
+    except Exception:
+        logger.exception("Failed to initialize improvements schema")
+        raise
 
 
 async def create_improvement(data: ImprovementCreate) -> Improvement:
@@ -82,30 +85,34 @@ async def create_improvement(data: ImprovementCreate) -> Improvement:
         updated_at=now,
     )
     
-    with get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO improvements (
-                id, title, description, acceptance_criteria, priority, category,
-                scope, evidence, proposer, status, created_at, updated_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                improvement.id,
-                improvement.title,
-                improvement.description,
-                improvement.acceptance_criteria,
-                improvement.priority.value,
-                improvement.category,
-                improvement.scope.value,
-                improvement.evidence,
-                improvement.proposer,
-                improvement.status.value,
-                improvement.created_at,
-                improvement.updated_at,
-            ),
-        )
-    
+    try:
+        with get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO improvements (
+                    id, title, description, acceptance_criteria, priority, category,
+                    scope, evidence, proposer, status, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    improvement.id,
+                    improvement.title,
+                    improvement.description,
+                    improvement.acceptance_criteria,
+                    improvement.priority.value,
+                    improvement.category,
+                    improvement.scope.value,
+                    improvement.evidence,
+                    improvement.proposer,
+                    improvement.status.value,
+                    improvement.created_at,
+                    improvement.updated_at,
+                ),
+            )
+    except Exception:
+        logger.exception("Failed to insert improvement %s", improvement_id)
+        raise
+
     return improvement
 
 
@@ -118,11 +125,15 @@ async def get_improvement(improvement_id: str) -> Improvement | None:
     Returns:
         The improvement if found, None otherwise
     """
-    with get_connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM improvements WHERE id = %s",
-            (improvement_id,),
-        ).fetchone()
+    try:
+        with get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM improvements WHERE id = %s",
+                (improvement_id,),
+            ).fetchone()
+    except Exception:
+        logger.exception("Failed to fetch improvement %s", improvement_id)
+        raise
     
     if row is None:
         return None
@@ -193,24 +204,28 @@ async def list_improvements(
     # Validate order
     order = "DESC" if order.lower() == "desc" else "ASC"
     
-    with get_connection() as conn:
-        # Get total count
-        count_row = conn.execute(
-            f"SELECT COUNT(*) FROM improvements WHERE {where_clause}",
-            params,
-        ).fetchone()
-        total = count_row[0] if count_row else 0
-        
-        # Get paginated results
-        rows = conn.execute(
-            f"""
-            SELECT * FROM improvements
-            WHERE {where_clause}
-            ORDER BY {sort} {order}
-            LIMIT %s OFFSET %s
-            """,
-            params + [limit, offset],
-        ).fetchall()
+    try:
+        with get_connection() as conn:
+            # Get total count
+            count_row = conn.execute(
+                f"SELECT COUNT(*) FROM improvements WHERE {where_clause}",
+                params,
+            ).fetchone()
+            total = count_row[0] if count_row else 0
+
+            # Get paginated results
+            rows = conn.execute(
+                f"""
+                SELECT * FROM improvements
+                WHERE {where_clause}
+                ORDER BY {sort} {order}
+                LIMIT %s OFFSET %s
+                """,
+                params + [limit, offset],
+            ).fetchall()
+    except Exception:
+        logger.exception("Failed to list improvements")
+        raise
     
     improvements = [_row_to_improvement(row) for row in rows]
     return improvements, total
@@ -255,11 +270,15 @@ async def update_improvement(
     params.append(now)
     params.append(improvement_id)
     
-    with get_connection() as conn:
-        conn.execute(
-            f"UPDATE improvements SET {', '.join(updates)} WHERE id = %s",
-            params,
-        )
+    try:
+        with get_connection() as conn:
+            conn.execute(
+                f"UPDATE improvements SET {', '.join(updates)} WHERE id = %s",
+                params,
+            )
+    except Exception:
+        logger.exception("Failed to update improvement %s", improvement_id)
+        raise
     
     updated = await get_improvement(improvement_id)
     return updated
@@ -274,12 +293,16 @@ async def delete_improvement(improvement_id: str) -> bool:
     Returns:
         True if deleted, False if not found
     """
-    with get_connection() as conn:
-        result = conn.execute(
-            "DELETE FROM improvements WHERE id = %s",
-            (improvement_id,),
-        )
-        return result.rowcount > 0
+    try:
+        with get_connection() as conn:
+            result = conn.execute(
+                "DELETE FROM improvements WHERE id = %s",
+                (improvement_id,),
+            )
+            return result.rowcount > 0
+    except Exception:
+        logger.exception("Failed to delete improvement %s", improvement_id)
+        raise
 
 
 def _row_to_improvement(row) -> Improvement:
