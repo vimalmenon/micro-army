@@ -6264,6 +6264,7 @@ from improvement_models import (
 )
 from improvements import (
     create_improvement,
+    delete_improvement,
     get_improvement,
     list_improvements,
     update_improvement,
@@ -6357,6 +6358,19 @@ async def update_improvement_endpoint(
     if result is None:
         raise HTTPException(status_code=404, detail="Improvement not found")
     return result
+
+
+@app.delete(
+    "/api/v1/improvements/{improvement_id}",
+    tags=["improvements"],
+    dependencies=[Depends(require_admin)],
+)
+async def delete_improvement_endpoint(improvement_id: str) -> dict:
+    """Delete an improvement by ID."""
+    deleted = await delete_improvement(improvement_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Improvement not found")
+    return {"id": improvement_id, "deleted": True}
 
 
 @app.post(
