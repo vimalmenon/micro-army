@@ -66,7 +66,7 @@ ROLE_PERFORMANCE_METRICS: dict[str, dict[str, str]] = {
         "description": "Stories independently verified and signed off",
         "unit": "verifications",
     },
-    "knowledge-manager": {
+    "quality-assurance": {
         "key": "knowledge_operations",
         "label": "Knowledge operations",
         "description": "Knowledge updates and retrievals from the wiki",

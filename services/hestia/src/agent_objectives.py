@@ -24,9 +24,9 @@ _CLIO_ERRORS = (UpstreamError, httpx.HTTPError, JSONDecodeError)
 # 11 active agents are migrated into the configurable registry in
 # agent_registry.py (COM-32 / COM-37).
 ROLE_CATALOG: dict[str, dict] = {
-    "knowledge-manager": {
-        "name": "Knowledge Manager",
-        "role": "Knowledge manager: update and retrieve knowledge from the wiki",
+    "quality-assurance": {
+        "name": "Quality Assurance",
+        "role": "Quality Assurance: update and retrieve knowledge from the wiki",
         "responsibilities": (
             "Update wiki with new knowledge from completed work",
             "Retrieve and answer questions from trusted knowledge",
@@ -135,7 +135,7 @@ ROLE_HIERARCHY: dict[str, str | None] = {
     "quality-analyst": "product-owner",
     "seo": "product-owner",
     "ux-designer": "product-owner",
-    "knowledge-manager": "oracle",
+    "quality-assurance": "oracle",
     "blog-writer": "oracle",
     "youtube-script": "oracle",
     "marketing": "oracle",
@@ -144,9 +144,9 @@ ROLE_HIERARCHY: dict[str, str | None] = {
 AGENT_ALIASES = {
     "po": "product-owner",
     "apollo": "code-analyst",
-    "sophia": "knowledge-manager",
-    "ask-sophia": "knowledge-manager",
-    "qa": "knowledge-manager",
+    "sophia": "quality-assurance",
+    "ask-sophia": "quality-assurance",
+    "qa": "quality-assurance",
     "content-strategy": "content-strategist",
     "seo-agent": "seo",
 }

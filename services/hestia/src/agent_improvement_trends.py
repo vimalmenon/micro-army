@@ -103,7 +103,7 @@ AGENT_PROFILE_KEYWORDS: dict[str, tuple[str, ...]] = {
         "strategy",
         "platform maturity",
     ),
-    "knowledge-manager": ("knowledge", "internal operations", "support", "console", "documentation"),
+    "quality-assurance": ("knowledge", "internal operations", "support", "console", "documentation"),
 }
 
 
