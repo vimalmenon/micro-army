@@ -1,7 +1,7 @@
 """Tests for Postgres-backed improvements CRUD operations (COM-36)."""
 
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from datetime import datetime, timezone
 
 from improvements_pg import (
@@ -407,3 +407,202 @@ def test_improvement_update_model_optional_fields():
     assert update_with_values.status == Status.APPROVED
     assert update_with_values.story_id == "story-123"
     assert update_with_values.epic_id == "epic-456"
+
+
+@pytest.mark.asyncio
+async def test_list_improvements_invalid_sort_field_fallback(mock_conn):
+    """Test that invalid sort field falls back to created_at."""
+    mock_conn.execute.return_value.fetchone.return_value = (0,)
+    mock_conn.execute.return_value.fetchall.return_value = []
+
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.return_value.__enter__ = MagicMock(return_value=mock_conn)
+        mock_get_conn.return_value.__exit__ = MagicMock(return_value=False)
+
+        items, total = await list_improvements(sort="invalid_field")
+
+        assert total == 0
+        calls = mock_conn.execute.call_args_list
+        assert len(calls) >= 2
+        query = calls[1][0][0]
+        assert "ORDER BY created_at" in query
+
+
+@pytest.mark.asyncio
+async def test_update_improvement_no_updates_returns_existing(mock_conn):
+    """Test that update with no fields returns existing improvement."""
+    mock_row = (
+        "test-id",
+        "Test",
+        "Desc",
+        "AC",
+        "high",
+        "cat",
+        "admin",
+        "ev",
+        "oracle",
+        "proposed",
+        "2026-01-01T00:00:00+00:00",
+        "2026-01-01T00:00:00+00:00",
+        None,
+        None,
+    )
+    mock_conn.execute.return_value.fetchone.return_value = mock_row
+
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.return_value.__enter__ = MagicMock(return_value=mock_conn)
+        mock_get_conn.return_value.__exit__ = MagicMock(return_value=False)
+
+        result = await update_improvement("test-id", ImprovementUpdate())
+
+        assert result is not None
+        assert result.id == "test-id"
+
+
+def test_init_schema_handles_connection_error():
+    """Test that init_schema logs and re-raises connection errors."""
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.side_effect = RuntimeError("connection failed")
+        with pytest.raises(RuntimeError, match="connection failed"):
+            init_schema()
+
+
+@pytest.mark.asyncio
+async def test_create_improvement_handles_database_error():
+    """Test that create_improvement logs and re-raises insert errors."""
+    data = ImprovementCreate(
+        title="Test",
+        description="Desc",
+        acceptance_criteria="AC",
+        priority=Priority.HIGH,
+        category="cat",
+        scope=Scope.ADMIN,
+        evidence="ev",
+        proposer="oracle",
+    )
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.side_effect = RuntimeError("insert failed")
+        with pytest.raises(RuntimeError, match="insert failed"):
+            await create_improvement(data)
+
+
+@pytest.mark.asyncio
+async def test_get_improvement_handles_database_error():
+    """Test that get_improvement logs and re-raises query errors."""
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.side_effect = RuntimeError("query failed")
+        with pytest.raises(RuntimeError, match="query failed"):
+            await get_improvement("test-id")
+
+
+@pytest.mark.asyncio
+async def test_list_improvements_handles_database_error():
+    """Test that list_improvements logs and re-raises query errors."""
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.side_effect = RuntimeError("list failed")
+        with pytest.raises(RuntimeError, match="list failed"):
+            await list_improvements()
+
+
+@pytest.mark.asyncio
+async def test_update_improvement_handles_database_error():
+    """Test that update_improvement logs and re-raises update errors."""
+    existing = Improvement(
+        id="test-id",
+        title="Test",
+        description="Desc",
+        acceptance_criteria="AC",
+        priority=Priority.HIGH,
+        category="cat",
+        scope=Scope.ADMIN,
+        evidence="ev",
+        proposer="oracle",
+        status=Status.PROPOSED,
+        created_at="2026-01-01T00:00:00+00:00",
+        updated_at="2026-01-01T00:00:00+00:00",
+    )
+    with patch(
+        "improvements_pg.get_improvement", new=AsyncMock(return_value=existing)
+    ):
+        with patch("improvements_pg.get_connection") as mock_get_conn:
+            mock_get_conn.side_effect = RuntimeError("update failed")
+            with pytest.raises(RuntimeError, match="update failed"):
+                await update_improvement(
+                    "test-id", ImprovementUpdate(status=Status.APPROVED)
+                )
+
+
+@pytest.mark.asyncio
+async def test_delete_improvement_handles_database_error():
+    """Test that delete_improvement logs and re-raises delete errors."""
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.side_effect = RuntimeError("delete failed")
+        with pytest.raises(RuntimeError, match="delete failed"):
+            await delete_improvement("test-id")
+
+
+@pytest.mark.asyncio
+async def test_list_improvements_sorts_by_created_at_desc_default(mock_conn):
+    """Test default sort is created_at descending."""
+    mock_conn.execute.return_value.fetchone.return_value = (0,)
+    mock_conn.execute.return_value.fetchall.return_value = []
+
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.return_value.__enter__ = MagicMock(return_value=mock_conn)
+        mock_get_conn.return_value.__exit__ = MagicMock(return_value=False)
+
+        await list_improvements()
+
+        query = mock_conn.execute.call_args_list[1][0][0]
+        assert "ORDER BY created_at DESC" in query
+
+
+@pytest.mark.asyncio
+async def test_list_improvements_sorts_ascending(mock_conn):
+    """Test list_improvements supports ascending order."""
+    mock_conn.execute.return_value.fetchone.return_value = (0,)
+    mock_conn.execute.return_value.fetchall.return_value = []
+
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.return_value.__enter__ = MagicMock(return_value=mock_conn)
+        mock_get_conn.return_value.__exit__ = MagicMock(return_value=False)
+
+        await list_improvements(order="asc")
+
+        query = mock_conn.execute.call_args_list[1][0][0]
+        assert "ORDER BY created_at ASC" in query
+
+
+@pytest.mark.asyncio
+async def test_list_improvements_sorts_by_priority_and_status(mock_conn):
+    """Test list_improvements supports sorting by priority and status."""
+    mock_conn.execute.return_value.fetchone.return_value = (0,)
+    mock_conn.execute.return_value.fetchall.return_value = []
+
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.return_value.__enter__ = MagicMock(return_value=mock_conn)
+        mock_get_conn.return_value.__exit__ = MagicMock(return_value=False)
+
+        await list_improvements(sort="priority", order="asc")
+        priority_query = mock_conn.execute.call_args_list[1][0][0]
+        assert "ORDER BY priority ASC" in priority_query
+
+        await list_improvements(sort="status", order="desc")
+        status_query = mock_conn.execute.call_args_list[3][0][0]
+        assert "ORDER BY status DESC" in status_query
+
+
+@pytest.mark.asyncio
+async def test_list_improvements_invalid_order_falls_back_to_asc(mock_conn):
+    """Test non-desc order values fall back to ASC."""
+    mock_conn.execute.return_value.fetchone.return_value = (0,)
+    mock_conn.execute.return_value.fetchall.return_value = []
+
+    with patch("improvements_pg.get_connection") as mock_get_conn:
+        mock_get_conn.return_value.__enter__ = MagicMock(return_value=mock_conn)
+        mock_get_conn.return_value.__exit__ = MagicMock(return_value=False)
+
+        await list_improvements(order="nonsense")
+
+        query = mock_conn.execute.call_args_list[1][0][0]
+        assert "ORDER BY created_at ASC" in query
