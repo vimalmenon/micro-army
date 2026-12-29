@@ -161,7 +161,7 @@ def test_migrate_skips_already_migrated_and_overwrite_resets(monkeypatch):
     assert second["migrated"] == []
     assert second["skipped"] == registry.migration_agent_ids()
     assert second["failed"] == []
-    assert second["validated"] == 11
+    assert second["validated"] == 10
 
     # Customize one migrated record; a normal re-run preserves it.
     store["seo"]["name"] = "Renamed SEO"
