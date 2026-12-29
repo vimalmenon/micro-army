@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from agent_objectives import AGENT_ALIASES, ROLE_CATALOG, ROLE_HIERARCHY, ROLE_RESPONSIBILITIES
-from agent_registry import AgentRegistryRecord, serialize_record
+from agent_registry import AgentRegistryRecord
 from pg_store import get_connection
 from shared.profiles import STORY_PROFILES
 
@@ -21,23 +21,27 @@ logger = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agents (
-    agent_id TEXT PRIMARY KEY,
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    agent_id TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
-    role TEXT NOT NULL,
-    responsibilities JSONB NOT NULL DEFAULT '[]',
-    parent_id TEXT REFERENCES agents(agent_id) ON DELETE SET NULL,
-    profile_enabled JSONB NOT NULL DEFAULT '["admin", "completeautomate", "vimalmenon"]',
-    objectives JSONB NOT NULL DEFAULT '[]',
-    lessons_enabled BOOLEAN NOT NULL DEFAULT true,
-    inherits_objectives BOOLEAN NOT NULL DEFAULT true,
-    deleted BOOLEAN NOT NULL DEFAULT false,
+    role TEXT,
+    responsibilities JSONB NOT NULL DEFAULT '[]'::jsonb,
+    parent_id UUID REFERENCES agents(id) ON DELETE SET NULL,
+    profile_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    objectives JSONB NOT NULL DEFAULT '[]'::jsonb,
+    lessons_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    inherits_objectives BOOLEAN NOT NULL DEFAULT TRUE,
+    deleted BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_agents_agent_id ON agents(agent_id);
 CREATE INDEX IF NOT EXISTS idx_agents_parent_id ON agents(parent_id);
 CREATE INDEX IF NOT EXISTS idx_agents_deleted ON agents(deleted);
 """
+
+DOWN_MIGRATION_SQL = "DROP TABLE IF EXISTS agents CASCADE"
 
 
 def _now() -> str:
@@ -58,6 +62,12 @@ def init_schema() -> None:
     """Initialize the agents table schema."""
     with get_connection() as conn:
         conn.execute(SCHEMA)
+
+
+def down_migration() -> None:
+    """Drop the agents table (reversible migration)."""
+    with get_connection() as conn:
+        conn.execute(DOWN_MIGRATION_SQL)
 
 
 def _seed_objectives(agent_id: str, responsibilities: list[str]) -> list[dict[str, Any]]:
@@ -112,16 +122,47 @@ def default_registry() -> dict[str, AgentRegistryRecord]:
     }
 
 
+def _profile_enabled_to_bool(value: Any) -> bool:
+    """Normalize registry profile_enabled values to the schema boolean."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (list, tuple, set)):
+        return bool(value)
+    return bool(value)
+
+
+def _profile_enabled_from_row(value: Any) -> list[str]:
+    """Convert the DB profile_enabled boolean to a registry profile list."""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, tuple):
+        return list(value)
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            if isinstance(parsed, list):
+                return parsed
+        except (json.JSONDecodeError, TypeError):
+            pass
+        return list(STORY_PROFILES) if value.lower() in ("true", "t", "1") else []
+    if value:
+        return list(STORY_PROFILES)
+    return []
+
+
 def _row_to_record(row: tuple) -> AgentRegistryRecord | None:
     """Convert a database row to an AgentRegistryRecord."""
     try:
+        parent_id = row[4]
+        if parent_id is not None and not isinstance(parent_id, str):
+            parent_id = str(parent_id)
         return AgentRegistryRecord(
             agent_id=row[0],
             name=row[1],
-            role=row[2],
+            role=row[2] or "",
             responsibilities=row[3] if isinstance(row[3], list) else json.loads(row[3]),
-            parent_id=row[4],
-            profile_enabled=row[5] if isinstance(row[5], list) else json.loads(row[5]),
+            parent_id=parent_id,
+            profile_enabled=_profile_enabled_from_row(row[5]),
             objectives=row[6] if isinstance(row[6], list) else json.loads(row[6]),
             lessons_enabled=row[7],
             inherits_objectives=row[8],
@@ -140,7 +181,11 @@ async def create_agent(record: AgentRegistryRecord) -> AgentRegistryRecord:
                 agent_id, name, role, responsibilities, parent_id,
                 profile_enabled, objectives, lessons_enabled, inherits_objectives,
                 created_at, updated_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ) VALUES (
+                %s, %s, %s, %s::jsonb,
+                (SELECT id FROM agents WHERE agent_id = %s),
+                %s, %s::jsonb, %s, %s, %s, %s
+            )
             """,
             (
                 record.agent_id,
@@ -148,7 +193,7 @@ async def create_agent(record: AgentRegistryRecord) -> AgentRegistryRecord:
                 record.role,
                 json.dumps(record.responsibilities),
                 record.parent_id,
-                json.dumps(record.profile_enabled),
+                _profile_enabled_to_bool(record.profile_enabled),
                 json.dumps(record.objectives),
                 record.lessons_enabled,
                 record.inherits_objectives,
@@ -165,10 +210,12 @@ async def get_agent(agent_id: str) -> AgentRegistryRecord | None:
     with get_connection() as conn:
         row = conn.execute(
             """
-            SELECT agent_id, name, role, responsibilities, parent_id,
-                   profile_enabled, objectives, lessons_enabled, inherits_objectives
-            FROM agents
-            WHERE agent_id = %s AND deleted = false
+            SELECT a.agent_id, a.name, a.role, a.responsibilities,
+                   p.agent_id AS parent_id, a.profile_enabled, a.objectives,
+                   a.lessons_enabled, a.inherits_objectives
+            FROM agents a
+            LEFT JOIN agents p ON p.id = a.parent_id
+            WHERE a.agent_id = %s AND a.deleted = false
             """,
             (key,),
         ).fetchone()
@@ -187,20 +234,24 @@ async def list_agents(
         if include_deleted:
             rows = conn.execute(
                 """
-                SELECT agent_id, name, role, responsibilities, parent_id,
-                       profile_enabled, objectives, lessons_enabled, inherits_objectives
-                FROM agents
-                ORDER BY agent_id
+                SELECT a.agent_id, a.name, a.role, a.responsibilities,
+                       p.agent_id AS parent_id, a.profile_enabled, a.objectives,
+                       a.lessons_enabled, a.inherits_objectives
+                FROM agents a
+                LEFT JOIN agents p ON p.id = a.parent_id
+                ORDER BY a.agent_id
                 """
             ).fetchall()
         else:
             rows = conn.execute(
                 """
-                SELECT agent_id, name, role, responsibilities, parent_id,
-                       profile_enabled, objectives, lessons_enabled, inherits_objectives
-                FROM agents
-                WHERE deleted = false
-                ORDER BY agent_id
+                SELECT a.agent_id, a.name, a.role, a.responsibilities,
+                       p.agent_id AS parent_id, a.profile_enabled, a.objectives,
+                       a.lessons_enabled, a.inherits_objectives
+                FROM agents a
+                LEFT JOIN agents p ON p.id = a.parent_id
+                WHERE a.deleted = false
+                ORDER BY a.agent_id
                 """
             ).fetchall()
 
@@ -222,10 +273,10 @@ async def update_agent(record: AgentRegistryRecord) -> AgentRegistryRecord:
             UPDATE agents
             SET name = %s,
                 role = %s,
-                responsibilities = %s,
-                parent_id = %s,
+                responsibilities = %s::jsonb,
+                parent_id = (SELECT id FROM agents WHERE agent_id = %s),
                 profile_enabled = %s,
-                objectives = %s,
+                objectives = %s::jsonb,
                 lessons_enabled = %s,
                 inherits_objectives = %s,
                 updated_at = %s
@@ -236,7 +287,7 @@ async def update_agent(record: AgentRegistryRecord) -> AgentRegistryRecord:
                 record.role,
                 json.dumps(record.responsibilities),
                 record.parent_id,
-                json.dumps(record.profile_enabled),
+                _profile_enabled_to_bool(record.profile_enabled),
                 json.dumps(record.objectives),
                 record.lessons_enabled,
                 record.inherits_objectives,
@@ -252,18 +303,18 @@ async def delete_agent(agent_id: str) -> bool:
     key = _canonical_agent_id(agent_id)
     with get_connection() as conn:
         # Reparent children to the deleted agent's parent
-        parent_row = conn.execute(
-            "SELECT parent_id FROM agents WHERE agent_id = %s",
+        target_row = conn.execute(
+            "SELECT id, parent_id FROM agents WHERE agent_id = %s",
             (key,),
         ).fetchone()
 
-        if parent_row is None:
+        if target_row is None:
             return False
 
-        parent_id = parent_row[0]
+        target_id, parent_id = target_row
         conn.execute(
             "UPDATE agents SET parent_id = %s WHERE parent_id = %s AND deleted = false",
-            (parent_id, key),
+            (parent_id, target_id),
         )
 
         # Soft delete the agent
