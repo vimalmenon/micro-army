@@ -12,9 +12,9 @@ from shared.profiles import STORY_PROFILES
 
 def test_migration_targets_exclude_qa_and_match_legacy_catalog():
     targets = registry.migration_agent_ids()
-    assert len(targets) == 11
-    assert "qa" not in targets
-    assert targets == sorted(set(ROLE_CATALOG) - {"qa"})
+    assert len(targets) == 10
+    assert "quality-assurance" not in targets
+    assert targets == sorted(set(ROLE_CATALOG) - {"quality-assurance"})
 
     records = registry.migration_records()
     assert sorted(records) == targets
@@ -37,9 +37,9 @@ def test_migration_targets_exclude_qa_and_match_legacy_catalog():
     assert records["code-analyst"].parent_id == "product-owner"
 
     # Backward compatibility: qa remains resolvable from the legacy catalog.
-    qa = registry.default_record("qa")
+    qa = registry.default_record("quality-assurance")
     assert qa is not None and qa.name == "Quality Assurance"
-    assert "qa" in registry.default_registry()
+    assert "quality-assurance" in registry.default_registry()
 
 
 def test_migrate_writes_all_eleven_agents_with_round_trip_validation(monkeypatch):
@@ -60,14 +60,14 @@ def test_migrate_writes_all_eleven_agents_with_round_trip_validation(monkeypatch
     result = asyncio.run(registry.migrate_existing_agents())
 
     assert result["dry_run"] is False
-    assert result["total"] == 11
-    assert result["excluded"] == ["qa"]
+    assert result["total"] == 10
+    assert result["excluded"] == ["quality-assurance"]
     assert result["migrated"] == registry.migration_agent_ids()
     assert result["skipped"] == []
     assert result["failed"] == []
-    assert result["validated"] == 11
+    assert result["validated"] == 10
     assert set(store) == set(registry.migration_agent_ids())
-    assert "qa" not in store
+    assert "quality-assurance" not in store
 
     for agent_id in registry.migration_agent_ids():
         doc = store[agent_id]
@@ -94,7 +94,7 @@ def test_migrate_writes_all_eleven_agents_with_round_trip_validation(monkeypatch
             record = await registry.get_agent_record(agent_id, include_defaults=False)
             assert record == registry.default_record(agent_id)
         # qa is still served from the legacy fallback.
-        qa = await registry.get_agent_record("qa", include_defaults=True)
+        qa = await registry.get_agent_record("quality-assurance", include_defaults=True)
         assert qa is not None and qa.name == "Quality Assurance"
 
     asyncio.run(check_reads())

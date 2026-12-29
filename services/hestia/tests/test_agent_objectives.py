@@ -416,7 +416,7 @@ def test_hierarchy_parent_child():
     assert store.get_parent("youtube-script") == "oracle"
     assert store.get_parent("marketing") == "oracle"
     assert store.get_parent("content-strategist") == "oracle"
-    assert store.get_parent("qa") == "oracle"
+    assert store.get_parent("quality-assurance") == "oracle"
 
 
 def test_hierarchy_children():
@@ -429,7 +429,7 @@ def test_hierarchy_children():
     assert "youtube-script" in oracle_children
     assert "marketing" in oracle_children
     assert "content-strategist" in oracle_children
-    assert "qa" in oracle_children
+    assert "quality-assurance" in oracle_children
     assert len(oracle_children) == 7
     
     # Product Owner's children
@@ -476,7 +476,7 @@ def test_hierarchy_descendants():
     assert "youtube-script" in oracle_descendants
     assert "marketing" in oracle_descendants
     assert "content-strategist" in oracle_descendants
-    assert "qa" in oracle_descendants
+    assert "quality-assurance" in oracle_descendants
     assert len(oracle_descendants) == 11
     
     # Product Owner has 4 descendants

@@ -31,6 +31,8 @@ FEATURE_ALIASES: dict[str, str] = {
     "po": "Product Owner",
     "ux": "UX Designer",
     "content strategist": "Content Strategy",
+    "qa": "Quality Assurance",
+    "sophia": "Quality Assurance",
 }
 
 FEATURE_KEYS: dict[str, dict[str, object]] = {
