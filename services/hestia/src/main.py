@@ -1752,8 +1752,10 @@ async def agent_self_improvement_trends(
     profile: str | None = None,
     range_name: str = Query("weeks", alias="range"),
 ) -> dict:
+    from agent_objectives import AGENT_ALIASES
+    
     names = (
-        [part.strip() for part in agents.split(",") if part.strip()] if agents else None
+        [AGENT_ALIASES.get(part.strip(), part.strip()) for part in agents.split(",") if part.strip()] if agents else None
     )
     try:
         return await build_improvement_trends(

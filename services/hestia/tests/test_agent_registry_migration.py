@@ -127,7 +127,7 @@ def test_migrate_upgrades_legacy_docs_preserving_custom_values(monkeypatch):
     result = asyncio.run(registry.migrate_existing_agents())
 
     assert "seo" in result["migrated"]
-    assert len(result["migrated"]) == 11
+    assert len(result["migrated"]) == 10
     seo = put_calls["seo"]
     assert seo["name"] == "SEO Custom Name"
     assert seo["role"] == "Custom SEO role"
@@ -155,7 +155,7 @@ def test_migrate_skips_already_migrated_and_overwrite_resets(monkeypatch):
     monkeypatch.setattr(registry, "put_item", fake_put_item)
 
     asyncio.run(registry.migrate_existing_agents())
-    assert len(store) == 11
+    assert len(store) == 10
 
     second = asyncio.run(registry.migrate_existing_agents())
     assert second["migrated"] == []
@@ -209,15 +209,15 @@ def test_migrate_fail_soft_on_read_malformed_and_write_errors(monkeypatch):
 
     result = asyncio.run(registry.migrate_existing_agents())
 
-    assert result["total"] == 11
-    assert result["validated"] == 8
+    assert result["total"] == 10
+    assert result["validated"] == 7
     failed = {item["agent_id"]: item["error"] for item in result["failed"]}
     assert failed == {
         "oracle": "read_failed",
         "seo": "malformed_record",
         "product-owner": "write_failed",
     }
-    assert len(result["migrated"]) == 8
+    assert len(result["migrated"]) == 7
     assert "oracle" not in result["migrated"]
     assert "seo" not in result["migrated"]
     assert "product-owner" not in result["migrated"]
@@ -242,12 +242,12 @@ def test_migrate_fail_soft_on_round_trip_validation_error(monkeypatch):
 
     failed = {item["agent_id"]: item["error"] for item in result["failed"]}
     assert failed["seo"] == "round_trip_validation_failed"
-    assert len(result["migrated"]) == 10
+    assert len(result["migrated"]) == 9
 
 
 def test_migration_endpoint_requires_internal_key(client, monkeypatch):
     monkeypatch.setattr(settings, "api_key", "internal-secret")
-    summary = {"migrated": [], "skipped": [], "failed": [], "total": 11}
+    summary = {"migrated": [], "skipped": [], "failed": [], "total": 10}
     with patch(
         "src.main.migrate_existing_agents", AsyncMock(return_value=summary)
     ) as migrate:
