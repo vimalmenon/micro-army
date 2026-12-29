@@ -76,7 +76,7 @@ class TestComputeMetrics:
         assert result["metrics"]["success_rate"] == 0.75
 
     def test_no_feedback_has_none_rates(self):
-        result = perf.compute_agent_metrics("qa", [])
+        result = perf.compute_agent_metrics("quality-assurance", [])
         assert result["success_rate"] is None
         assert result["outcome_quality_score"] is None
         assert result["feedback_total"] == 0
@@ -319,11 +319,11 @@ class TestBuildPerformance:
             return perf.compute_agent_metrics(agent_id, [], profile=profile)
 
         monkeypatch.setattr(perf, "build_agent_performance", fake_build)
-        summary = asyncio.run(perf.build_performance_summary(["seo", "qa"]))
+        summary = asyncio.run(perf.build_performance_summary(["seo", "quality-assurance"]))
         seo = summary["items"][0]
         assert seo["agent_id"] == "seo"
         assert seo["errors"] == ["performance unavailable"]
-        assert summary["items"][1]["agent_id"] == "qa"
+        assert summary["items"][1]["agent_id"] == "quality-assurance"
 
 
 class TestPerformanceRoutes:

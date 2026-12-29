@@ -59,7 +59,7 @@ def hierarchy(monkeypatch):
         _record("quality-analyst", parent_id="product-owner"),
         _record("seo", parent_id="product-owner"),
         _record("ux-designer", parent_id="product-owner"),
-        _record("sophia", parent_id="oracle"),
+        _record("quality-assurance", parent_id="oracle"),
     ]
     monkeypatch.setattr(
         inheritance, "list_agent_records", AsyncMock(return_value=records)
@@ -90,7 +90,7 @@ def hierarchy(monkeypatch):
         "quality-analyst": _effective("quality-analyst", ["Verify stories"]),
         "seo": _effective("seo", ["Audit titles"]),
         "ux-designer": _effective("ux-designer", ["Review screens"]),
-        "sophia": _effective("sophia", ["Route requests"]),
+        "quality-assurance": _effective("quality-assurance", ["Route requests"]),
     }
     monkeypatch.setattr(
         inheritance,
@@ -140,7 +140,7 @@ class TestObjectiveInheritance:
             )
 
     def test_direct_reports_of_oracle_only_inherit_oracle(self, hierarchy):
-        result = asyncio.run(inheritance.get_objectives_with_inheritance("sophia"))
+        result = asyncio.run(inheritance.get_objectives_with_inheritance("quality-assurance"))
         assert result["inheritance_chain"] == ["oracle"]
         assert [item["text"] for item in result["inherited_objectives"]] == [
             "Oracle directive",

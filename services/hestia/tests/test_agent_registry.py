@@ -80,7 +80,7 @@ def test_default_registry_covers_legacy_catalog_and_hierarchy():
     assert defaults["product-owner"].parent_id == "oracle"
     assert defaults["code-analyst"].parent_id == "product-owner"
     assert defaults["seo"].parent_id == "product-owner"
-    assert defaults["sophia"].parent_id == "oracle"
+    assert defaults["quality-assurance"].parent_id == "oracle"
     assert registry.default_record("po").agent_id == "product-owner"
     assert registry.default_record("missing") is None
 

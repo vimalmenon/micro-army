@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from clio_client import get_item_strict, put_item, query_items
+from config import settings
 from improvement_models import (
     Improvement,
     ImprovementCreate,
@@ -18,6 +19,9 @@ APP = "improvements"
 
 logger = logging.getLogger(__name__)
 
+# Flag to determine which backend to use
+USE_POSTGRES = bool(settings.database_url)
+
 
 def _now() -> str:
     """Return current UTC timestamp in ISO 8601 format."""
@@ -25,7 +29,7 @@ def _now() -> str:
 
 
 async def create_improvement(data: ImprovementCreate) -> Improvement:
-    """Create a new improvement and store it in Clio.
+    """Create a new improvement and store it in the configured backend.
     
     Args:
         data: Improvement creation data
@@ -33,6 +37,10 @@ async def create_improvement(data: ImprovementCreate) -> Improvement:
     Returns:
         The created improvement with generated ID and timestamps
     """
+    if USE_POSTGRES:
+        from improvements_pg import create_improvement as pg_create
+        return await pg_create(data)
+    
     now = _now()
     improvement_id = str(uuid4())
     
@@ -69,6 +77,10 @@ async def get_improvement(improvement_id: str) -> Improvement | None:
     Returns:
         The improvement if found, None otherwise
     """
+    if USE_POSTGRES:
+        from improvements_pg import get_improvement as pg_get
+        return await pg_get(improvement_id)
+    
     try:
         item = await get_item_strict(APP, improvement_id)
         if item is None:
@@ -107,6 +119,19 @@ async def list_improvements(
     Returns:
         Tuple of (list of improvements, total count)
     """
+    if USE_POSTGRES:
+        from improvements_pg import list_improvements as pg_list
+        return await pg_list(
+            status=status,
+            proposer=proposer,
+            priority=priority,
+            category=category,
+            scope=scope,
+            sort=sort,
+            order=order,
+            limit=limit,
+            offset=offset,
+        )
     try:
         items = await query_items(APP, strict=True)
     except Exception as exc:
@@ -179,6 +204,10 @@ async def update_improvement(
     Returns:
         The updated improvement, or None if not found
     """
+    if USE_POSTGRES:
+        from improvements_pg import update_improvement as pg_update
+        return await pg_update(improvement_id, update)
+    
     existing = await get_improvement(improvement_id)
     if existing is None:
         return None

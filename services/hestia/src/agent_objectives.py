@@ -24,12 +24,13 @@ _CLIO_ERRORS = (UpstreamError, httpx.HTTPError, JSONDecodeError)
 # 11 active agents are migrated into the configurable registry in
 # agent_registry.py (COM-32 / COM-37).
 ROLE_CATALOG: dict[str, dict] = {
-    "sophia": {
-        "name": "Ask Sophia",
-        "role": "Knowledge Assistant",
+    "quality-assurance": {
+        "name": "Quality Assurance",
+        "role": "Quality Assurance: update and retrieve knowledge from the wiki",
         "responsibilities": (
-            "Route requests to the right specialist",
-            "Coordinate multi-step work",
+            "Update wiki with new knowledge from completed work",
+            "Retrieve and answer questions from trusted knowledge",
+            "Route questions to specialist agents when wiki knowledge is insufficient",
         ),
     },
     "product-owner": {
@@ -105,14 +106,6 @@ ROLE_CATALOG: dict[str, dict] = {
             "Explain decision recommendations",
         ),
     },
-    "qa": {
-        "name": "Quality Assurance",
-        "role": "Grounded question answering over the wiki",
-        "responsibilities": (
-            "Answer questions from trusted knowledge",
-            "Point out relevant source context",
-        ),
-    },
     "seo": {
         "name": "SEO Agent",
         "role": "Reviews home.completeautomate.com and vimalmenon.com weekly and on demand, proposing search-visibility improvements",
@@ -142,17 +135,18 @@ ROLE_HIERARCHY: dict[str, str | None] = {
     "quality-analyst": "product-owner",
     "seo": "product-owner",
     "ux-designer": "product-owner",
-    "sophia": "oracle",
+    "quality-assurance": "oracle",
     "blog-writer": "oracle",
     "youtube-script": "oracle",
     "marketing": "oracle",
     "content-strategist": "oracle",
-    "qa": "oracle",
 }
 AGENT_ALIASES = {
     "po": "product-owner",
     "apollo": "code-analyst",
-    "ask-sophia": "sophia",
+    "sophia": "quality-assurance",
+    "ask-sophia": "quality-assurance",
+    "qa": "quality-assurance",
     "content-strategy": "content-strategist",
     "seo-agent": "seo",
 }

@@ -12,7 +12,7 @@ SERVICE_NAMES = [
     "iris",
     "orpheus",
     "pythia",
-    "sophia",
+    "quality-assurance",
 ]
 
 _ERROR_TOKENS = (

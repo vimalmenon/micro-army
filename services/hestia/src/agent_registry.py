@@ -33,7 +33,7 @@ AGENT_REGISTRY_APP = "agents"
 REGISTRY_APP = AGENT_REGISTRY_APP
 # qa is a Q&A feature, not an agent — keep it in ROLE_CATALOG for backward
 # compatibility but exclude it from the registry migration.
-MIGRATION_EXCLUDED_AGENT_IDS = frozenset({"qa"})
+MIGRATION_EXCLUDED_AGENT_IDS = frozenset({"quality-assurance"})
 MIGRATION_TIMESTAMP_FIELDS = frozenset({"created_at", "updated_at"})
 
 logger = logging.getLogger(__name__)
@@ -194,7 +194,7 @@ def default_registry() -> dict[str, AgentRegistryRecord]:
 
 
 def migration_agent_ids() -> list[str]:
-    """Return the 11 existing agents migrated to the registry (excludes qa)."""
+    """Return the 10 existing agents migrated to the registry (excludes quality-assurance)."""
     return sorted(
         agent_id
         for agent_id in ROLE_CATALOG
@@ -502,7 +502,7 @@ def _record_is_migrated(doc: dict[str, Any], record: AgentRegistryRecord) -> boo
 async def migrate_existing_agents(
     *, dry_run: bool = False, overwrite: bool = False
 ) -> dict[str, Any]:
-    """Migrate the 11 legacy agents from ROLE_CATALOG into the registry store.
+    """Migrate the 10 legacy agents from ROLE_CATALOG into the registry store.
 
     Existing Clio documents are upgraded in place: custom name/role/reports_to
     (and any new-schema fields already present) are preserved while missing

@@ -26,7 +26,7 @@ class TestHierarchyTree:
             _record("product-owner", "PO", "Product Owner", parent_id="oracle"),
             _record("code-analyst", "Apollo", "Code Analyst", parent_id="product-owner"),
             _record("seo", "SEO", "SEO Agent", parent_id="product-owner"),
-            _record("sophia", "Sophia", "Knowledge", parent_id="oracle"),
+            _record("quality-assurance", "Quality Assurance", "Knowledge", parent_id="oracle"),
         ]
         monkeypatch.setattr(hierarchy, "list_agent_records", AsyncMock(return_value=records))
         tree = asyncio.run(hierarchy.get_hierarchy_tree())
@@ -42,13 +42,13 @@ class TestHierarchyTree:
     def test_multiple_roots(self, monkeypatch):
         records = [
             _record("oracle", "Oracle", "Root", parent_id=None),
-            _record("sophia", "Sophia", "Knowledge", parent_id=None),
+            _record("quality-assurance", "Quality Assurance", "Knowledge", parent_id=None),
         ]
         monkeypatch.setattr(hierarchy, "list_agent_records", AsyncMock(return_value=records))
         tree = asyncio.run(hierarchy.get_hierarchy_tree())
         assert len(tree) == 2
         assert tree[0]["agent_id"] == "oracle"
-        assert tree[1]["agent_id"] == "sophia"
+        assert tree[1]["agent_id"] == "quality-assurance"
 
     def test_empty_registry(self, monkeypatch):
         monkeypatch.setattr(hierarchy, "list_agent_records", AsyncMock(return_value=[]))
@@ -221,7 +221,7 @@ class TestHierarchySummary:
             _record("product-owner", "PO", "Product Owner", parent_id="oracle"),
             _record("code-analyst", "Apollo", "Code Analyst", parent_id="product-owner"),
             _record("seo", "SEO", "SEO Agent", parent_id="product-owner"),
-            _record("sophia", "Sophia", "Knowledge", parent_id="oracle"),
+            _record("quality-assurance", "Quality Assurance", "Knowledge", parent_id="oracle"),
         ]
         monkeypatch.setattr(hierarchy, "list_agent_records", AsyncMock(return_value=records))
         summary = asyncio.run(hierarchy.get_hierarchy_summary())
@@ -236,12 +236,12 @@ class TestHierarchySummary:
     def test_multiple_roots(self, monkeypatch):
         records = [
             _record("oracle", "Oracle", "Root"),
-            _record("sophia", "Sophia", "Knowledge"),
+            _record("quality-assurance", "Quality Assurance", "Knowledge"),
         ]
         monkeypatch.setattr(hierarchy, "list_agent_records", AsyncMock(return_value=records))
         summary = asyncio.run(hierarchy.get_hierarchy_summary())
         assert summary["root_count"] == 2
-        assert summary["roots"] == ["oracle", "sophia"]
+        assert summary["roots"] == ["oracle", "quality-assurance"]
         assert summary["max_depth"] == 0
 
     def test_empty_registry(self, monkeypatch):
