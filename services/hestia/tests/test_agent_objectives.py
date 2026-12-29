@@ -410,8 +410,8 @@ def test_hierarchy_parent_child():
     assert store.get_parent("seo") == "product-owner"
     assert store.get_parent("ux-designer") == "product-owner"
     
-    # Sophia, Blog Writer, YouTube Script, Marketing, Content Strategist, Quality Assurance report to Oracle
-    assert store.get_parent("sophia") == "oracle"
+    # Quality Assurance, Blog Writer, YouTube Script, Marketing, Content Strategist, Quality Assurance report to Oracle
+    assert store.get_parent("quality-assurance") == "oracle"
     assert store.get_parent("blog-writer") == "oracle"
     assert store.get_parent("youtube-script") == "oracle"
     assert store.get_parent("marketing") == "oracle"
@@ -424,7 +424,7 @@ def test_hierarchy_children():
     # Oracle's children
     oracle_children = store.get_children("oracle")
     assert "product-owner" in oracle_children
-    assert "sophia" in oracle_children
+    assert "quality-assurance" in oracle_children
     assert "blog-writer" in oracle_children
     assert "youtube-script" in oracle_children
     assert "marketing" in oracle_children
@@ -442,7 +442,7 @@ def test_hierarchy_children():
     
     # Leaf agents have no children
     assert store.get_children("code-analyst") == []
-    assert store.get_children("sophia") == []
+    assert store.get_children("quality-assurance") == []
 
 
 def test_hierarchy_ancestors():
@@ -471,7 +471,7 @@ def test_hierarchy_descendants():
     assert "quality-analyst" in oracle_descendants
     assert "seo" in oracle_descendants
     assert "ux-designer" in oracle_descendants
-    assert "sophia" in oracle_descendants
+    assert "quality-assurance" in oracle_descendants
     assert "blog-writer" in oracle_descendants
     assert "youtube-script" in oracle_descendants
     assert "marketing" in oracle_descendants
@@ -489,7 +489,7 @@ def test_hierarchy_descendants():
     
     # Leaf agents have no descendants
     assert store.get_descendants("code-analyst") == []
-    assert store.get_descendants("sophia") == []
+    assert store.get_descendants("quality-assurance") == []
 
 
 def test_hierarchy_unknown_agent():
