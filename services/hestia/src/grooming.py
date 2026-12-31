@@ -753,6 +753,19 @@ async def split_story(
     if existing_children:
         return _skipped_split(identifier, "already has children", existing_children)
 
+    # Find the ancestor epic to use as the parent for child stories
+    # This prevents deep nesting: stories should be directly under epics, not under other stories
+    from po import find_ancestor_epic
+    ancestor_epic = await find_ancestor_epic(identifier)
+    epic_parent_id = ancestor_epic if ancestor_epic else identifier
+    
+    if epic_parent_id != identifier:
+        logger.info(
+            "split_story: using ancestor epic %s as parent instead of story %s",
+            epic_parent_id,
+            identifier,
+        )
+
     valid, rejected = partition_children(children)
     rejected_titles = []
     for child in rejected:
@@ -820,7 +833,7 @@ async def split_story(
             )
             if existing is None:
                 issue = await create_issue(
-                    title, description, priority, identifier, child_labels
+                    title, description, priority, epic_parent_id, child_labels
                 )
                 child_id = issue["identifier"]
             else:

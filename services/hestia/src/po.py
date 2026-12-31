@@ -1803,6 +1803,25 @@ async def create_story(
             duplicates[0]["reason"],
         )
 
+    # Validate parent is an epic (not another story)
+    if parent_id:
+        ancestor_epic = await find_ancestor_epic(parent_id)
+        if ancestor_epic != parent_id:
+            # Parent is not an epic; use the ancestor epic instead
+            if ancestor_epic:
+                logger.info(
+                    "create_story: parent %s is not an epic; using ancestor epic %s",
+                    parent_id,
+                    ancestor_epic,
+                )
+                parent_id = ancestor_epic
+            else:
+                logger.warning(
+                    "create_story: parent %s has no ancestor epic; creating without parent",
+                    parent_id,
+                )
+                parent_id = None
+
     profile, context = await _resolve_generation_profile(profile, title, description)
     choice = context.get("profile_choice") or {
         "profile": profile,
@@ -2906,6 +2925,42 @@ def _is_epic(item: dict, parent_ids: set[str]) -> bool:
     if not isinstance(identifier, str) or not identifier:
         return False
     return identifier in parent_ids or bool(_item_labels(item) & _EPIC_LABELS)
+
+
+async def find_ancestor_epic(identifier: str) -> str | None:
+    """Walk up the parent chain to find the nearest ancestor epic.
+    
+    Returns the identifier of the ancestor epic, or None if no epic is found.
+    An epic is identified by having the 'epic' or 'split-epic' label.
+    """
+    if not identifier:
+        return None
+    
+    visited = set()
+    current_id = identifier
+    
+    while current_id and current_id not in visited:
+        visited.add(current_id)
+        try:
+            item = await get_issue(current_id)
+            if not item:
+                break
+            
+            # Check if this item is an epic
+            labels = _item_labels(item)
+            if labels & _EPIC_LABELS:
+                return current_id
+            
+            # Move to parent
+            parent = item.get("parent")
+            if not parent or not isinstance(parent, str):
+                break
+            current_id = parent
+        except Exception as exc:
+            logger.warning("find_ancestor_epic: could not fetch %s: %s", current_id, exc)
+            break
+    
+    return None
 
 
 def _parse_epic_timestamp(value) -> datetime | None:
