@@ -753,6 +753,10 @@ async def split_story(
     if existing_children:
         return _skipped_split(identifier, "already has children", existing_children)
 
+    # Note: Epic validation is handled by create_story in po.py
+    # split_story children are created with the parent's identifier as their parent
+    # The epic-only parent enforcement happens at story creation time
+
     valid, rejected = partition_children(children)
     rejected_titles = []
     for child in rejected:
